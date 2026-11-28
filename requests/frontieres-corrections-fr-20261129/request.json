@@ -1,0 +1,139 @@
+{
+  "schema": "wikidebia-fr-publication-request-1.2",
+  "site": "https://fr.wikidebates.org",
+  "language": "fr",
+  "request_id": "frontieres-corrections-fr-20261129",
+  "authorization": "explicit_user_request",
+  "pages": [
+    {
+      "page_id": "D",
+      "old_title": "Les frontières doivent-elles être abolies ?",
+      "new_title": "Les frontières doivent-elles être abolies ?",
+      "source_revision_id": 261644,
+      "source_sha256": "88403f382b9129b3017f67bb1887069268ccc54ef1c8c302e59e3f7eb2b4babc",
+      "target_sha256": "a6246a6e68abf0800d2002f5d105f50b8723e2b97e272473368ed68720add3d8",
+      "before_file": "before/D.wiki",
+      "after_file": "after/D.wiki",
+      "edit_summary": "Mise à jour du plan argumentatif et des mots-clés"
+    },
+    {
+      "page_id": "A0001",
+      "old_title": "Les frontières entravent la libre circulation des individus",
+      "new_title": "Les frontières entravent la libre circulation des individus",
+      "source_revision_id": 266908,
+      "source_sha256": "b65aaa3939d788a9808a1429b7c9d2f0534e177e8a2ab30bc852f3d487067eb6",
+      "target_sha256": "6318cf9746d53bf78d9c72b41570fc8dd8f9f13930ca7673dd2d9a8264efb843",
+      "before_file": "before/A0001.wiki",
+      "after_file": "after/A0001.wiki",
+      "edit_summary": "Mise à jour des objections et des mots-clés"
+    },
+    {
+      "page_id": "A0010",
+      "old_title": "Supprimer les frontières serait politiquement ingérable",
+      "new_title": "Supprimer les frontières serait politiquement ingérable",
+      "source_revision_id": 258371,
+      "source_sha256": "c4db2732930c90fa68b6b90a0e8cbe974f0a8d5e141a4087d47231ef0ec37667",
+      "target_sha256": "53a7add32fef670657fe9b7f02b6d360b1d39db3890457187c93b7f88b6ef5dc",
+      "before_file": "before/A0010.wiki",
+      "after_file": "after/A0010.wiki",
+      "edit_summary": "Mise à jour des mots-clés",
+      "common_keyword_case_corrections": {
+        "Suppression": "suppression",
+        "Frontières": "frontières",
+        "Migrants": "migrants",
+        "Immigration": "immigration"
+      }
+    },
+    {
+      "page_id": "A0011",
+      "old_title": "Les frontières permettent de protéger la diversité culturelle",
+      "new_title": "Les frontières permettent de protéger la diversité culturelle",
+      "source_revision_id": 262072,
+      "source_sha256": "d676a690636bd050627410cfa1fbe4d627d41f003b7b2e89569c2c363bbf383a",
+      "target_sha256": "fd0fb870384b1a8ffb23c537b4d25b592b45cf1733ac439b3a7087c2c4cdba6d",
+      "before_file": "before/A0011.wiki",
+      "after_file": "after/A0011.wiki",
+      "edit_summary": "Mise à jour des mots-clés",
+      "common_keyword_case_corrections": {
+        "Suppression": "suppression",
+        "Frontières": "frontières",
+        "Migrants": "migrants",
+        "Immigration": "immigration"
+      }
+    },
+    {
+      "page_id": "A0013",
+      "old_title": "La suppression des frontières est un projet mondialiste totalitaire",
+      "new_title": "La suppression des frontières est un projet mondialiste totalitaire",
+      "source_revision_id": 273528,
+      "source_sha256": "7b8aa0e3cd5b3304a719e9a6269bdf3853f2771bd4976d33bdcbc874d7db328f",
+      "target_sha256": "684f3038fff5fef487c6fc6cef3d405923c76a518926f7d864c98a08db230408",
+      "before_file": "before/A0013.wiki",
+      "after_file": "after/A0013.wiki",
+      "edit_summary": "Mise à jour des mots-clés",
+      "common_keyword_case_corrections": {
+        "Suppression": "suppression",
+        "Frontières": "frontières",
+        "Migrants": "migrants",
+        "Immigration": "immigration"
+      }
+    },
+    {
+      "page_id": "A0017",
+      "old_title": "La liberté de circulation est un droit de l'homme",
+      "new_title": "La liberté de circulation est un droit de l'homme",
+      "source_revision_id": 275681,
+      "source_sha256": "8256d38f6b44700ec658e52e4b210fdddc15269023971f1903ab15a86873788f",
+      "target_sha256": "7f3f6e3d41f9260ace3413f7b6ca5dc15c6ca76cbf4c4f1f0961f39f845d0090",
+      "before_file": "before/A0017.wiki",
+      "after_file": "after/A0017.wiki",
+      "edit_summary": "Mise à jour des mots-clés",
+      "common_keyword_case_corrections": {
+        "Suppression": "suppression",
+        "Frontières": "frontières",
+        "Migrants": "migrants",
+        "Immigration": "immigration",
+        "Liberté de circulation": "liberté de circulation",
+        "Droits de l'homme": "droits de l'homme"
+      }
+    },
+    {
+      "page_id": "A0019",
+      "old_title": "Les murs frontaliers sont une atteinte aux droits de l'homme",
+      "new_title": "Les murs frontaliers sont une atteinte aux droits de l'homme",
+      "source_revision_id": 259108,
+      "source_sha256": "82b142a44e64ca33dd86dce6f5d86a4aeb8f1f6b03f58566174c3b13a21033ef",
+      "target_sha256": "029b9df0fb62cfaf64aa72c1b292c5560f174c11275de5e14ec66a3f09187278",
+      "before_file": "before/A0019.wiki",
+      "after_file": "after/A0019.wiki",
+      "edit_summary": "Mise à jour des mots-clés",
+      "common_keyword_case_corrections": {
+        "Suppression": "suppression",
+        "Frontières": "frontières",
+        "Migrants": "migrants",
+        "Immigration": "immigration",
+        "Liberté de circulation": "liberté de circulation",
+        "Droits de l'homme": "droits de l'homme",
+        "Murs frontaliers": "murs frontaliers"
+      }
+    },
+    {
+      "page_id": "A0031",
+      "old_title": "L'assouplissement des frontières dans l'Union européenne n'a pas menacé la diversité culturelle",
+      "new_title": "L'assouplissement des frontières dans l'Union européenne n'a pas menacé la diversité culturelle",
+      "source_revision_id": 259590,
+      "source_sha256": "10eb07b7537ede6a09313d73c7969cd0a9b4ef34a8e24f5986a999d928fdb6da",
+      "target_sha256": "6699092156fa42f4a5b161d714fcc85935c729d8322378f5dbbdca0aec1aeb1d",
+      "before_file": "before/A0031.wiki",
+      "after_file": "after/A0031.wiki",
+      "edit_summary": "Mise à jour des mots-clés",
+      "common_keyword_case_corrections": {
+        "Suppression": "suppression",
+        "Frontières": "frontières",
+        "Migrants": "migrants",
+        "Immigration": "immigration"
+      }
+    }
+  ],
+  "request_sha256": "55c7e06481621a37979643491cc0fdd9d3d856c58ae86b7d789f980a218b3b19"
+}

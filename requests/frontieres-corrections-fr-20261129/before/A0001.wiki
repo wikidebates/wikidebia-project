@@ -1,0 +1,31 @@
+{{Argument
+|justifications={{Justification
+|page=La liberté de circulation est un droit de l'homme
+|titre-affiché=La liberté de circulation est un droit de l'homme
+}}{{Justification
+|page=Les murs frontaliers sont une atteinte aux droits de l'homme
+|titre-affiché=Les murs frontaliers sont une atteinte aux droits de l'homme
+}}{{Justification
+|page=Les frontières sont utilisées pour persécuter les migrants
+|titre-affiché=Les frontières sont utilisées pour persécuter les migrants
+}}{{Justification
+|page=Le métissage culturel
+|titre-affiché=Le métissage culturel
+}}
+|objections={{Objection
+|page=L'Union Européenne prouve le contraire
+|titre-affiché=L'Union Européenne prouve le contraire
+}}{{Objection
+|page=Si la libre circulation des individus est un droit fondamental, il faut alors supprimer la propriété privée.
+|titre-affiché=Si la libre circulation des individus est un droit fondamental, il faut alors supprimer la propriété privée.
+}}{{Objection
+|page=Une frontière ne signifie pas que vous n'avez pas le droit de circuler
+|titre-affiché=Une frontière ne signifie pas que vous n'avez pas le droit de circuler
+}}
+|rubriques=Droit, Géopolitique, Société
+|mots-clés=Suppression, Frontières, Migrants, Immigration, Liberté de circulation
+|interlangue={{Lien interlangue
+|langue=en
+|page=Borders restrict people's freedom of movement
+}}
+}}

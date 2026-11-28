@@ -1,0 +1,31 @@
+{{Argument
+|résumé=La construction des murs entrave le respect du droit de circulation et entraîne la négation d'autres droits. A cause de ces murs, les immigrés dépensent tous leurs revenus afin de les traverser. Ils se retrouvent donc dans des situations déplorables et sont victimes d'humiliations. Par exemple, en Libye, des immigrés sont vendus en tant qu'esclaves.
+|citations={{Citation
+|citation=La frontière américano-mexicaine qui court sur 3200 km est la plus traversée du monde. À partir de 1994, date d’entrée en vigueur de l’Accord de libre-échange nord-américain (ALENA) entre les Etats-Unis, le Mexique et le Canada, elle a été progressivement renforcée par la construction d’un mur qui fait aujourd’hui près de 1700 km de long. Les événements du 11 septembre 2001 ont abouti à l'adoption du Secure Fence Act et l’augmentation de 145 % du budget consacré à la sécurité frontalière. Le mur se double d’une surveillance vidéo, de patrouilles et même de survol par des drones. Le renforcement de la surveillance de cette frontière pousse les migrants à tenter le passage dans l’immensité du désert d’Arizona et du Texas où des milliers de cadavres ont été retrouvés. Selon Enrique Morones, de l’ONG Border Angels, 10 000 clandestins y ont laissé leur vie depuis 1994.
+La majorité des candidats à la traversée sont des hommes, mais il y a aussi des femmes et des enfants. Selon le Pew Hispanic Center de Washington, plus de 700 000 Mexicains tenteraient chaque année de passer la frontière illégalement et près de la moitié y parviendrait.
+|article=Activité 2 : Franchir les frontières
+|ouvrage=Musée de l'histoire de l'immigration
+|lien=http://www.histoire-immigration.fr/activite-2-franchir-les-frontieres
+}}{{Citation
+|auteurs=Catherine Wihtol de Wenden
+|citation=L'ouverture des frontières est un objectif susceptible de mettre fin aux tragédies des milliers de clandestins qui meurent aux portes des frontières des pays riches, ainsi qu'à toutes les formes de sous-citoyenneté induites par la condition de sans-papiers.
+|ouvrage=Atlas des migrations
+|édition=Autrement
+|lieu=Paris
+|date=2016
+}}{{Citation
+|auteurs=Camille Renard
+|citation=La construction d'un mur "anti-intrusions" et "végétalisé" commence à Calais. Celui de la frontière mexicaine agite la présidentielle américaine. Murs, barrières, clôtures pullulent depuis quelques années : cartographie de la fortification des frontières, et analyse d'un monde de plus en plus fermé.
+|article=Le monde se referme : la carte des murs aux frontières
+|ouvrage=France Culture
+|date=30/05/2016
+|lien=https://www.franceculture.fr/geopolitique/le-monde-se-referme-la-carte-des-murs-aux-frontieres
+|avertissements=Référence incomplète
+}}
+|rubriques=Droit, Géopolitique, Société
+|mots-clés=Suppression, Frontières, Migrants, Immigration, Liberté de circulation, Droits de l'homme, Murs frontaliers
+|interlangue={{Lien interlangue
+|langue=en
+|page=Border walls infringe on human rights
+}}
+}}

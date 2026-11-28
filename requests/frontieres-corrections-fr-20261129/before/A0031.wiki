@@ -1,0 +1,13 @@
+{{Argument
+|résumé=La devise de l'Union Européenne est d'ailleurs "Unis dans la diversité".
+|objections={{Objection
+|page=L'UE est plus divisée que jamais
+|titre-affiché=L'UE est plus divisée que jamais
+}}
+|rubriques=Géopolitique, Politique, Société
+|mots-clés=Suppression, Frontières, Migrants, Immigration
+|interlangue={{Lien interlangue
+|langue=en
+|page=Easing border restrictions within the European Union has not threatened cultural diversity
+}}
+}}

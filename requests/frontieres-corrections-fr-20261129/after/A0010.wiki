@@ -1,0 +1,15 @@
+{{Argument
+|objections={{Objection
+|page=À moins de se regrouper en un état mondial
+|titre-affiché=À moins de se regrouper en un état mondial
+}}{{Objection
+|page=La suppression des frontières s'inscrit dans une refonte totale du système économique à l'échelle mondiale
+|titre-affiché=La suppression des frontières s'inscrit dans une refonte totale du système économique à l'échelle mondiale
+}}
+|rubriques=Géopolitique, Politique, Société
+|mots-clés=suppression, frontières, migrants, immigration
+|interlangue={{Lien interlangue
+|langue=en
+|page=Abolishing borders would be politically unmanageable
+}}
+}}

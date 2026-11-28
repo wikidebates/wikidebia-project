@@ -1,0 +1,19 @@
+{{Argument
+|citations={{Citation
+|citation=Une culture consiste en une multiplicité de traits dont certains lui sont communs, d’ailleurs à des degrés divers, avec des cultures voisines ou éloignées, tandis que d’autres les en sépare de manière plus ou moins marquée. Ces traits s’équilibrent au sein d’un système qui, dans l’un et l’autre cas, doit être viable, sous peine de se voir progressivement éliminé par d’autres systèmes plus aptes à se propager ou à se reproduire. Pour développer des différences, pour que les seuils permettent de distinguer une culture des voisines deviennent suffisamment tranchés, les conditions sont grosso modo les mêmes que celles qui favorisent la différenciation biologique entre les populations : isolement relatif pendant un temps prolongé, échanges limités, qu’ils soient d’ordre culturels ou génétiques. Au degré près, les barrières culturelles sont de même nature que les barrières biologiques ; elles les préfigurent d’une manière d’autant plus véridique que toutes les cultures impriment leur marque au corps : par des styles de costume, de coiffure et de parure, par des mutilations corporelles et par des comportements gestuels, elles miment des différences comparables à celles qui peuvent exister entre les races; en préférant certains types physiques à d’autres, elles les stabilisent et, éventuellement, les répandent.
+|auteurs=Claude Lévi-Strauss
+|ouvrage=Race et Culture
+|date=1971
+|lien=http://philocite.blogspot.com/2015/12/race-et-culture-1971-de-claude-levi.html
+}}
+|objections={{Objection
+|page=L'assouplissement des frontières dans l'Union européenne n'a pas menacé la diversité culturelle
+|titre-affiché=L'UE prouve le contraire
+}}
+|rubriques=Géopolitique, Politique, Société
+|mots-clés=Suppression, Frontières, Migrants, Immigration
+|interlangue={{Lien interlangue
+|langue=en
+|page=Borders help protect cultural diversity
+}}
+}}

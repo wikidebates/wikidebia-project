@@ -1,0 +1,20 @@
+{{Argument
+|résumé=Les hommes sont égaux peu importe leur pays d'origine. Si un homme mène une vie calme dans un pays protégé, l'homme qui en revanche vit dans un pays où sa sécurité est mise en danger devrait être en droit de quitter son pays afin de vivre une meilleure vie dans le pays qu'il souhaite. Un pays devrait accueillir l'immigré et celui-ci devrait avoir le même droit de circulation qu'un immigré originaire d'un pays ayant une certaine stabilité économique et politique.
+|citations={{Citation
+|auteurs=Comité de rédaction de l'ONU
+|citation=Article premier : Tous les êtres humains naissent libres et égaux en dignité et en droits. Ils sont doués de raison et de conscience et doivent agir les uns envers les autres dans un esprit de fraternité. […]
+
+Article 13 :
+1. Toute personne a le droit de circuler librement et de choisir sa résidence à l'intérieur d'un Etat. 
+2. Toute personne a le droit de quitter tout pays, y compris le sien, et de revenir dans son pays.
+|article=Déclaration universelle des droits de l'homme
+|date=1948
+|lien=http://www.un.org/fr/universal-declaration-human-rights/
+}}
+|rubriques=Droit, Géopolitique, Société
+|mots-clés=Suppression, Frontières, Migrants, Immigration, Liberté de circulation, Droits de l'homme
+|interlangue={{Lien interlangue
+|langue=en
+|page=Freedom of movement is a human right
+}}
+}}
