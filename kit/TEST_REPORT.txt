@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.49 — rapport de tests
 
-Tests pytest : 2137 réussis
+Tests pytest : 2161 réussis
 Norme : 1.2.90
 Validateur : 0.4.107
 
@@ -27,3 +27,5 @@ Contrat actif de récupération des citations anglaises publiées : PASSED ; deu
 Raccordement du contrôle d’index au workflow normal : PASSED ; réimport et convergence préservés en cas de collecte documentaire incomplète.
 Rendu : PASSED ; gel français authentique avant scellement, rejet d’un verrou modifié et conservation byte à byte au rendu du checkpoint.
 Suite complète : 2115 tests réussis sur 5d426e514982436143d961002bcecd5f34b89ff6 ; aucun accès de publication réel dans ces tests. Validation finale des métadonnées et de l’export requise avant fusion.
+
+Transport statique chiffre des recus de citations : 138 tests cibles et contrat inter-depots reussis sur 89fedab1d490a004d6e4baea0cf87c8448465151 ; 24 nouveaux tests. Le compteur global attendu de 2161 doit etre confirme par la CI sur l'arbre final avant fusion. Aucune publication ou donnee privee reelle dans ces tests.

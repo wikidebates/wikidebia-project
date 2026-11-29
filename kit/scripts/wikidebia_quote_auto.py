@@ -36,6 +36,21 @@ def import_bundle(project, resolver, state, bundle, sha):
     return result
 
 
+def import_received(project, resolver, state, raw, sha):
+    """Import verified remote bytes through the existing private pinned path."""
+    default = project / ".state/quote-resolver"
+    if state.absolute() == default and not state.exists():
+        if default.resolve() != default:
+            raise bridge.QuoteBridgeError("resolver_state_not_private")
+        default.mkdir(parents=True, mode=0o700, exist_ok=True)
+    runner._private_state(state, project, resolver, "integrated")
+    with tempfile.TemporaryDirectory(prefix="wikidebia-remote-receipts-") as name:
+        path = Path(name) / "receipts.json"
+        path.write_bytes(raw)
+        path.chmod(0o600)
+        return import_bundle(project, resolver, state, path, sha)
+
+
 def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
                        retrieval_budget=300):
     """Lookup all receipts first; search only exact registry misses, never failures.
@@ -51,9 +66,15 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     sha = env.get("WIKIDEBIA_QUOTE_RECEIPTS_SHA256")
     url = env.get("WIKIDEBIA_QUOTE_RECEIPTS_URL")
     key = env.get("WIKIDEBIA_QUOTE_RECEIPTS_KEY")
-    remote = bool(url or key)
-    if remote and (not url or not key or bundle or sha):
+    transport = env.get("WIKIDEBIA_QUOTE_RECEIPTS_TRANSPORT") or (
+        "private_https" if url and not url.endswith(".enc") else "encrypted_snapshot")
+    remote = bool(url or key or env.get("WIKIDEBIA_QUOTE_RECEIPTS_TRANSPORT"))
+    if remote and (not key or bundle or sha or
+                   transport not in {"encrypted_snapshot", "private_https"} or
+                   (transport == "private_https" and not url)):
         raise bridge.QuoteBridgeError("incomplete_private_quote_relay_configuration")
+    if remote and not root:
+        root = str(project / ".state/quote-resolver-code")
     default = project / ".state/quote-resolver"
     if remote and not state:
         state = str(default)
@@ -71,18 +92,13 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     if not items:
         return None
     if remote:
-        from wikidebia_quote_receipt_relay import fetch
-        if state.absolute() == default and not state.exists():
-            if default.resolve() != default:
-                raise bridge.QuoteBridgeError("resolver_state_not_private")
-            default.mkdir(parents=True, mode=0o700, exist_ok=True)
-        runner._private_state(state, project, resolver, "integrated")
+        if transport == "encrypted_snapshot":
+            from wikidebia_quote_receipt_snapshot import fetch, DEFAULT_URL
+            url = url or DEFAULT_URL
+        else:
+            from wikidebia_quote_receipt_relay import fetch
         raw, remote_sha = fetch(url, key)
-        with tempfile.TemporaryDirectory(prefix="wikidebia-remote-receipts-") as name:
-            path = Path(name) / "receipts.json"
-            path.write_bytes(raw)
-            path.chmod(0o600)
-            transfer = import_bundle(project, resolver, state, path, remote_sha)
+        transfer = import_received(project, resolver, state, raw, remote_sha)
     else:
         transfer = import_bundle(project, resolver, state, bundle, sha) if bundle else None
     kwargs = dict(resolver_root=resolver, state=state, retrieval_budget=retrieval_budget)
@@ -135,7 +151,7 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     report = {"schema": "wikidebia-automatic-quote-preparation-1", "source_lock_sha256": lock,
               "mode": mode, "states": dict(Counter(rows.values())),
               "occurrence_states": rows,
-              "receipt_import": transfer, "receipt_transport": "private_https" if remote else "local",
+              "receipt_import": transfer, "receipt_transport": transport if remote else "local",
               "lookup": lookup, "search": searched,
               "candidates": candidates, "rights": "unreviewed",
               "publication_authorized": False, "translation_mutated": False}

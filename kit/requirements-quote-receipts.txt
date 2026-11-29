@@ -1,0 +1,2 @@
+# Authenticated encryption for the optional static receipt transport.
+cryptography>=42,<50

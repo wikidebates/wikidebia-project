@@ -31,6 +31,7 @@ def exercise(resolver_root):
     import wikidebia_quote_index_contract as final_index
     import wikidebia_quote_index_collect as collector
     import wikidebia_quote_receipt_relay as relay
+    import wikidebia_quote_receipt_snapshot as snapshot
     import wikidebia_quote_auto as automatic
     from wikidebia_validator import quote_index_contract as independent_index
     assert Path(final_index.__file__).read_bytes() == Path(independent_index.__file__).read_bytes()
@@ -218,6 +219,16 @@ def exercise(resolver_root):
         # Exercise the actual pinned private export/import and fresh local cache.
         (base / "works.sqlite3").chmod(0o600)
         raw_bundle, bundle_sha = relay.export(ROOT, resolver_root, base)
+        # Real pinned export -> static ciphertext -> authenticated read -> real import.
+        key_file = base / "snapshot.key"
+        key_file.write_text("a"*64)
+        key_file.chmod(0o600)
+        with TemporaryDirectory(prefix="quote-snapshot-web-") as web:
+            receipt = snapshot.publish(ROOT, resolver_root, base, key_file, Path(web))
+            encrypted = (Path(web) / snapshot.FILENAME).read_bytes()
+            assert receipt["entries"] == 2 and receipt["bundle_sha256"] == bundle_sha
+            assert QUOTE.encode() not in encrypted and ENGLISH.encode() not in encrypted
+            assert snapshot.unseal(encrypted, "a"*64) == (raw_bundle, bundle_sha)
         bundle_path = base / "relayed-export.json"
         bundle_path.write_bytes(raw_bundle)
         bundle_path.chmod(0o600)
