@@ -1,4 +1,6 @@
-# Wikidéb’IA Validator 0.4.107
+# Wikidéb’IA Validator 0.4.108
+
+Correction canonique : `Citation.avertissements` ; `Quote.warnings` reste inchangé. Norme 1.2.91 / validateur 0.4.108 / kit 2.16.50.
 
 WDV-GRA-016 contrôle les ligatures françaises dans les noms de pages, titres affichés et relations rendues, sans réécrire les sources. Norme 1.2.90 / validateur 0.4.107 / kit 2.16.49.
 
