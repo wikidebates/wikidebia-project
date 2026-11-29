@@ -4,8 +4,8 @@
   "normative_revision": "1.2.90",
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
-  "declared_file_count": 572,
-  "declared_test_count": 2119,
+  "declared_file_count": 576,
+  "declared_test_count": 2137,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -218,8 +218,8 @@
     },
     {
       "path": "CHANGELOG.md",
-      "size_bytes": 51351,
-      "sha256": "6fe6cfb74f76e142ec36c8c7a15fcee0c107bfb36726bbedeed95737fa312d6e"
+      "size_bytes": 51987,
+      "sha256": "6a0a7f79b3d87154ffac9b9a5f87ce3aa07d0135226b79d8c3223f929af8f4b2"
     },
     {
       "path": "COMPATIBILITY.json",
@@ -353,8 +353,8 @@
     },
     {
       "path": "GUIDE_QUOTE_RESOLVER_BRIDGE.md",
-      "size_bytes": 23733,
-      "sha256": "8bbaf8c8fdcb5dad55f7e8d8630037ebbb8934241edaf690f1625664068f5ed7"
+      "size_bytes": 28932,
+      "sha256": "2506fb7a622b8d3b2ef0f215c8b2aa1bafbbc3a99418191428e93e95c998ecad"
     },
     {
       "path": "GUIDE_REMOTE_COMPARISON.md",
@@ -1184,7 +1184,7 @@
     {
       "path": "TEST_REPORT.txt",
       "size_bytes": 3039,
-      "sha256": "017bd7341cd89709eba70e5aab3de485e3a8aaa41c74c60ad0c6402f2f171df5"
+      "sha256": "758e6089f28cbc5099f5264b1d01ba2c91f244b5b88e524d9f4e2c05621e91df"
     },
     {
       "path": "VERSIONS.json",
@@ -1928,13 +1928,18 @@
     },
     {
       "path": "scripts/wikidebia_published_quote_review.py",
-      "size_bytes": 6138,
-      "sha256": "0b5145f733cf378de0424bc1008fb2e2061a7d882358eedd46aaecdd9819dc33"
+      "size_bytes": 6157,
+      "sha256": "66f8d5b280129a3ef320bb9fdb6a9618be3bed0b28881c844a5f40b58b715931"
     },
     {
       "path": "scripts/wikidebia_published_quote_selection.py",
       "size_bytes": 20512,
       "sha256": "faa0647280176d9255c623e650c85dfa805b54f73e70c3f872e7be585d2f3f65"
+    },
+    {
+      "path": "scripts/wikidebia_quote_auto.py",
+      "size_bytes": 8740,
+      "sha256": "4fd18bcb515e323cfc867ddbbff8d77f7fedde6714b48df4d024ce51d7c97812"
     },
     {
       "path": "scripts/wikidebia_quote_bridge.py",
@@ -1948,8 +1953,8 @@
     },
     {
       "path": "scripts/wikidebia_quote_index_collect.py",
-      "size_bytes": 12770,
-      "sha256": "c3353c79fa4ea9a53fcb6b73f2def4a34a9bc0c8eed39d476ea0e4cade7c35f6"
+      "size_bytes": 12794,
+      "sha256": "9f17d7167ad49f33096e6337758026ad88d4fbfbac8f240034653ca0d32291c3"
     },
     {
       "path": "scripts/wikidebia_quote_index_contract.py",
@@ -1963,13 +1968,18 @@
     },
     {
       "path": "scripts/wikidebia_quote_prepare.py",
-      "size_bytes": 10167,
-      "sha256": "270971d5c0046d64c218a8671dad08338d28deb288af0aeb070f8c91a33723ca"
+      "size_bytes": 10856,
+      "sha256": "4997f4dee88a28dda8b4cb6ecc3356bbafea3e8ee1ff6ed8b36d1578c5148077"
     },
     {
       "path": "scripts/wikidebia_quote_public_check.py",
       "size_bytes": 3957,
       "sha256": "22fd56b74492ce270249fb863de7015cb16e0d13cd40cd6f6add34e27889dd11"
+    },
+    {
+      "path": "scripts/wikidebia_quote_receipt_relay.py",
+      "size_bytes": 8156,
+      "sha256": "a1be082ea0b0d92cb0ff9222efcdc041faeef9f2da9cf28952cdc875ac783ed4"
     },
     {
       "path": "scripts/wikidebia_quote_resume.py",
@@ -2013,8 +2023,8 @@
     },
     {
       "path": "scripts/wikidebia_review_workflow.py",
-      "size_bytes": 164817,
-      "sha256": "36b40297495ebc47b2598451dbe1734ba9bac701741715f0dcb08b6ff1a5c537"
+      "size_bytes": 166098,
+      "sha256": "7fdcbe5a2291551c0c4877fe44f4c9e7578c19ce6e49a914714a1382290a2378"
     },
     {
       "path": "scripts/wikidebia_semantic_convergence.py",
@@ -2088,8 +2098,8 @@
     },
     {
       "path": "scripts/wikidebia_translation_review.py",
-      "size_bytes": 213452,
-      "sha256": "1c8088f192e0ee7c92cfbdba7da4bd4b9a830df37499cd1a61526f54146a8953"
+      "size_bytes": 214036,
+      "sha256": "0eac9bbe1b1ae4a835ea32eaa0c2fe4779770988fc5f853af46dc8436a56a08c"
     },
     {
       "path": "scripts/wikidebia_translation_source.py",
@@ -2677,6 +2687,11 @@
       "sha256": "e8980313861652c8b64ffdb93751e7335d035e1620849edcf6ccdac4327a8522"
     },
     {
+      "path": "tests/test_wikidebia_quote_auto.py",
+      "size_bytes": 5848,
+      "sha256": "b4bd1831ef48d99e31db615135e0595e441ca08b921692959749f55b59e73c24"
+    },
+    {
       "path": "tests/test_wikidebia_quote_bridge.py",
       "size_bytes": 9459,
       "sha256": "542dbec61e86f93fc0e5425864b134fe98dec7e8174d3564c2e0d5411e88ca3c"
@@ -2705,6 +2720,11 @@
       "path": "tests/test_wikidebia_quote_public_check.py",
       "size_bytes": 6615,
       "sha256": "89927e0c45aa4aa4fbd7445cb224fb8d49af8109dd5de62961a663474434dbe1"
+    },
+    {
+      "path": "tests/test_wikidebia_quote_receipt_relay.py",
+      "size_bytes": 6251,
+      "sha256": "5b803e505d98f947e7fdc82a856b1f8d77a4fe2c094531c6f506606b4cc84364"
     },
     {
       "path": "tests/test_wikidebia_quote_resume.py",

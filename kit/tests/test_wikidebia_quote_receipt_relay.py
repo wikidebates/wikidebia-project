@@ -121,3 +121,11 @@ def test_remote_config_imports_before_lookup_and_blocks_on_failure(tmp_path, mon
     with pytest.raises(auto.bridge.QuoteBridgeError, match="private_receipt_relay_unavailable"):
         auto.prepare_configured(project, "debate", "work", environ=env)
     assert calls == ["fetch_failed"]
+
+
+def test_pinned_subprocess_creates_private_files(tmp_path):
+    script = tmp_path / "synthetic.py"
+    script.write_text('from pathlib import Path\nPath("new.sqlite3").touch()\nPath("campaign.lock").touch()\nprint("{}")\n')
+    assert auto.runner._invoke(script, tmp_path, [], 10) == {}
+    for name in ("new.sqlite3", "campaign.lock"):
+        assert (tmp_path / name).stat().st_mode & 0o077 == 0

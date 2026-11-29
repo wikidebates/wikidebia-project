@@ -51,7 +51,7 @@ def _invoke(script, temporary, args, timeout):
         result = subprocess.run(
             [sys.executable, "-I", "-B", "-c", pinned.BOOTSTRAP, str(script), *args],
             cwd=temporary, env=pinned._env(temporary), timeout=timeout, check=False,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, umask=0o077,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise bridge.QuoteBridgeError("resolver_handoff_interrupted") from exc
