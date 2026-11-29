@@ -1,0 +1,21 @@
+{
+  "schema": "wikidebia-fr-publication-request-1.2",
+  "request_id": "capitalisme-lien-objection-261479",
+  "language": "fr",
+  "site": "https://fr.wikidebates.org",
+  "authorization": "explicit_user_request",
+  "pages": [
+    {
+      "page_id": "parent",
+      "old_title": "Le capitalisme s'autorégule peu à peu",
+      "new_title": "Le capitalisme s'autorégule peu à peu",
+      "source_revision_id": 261479,
+      "source_sha256": "3118466c88c36de8c339a4c669b11d7964bf8a890d92f173579238c334deac32",
+      "target_sha256": "15a50f2514204583fd103e7e6da8ff38ba7b1ee563373cf6a00f0dac7dbe9533",
+      "before_file": "before/parent.wiki",
+      "after_file": "after/parent.wiki",
+      "edit_summary": "Mise à jour des objections"
+    }
+  ],
+  "request_sha256": "2893f37f8b4579e90c60fc1b878d4dac3945d7531c84681410031625451d8beb"
+}

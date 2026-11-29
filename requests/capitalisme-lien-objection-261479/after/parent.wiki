@@ -1,0 +1,41 @@
+{{Argument
+|initialisation=Argument contre@774
+|résumé=Le capitalisme a peu à peu corrigé ses propres excès, notamment ceux du XIXe siècle, en supprimant le travail des enfants, acceptant la semaine de 40h, les congés payés tc. Car le capitalisme génère dialectiquement ses critiques et leur permet de s'exprimer et de le corriger, ce qui n'existe pas dans le communisme qui écrase et emprisonne ses critiques, ni dans les autres systèmes, moins adaptables.
+|justifications={{Justification
+|page=Le capitalisme génère des oppositions et les laisse s'exprimer
+|titre-affiché=Le capitalisme génère des oppositions et les laisse s'exprimer
+}}{{Justification
+|page=Le capitalisme entretient des groupes qui le critiquent et l'amendent (médias et syndicats indépendants, ONG, églises...)
+|titre-affiché=Le capitalisme entretient des groupes qui le critiquent et l'amendent (médias et syndicats indépendants, ONG, églises...)
+}}
+|objections={{Objection
+|page=La plupart des travers du capitalisme font partie de son ADN
+|titre-affiché=La plupart des travers du capitalisme font partie de son ADN
+}}{{Objection
+|page=Les crises économiques s'accompagnent systématiquement d'une montée des idéologies réactionnaires
+|titre-affiché=Les acquis sociaux et libertés sont réversibles et régressent à la moindre crise
+}}{{Objection
+|page=Le néolibéralisme alimente une montée du fascisme
+|titre-affiché=La croissance des populismes démontre l'échec du capitalisme à s'autoréguler
+}}{{Objection
+|page=Le capitalisme est un système économique incontrôlable qui génère des crises à répétition
+|titre-affiché=Si le capitalisme s'était réellement autorégulé, il ne connaîtrait pas des crises de plus en plus graves et rapprochées
+}}{{Objection
+|page=Le capitalisme n'a tiré aucune leçon de la crise du covid
+|titre-affiché=Le capitalisme n'a tiré aucune leçon de la crise du covid
+}}{{Objection
+|page=Certains pays capitalistes n'ont jamais amélioré les droits ou les libertés de leur population
+|titre-affiché=Certains pays capitalistes n'ont jamais amélioré les droits ou les libertés de leur population
+}}{{Objection
+|page=Le travail des enfants est toujours légal dans plusieurs états américains
+|titre-affiché=Dans certains états américains, le travail des enfants est encore légal
+}}{{Objection
+|page=Les pays capitalistes s'approvisionnent dans des pays pratiquant le travail des enfants
+|titre-affiché=Les pays capitalistes s'approvisionnent dans des pays pratiquant le travail des enfants
+}}{{Objection
+|page=Le capitalisme ne traite que les symptômes de ses dysfonctionnements pour éviter de se remettre en question
+|titre-affiché=Le capitalisme ne traite que les symptômes de ses dysfonctionnements pour éviter de se remettre en question
+}}
+|rubriques=Histoire, Politique
+|mots-clés=Démocratisation, Evolution du capitalisme, Dialectique
+}}
