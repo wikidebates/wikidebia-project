@@ -19,7 +19,7 @@ def _expected() -> dict:
         {"name": "page", "value": "11-25"},
         {"name": "localisation", "value": "chapitre 2"},
         {"name": "édition", "value": "Original Publisher"},
-        {"name": "lieu", "value": "Paris"},
+        {"name": "lieu", "value": "Genève"},
         {"name": "date", "value": "25 juin 2012"},
         {"name": "lien", "value": "https://example.org"},
         {"name": "avertissements", "value": "Texte abrégé"},
@@ -34,7 +34,7 @@ def _expected() -> dict:
         {"name": "page", "value": "11-25"},
         {"name": "location", "value": "chapitre 2"},
         {"name": "publisher", "value": "Original Publisher"},
-        {"name": "place", "value": "Paris"},
+        {"name": "place", "value": "Geneva"},
         {"name": "date", "value": "25 June 2012"},
         {"name": "link", "value": "https://example.org"},
         {"name": "warnings", "value": "Texte abrégé, AI-translated quote"},
@@ -42,6 +42,7 @@ def _expected() -> dict:
     return {
         "id": "A0001-C001",
         "parameters": parameters,
+        "place": "Geneva",
         "warnings": "Texte abrégé, AI-translated quote",
         "source": {"source_parameters": source_parameters},
     }
@@ -85,7 +86,7 @@ def test_english_quote_uses_only_english_template_parameters(tmp_path: Path):
 |page=11-25
 |location=chapitre 2
 |publisher=Original Publisher
-|place=Paris
+|place=Geneva
 |date=25 June 2012
 |link=https://example.org
 |warnings=Texte abrégé, AI-translated quote
@@ -108,7 +109,7 @@ def test_english_quote_rejects_french_parameter_names(tmp_path: Path):
 |page=11-25
 |localisation=chapitre 2
 |édition=Original Publisher
-|lieu=Paris
+|lieu=Geneva
 |date=25 June 2012
 |lien=https://example.org
 |avertissements-citation=Texte abrégé, AI-translated quote
@@ -130,7 +131,7 @@ def test_english_quote_preserves_documentary_values_after_parameter_mapping(tmp_
 |page=11-25
 |location=chapitre 2
 |publisher=Original Publisher
-|place=Paris
+|place=Geneva
 |date=25 June 2012
 |link=https://example.org
 |warnings=Texte abrégé, AI-translated quote
@@ -139,6 +140,29 @@ def test_english_quote_preserves_documentary_values_after_parameter_mapping(tmp_
     tmpl = parse_template(_argument(raw))
     _validate_citations_against_locks(ctx, tmpl, "output/en/arguments/A0001.wiki", "en", "A0001")
     assert any(item.code == "WDV-MWK-021" and "valeur" in item.message for item in ctx.report.findings)
+
+
+def test_english_quote_rejects_untranslated_publication_place(tmp_path: Path):
+    raw = """{{Quote
+|quote=Translated text.
+|authors=Auteur inchangé
+|article=Original Article
+|work=Original Work
+|volume=2
+|issue=3
+|page=11-25
+|location=chapitre 2
+|publisher=Original Publisher
+|place=Genève
+|date=25 June 2012
+|link=https://example.org
+|warnings=Texte abrégé, AI-translated quote
+}}"""
+    ctx = _context(tmp_path)
+    tmpl = parse_template(_argument(raw))
+    validate_template_shape(ctx, tmpl, "en", "argument", "output/en/arguments/A0001.wiki")
+    _validate_citations_against_locks(ctx, tmpl, "output/en/arguments/A0001.wiki", "en", "A0001")
+    assert any(item.code == "WDV-MWK-021" for item in ctx.report.findings)
 
 
 def test_french_quote_lock_accepts_the_retired_warning_alias(tmp_path: Path):

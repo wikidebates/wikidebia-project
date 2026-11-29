@@ -1,3 +1,7 @@
+## Localisation du lieu d’édition dans les citations anglaises
+
+- Le parcours IA localise `Quote.place` en conservant le lieu d’édition de la source. Le parcours de traduction publiée conserve les valeurs de son édition attestée.
+
 ## 24 novembre 2026 — retrait des paramètres de date de création de page
 
 - `date-création` et `creation-date` ne font plus partie des quatre modèles ni des nouveaux artefacts de production ; les archives signées restent intactes.

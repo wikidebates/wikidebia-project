@@ -21,7 +21,7 @@ Cette norme contient uniquement les règles actuellement applicables. Les textes
 - Une nouvelle traduction anglaise d’`Argument` ne reçoit jamais `initialization` depuis `initialisation` français.
 - Les paramètres de premier niveau `date-création` et `creation-date` sont obsolètes dans les quatre modèles Débat/Debate et Argument. Ils ne sont ni générés, ni traduits, ni conservés dans les nouvelles pages ou les mises à jour.
 - `displayed-title` traduit `titre-affiché` champ à champ. La validation FR→EN est différentielle : elle bloque les dégradations introduites par la traduction sans réécrire une anomalie formelle acceptée dans la source française historique.
-- Les recherches de `established-name`, les références anglaises et les `Quote` restent contextualisées par page. Les références ne sont pas traduites artificiellement ; les citations suivent le contrat `Citation→Quote` à deux provenances décrit au § 7.4, avec `AI-translated quote` pour les traductions IA uniquement.
+- Les recherches de `established-name`, les références anglaises et les `Quote` restent contextualisées par page. Les références ne sont pas traduites artificiellement ; les citations suivent le contrat `Citation→Quote` à deux provenances décrit au § 7.4, avec localisation de `quote`, `date` et `place` et ajout de `AI-translated quote` dans le parcours IA.
 - La convergence sémantique finale exige deux passes indépendantes portant sur la même empreinte du contenu, selon les schémas actifs de revue et de convergence.
 
 ## 1. Autorité et priorité

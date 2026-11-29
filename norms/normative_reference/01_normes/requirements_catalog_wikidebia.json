@@ -5727,11 +5727,12 @@
     {
       "id": "RND-003",
       "domain": "citations",
-      "statement": "During English projection each locked French Citation becomes one English Quote model; all template parameter names use the declared English contract. In the AI route only quote text and date form are translated, preserving other documentary values and order subject to existing reviewed exceptions. In the published route use the exact verified English passage and the actual edition's reviewed documentary values, with occurrence-bound provenance, edition and rights reviews. The canonical French Citation warning parameter is avertissements; the incorrect historical alias avertissements-citation is input-only and normalized without changing values or signed source evidence.",
+      "statement": "During English projection each locked French Citation becomes one English Quote model; all template parameter names use the declared English contract. In the AI route localize the quote text, date form, and publication place, preserving other documentary values and order subject to reviewed exceptions. In the published route use the exact verified English passage and the actual edition's reviewed documentary values, with occurrence-bound provenance, edition and rights reviews. The canonical French Citation warning parameter is avertissements; the incorrect historical alias avertissements-citation is input-only and normalized without changing values or signed source evidence.",
       "disposition": "active",
       "enforcement": "validator WDV-MWK-021+tests",
       "sources": [
         "owner decision 2026-08-03 — translated citations",
+        "owner decision 2026-11-13 — localize publication place in Quote",
         "owner decision 2026-11-26 — prepared and integrated published citation recovery",
         "owner decision 2026-11-29 — canonical Citation warning"
       ],
@@ -8269,6 +8270,11 @@
     "owner decision 2026-11-27 — French keyboard-friendly titles": [
       "00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md",
       "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.91.md"
+    ],
+    "owner decision 2026-11-13 — localize publication place in Quote": [
+      "00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md",
+      "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.91.md",
+      "01_normes/profils_rendu_wikidebia.md"
     ],
     "owner decision 2026-11-29 — canonical Citation warning": [
       "00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md",

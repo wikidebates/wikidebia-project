@@ -454,6 +454,13 @@ EN_MONTHS = {
     "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
     "july": 7, "august": 8, "september": 9, "october": 10, "november": 11, "december": 12,
 }
+FR_PLACES_EXPECTED_EN = {
+    "Londres": "London",
+    "Bruxelles": "Brussels",
+    "Genève": "Geneva",
+    "Copenhague": "Copenhagen",
+    "La Haye": "The Hague",
+}
 CITATION_CONTROLLED_NAMES = {"citation", "date", "avertissements-citation", "avertissements citation", "avertissements"}
 CITATION_PARAMETER_MAP = {
     "citation": "quote",
@@ -572,20 +579,33 @@ def _citation_source_text(source: Mapping[str, Any]) -> str:
     return str(source.get("citation") or "")
 
 
+def _citation_source_parameter(source: Mapping[str, Any], expected_name: str) -> str:
+    for parameter in source.get("source_parameters") or []:
+        if not isinstance(parameter, Mapping):
+            continue
+        name = re.sub(r"[ _-]+", " ", str(parameter.get("name") or "").strip().casefold())
+        if name == expected_name:
+            return str(parameter.get("value") or "").strip()
+    return ""
+
+
 def _lexical_word_count(value: str) -> int:
     return len(re.findall(r"[A-Za-zÀ-ÿ0-9]+(?:['’\-][A-Za-zÀ-ÿ0-9]+)*", _plain(value or "")))
 
 
 def _blank_citation(source: Mapping[str, Any]) -> dict[str, Any]:
     source_date = str(source.get("date") or "").strip()
+    source_place = _citation_source_parameter(source, "lieu")
     return {
         "id": source.get("id"),
         "source": copy.deepcopy(source),
         "status": "pending",
         "translated_citation": "",
         "translated_date": source_date if re.fullmatch(r"\d{4}", source_date) else "",
+        "translated_place": source_place if source_place and source_place not in FR_PLACES_EXPECTED_EN else "",
         "citation_translated": False,
         "date_translated_or_language_neutral": False,
+        "place_translated_or_language_neutral": False,
         "preserved_parameters_unchanged": False,
         "documentary_parameter_overrides": [],
         "translation_warning_appended": False,
@@ -601,8 +621,8 @@ def _blank_citation(source: Mapping[str, Any]) -> dict[str, Any]:
 
 def _citation_documentary_overrides(
     row: Mapping[str, Any], source: Mapping[str, Any], citation_id: str,
-) -> dict[str, dict[str, str]]:
-    """Validate a target-wiki-safe replacement of an archive.is wrapper."""
+) -> dict[str, dict[str, Any]]:
+    """Validate a target-wiki-safe replacement of a non-publishable source link."""
     raw = row.get("documentary_parameter_overrides") or []
     if not isinstance(raw, list):
         raise TranslationReviewError(f"Surcharges documentaires invalides pour {citation_id}")
@@ -610,7 +630,7 @@ def _citation_documentary_overrides(
         re.sub(r"[ _-]+", " ", str(item.get("name") or "").strip().casefold()): str(item.get("value") or "")
         for item in source.get("source_parameters") or [] if isinstance(item, Mapping)
     }
-    result: dict[str, dict[str, str]] = {}
+    result: dict[str, dict[str, Any]] = {}
     for item in raw:
         if not isinstance(item, Mapping):
             raise TranslationReviewError(f"Surcharge documentaire invalide pour {citation_id}")
@@ -624,13 +644,34 @@ def _citation_documentary_overrides(
         if source_values.get(source_name) != source_value or len(reason) < 20:
             raise TranslationReviewError(f"Provenance ou justification de surcharge invalide pour {citation_id}")
         match = re.fullmatch(r"https?://archive\.is/[^/]+/(https?://.+)", source_value, re.I)
-        if not match or translated_value != match.group(1):
+        if match:
+            if translated_value != match.group(1):
+                raise TranslationReviewError(
+                    f"La surcharge de {citation_id} doit reprendre exactement l’URL originale incluse dans archive.is"
+                )
+            policy = "archive_wrapper_original_url"
+        elif source_value.casefold().startswith("file://"):
+            verification_url = str(item.get("verification_url") or "").strip()
+            if (
+                not HTTP_URL.match(translated_value)
+                or verification_url != translated_value
+                or item.get("same_resource_verified") is not True
+            ):
+                raise TranslationReviewError(
+                    f"Le lien local de {citation_id} ne peut être remplacé que par une URL HTTP/HTTPS vérifiée du même document"
+                )
+            policy = "verified_local_file_replacement"
+        else:
             raise TranslationReviewError(
-                f"La surcharge de {citation_id} doit reprendre exactement l’URL originale incluse dans archive.is"
+                f"La surcharge de lien de {citation_id} n’est autorisée que pour une archive contenant son URL originale ou un chemin local remplacé par le même document vérifié"
             )
         result[source_name] = {
             "source_name": "lien", "output_name": "link", "source_value": source_value,
-            "translated_value": translated_value, "reason": reason,
+            "translated_value": translated_value, "reason": reason, "policy": policy,
+            **({
+                "verification_url": translated_value,
+                "same_resource_verified": True,
+            } if policy == "verified_local_file_replacement" else {}),
         }
     return result
 
@@ -755,6 +796,8 @@ def _validate_citations(
         translated = _text(row.get("translated_citation"), f"citation traduite {citation_id}", 2)
         source_date = str(source.get("date") or "").strip()
         translated_date = str(row.get("translated_date") or "").strip()
+        source_place = _citation_source_parameter(source, "lieu")
+        translated_place = str(row.get("translated_place") or "").strip()
         if not source_date and translated_date:
             raise TranslationReviewError(f"Une date a été inventée pour la citation {citation_id}")
         if source_date:
@@ -787,6 +830,20 @@ def _validate_citations(
                     raise TranslationReviewError(
                         f"Format britannique D Month YYYY requis pour la date de citation {citation_id} : {expected_date}"
                     )
+        legacy_place = "translated_place" not in row and "place_translated_or_language_neutral" not in row
+        if legacy_place:
+            translated_place = source_place
+        elif source_place:
+            translated_place = _text(translated_place, f"lieu d’édition anglais {citation_id}", 2)
+            if row.get("place_translated_or_language_neutral") is not True:
+                raise TranslationReviewError(f"Traduction du lieu d’édition non attestée pour {citation_id}")
+            expected_place = FR_PLACES_EXPECTED_EN.get(source_place)
+            if expected_place is not None and translated_place != expected_place:
+                raise TranslationReviewError(
+                    f"Le lieu d’édition {source_place} doit être localisé en anglais sous la forme {expected_place} pour {citation_id}"
+                )
+        elif translated_place:
+            raise TranslationReviewError(f"Un lieu d’édition anglais a été inventé pour {citation_id}")
         for field in ("citation_translated", "date_translated_or_language_neutral", "preserved_parameters_unchanged", "translation_warning_appended", "quote_completeness_reviewed"):
             if row.get(field) is not True:
                 raise TranslationReviewError(f"Attestation de citation manquante pour {citation_id} : {field}")
@@ -829,6 +886,8 @@ def _validate_citations(
                 output_value = translated
             elif output_name == "date":
                 output_value = translated_date
+            elif output_name == "place":
+                output_value = translated_place
             elif output_name == "warnings":
                 if warning_inserted:
                     continue
@@ -854,6 +913,7 @@ def _validate_citations(
             "output_template": "Quote",
             "quote": translated,
             "date": translated_date,
+            **({"place": translated_place} if source_place and not legacy_place else {}),
             "warnings": warning,
             "parameter_name_mapping": copy.deepcopy(CITATION_PARAMETER_MAP),
             "preserved_parameters": copy.deepcopy(source.get("preserved_parameters") or []),

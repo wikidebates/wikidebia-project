@@ -1,3 +1,7 @@
+## Localisation du lieu d’édition dans les citations anglaises
+
+- Le parcours IA localise `Quote.place` en conservant le lieu d’édition de la source. Le parcours de traduction publiée conserve les valeurs de son édition attestée.
+
 ## Transfert statique chiffré des reçus — 29 novembre 2026
 
 - Transport recommandé par fichier AES-GCM actualisé périodiquement, sans reverse proxy ni processus HTTP permanent ; vérification d'intégrité et d'âge avant import.

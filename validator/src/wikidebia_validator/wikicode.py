@@ -1430,7 +1430,7 @@ def _validate_citations_against_locks(ctx: PackageContext, tmpl: Template, rel: 
         comparable_expected = _canonical_french_quote_warning_alias(expected_params) if lang == 'fr' else expected_params
         comparable_actual = _canonical_french_quote_warning_alias(actual_params) if lang == 'fr' else actual_params
         if comparable_actual != comparable_expected:
-            ctx.report.error('WDV-MWK-021', 'Les paramètres de la citation divergent du verrou bilingue ; les noms doivent être anglais et seules les valeurs de quote et date peuvent être traduites', path=rel, pointer=f'{parameter}/{index}', details={'expected': expected_params, 'actual': actual_params, 'citation_id': expected.get('id')})
+            ctx.report.error('WDV-MWK-021', 'Les paramètres de la citation divergent du verrou bilingue ; les noms doivent être anglais et seules les valeurs de quote, date et place peuvent être traduites', path=rel, pointer=f'{parameter}/{index}', details={'expected': expected_params, 'actual': actual_params, 'citation_id': expected.get('id')})
         if lang == 'en':
             origin = expected.get('translation_origin', 'ai_translation')
             if origin == 'published_translation':
@@ -1472,14 +1472,17 @@ def _validate_citations_against_locks(ctx: PackageContext, tmpl: Template, rel: 
                         unmapped.append(source_name)
                         continue
                     if mapped_name not in {'quote', 'date', 'warnings'}:
-                        override = next((
-                            row for row in expected.get('documentary_parameter_overrides') or []
-                            if row.get('source_name') == source_name
-                            and row.get('output_name') == mapped_name
-                            and row.get('source_value') == source_value
-                        ), None)
-                        if override is not None:
-                            source_value = str(override.get('translated_value') or '')
+                        if mapped_name == 'place':
+                            source_value = str(expected.get('place', source_value)).strip()
+                        else:
+                            override = next((
+                                row for row in expected.get('documentary_parameter_overrides') or []
+                                if row.get('source_name') == source_name
+                                and row.get('output_name') == mapped_name
+                                and row.get('source_value') == source_value
+                            ), None)
+                            if override is not None:
+                                source_value = str(override.get('translated_value') or '')
                         mapped_source.append((mapped_name, source_value))
                 if unmapped:
                     ctx.report.error('WDV-MWK-021', 'Un paramètre français de Citation ne possède pas d’équivalent anglais déclaré', path=rel, pointer=f'{parameter}/{index}', details={'unmapped': unmapped})

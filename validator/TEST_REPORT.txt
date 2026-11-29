@@ -1,6 +1,6 @@
 Wikidéb’IA Validator 0.4.108 — rapport de tests
 
-Tests pytest : 1206 réussis
+Tests pytest : 1207 réussis
 Norme active : 1.2.91
 Kit recommandé : 2.16.50
 

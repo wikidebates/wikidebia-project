@@ -1,3 +1,7 @@
+## Localisation du lieu d’édition dans les citations anglaises
+
+- Le parcours IA localise `Quote.place` en conservant le lieu d’édition de la source. Le parcours de traduction publiée conserve les valeurs de son édition attestée.
+
 ## 0.4.108 — 29 novembre 2026 — correction du paramètre d'avertissement de Citation
 
 - Canonique : `Citation.avertissements` ; `Quote.warnings` inchangé. Correction de l'alias historique sans altération de la valeur, du texte ou de la source.

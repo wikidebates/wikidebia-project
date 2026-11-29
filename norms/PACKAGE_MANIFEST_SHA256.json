@@ -1138,8 +1138,8 @@
     },
     {
       "path": "normative_reference/00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md",
-      "size_bytes": 52681,
-      "sha256": "8a0811375a3da57670679b58a8bb3ed8232b4a3ac364bd5ddc09b098f1de7358"
+      "size_bytes": 52981,
+      "sha256": "168b5b14a83d4b35d468250a9eea797634e5f05f573652c918f4c8d6a1887390"
     },
     {
       "path": "normative_reference/00_sources_reference/PROVENANCE_DOCUMENTAIRE.md",
@@ -1148,8 +1148,8 @@
     },
     {
       "path": "normative_reference/01_normes/CHANGELOG_NORMATIF.md",
-      "size_bytes": 58854,
-      "sha256": "0188ca8780cfd9ccb342224ce7fdc50d5149251642da3abd4c602ac39a43b947"
+      "size_bytes": 59094,
+      "sha256": "97b1986da06bc271e7d9ebdb622934321d7a5001ee4f803c083d49f169ff4c25"
     },
     {
       "path": "normative_reference/01_normes/MATRICE_TRACEABILITE_DESIDERATA.md",
@@ -1158,13 +1158,13 @@
     },
     {
       "path": "normative_reference/01_normes/WIKIDEBIA_NORME_ACTIVE.md",
-      "size_bytes": 115263,
-      "sha256": "9c402b0a8553f5f8269124d06e4a48c01ab3e6c3cf576cb4ca42faee78630902"
+      "size_bytes": 115303,
+      "sha256": "fca4948dc34dc91e930547500f069f4e1f3aa73a5520c5b79c32e0f89eb891c3"
     },
     {
       "path": "normative_reference/01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.91.md",
-      "size_bytes": 115839,
-      "sha256": "a88fb48db92b697fa0022476ef8c5946f43cea5488a157b41d8a09b65dcb432c"
+      "size_bytes": 115943,
+      "sha256": "e99c2f588b56fbcdb8fb8095d05a72f8dd0a22c2f9b61573cdec887fffd5624c"
     },
     {
       "path": "normative_reference/01_normes/cahier_des_charges_consolide_wikidebia.md",
@@ -1678,8 +1678,8 @@
     },
     {
       "path": "normative_reference/01_normes/profils_rendu_wikidebia.md",
-      "size_bytes": 73111,
-      "sha256": "47f7c612c584e1e23a72855f979a7cfb91d17a23fe393c794abd9f133067ed35"
+      "size_bytes": 73210,
+      "sha256": "d439dbf893ef4a53db2436861d63d3d9b5f721563691b4acd837df6552b3a991"
     },
     {
       "path": "normative_reference/01_normes/regression/translation_semantic_real_cases_1.0.json",
@@ -1688,8 +1688,8 @@
     },
     {
       "path": "normative_reference/01_normes/requirements_catalog_wikidebia.json",
-      "size_bytes": 326190,
-      "sha256": "602376bdb2e0ef26a55ade445cfa7ef18a8bbe46b85fa9365f57c1b70e706857"
+      "size_bytes": 326522,
+      "sha256": "3ada216435ee767a0a631fe6a4c4dc57af1e6845a385a933d7e34183620809e7"
     },
     {
       "path": "normative_reference/01_normes/schema_graphe_registre_wikidebia.md",

@@ -369,12 +369,15 @@ def complete_translation_review(workspace: Path, *, stage_quote_index: bool = Tr
             translated_text, translated_date = translated_quotes[nid]
             if nid == "A0004" and citation["source"]["citation"] == "La conclusion demeure valable lorsque les prémisses sont réunies.":
                 translated_text = "The conclusion remains valid when the premises are satisfied."
+            source_place = translation._citation_source_parameter(citation["source"], "lieu")
             citation.update({
                 "status": "approved",
                 "translated_citation": translated_text,
                 "translated_date": translated_date,
+                "translated_place": translation.FR_PLACES_EXPECTED_EN.get(source_place, source_place),
                 "citation_translated": True,
                 "date_translated_or_language_neutral": True,
+                "place_translated_or_language_neutral": True,
                 "preserved_parameters_unchanged": True,
                 "translation_warning_appended": True,
                 "quote_completeness_reviewed": True,
@@ -383,7 +386,7 @@ def complete_translation_review(workspace: Path, *, stage_quote_index: bool = Tr
                 "quote_low_ratio_note": "The English wording is concise but the full source meaning and all sentences were checked.",
                 "reviewer": "English citation reviewer",
                 "reviewed_at": "2026-08-03T21:46:00+02:00",
-                "note": "Only the citation text and date were translated; all documentary parameters were preserved.",
+                "note": "The quotation, date, and publication place were localized; all other documentary parameters were preserved.",
             })
         for field in translation.SUMMARY_TRUE_FIELDS:
             row[field] = True
@@ -1413,6 +1416,35 @@ def test_archive_wrapper_override_rejects_a_different_destination():
         assert "exactement" in str(exc)
     else:
         raise AssertionError("A documentary override to a different URL was accepted")
+
+
+def test_verified_local_file_link_can_be_replaced_by_the_same_public_document():
+    local = "file:///C:/Users/User/Downloads/article.pdf"
+    public = "https://example.org/article.pdf"
+    source = {"source_parameters": [{"name": "lien", "value": local}]}
+    row = {"documentary_parameter_overrides": [{
+        "source_name": "lien", "output_name": "link", "source_value": local,
+        "translated_value": public, "verification_url": public,
+        "same_resource_verified": True,
+        "reason": "The historical local path is not publishable; the public URL serves the same verified PDF.",
+    }]}
+    override = translation._citation_documentary_overrides(row, source, "A1-C1")["lien"]
+    assert override["translated_value"] == public
+    assert override["policy"] == "verified_local_file_replacement"
+
+
+def test_local_file_link_replacement_requires_same_resource_attestation():
+    local = "file:///C:/Users/User/Downloads/article.pdf"
+    public = "https://example.org/article.pdf"
+    source = {"source_parameters": [{"name": "lien", "value": local}]}
+    row = {"documentary_parameter_overrides": [{
+        "source_name": "lien", "output_name": "link", "source_value": local,
+        "translated_value": public, "verification_url": public,
+        "same_resource_verified": False,
+        "reason": "The historical local path is not publishable; a verified replacement is required.",
+    }]}
+    with pytest.raises(translation.TranslationReviewError, match="même document"):
+        translation._citation_documentary_overrides(row, source, "A1-C1")
 
 
 @pytest.mark.parametrize('mutation', ['missing', 'source_text', 'target_node_id'])
