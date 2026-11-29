@@ -1,4 +1,6 @@
-# Wikidéb’IA Normes 1.2.90
+# Wikidéb’IA Normes 1.2.91
+
+Correction canonique : `Citation.avertissements` ; `Quote.warnings` reste inchangé. Norme 1.2.91 / validateur 0.4.108 / kit 2.16.50.
 
 Règle des titres français accessibles au clavier : ligatures dissociées, accents conservés. Norme 1.2.90 / validateur 0.4.107 / kit 2.16.49.
 

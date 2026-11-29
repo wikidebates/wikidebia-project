@@ -1,6 +1,6 @@
-Wikidéb’IA Normes 1.2.90 — rapport de cohérence
+Wikidéb’IA Normes 1.2.91 — rapport de cohérence
 Statut : PASSED
-Norme active unique : 1.2.90 ; norme 1.2.89 archivée à l’identique (SHA-256 5f6cd68818b255148da5563c03e1e7168429d4ad90ff7ece3ab658afdccdde34).
+Norme active unique : 1.2.91 ; norme 1.2.90 archivée à l’identique.
 Catalogue : 544 exigences, 544 identifiants uniques ; toutes les sources et alias déclarés sont résolus.
 Omission canonique : tout paramètre optionnel sans contenu pertinent est omis ; les anciens buckets documentaires Débat présents mais vides sont explicitement supersédés.
 Présence historique : source_parameter_presence reste une provenance d’audit et ne commande pas le wikicode final.
@@ -11,3 +11,5 @@ Révision ajoutée : 1.2.89 — provenance des citations publiées et unicité d
 
 Parité des copies normatives et tests du validateur réussis sur 5d426e514982436143d961002bcecd5f34b89ff6 ; 543 exigences distinctes. La livraison coordonnée reste soumise à la validation des trois composants.
 Révision ajoutée : 1.2.90 — contrôle cumulatif des ligatures des titres français.
+
+Correction 1.2.91 : Citation.avertissements ; alias erroné uniquement en entrée historique. Validation des copies et des composants requise avant fusion.
