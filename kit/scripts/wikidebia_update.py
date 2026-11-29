@@ -591,29 +591,41 @@ def assert_citation_change_authorized(
     def authorization_identity(call: Any) -> str:
         """Ignore only the retired French warning parameter spelling.
 
-        Renaming ``Citation.avertissements`` to
-        ``Citation.avertissements-citation`` changes no quotation, attribution
-        or source value and is required by the current template contract.  All
-        other bytes remain part of the protected citation identity.
+        Correcting ``Citation.avertissements-citation`` to
+        ``Citation.avertissements`` changes no quotation, attribution or source
+        value. Only this direction is permitted without editorial authorization.
+        All other bytes remain part of the protected citation identity.
         """
         if normalize_key(call.name) != "citation":
             return call.raw
         segments = _split_top_level(call.raw[2:-2], "|")
+        warning_slots = []
         for index, segment in enumerate(segments[1:], start=1):
             pieces = _split_top_level(segment, "=", maxsplit=1)
-            if len(pieces) != 2 or normalize_key(pieces[0]) != "avertissements":
-                continue
-            match = re.fullmatch(r"(\s*)avertissements(\s*)", pieces[0], flags=re.I)
-            if match is not None:
-                segments[index] = (
-                    f"{match.group(1)}avertissements-citation{match.group(2)}={pieces[1]}"
-                )
+            if len(pieces) == 2 and normalize_key(pieces[0]) in {"avertissements", "avertissements citation"}:
+                warning_slots.append((index, pieces))
+        if len(warning_slots) != 1:
+            return call.raw
+        index, pieces = warning_slots[0]
+        match = re.fullmatch(r"(\s*)avertissements-citation(\s*)", pieces[0], flags=re.I)
+        if match is None:
+            return call.raw
+        segments[index] = f"{match.group(1)}avertissements{match.group(2)}={pieces[1]}"
         return "{{" + "|".join(segments) + "}}"
 
-    def citations(text: str) -> Counter:
-        return Counter(authorization_identity(call) for call in iter_templates(text)
-                       if normalize_key(call.name) in {"citation", "quote"})
-    if not citations(old_text) - citations(new_text):
+    def citations(text: str):
+        return [call for call in iter_templates(text)
+                if normalize_key(call.name) in {"citation", "quote"}]
+    old_calls, new_calls = citations(old_text), citations(new_text)
+    old_counts = Counter(call.raw for call in old_calls)
+    new_counts = Counter(call.raw for call in new_calls)
+    removed, added = old_counts - new_counts, new_counts - old_counts
+    corrected = Counter()
+    for call in old_calls:
+        if removed[call.raw]:
+            removed[call.raw] -= 1
+            corrected[authorization_identity(call)] += 1
+    if not corrected - added:
         return
     if not (
         isinstance(authorization, dict)

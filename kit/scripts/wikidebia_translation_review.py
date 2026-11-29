@@ -804,7 +804,9 @@ def _validate_citations(
         _text(row.get("reviewer"), f"relecteur de citation {citation_id}", 3)
         _text(row.get("reviewed_at"), f"date de revue de citation {citation_id}", 10)
         _text(row.get("note"), f"note de revue de citation {citation_id}", 8)
-        warning = _citation_warning(source.get("avertissements-citation"))
+        # The legacy key is the existing internal lock field. Both names are
+        # accepted at input; the emitted English parameter remains warnings.
+        warning = _citation_warning(source.get("avertissements", source.get("avertissements-citation")))
         documentary_overrides = _citation_documentary_overrides(row, source, citation_id)
         output_parameters: list[dict[str, str]] = []
         warning_inserted = False
@@ -844,7 +846,7 @@ def _validate_citations(
             output_parameters.append({
                 "name": "warnings",
                 "value": warning,
-                "source_name": "avertissements-citation",
+                "source_name": "avertissements",
             })
         final.append({
             "id": citation_id,

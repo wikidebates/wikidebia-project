@@ -254,6 +254,8 @@ def _citation_records(value: str, node_id: str) -> list[dict[str, Any]]:
             "source_parameters": parameters,
             "citation": str(text_values[0]).strip(),
             "date": str(date_values[0]).strip() if date_values else "",
+            # Historical internal lock field, not a MediaWiki output name.
+            # Keep it stable to preserve previously signed review/source hashes.
             "avertissements-citation": str(warning_values[0]).strip() if warning_values else "",
             "preserved_parameters": preserved,
         })

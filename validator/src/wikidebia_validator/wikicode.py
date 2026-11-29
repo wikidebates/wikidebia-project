@@ -923,14 +923,16 @@ def _preserved_schemeless_citation_link(
     if original.name != 'Argument':
         return False
     if lang == 'fr':
-        return any(c.name == 'Citation' and c.params == sub.params for c in citations)
+        return any(c.name == 'Citation' and
+                   _canonical_french_quote_warning_alias(c.params) ==
+                   _canonical_french_quote_warning_alias(sub.params) for c in citations)
     # Only quote text, date and translation warnings may differ in English.
     actual = [(k, v) for k, v in sub.params if k not in {'quote', 'date', 'warnings'}]
     for citation in citations:
         if citation.name != 'Citation' or citation.one('lien') != value:
             continue
         source = [(_quote_parameter_name(k), v) for k, v in citation.params
-                  if k not in {'citation', 'date', 'avertissements-citation'}]
+                  if _quote_parameter_name(k) not in {'quote', 'date', 'warnings'}]
         if source == actual:
             return True
     return False
@@ -1132,10 +1134,15 @@ def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page
                         continue
                     ctx.report.error('WDV-MWK-012', f'Paramètre obligatoire {req} absent ou vide dans {sub.name}', path=rel)
             for skey, sval in sub.params:
+                if sub.name in {'Citation', 'Quote'} and skey.casefold().replace('_', '-').replace(' ', '-') == 'avertissements-citation':
+                    ctx.report.error('WDV-MWK-012', 'Paramètre obsolète avertissements-citation : utiliser avertissements dans Citation et warnings dans Quote', path=rel)
                 if not sval.strip():
                     ctx.report.error('WDV-MWK-005', f'Sous-paramètre vide interdit : {sub.name}.{skey}', path=rel)
                 if skey in {'avertissements', 'warnings'}:
-                    allowed_quote_warning = sub.name == 'Quote' and skey == 'warnings'
+                    allowed_quote_warning = (
+                        (lang == 'en' and sub.name == 'Quote' and skey == 'warnings')
+                        or (lang == 'fr' and sub.name == 'Citation' and skey == 'avertissements')
+                    )
                     preserved_historical_subsection_warning = bool(
                         key == 'introduction' and page_type == 'debate'
                         and (
@@ -1315,9 +1322,9 @@ def _parameter_pairs(rows: Any) -> list[tuple[str, str]]:
 def _canonical_french_quote_warning_alias(
     rows: list[tuple[str, str]],
 ) -> list[tuple[str, str]]:
-    """Treat the one retired French Citation warning name as its successor."""
+    """Compare the historical alias with its canonical French warning name."""
     return [
-        ('avertissements-citation' if name == 'avertissements' else name, value)
+        ('avertissements' if name == 'avertissements-citation' else name, value)
         for name, value in rows
     ]
 
@@ -1444,7 +1451,7 @@ def _validate_citations_against_locks(ctx: PackageContext, tmpl: Template, rel: 
                 ctx.report.error('WDV-MWK-021', 'Provenance de citation anglaise inconnue ou contradictoire',
                                  path=rel, pointer=f'{parameter}/{index}')
             current_contract = True
-            warning_name = 'warnings' if current_contract else 'avertissements-citation'
+            warning_name = 'warnings' if current_contract else 'avertissements'
             warning_values = [value for name, value in actual_params if name == warning_name]
             expected_warning = str(expected.get(warning_name) or '').strip()
             if warning_values != [expected_warning] or expected_warning.count('AI-translated quote') != 1:
@@ -1481,8 +1488,8 @@ def _validate_citations_against_locks(ctx: PackageContext, tmpl: Template, rel: 
                     ctx.report.error('WDV-MWK-021', 'La valeur d’un paramètre documentaire de Quote a été modifiée ou son nom n’a pas été traduit en anglais', path=rel, pointer=f'{parameter}/{index}', details={'expected_preserved': mapped_source, 'actual_preserved': preserved_actual})
                 _validate_quote_completeness(ctx, source_params, actual_params, expected, rel, f'{parameter}/{index}')
             else:
-                preserved_source = [(name, value) for name, value in source_params if name not in {'citation', 'date', 'avertissements-citation'}]
-                preserved_actual = [(name, value) for name, value in actual_params if name not in {'citation', 'date', 'avertissements-citation'}]
+                preserved_source = [(name, value) for name, value in source_params if name not in {'citation', 'date', 'avertissements', 'avertissements-citation'}]
+                preserved_actual = [(name, value) for name, value in actual_params if name not in {'citation', 'date', 'avertissements', 'avertissements-citation'}]
                 if preserved_actual != preserved_source:
                     ctx.report.error('WDV-MWK-021', 'Un paramètre documentaire de la citation a été traduit ou modifié', path=rel, pointer=f'{parameter}/{index}', details={'expected_preserved': preserved_source, 'actual_preserved': preserved_actual})
 

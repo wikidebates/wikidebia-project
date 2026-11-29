@@ -107,12 +107,11 @@ def _add_french_interlanguage(text: str, target_title: str) -> str:
 
 
 def _normalize_legacy_french_quote_warnings(text: str) -> str:
-    """Rename the historical ``Citation.avertissements`` alias losslessly.
+    """Correct the erroneous historical Citation warning alias losslessly.
 
-    Current French quote templates require ``avertissements-citation``.  Old
-    wiki pages may still carry the former generic name.  Keep the value and all
-    surrounding wikicode byte-for-byte, changing only that parameter name so a
-    preserved page remains publishable under the current template contract.
+    The canonical name is ``avertissements``. Keep imported bytes and sealed
+    evidence intact; change only the parameter name in a new rendered page.
+    Reject ambiguous coexistence of the two spellings.
     """
     from wikidebia_graph_extract import _template_spans, _split_top_level, normalize_key, parse_template
 
@@ -129,19 +128,19 @@ def _normalize_legacy_french_quote_warnings(text: str) -> str:
             pieces = _split_top_level(segment, "=", maxsplit=1)
             if len(pieces) == 2:
                 keys.append((index, normalize_key(pieces[0])))
-        legacy = [index for index, key in keys if key == "avertissements"]
-        canonical = [index for index, key in keys if key == "avertissements citation"]
+        legacy = [index for index, key in keys if key == "avertissements citation"]
+        canonical = [index for index, key in keys if key == "avertissements"]
         if len(legacy) > 1 or len(canonical) > 1 or legacy and canonical:
             raise RenderError("Paramètres d'avertissement de Citation ambigus")
         if not legacy:
             continue
         index = legacy[0]
         pieces = _split_top_level(segments[index], "=", maxsplit=1)
-        match = re.fullmatch(r"(\s*)avertissements(\s*)", pieces[0], flags=re.I)
+        match = re.fullmatch(r"(\s*)avertissements-citation(\s*)", pieces[0], flags=re.I)
         if match is None:
             raise RenderError("Nom historique du paramètre d'avertissement de Citation ambigu")
         segments[index] = (
-            f"{match.group(1)}avertissements-citation{match.group(2)}={pieces[1]}"
+            f"{match.group(1)}avertissements{match.group(2)}={pieces[1]}"
         )
         replacements.append((start, end, "{{" + "|".join(segments) + "}}"))
     for start, end, replacement in sorted(replacements, reverse=True):
@@ -463,6 +462,8 @@ def _citation_template(citation: Mapping[str, Any], *, lang: str) -> str:
         # comme une erreur ni leur inventer une valeur : _template() les omet.
         rows.append((name, value))
     rendered = _template("Citation" if lang == "fr" else "Quote", rows)
+    if lang == "fr":
+        rendered = _normalize_legacy_french_quote_warnings(rendered)
     collection = citation.get("source_collection") if lang == "en" else None
     if collection:
         rendered += f"\n<small>Collection: {escape(collection, quote=False)}</small>\n"

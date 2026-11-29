@@ -760,7 +760,7 @@ def test_finalize_translation_preserves_citation_metadata_and_appends_warning(tm
     assert a["quote_completeness_reviewed"] is True
     assert a["source_word_count"] > 0 and a["translated_word_count"] > 0
     assert isinstance(a["lexical_ratio"], float)
-    assert all(row["name"] not in {"citation", "auteurs", "ouvrage", "numéro", "localisation", "édition", "lieu", "lien", "avertissements-citation"} for row in a["parameters"])
+    assert all(row["name"] not in {"citation", "auteurs", "ouvrage", "numéro", "localisation", "édition", "lieu", "lien", "avertissements-citation", "avertissements"} for row in a["parameters"])
     b = by_id["A0002"]["citations"][0]
     output_b = {row["name"]: row["value"] for row in b["parameters"]}
     assert output_b["warnings"] == "AI-translated quote"

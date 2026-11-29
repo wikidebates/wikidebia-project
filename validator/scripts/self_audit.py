@@ -195,8 +195,10 @@ def audit_normative_provenance(root: Path, errors: list[str]) -> None:
         structures_text = structures.read_text(encoding="utf-8") if structures.is_file() else ""
         if "|quotes={{Quote" not in structures_text or "|quotes={{Citation" in structures_text:
             errors.append("structure anglaise des citations non conforme")
-        if "|avertissements-citation=" not in structures_text:
-            errors.append("paramètre avertissements-citation absent des structures")
+        citation_model = re.search(r"\|citations=\{\{Citation\b(.*?)\}\}", structures_text, re.S)
+        if (citation_model is None or "|avertissements=" not in citation_model.group(1)
+                or "|avertissements-citation=" in citation_model.group(1)):
+            errors.append("le modèle Citation doit utiliser le seul paramètre avertissements")
         profiles_text = profiles.read_text(encoding="utf-8") if profiles.is_file() else ""
         if "Les citations textuelles ne sont jamais générées" in profiles_text or "Quotes are never generated" in profiles_text:
             errors.append("ancienne interdiction des citations encore active dans les profils")
