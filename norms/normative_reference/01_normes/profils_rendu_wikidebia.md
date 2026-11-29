@@ -61,7 +61,7 @@ Sont donc autorisés mais non générés automatiquement :
 - les avertissements de références ;
 - les avertissements de justifications et d'objections ;
 - les avertissements généraux de bibliographie, sitographie ou vidéographie ;
-- tous les paramètres `avertissements=` ou `warnings=` des sous-modèles.
+- tous les paramètres `avertissements=` ou `warnings=` des sous-modèles, sauf les avertissements de citation `Citation.avertissements` et `Quote.warnings` prévus par le § 7.4.
 
 Une intervention éditoriale manuelle ultérieure peut les utiliser sans modifier la structure générale.
 
@@ -1046,3 +1046,7 @@ Le rendu anglais consomme exclusivement des champs déjà revus. `displayed-titl
 Pour les titres **français** (nom de page Débat ou Argument, titre affiché du registre et libellé de chaque occurrence relationnelle), les ligatures doivent être dissociées en lettres accessibles sur un clavier ordinaire : `œ → oe`, `Œ → OE`, `æ → ae`, `Æ → AE`, `ﬀ → ff`, `ﬁ → fi`, `ﬂ → fl`, `ﬃ → ffi`, `ﬄ → ffl`, `ﬅ → st`, `ﬆ → st`. Les accents français et les autres caractères ne sont pas translittérés ; aucune normalisation Unicode de compatibilité générale n'est appliquée. Cette règle ne s'étend ni aux citations, ni aux titres bibliographiques, ni aux textes historiques hors des champs de titre.
 
 Cette correction orthographique est une exception obligatoire à la préservation des titres historiques. La revue explicite les changements du registre ; chaque libellé contextuel conserve sa formulation et son occurrence, avec la seule substitution des ligatures au premier checkpoint français. La provenance importée reste intacte ; les renommages et liens suivent le plan signé et les contrôles de collision habituels. Une ligature importée est signalée avant verrouillage, puis bloquante après le verrou des titres ou en validation finale (`WDV-GRA-016`). Les relations rendues sont contrôlées indépendamment. Un titre externe hors périmètre qui nécessite un renommage doit être traité explicitement avant publication ; il n'est jamais renommé par un remplacement global. Le parcours de traduction sans correction française ne peut pas sceller un corpus présentant cette anomalie.
+
+## Correction 1.2.91 — avertissements des citations
+
+Dans le modèle français `{{Citation}}`, le paramètre canonique facultatif d'avertissement est `avertissements` (équivalent anglais `{{Quote}}.warnings`). Le nom erroné `avertissements-citation` est accepté uniquement comme alias historique en entrée. Le rendu et le checkpoint de contenu corrigent ce nom sans changer sa valeur ni les autres paramètres ; les imports, verrous et preuves scellés restent intacts. Ne pas introduire cet alias dans une nouvelle sortie ; un checkpoint déjà publié et attesté est préservé lors d'un simple ajout interlangue. La coexistence ambiguë des deux noms est bloquée. Les avertissements vides restent omis et les règles des autres sous-modèles sont inchangées.

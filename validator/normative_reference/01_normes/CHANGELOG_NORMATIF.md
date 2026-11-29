@@ -1,3 +1,9 @@
+## 1.2.91 — 29 novembre 2026 — paramètre d'avertissement de Citation
+
+- `Citation.avertissements` est le seul nom canonique ; `avertissements-citation` n'est plus émis.
+- `Quote.warnings` demeure inchangé. Alias historique lu et corrigé au rendu sans changement de valeur ; verrous et archives préservés.
+- Validateur 0.4.108, kit 2.16.50.
+
 ## 24 novembre 2026 — retrait des paramètres de date de création de page
 
 - `date-création` et `creation-date` ne font plus partie des quatre modèles ni des nouveaux artefacts de production ; les archives signées restent intactes.
