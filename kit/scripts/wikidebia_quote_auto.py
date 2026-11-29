@@ -49,7 +49,14 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     state = env.get("WIKIDEBIA_QUOTE_RESOLVER_STATE")
     bundle = env.get("WIKIDEBIA_QUOTE_RECEIPTS_BUNDLE")
     sha = env.get("WIKIDEBIA_QUOTE_RECEIPTS_SHA256")
+    url = env.get("WIKIDEBIA_QUOTE_RECEIPTS_URL")
+    key = env.get("WIKIDEBIA_QUOTE_RECEIPTS_KEY")
+    remote = bool(url or key)
+    if remote and (not url or not key or bundle or sha):
+        raise bridge.QuoteBridgeError("incomplete_private_quote_relay_configuration")
     default = project / ".state/quote-resolver"
+    if remote and not state:
+        state = str(default)
     if not state and (default / "works.sqlite3").is_file():
         state = str(default)
     if not any((state, bundle, sha)):
@@ -63,7 +70,21 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     workspace, lock, items, owners = bridge.snapshot(project, debate, work)
     if not items:
         return None
-    transfer = import_bundle(project, resolver, state, bundle, sha) if bundle else None
+    if remote:
+        from wikidebia_quote_receipt_relay import fetch
+        if state.absolute() == default and not state.exists():
+            if default.resolve() != default:
+                raise bridge.QuoteBridgeError("resolver_state_not_private")
+            default.mkdir(parents=True, mode=0o700, exist_ok=True)
+        runner._private_state(state, project, resolver, "integrated")
+        raw, remote_sha = fetch(url, key)
+        with tempfile.TemporaryDirectory(prefix="wikidebia-remote-receipts-") as name:
+            path = Path(name) / "receipts.json"
+            path.write_bytes(raw)
+            path.chmod(0o600)
+            transfer = import_bundle(project, resolver, state, path, remote_sha)
+    else:
+        transfer = import_bundle(project, resolver, state, bundle, sha) if bundle else None
     kwargs = dict(resolver_root=resolver, state=state, retrieval_budget=retrieval_budget)
     lookup = runner.prepare(project, debate, work, mode="prepared",
                             audit_budget=audit_budget, **kwargs)
@@ -114,7 +135,8 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     report = {"schema": "wikidebia-automatic-quote-preparation-1", "source_lock_sha256": lock,
               "mode": mode, "states": dict(Counter(rows.values())),
               "occurrence_states": rows,
-              "receipt_import": transfer, "lookup": lookup, "search": searched,
+              "receipt_import": transfer, "receipt_transport": "private_https" if remote else "local",
+              "lookup": lookup, "search": searched,
               "candidates": candidates, "rights": "unreviewed",
               "publication_authorized": False, "translation_mutated": False}
     path = published.write_private(workspace, report, "automatic-report")

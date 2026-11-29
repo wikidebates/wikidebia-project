@@ -437,3 +437,12 @@ Les handoffs, candidats et fiches de revue restent sous les audits privés du Wo
     python kit/scripts/wikidebia_quote_auto.py DEBAT --work-id WORK
 
 Ne pas modifier les fichiers d'un ZIP déjà commencé sans suivre le protocole de remplacement. Le contrôle global d'unicité reste obligatoire, et aucune publication n'est autorisée par cette préparation.
+
+
+## Synchronisation privée du registre depuis Codex Cloud
+
+Le relais HTTPS optionnel évite le transfert manuel des exports à chaque nouveau Work. Il relit **la base privée réelle de campagne**, avec le résolveur épinglé et son verrou existant, à chaque requête autorisée. Il ne transporte que le bundle canonique de reçus (aucun texte de citation, aucun SQLite, aucun secret wiki, aucune écriture wiki). Les nouveaux reçus enregistrés après une recherche sont donc disponibles au prochain Work sans modification de Git. Le client refuse les redirections, les réponses non authentifiées, trop grandes ou modifiées; une panne ou un verrou de campagne occupé bloque la préparation, jamais un faux registre vide. La preuve de correspondance documentaire et les droits restent à revoir.
+
+Configurer une fois sur Codex les variables gérées `WIKIDEBIA_QUOTE_RECEIPTS_URL` et `WIKIDEBIA_QUOTE_RECEIPTS_KEY` (secret dédié de 32 octets sous forme de 64 caractères hexadécimaux minuscules, jamais le jeton MediaWiki), ainsi que le checkout épinglé `WIKIDEBIA_QUOTE_RESOLVER_ROOT`. Le cache de registre local `.state/quote-resolver` peut être créé automatiquement et n'a pas besoin de persister entre sessions. Ne pas combiner le relais avec le bundle local et son SHA. Le relais nécessite une activation explicite sur le serveur de campagne; voir [installation du relais](../deploy/README_QUOTE_RECEIPTS.md). Il n'est ni activé ni exposé par une fusion Git.
+
+Pour un essai réel sans recherche supplémentaire ni publication, choisir `WIKIDEBIA_QUOTE_RESOLVER_MODE=prepared` et exécuter le script de préparation automatique sur un Work dont le français est verrouillé. Le rapport privé distingue les reçus importés, les passages revalidés, les absences, conflits, échecs et autres fournisseurs; les compteurs réseau n'impliquent aucune économie de crédits non mesurée. Ne pas considérer la disponibilité effective comme vérifiée avant cet essai avec le vrai registre.
