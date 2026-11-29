@@ -1,0 +1,19 @@
+{{Argument
+|initialisation=Argument pour@774
+|justifications={{Justification
+|page=La plupart des travers du capitalisme font partie de son ADN
+|titre-affiché=La plupart des problèmes de société sont imputables au fonctionnement normal du capitalisme
+}}{{Justification
+|page=L'expropriation des grands groupes capitalistes et la collectivisation des moyens de production sont la seule façon de répondre aux besoins de la société
+|titre-affiché=L'expropriation des grands groupes capitalistes et la collectivisation des moyens de production sont la seule façon de répondre aux besoins de la société
+}}{{Justification
+|page=L'État capitaliste est un instrument au service de la bourgeoisie
+|titre-affiché=L'État capitaliste est un instrument au service de la bourgeoisie
+}}
+|objections={{Objection
+|page=Le capitalisme peut être réformé
+|titre-affiché=Les excès du capitalisme peuvent être corrigés
+}}
+|rubriques=Économie, Politique, Société
+|mots-clés=anticapitalisme, renversement, capitalisme, résolution, problèmes, humanité
+}}

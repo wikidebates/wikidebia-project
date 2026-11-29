@@ -1,0 +1,39 @@
+{{Argument
+|justifications={{Justification
+|page=On peut réguler les firmes capitalistes et limiter leur pouvoir
+|titre-affiché=On peut réguler les firmes capitalistes et limiter leur pouvoir
+}}{{Justification
+|page=Il existe de la redistribution et des impôts en régime capitaliste
+|titre-affiché=Il existe de la redistribution et des impôts en régime capitaliste
+}}{{Justification
+|page=Les sociaux-démocrates proposent un "capitalisme à visage humain"
+|titre-affiché=Les sociaux-démocrates proposent un "capitalisme à visage humain"
+}}{{Justification
+|page=Le capitalisme peut se plier à des limitations pour des raisons écologiques
+|titre-affiché=Le capitalisme peut se plier à des limitations pour des raisons écologiques
+}}{{Justification
+|page=Le capitalisme n'empêche pas les mécènes et les associations humanitaires d'oeuvrer à un monde meilleur
+|titre-affiché=Le capitalisme n'empêche pas les mécènes et les associations humanitaires d'oeuvrer à un monde meilleur
+}}{{Justification
+|page=Le capitalisme dans sa version sociale-démocrate a permis à la classe ouvrière d'acquérir des conditions de vie satisfaisantes
+|titre-affiché=Le capitalisme dans sa version sociale-démocrate a permis à la classe ouvrière d'acquérir des conditions de vie satisfaisantes
+}}{{Justification
+|page=On peut introduire de la démocratie directe et des "votations" de type suisse et redonner ainsi le pouvoir aux citoyens en régime capitaliste
+|titre-affiché=On peut introduire de la démocratie directe et des "votations" de type suisse et redonner ainsi le pouvoir aux citoyens en régime capitaliste
+}}{{Justification
+|page=Le capitalisme s'autorégule peu à peu
+|titre-affiché=Le capitalisme s'autorégule peu à peu
+}}
+|objections={{Objection
+|page=Le capitalisme est un système criminel
+|titre-affiché=Le capitalisme est un système criminel
+}}{{Objection
+|page=La plupart des travers du capitalisme font partie de son ADN
+|titre-affiché=La plupart des travers du capitalisme font partie de son ADN
+}}{{Objection
+|page=Le capitalisme ne traite que les symptômes de ses dysfonctionnements pour éviter de se remettre en question
+|titre-affiché=Le capitalisme ne traite que les symtômes de ses dysfonctionnements pour éviter de se remettre en question
+}}
+|rubriques=Économie, Politique
+|mots-clés=capitalisme, régulation économique
+}}

@@ -1,0 +1,43 @@
+{
+  "schema": "wikidebia-fr-publication-request-1.2",
+  "request_id": "capitalisme-deplacements-271218",
+  "language": "fr",
+  "site": "https://fr.wikidebates.org",
+  "authorization": "explicit_user_request",
+  "pages": [
+    {
+      "page_id": "parent-1",
+      "old_title": "Seul le renversement du capitalisme est capable de résoudre les grands problèmes de l'humanité",
+      "new_title": "Seul le renversement du capitalisme est capable de résoudre les grands problèmes de l'humanité",
+      "source_revision_id": 259473,
+      "source_sha256": "3d420e3dbec66ecb842b69952ecbfe1426a5f3e91a50181eadd68492103b3fd0",
+      "target_sha256": "09847b04e91738b0d7fdacc05b9a004c1fadea3eac3bb31d5051bb6beef398c1",
+      "before_file": "before/parent-1.wiki",
+      "after_file": "after/parent-1.wiki",
+      "edit_summary": "Mise à jour des objections"
+    },
+    {
+      "page_id": "parent-2",
+      "old_title": "Il existe un capitalisme régulé, qui corrige les pires effets du capitalisme",
+      "new_title": "Il existe un capitalisme régulé, qui corrige les pires effets du capitalisme",
+      "source_revision_id": 277055,
+      "source_sha256": "a3d75310a31fa5d4dfabaa4ee37291775cc9055a3c06aa993ba0787133bd2e48",
+      "target_sha256": "8d6138c06ae3466dd0c3812d7d1e721d60602e41d2c0090ae7eeaf3209754706",
+      "before_file": "before/parent-2.wiki",
+      "after_file": "after/parent-2.wiki",
+      "edit_summary": "Mise à jour des justifications"
+    },
+    {
+      "page_id": "debat",
+      "old_title": "Le capitalisme doit-il être renversé ?",
+      "new_title": "Le capitalisme doit-il être renversé ?",
+      "source_revision_id": 271218,
+      "source_sha256": "565d2fcd7ab6632424ea72b32337766e69d7e107cc6e0da591cf890aa79de9d2",
+      "target_sha256": "9804312925cd91d217ad571daa29e852305744912c6d240139cc8c93480a9968",
+      "before_file": "before/debat.wiki",
+      "after_file": "after/debat.wiki",
+      "edit_summary": "Mise à jour du plan argumentatif"
+    }
+  ],
+  "request_sha256": "39d8c997e283d78d642c12162b2ddb851d66af71d484560d186ff22530c31b67"
+}
