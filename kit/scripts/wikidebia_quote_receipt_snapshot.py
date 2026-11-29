@@ -1,0 +1,176 @@
+"""Periodic authenticated encrypted registry export, served as a static file.
+
+The public file contains only ciphertext plus a version, time and random nonce.
+The encryption key is never sent to the HTTP server. The private registry and
+the pinned import/export contract remain unchanged.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import struct
+import tempfile
+import time
+from urllib.parse import urlsplit
+from urllib.request import Request, build_opener
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+import wikidebia_quote_receipt_relay as relay
+
+FILENAME = "wikidebia-quote-receipts.enc"
+DEFAULT_URL = "https://fr.wikidebates.org/" + FILENAME
+MAGIC = b"WDBQR01\0"
+HEADER = struct.Struct(">8sQ12s")
+MAX_AGE_SECONDS = 1800
+MAX_FUTURE_SECONDS = 60
+MAX_CIPHERTEXT = relay.MAX_BYTES + HEADER.size + 16
+
+
+def cipher(key):
+    derived = HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
+                   info=b"wikidebia-private-receipt-snapshot-v1").derive(relay.key_bytes(key))
+    return AESGCM(derived)
+
+
+def seal(raw, sha, key, *, now=None):
+    relay.verify_body(raw, sha)
+    nonce = secrets.token_bytes(12)
+    header = HEADER.pack(MAGIC, int(time.time() if now is None else now), nonce)
+    return header + cipher(key).encrypt(nonce, raw, header)
+
+
+def unseal(blob, key, *, now=None, require_fresh=True):
+    if not isinstance(blob, bytes) or not HEADER.size + 16 < len(blob) <= MAX_CIPHERTEXT:
+        relay.fail("invalid_encrypted_receipt_size")
+    header = blob[:HEADER.size]
+    version, generated, nonce = HEADER.unpack(header)
+    if version != MAGIC:
+        relay.fail("invalid_encrypted_receipt_version")
+    try:
+        raw = cipher(key).decrypt(nonce, blob[HEADER.size:], header)
+    except InvalidTag:
+        relay.fail("encrypted_receipt_authentication_failed")
+    age = int(time.time() if now is None else now) - generated
+    if require_fresh and (age > MAX_AGE_SECONDS or age < -MAX_FUTURE_SECONDS):
+        relay.fail("encrypted_receipt_snapshot_expired_or_clock_invalid")
+    sha = hashlib.sha256(raw[:-1]).hexdigest()
+    relay.verify_body(raw, sha)
+    return raw, sha
+
+
+def fetch(url, key, *, opener=None, now=None):
+    """HTTPS + authenticated encryption; cache-busting contains no secret."""
+    relay.key_bytes(key)
+    try:
+        parts = urlsplit(url)
+        valid = (parts.scheme == "https" and parts.hostname and
+                 parts.username is None and parts.password is None and
+                 parts.port in (None, 443) and parts.path.endswith("/" + FILENAME) and
+                 not parts.query and not parts.fragment and not re.search(r"\s", url))
+    except (ValueError, TypeError):
+        valid = False
+    if not valid:
+        relay.fail("invalid_encrypted_receipt_url")
+    request = Request(url + "?v=" + secrets.token_hex(16),
+                      headers={"Accept-Encoding": "identity", "Cache-Control": "no-cache"})
+    # No secret in URL or headers. Allow the environment's normal HTTPS
+    # transport, but refuse redirects and retain TLS verification.
+    opener = opener or build_opener(relay.NoRedirect())
+    try:
+        with opener.open(request, timeout=120) as response:
+            if response.status != 200 or response.headers.get("Content-Encoding", "identity") != "identity":
+                relay.fail("encrypted_receipt_snapshot_unavailable")
+            length = response.headers.get("Content-Length")
+            if length is not None and (not re.fullmatch(r"[0-9]{1,9}", length)
+                                       or not 0 < int(length) <= MAX_CIPHERTEXT):
+                relay.fail("invalid_encrypted_receipt_size")
+            blob = response.read(MAX_CIPHERTEXT + 1)
+            if length is not None and len(blob) != int(length):
+                relay.fail("invalid_encrypted_receipt_size")
+    except relay.bridge.QuoteBridgeError:
+        raise
+    except Exception:
+        relay.fail("encrypted_receipt_snapshot_unavailable")
+    return unseal(blob, key, now=now)
+
+
+def entries(raw):
+    value = json.loads(raw)
+    rows = value.get("entries")
+    if not isinstance(rows, list) or not rows:
+        relay.fail("encrypted_receipt_registry_empty_or_invalid")
+    return len(rows)
+
+
+def publish(project, resolver, state, key_file, docroot):
+    """Only ciphertext can be written to the explicit web document root."""
+    project, resolver, state = (Path(p).resolve(strict=True) for p in (project, resolver, state))
+    docroot = Path(docroot).resolve(strict=True)
+    key_file = Path(key_file).absolute()
+    if (not docroot.is_dir() or docroot == Path("/") or
+            any(docroot.is_relative_to(p) or p.is_relative_to(docroot)
+                for p in (project, resolver, state)) or
+            key_file.resolve().is_relative_to(docroot)):
+        relay.fail("invalid_encrypted_receipt_document_root")
+    key = relay.read_key(key_file).hex()
+    target = docroot / FILENAME
+    if target.is_symlink() or (target.exists() and not target.is_file()):
+        relay.fail("invalid_encrypted_receipt_output")
+    if target.exists():
+        # Do not overwrite an unrelated or tampered file (or an old key's file).
+        with target.open("rb") as stream:
+            unseal(stream.read(MAX_CIPHERTEXT + 1), key, require_fresh=False)
+    raw, sha = relay.export(project, resolver, state)
+    count = entries(raw)
+    blob = seal(raw, sha, key)
+    fd, name = tempfile.mkstemp(prefix=".wikidebia-ciphertext-", dir=docroot)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(blob)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.fchmod(stream.fileno(), 0o644)
+        os.replace(name, target)
+    finally:
+        Path(name).unlink(missing_ok=True)
+    return {"entries": count, "bundle_sha256": sha, "encrypted_bytes": len(blob),
+            "publication_authorized": False}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("publish")
+    for name in ("project-root", "resolver-root", "state", "key-file", "docroot"):
+        p.add_argument("--" + name, type=Path, required=True)
+    c = sub.add_parser("check")
+    c.add_argument("--url", default=os.environ.get("WIKIDEBIA_QUOTE_RECEIPTS_URL") or DEFAULT_URL)
+    try:
+        args = parser.parse_args(argv)
+        if args.command == "publish":
+            result = publish(args.project_root, args.resolver_root, args.state,
+                             args.key_file, args.docroot)
+        else:
+            raw, sha = fetch(args.url, os.environ.get("WIKIDEBIA_QUOTE_RECEIPTS_KEY"))
+            result = {"entries": entries(raw), "bundle_sha256": sha,
+                      "authenticated_and_fresh": True, "publication_authorized": False}
+        print(json.dumps(result, sort_keys=True))
+    except (ValueError, RuntimeError, OSError, TypeError, KeyError, AttributeError) as exc:
+        reason = str(exc) if isinstance(exc, relay.bridge.QuoteBridgeError) else type(exc).__name__
+        print(json.dumps({"status": "blocked", "reason": reason,
+                          "publication_authorized": False}))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

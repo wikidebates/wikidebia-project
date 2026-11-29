@@ -1,0 +1,153 @@
+"""Static encrypted transport, no network or private data."""
+import hashlib
+import io
+import json
+
+import pytest
+
+import wikidebia_quote_auto as auto
+import wikidebia_quote_receipt_snapshot as snapshot
+
+KEY = "a" * 64
+RAW = b'{"entries":[{"synthetic":"private-fixture"}]}\n'
+SHA = hashlib.sha256(RAW[:-1]).hexdigest()
+NOW = 1800000000
+
+
+def test_authenticated_encryption_random_nonce():
+    a = snapshot.seal(RAW, SHA, KEY, now=NOW)
+    b = snapshot.seal(RAW, SHA, KEY, now=NOW)
+    assert a != b and RAW not in a and b"private-fixture" not in a
+    assert snapshot.unseal(a, KEY, now=NOW) == (RAW, SHA)
+    assert snapshot.unseal(b, KEY, now=NOW) == (RAW, SHA)
+
+
+@pytest.mark.parametrize("fault", ["wrong_key", "time", "nonce", "body", "truncated", "version",
+                                   "old", "future", "plaintext"])
+def test_reject_unauthenticated_or_stale(fault):
+    key, now = KEY, NOW
+    blob = bytearray(snapshot.seal(RAW, SHA, KEY, now=NOW))
+    if fault == "wrong_key":
+        key = "b" * 64
+    elif fault in ("time", "nonce", "body", "version"):
+        blob[{"time": 10, "nonce": 16, "body": -1, "version": 0}[fault]] ^= 1
+    elif fault == "truncated":
+        del blob[-4:]
+    elif fault == "old":
+        now += snapshot.MAX_AGE_SECONDS + 1
+    elif fault == "future":
+        now -= snapshot.MAX_FUTURE_SECONDS + 1
+    elif fault == "plaintext":
+        blob = RAW
+    with pytest.raises(snapshot.relay.bridge.QuoteBridgeError):
+        snapshot.unseal(bytes(blob), key, now=now)
+
+
+@pytest.mark.parametrize("fault", [None, "length", "encoding", "http", "stale"])
+def test_download_sends_no_secret(fault):
+    blob = snapshot.seal(RAW, SHA, KEY, now=NOW)
+    class Response(io.BytesIO):
+        status = 404 if fault == "http" else 200
+        headers = {"Content-Length": str(len(blob) + (1 if fault == "length" else 0)),
+                   "Content-Encoding": "gzip" if fault == "encoding" else "identity"}
+    class Opener:
+        def open(self, req, timeout):
+            assert req.full_url.startswith(snapshot.DEFAULT_URL + "?v=")
+            assert KEY not in req.full_url and KEY not in str(req.header_items())
+            assert "authorization" not in {k.lower() for k, _ in req.header_items()}
+            return Response(blob)
+    now = NOW + snapshot.MAX_AGE_SECONDS + 1 if fault == "stale" else NOW
+    if fault:
+        with pytest.raises(snapshot.relay.bridge.QuoteBridgeError):
+            snapshot.fetch(snapshot.DEFAULT_URL, KEY, opener=Opener(), now=now)
+    else:
+        assert snapshot.fetch(snapshot.DEFAULT_URL, KEY, opener=Opener(), now=now) == (RAW, SHA)
+
+
+@pytest.mark.parametrize("url", ["http://example.org/wikidebia-quote-receipts.enc",
+                                  "https://user@example.org/wikidebia-quote-receipts.enc",
+                                  "https://example.org/wikidebia-quote-receipts.enc?key=x",
+                                  "https://example.org/other.enc"])
+def test_refuse_invalid_url(url):
+    with pytest.raises(snapshot.relay.bridge.QuoteBridgeError, match="invalid_encrypted_receipt_url"):
+        snapshot.fetch(url, KEY, opener=object())
+
+
+def test_atomic_ciphertext_only_and_preserve_old_on_export_failure(tmp_path, monkeypatch):
+    project, resolver, state, web, private = [tmp_path / x for x in
+                                             ("project", "resolver", "state", "web", "private")]
+    for p in (project, resolver, state, web, private):
+        p.mkdir(mode=0o700)
+    key = private / "key"
+    key.write_text(KEY)
+    key.chmod(0o600)
+    monkeypatch.setattr(snapshot.relay, "export", lambda *a: (RAW, SHA))
+    result = snapshot.publish(project, resolver, state, key, web)
+    target = web / snapshot.FILENAME
+    old = target.read_bytes()
+    assert result["entries"] == 1 and result["publication_authorized"] is False
+    assert snapshot.unseal(old, KEY) == (RAW, SHA)
+    assert list(web.iterdir()) == [target] and target.stat().st_mode & 0o777 == 0o644
+    snapshot.publish(project, resolver, state, key, web)
+    current = target.read_bytes()
+    assert current != old
+    def broken(*a):
+        raise RuntimeError("simulated export failure")
+    monkeypatch.setattr(snapshot.relay, "export", broken)
+    with pytest.raises(RuntimeError):
+        snapshot.publish(project, resolver, state, key, web)
+    assert target.read_bytes() == current
+    with pytest.raises(snapshot.relay.bridge.QuoteBridgeError):
+        snapshot.publish(project, resolver, state, key, project)
+
+
+def test_refuse_unrelated_output(tmp_path, monkeypatch):
+    project, resolver, state, web, private = [tmp_path / x for x in
+                                             ("project", "resolver", "state", "web", "private")]
+    for p in (project, resolver, state, web, private):
+        p.mkdir(mode=0o700)
+    key = private / "key"
+    key.write_text(KEY)
+    key.chmod(0o600)
+    target = web / snapshot.FILENAME
+    target.write_bytes(b"unrelated")
+    with pytest.raises(snapshot.relay.bridge.QuoteBridgeError):
+        snapshot.publish(project, resolver, state, key, web)
+    assert target.read_bytes() == b"unrelated"
+
+
+def test_key_only_configuration_sync_before_lookup(tmp_path, monkeypatch):
+    project, workspace = tmp_path / "project", tmp_path / "work"
+    for path in (project, workspace):
+        path.mkdir(mode=0o700)
+    monkeypatch.setattr(auto.bridge, "snapshot",
+                        lambda *a: (workspace, "e"*64, [{"id": "C1"}], {"C1": "A1"}))
+    calls = []
+    def fetch(url, key):
+        assert url == snapshot.DEFAULT_URL and key == KEY
+        calls.append("fetch")
+        return RAW, SHA
+    def import_bundle(project, resolver, state, path, sha):
+        assert resolver == project / ".state/quote-resolver-code"
+        assert state == project / ".state/quote-resolver"
+        assert path.read_bytes() == RAW and path.stat().st_mode & 0o077 == 0 and sha == SHA
+        calls.append("import")
+        return {"entries": 1}
+    def prepare(*a, **kw):
+        assert kw["mode"] == "prepared"
+        calls.append("lookup")
+        raise auto.bridge.QuoteBridgeError("test_stop")
+    monkeypatch.setattr(snapshot, "fetch", fetch)
+    monkeypatch.setattr(auto, "import_bundle", import_bundle)
+    monkeypatch.setattr(auto.runner, "prepare", prepare)
+    with pytest.raises(auto.bridge.QuoteBridgeError, match="test_stop"):
+        auto.prepare_configured(project, "debate", "work", environ={"WIKIDEBIA_QUOTE_RECEIPTS_KEY": KEY})
+    assert calls == ["fetch", "import", "lookup"]
+    calls.clear()
+    def stale(*a):
+        calls.append("expired")
+        raise auto.bridge.QuoteBridgeError("encrypted_receipt_snapshot_expired_or_clock_invalid")
+    monkeypatch.setattr(snapshot, "fetch", stale)
+    with pytest.raises(auto.bridge.QuoteBridgeError, match="expired"):
+        auto.prepare_configured(project, "debate", "work", environ={"WIKIDEBIA_QUOTE_RECEIPTS_KEY": KEY})
+    assert calls == ["expired"]

@@ -1,4 +1,46 @@
-# Raccordement privé de la campagne de citations à Codex
+# Registre des citations : transfert statique chiffré (recommandé)
+
+Le serveur de campagne conserve sa base privée. Le kit exporte uniquement les reçus canoniques du résolveur épinglé, puis les chiffre avec AES-256-GCM et HKDF-SHA-256 (clé dédiée aléatoire de 32 octets, nonce aléatoire par export). Aucun texte de citation, SQLite, clé ou export en clair n'est placé sur le web ou dans Git. La date et la taille du ciphertext sont publiques. La clé doit rester privée; les anciennes copies téléchargées ne peuvent pas être rappelées en cas de fuite ultérieure de la clé. L'intégrité et la date de production sont authentifiées. Le client refuse les copies âgées de plus de 30 minutes ou datées de plus d'une minute dans le futur; un rejeu dans cette fenêtre reste possible. Aucune publication wiki.
+
+## Une seule installation sur Debian
+
+Après déploiement du commit validé, sous le compte propriétaire de la campagne, identifier le DocumentRoot **existant** du vhost HTTPS fr.wikidebates.org (sans modifier KeyHelp). Utiliser le répertoire effectivement servi, accessible en écriture à ce compte, jamais la racine d'un dépôt, le dossier de campagne ou un répertoire de secrets. Le script refuse les chevauchements et les fichiers cibles étrangers. Les valeurs ci-dessous reprennent les chemins par défaut de la campagne historique; vérifier leur concordance avec le serveur. L'URL publique finale doit servir le fichier chiffré comme un fichier statique, sans redirection ni réécriture vers MediaWiki.
+
+    cd "$HOME/files/Wikidéb'IA"
+    "$HOME/.local/share/wikidebia-mia/venv/bin/python" -m pip install -r kit/requirements-quote-receipts.txt
+    bash deploy/install-quote-snapshot.sh /DOCUMENTROOT/EXISTANT
+
+Le script utilise la clé privée déjà créée, ou en crée une en mode 0600 si elle est absente, vérifie l'export et écrit un premier fichier chiffré. Il installe ensuite un timer utilisateur toutes les cinq minutes. Le timer n'est ni un serveur web ni le déployeur existant. Il n'ouvre aucun port et ne modifie aucune directive Apache ou Cloudflare. Le relais historique peut être arrêté séparément avec `systemctl --user disable --now wikidebia-quote-receipts.service`. Le timer doit être explicitement activé; la fusion Git ne rend aucun registre public.
+
+Si un autre outil possède le verrou de la campagne ou si l'export échoue, le fichier précédent reste intact. Si les échecs durent plus de 30 minutes, le client bloque. Les requêtes de lecture HTTPS utilisent un paramètre aléatoire sans secret pour éviter les caches usuels; un cache mal configuré ne peut pas faire accepter un fichier au-delà de la limite authentifiée. L'échec ne déclenche pas une recherche documentaire de remplacement.
+
+Vérifier l'accès depuis le serveur sans afficher la clé :
+
+    cd "$HOME/files/Wikidéb'IA"
+    (
+      export WIKIDEBIA_QUOTE_RECEIPTS_KEY="$(cat "$HOME/.local/share/wikidebia-mia/quote-receipts.key")"
+      "$HOME/.local/share/wikidebia-mia/venv/bin/python" -B kit/scripts/wikidebia_quote_receipt_snapshot.py check
+    )
+
+Le résumé ne contient que des compteurs et une empreinte. Si l'accès échoue, contrôler que le vhost sert bien ce fichier et que le timer a réussi; ne pas ouvrir de nouveau port ou désactiver TLS.
+
+## Configuration Codex
+
+Exécuter dans le script de setup existant (dépendances déjà installées si présentes) :
+
+    bash deploy/setup-quote-resolver.sh
+
+Configurer la clé privée dédiée en variable gérée utilisable à l'exécution, `WIKIDEBIA_QUOTE_RECEIPTS_KEY`. Elle est accessible aux programmes autorisés de cet environnement; ne pas l'imprimer ni l'enregistrer dans Git. Si l'environnement ne peut pas fournir une clé à l'exécution, utiliser le transfert local privé déjà disponible plutôt que de contourner les protections du fournisseur. Supprimer une ancienne configuration de l'URL du relais dynamique si elle n'est plus utilisée. Pas besoin d'autre variable : le kit connaît l'URL et le chemin du checkout par défaut. Le réseau de l'environnement doit permettre les accès HTTPS documentaires autorisés. Les autres paramètres et secrets wiki restent inchangés.
+
+Lancer dans Codex `python kit/scripts/wikidebia_quote_receipt_snapshot.py check`, puis un vrai Work sans publication, en mode `WIKIDEBIA_QUOTE_RESOLVER_MODE=prepared`. Vérifier la disponibilité des reçus, leur import et leurs revalidations; retrieval_requests doit rester à zéro. Le mode normal recherche uniquement les absences explicites du registre. Aucune économie de quota n'est déclarée sans mesure.
+
+## Arrêt ou rotation de clé
+
+Arrêter le timer utilisateur `wikidebia-quote-snapshot.timer` puis son service si nécessaire. Le fichier web reste chiffré et sera refusé après expiration. Pour retirer la distribution, supprimer uniquement le fichier `wikidebia-quote-receipts.enc` du DocumentRoot confirmé. Ne jamais supprimer la base. Une rotation de clé nécessite de retirer l'ancien ciphertext et de reconfigurer la clé des clients; elle ne retire pas les copies historiques déjà téléchargées.
+
+---
+
+## Ancien relais dynamique (compatibilité, pas nécessaire pour la nouvelle installation)
 
 Ce relais documentaire ne publie rien sur les wikis. Il est distinct du déployeur et du relais de publication. Le serveur de campagne conserve la base SQLite d'origine; seuls les reçus déjà enregistrés sont exportés par le résolveur épinglé. Aucun reçu ne doit être committé dans un dépôt, même privé. La confidentialité du transport exige HTTPS; l'authentification utilise une clé dédiée à cette seule fonction. Le serveur écoute uniquement sur 127.0.0.1.
 

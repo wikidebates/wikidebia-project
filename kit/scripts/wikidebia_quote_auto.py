@@ -51,9 +51,15 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     sha = env.get("WIKIDEBIA_QUOTE_RECEIPTS_SHA256")
     url = env.get("WIKIDEBIA_QUOTE_RECEIPTS_URL")
     key = env.get("WIKIDEBIA_QUOTE_RECEIPTS_KEY")
-    remote = bool(url or key)
-    if remote and (not url or not key or bundle or sha):
+    transport = env.get("WIKIDEBIA_QUOTE_RECEIPTS_TRANSPORT") or (
+        "private_https" if url and not url.endswith(".enc") else "encrypted_snapshot")
+    remote = bool(url or key or env.get("WIKIDEBIA_QUOTE_RECEIPTS_TRANSPORT"))
+    if remote and (not key or bundle or sha or
+                   transport not in {"encrypted_snapshot", "private_https"} or
+                   (transport == "private_https" and not url)):
         raise bridge.QuoteBridgeError("incomplete_private_quote_relay_configuration")
+    if remote and not root:
+        root = str(project / ".state/quote-resolver-code")
     default = project / ".state/quote-resolver"
     if remote and not state:
         state = str(default)
@@ -71,7 +77,11 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     if not items:
         return None
     if remote:
-        from wikidebia_quote_receipt_relay import fetch
+        if transport == "encrypted_snapshot":
+            from wikidebia_quote_receipt_snapshot import fetch, DEFAULT_URL
+            url = url or DEFAULT_URL
+        else:
+            from wikidebia_quote_receipt_relay import fetch
         if state.absolute() == default and not state.exists():
             if default.resolve() != default:
                 raise bridge.QuoteBridgeError("resolver_state_not_private")
@@ -135,7 +145,7 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     report = {"schema": "wikidebia-automatic-quote-preparation-1", "source_lock_sha256": lock,
               "mode": mode, "states": dict(Counter(rows.values())),
               "occurrence_states": rows,
-              "receipt_import": transfer, "receipt_transport": "private_https" if remote else "local",
+              "receipt_import": transfer, "receipt_transport": transport if remote else "local",
               "lookup": lookup, "search": searched,
               "candidates": candidates, "rights": "unreviewed",
               "publication_authorized": False, "translation_mutated": False}

@@ -64,9 +64,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: validator/requirements-dev.txt
+          cache-dependency-path: |
+            validator/requirements-dev.txt
+            kit/requirements-quote-receipts.txt
       - if: steps.pr-validation.outputs.result != 'true'
-        run: python -m pip install -r validator/requirements-dev.txt
+        run: python -m pip install -r validator/requirements-dev.txt -r kit/requirements-quote-receipts.txt
       - name: Check normative copies are identical
         if: steps.pr-validation.outputs.result != 'true'
         run: diff -qr norms/normative_reference validator/normative_reference

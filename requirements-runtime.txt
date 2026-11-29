@@ -3,3 +3,4 @@ jsonschema>=4.18,<5
 referencing>=0.30,<1
 pytest>=8,<9
 pywikibot>=11.5,<12
+-r kit/requirements-quote-receipts.txt

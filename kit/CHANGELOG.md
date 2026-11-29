@@ -1,3 +1,9 @@
+## Transfert statique chiffré des reçus — 29 novembre 2026
+
+- Transport recommandé par fichier AES-GCM actualisé périodiquement, sans reverse proxy ni processus HTTP permanent ; vérification d'intégrité et d'âge avant import.
+- Valeurs par défaut pour le checkout et l'URL du fichier ; compatibilité avec le relais dynamique historique et les imports privés locaux.
+- Aucun changement de droits, de sélection éditoriale ou de publication.
+
 ## Récupération automatique des reçus privés de citations — 29 novembre 2026
 
 - Préparation des citations avant la traduction, consultation du registre puis recherche des seules absences attestées ; aucun repli silencieux sur une base vide ou une traduction IA en cas d'échec documentaire.
