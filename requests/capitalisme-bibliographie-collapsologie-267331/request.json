@@ -1,0 +1,21 @@
+{
+  "schema": "wikidebia-fr-publication-request-1.2",
+  "request_id": "capitalisme-bibliographie-collapsologie-267331",
+  "language": "fr",
+  "site": "https://fr.wikidebates.org",
+  "authorization": "explicit_user_request",
+  "pages": [
+    {
+      "page_id": "collapsologie",
+      "old_title": "La collapsologie est une discipline très étudiée",
+      "new_title": "La collapsologie est une discipline très étudiée",
+      "source_revision_id": 267331,
+      "source_sha256": "6598c91af41a159de274b657712a00037cef7f58050f358067fd838be19f1b65",
+      "target_sha256": "c43ff983a62afc94883cc8c4f4bf9f00c5f303ed7d55731c2af1f0aa81c46a59",
+      "before_file": "before/collapsologie.wiki",
+      "after_file": "after/collapsologie.wiki",
+      "edit_summary": "Mise à jour des références"
+    }
+  ],
+  "request_sha256": "340c0664e38895c01df0441f4c11f8c14b6054e316b3b96ca51e5e0f47a766f0"
+}

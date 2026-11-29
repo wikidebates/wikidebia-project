@@ -1,0 +1,8 @@
+{{Argument
+|références-bibliographiques={{Référence bibliographique
+|auteurs=Pablo Servigne
+|ouvrage=Aux origines de la catastrophe : Pourquoi en sommes-nous arrivés là ?
+|édition=Les liens qui libèrent
+|date=2020
+}}
+}}
