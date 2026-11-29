@@ -454,13 +454,10 @@ EN_MONTHS = {
     "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
     "july": 7, "august": 8, "september": 9, "october": 10, "november": 11, "december": 12,
 }
-FR_PLACES_EXPECTED_EN = {
-    "Londres": "London",
-    "Bruxelles": "Brussels",
-    "Genève": "Geneva",
-    "Copenhague": "Copenhagen",
-    "La Haye": "The Hague",
-}
+# Keep the public review helper name for existing callers.
+from wikidebia_citation_documentary import (
+    FR_PLACES_EXPECTED_EN, expected_place, validate_place, validate_link_override,
+)
 CITATION_CONTROLLED_NAMES = {"citation", "date", "avertissements-citation", "avertissements citation", "avertissements"}
 CITATION_PARAMETER_MAP = {
     "citation": "quote",
@@ -602,7 +599,8 @@ def _blank_citation(source: Mapping[str, Any]) -> dict[str, Any]:
         "status": "pending",
         "translated_citation": "",
         "translated_date": source_date if re.fullmatch(r"\d{4}", source_date) else "",
-        "translated_place": source_place if source_place and source_place not in FR_PLACES_EXPECTED_EN else "",
+        "translated_place": expected_place(source_place) or source_place,
+        "place_review_note": "",
         "citation_translated": False,
         "date_translated_or_language_neutral": False,
         "place_translated_or_language_neutral": False,
@@ -632,47 +630,12 @@ def _citation_documentary_overrides(
     }
     result: dict[str, dict[str, Any]] = {}
     for item in raw:
-        if not isinstance(item, Mapping):
-            raise TranslationReviewError(f"Surcharge documentaire invalide pour {citation_id}")
-        source_name = re.sub(r"[ _-]+", " ", str(item.get("source_name") or "").strip().casefold())
-        output_name = str(item.get("output_name") or "").strip()
-        source_value = str(item.get("source_value") or "").strip()
-        translated_value = str(item.get("translated_value") or "").strip()
-        reason = str(item.get("reason") or "").strip()
-        if source_name != "lien" or output_name != "link" or source_name in result:
-            raise TranslationReviewError(f"Seul un remplacement lien→link unique est autorisé pour {citation_id}")
-        if source_values.get(source_name) != source_value or len(reason) < 20:
-            raise TranslationReviewError(f"Provenance ou justification de surcharge invalide pour {citation_id}")
-        match = re.fullmatch(r"https?://archive\.is/[^/]+/(https?://.+)", source_value, re.I)
-        if match:
-            if translated_value != match.group(1):
-                raise TranslationReviewError(
-                    f"La surcharge de {citation_id} doit reprendre exactement l’URL originale incluse dans archive.is"
-                )
-            policy = "archive_wrapper_original_url"
-        elif source_value.casefold().startswith("file://"):
-            verification_url = str(item.get("verification_url") or "").strip()
-            if (
-                not HTTP_URL.match(translated_value)
-                or verification_url != translated_value
-                or item.get("same_resource_verified") is not True
-            ):
-                raise TranslationReviewError(
-                    f"Le lien local de {citation_id} ne peut être remplacé que par une URL HTTP/HTTPS vérifiée du même document"
-                )
-            policy = "verified_local_file_replacement"
-        else:
-            raise TranslationReviewError(
-                f"La surcharge de lien de {citation_id} n’est autorisée que pour une archive contenant son URL originale ou un chemin local remplacé par le même document vérifié"
-            )
-        result[source_name] = {
-            "source_name": "lien", "output_name": "link", "source_value": source_value,
-            "translated_value": translated_value, "reason": reason, "policy": policy,
-            **({
-                "verification_url": translated_value,
-                "same_resource_verified": True,
-            } if policy == "verified_local_file_replacement" else {}),
-        }
+        if not isinstance(item, Mapping) or "lien" in result:
+            raise TranslationReviewError(f"Surcharge documentaire invalide ou dupliquée pour {citation_id}")
+        try:
+            result["lien"] = validate_link_override(item, source_values.get("lien"))
+        except ValueError as exc:
+            raise TranslationReviewError(f"{exc} pour {citation_id}") from exc
     return result
 
 
@@ -830,20 +793,15 @@ def _validate_citations(
                     raise TranslationReviewError(
                         f"Format britannique D Month YYYY requis pour la date de citation {citation_id} : {expected_date}"
                     )
-        legacy_place = "translated_place" not in row and "place_translated_or_language_neutral" not in row
-        if legacy_place:
-            translated_place = source_place
-        elif source_place:
-            translated_place = _text(translated_place, f"lieu d’édition anglais {citation_id}", 2)
-            if row.get("place_translated_or_language_neutral") is not True:
-                raise TranslationReviewError(f"Traduction du lieu d’édition non attestée pour {citation_id}")
-            expected_place = FR_PLACES_EXPECTED_EN.get(source_place)
-            if expected_place is not None and translated_place != expected_place:
-                raise TranslationReviewError(
-                    f"Le lieu d’édition {source_place} doit être localisé en anglais sous la forme {expected_place} pour {citation_id}"
-                )
-        elif translated_place:
-            raise TranslationReviewError(f"Un lieu d’édition anglais a été inventé pour {citation_id}")
+        # Only newly finalized drafts reach this code. Already sealed reviews
+        # are returned/applied with their original bytes and hashes.
+        place_note = str(row.get("place_review_note") or "").strip()
+        if source_place and row.get("place_translated_or_language_neutral") is not True:
+            raise TranslationReviewError(f"Traduction du lieu d’édition non attestée pour {citation_id}")
+        try:
+            validate_place(source_place, translated_place, place_note)
+        except ValueError as exc:
+            raise TranslationReviewError(f"{exc} pour {citation_id}") from exc
         for field in ("citation_translated", "date_translated_or_language_neutral", "preserved_parameters_unchanged", "translation_warning_appended", "quote_completeness_reviewed"):
             if row.get(field) is not True:
                 raise TranslationReviewError(f"Attestation de citation manquante pour {citation_id} : {field}")
@@ -913,7 +871,8 @@ def _validate_citations(
             "output_template": "Quote",
             "quote": translated,
             "date": translated_date,
-            **({"place": translated_place} if source_place and not legacy_place else {}),
+            **({"place": translated_place, "place_translated_or_language_neutral": True,
+                "place_review_note": place_note} if source_place else {}),
             "warnings": warning,
             "parameter_name_mapping": copy.deepcopy(CITATION_PARAMETER_MAP),
             "preserved_parameters": copy.deepcopy(source.get("preserved_parameters") or []),

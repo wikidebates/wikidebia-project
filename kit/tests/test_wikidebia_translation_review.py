@@ -374,7 +374,7 @@ def complete_translation_review(workspace: Path, *, stage_quote_index: bool = Tr
                 "status": "approved",
                 "translated_citation": translated_text,
                 "translated_date": translated_date,
-                "translated_place": translation.FR_PLACES_EXPECTED_EN.get(source_place, source_place),
+                "translated_place": translation.expected_place(source_place) or source_place,
                 "citation_translated": True,
                 "date_translated_or_language_neutral": True,
                 "place_translated_or_language_neutral": True,
@@ -1427,6 +1427,10 @@ def test_verified_local_file_link_can_be_replaced_by_the_same_public_document():
         "translated_value": public, "verification_url": public,
         "same_resource_verified": True,
         "reason": "The historical local path is not publishable; the public URL serves the same verified PDF.",
+        "verification_method": "bibliographic_match",
+        "verification_note": "Synthetic fixture: title, author, edition and page numbering match the source.",
+        "matched_document_title": "Test document",
+        "matched_document_detail": "Test author, 2012 edition, p. 25",
     }]}
     override = translation._citation_documentary_overrides(row, source, "A1-C1")["lien"]
     assert override["translated_value"] == public
@@ -1573,3 +1577,37 @@ def test_dedicated_debate_is_reviewed_source_metadata_not_new_page_lifecycle():
     with pytest.raises(TranslationReviewError):_validate_dedicated_debate(row,'A1')
     row['dedicated_debate']=None
     assert _validate_dedicated_debate(row,'A1')['dedicated_debate'] is None
+
+
+
+@pytest.mark.parametrize("target", ["https://", "https://user:password@example.org/a", "http://127.0.0.1/a"])
+def test_local_file_override_rejects_invalid_or_nonpublic_target(target):
+    local = "file:///test/source.pdf"
+    row = {"documentary_parameter_overrides": [{
+        "source_name": "lien", "output_name": "link", "source_value": local,
+        "translated_value": target, "verification_url": target, "same_resource_verified": True,
+        "reason": "Replace the local path by the same public document.",
+        "verification_method": "identical_file_sha256",
+        "verification_note": "Synthetic fixture: the complete bytes of both documents were hashed.",
+        "source_file_sha256": "a" * 64, "target_file_sha256": "a" * 64,
+    }]}
+    with pytest.raises(translation.TranslationReviewError, match="URL HTTP/HTTPS publique"):
+        translation._citation_documentary_overrides(row, {"source_parameters": [{"name": "lien", "value": local}]}, "C1")
+
+
+def test_local_file_override_requires_structured_evidence_and_equal_hashes():
+    local, public = "file:///test/source.pdf", "https://example.org/source.pdf"
+    source = {"source_parameters": [{"name": "lien", "value": local}]}
+    item = {"source_name": "lien", "output_name": "link", "source_value": local,
+            "translated_value": public, "verification_url": public, "same_resource_verified": True,
+            "reason": "Replace the local path by the same public document."}
+    row = {"documentary_parameter_overrides": [item]}
+    with pytest.raises(translation.TranslationReviewError, match="note documentaire"):
+        translation._citation_documentary_overrides(row, source, "C1")
+    item.update(verification_method="identical_file_sha256",
+                verification_note="Synthetic fixture: the complete bytes of both documents were hashed.",
+                source_file_sha256="a" * 64, target_file_sha256="b" * 64)
+    with pytest.raises(translation.TranslationReviewError, match="empreintes"):
+        translation._citation_documentary_overrides(row, source, "C1")
+    item["target_file_sha256"] = item["source_file_sha256"]
+    assert translation._citation_documentary_overrides(row, source, "C1")["lien"]["source_file_sha256"] == "a" * 64

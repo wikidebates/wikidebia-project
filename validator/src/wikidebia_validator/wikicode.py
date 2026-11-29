@@ -15,6 +15,7 @@ from .historical_summary import (
     owner_removed_summary_keys as _shared_owner_removed_summary_keys,
 )
 from .translation import english_translation_deferred
+from .citation_documentary import validate_place, validate_link_override
 
 @dataclass
 class Template:
@@ -1464,6 +1465,34 @@ def _validate_citations_against_locks(ctx: PackageContext, tmpl: Template, rel: 
             if current_contract:
                 mapped_source: list[tuple[str, str]] = []
                 unmapped: list[str] = []
+                # Recompute the allowed documentary transformation independently.
+                # Pre-existing sealed locks may lack the place field; they must
+                # retain the original place, not fabricate a localization.
+                places = [v for n, v in source_params if _quote_parameter_name(n) == "place"]
+                if "place" in expected:
+                    try:
+                        if len(places) != 1 or not places[0] or expected.get("place_translated_or_language_neutral") is not True:
+                            raise ValueError("Lieu d’édition source ou attestation absent")
+                        target_place = expected.get("place")
+                        note = expected.get("place_review_note", "")
+                        if not isinstance(target_place, str) or not isinstance(note, str):
+                            raise ValueError("Revue du lieu d’édition invalide")
+                        validate_place(places[0], target_place, note)
+                    except ValueError as exc:
+                        ctx.report.error("WDV-MWK-021", str(exc), path=rel, pointer=f"{parameter}/{index}")
+                overrides = {}
+                try:
+                    raw_overrides = expected.get("documentary_parameter_overrides") or []
+                    if not isinstance(raw_overrides, list):
+                        raise ValueError("Surcharges documentaires invalides")
+                    links = [v for n, v in source_params if _quote_parameter_name(n) == "link"]
+                    for entry in raw_overrides:
+                        if len(links) != 1 or "link" in overrides:
+                            raise ValueError("Surcharge documentaire dupliquée ou source ambiguë")
+                        overrides["link"] = validate_link_override(entry, links[0])
+                except ValueError as exc:
+                    overrides.clear()
+                    ctx.report.error("WDV-MWK-021", str(exc), path=rel, pointer=f"{parameter}/{index}")
                 for source_name, source_value in source_params:
                     if source_name.casefold() == 'collection' and collection == source_value:
                         continue
@@ -1475,12 +1504,7 @@ def _validate_citations_against_locks(ctx: PackageContext, tmpl: Template, rel: 
                         if mapped_name == 'place':
                             source_value = str(expected.get('place', source_value)).strip()
                         else:
-                            override = next((
-                                row for row in expected.get('documentary_parameter_overrides') or []
-                                if row.get('source_name') == source_name
-                                and row.get('output_name') == mapped_name
-                                and row.get('source_value') == source_value
-                            ), None)
+                            override = overrides.get(mapped_name)
                             if override is not None:
                                 source_value = str(override.get('translated_value') or '')
                         mapped_source.append((mapped_name, source_value))

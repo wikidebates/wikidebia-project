@@ -43,6 +43,8 @@ def _expected() -> dict:
         "id": "A0001-C001",
         "parameters": parameters,
         "place": "Geneva",
+        "place_translated_or_language_neutral": True,
+        "place_review_note": "",
         "warnings": "Texte abrégé, AI-translated quote",
         "source": {"source_parameters": source_parameters},
     }
@@ -292,6 +294,8 @@ def test_english_argument_rejects_french_relation_parameters(tmp_path: Path):
 
 def test_quote_lock_may_retain_historically_empty_optional_parameters_while_render_omits_them(tmp_path: Path):
     expected = _expected()
+    for key in ("place", "place_translated_or_language_neutral", "place_review_note"):
+        expected.pop(key)
     empty_fr_to_en = {
         "ouvrage": "work",
         "numéro": "issue",
@@ -353,3 +357,40 @@ def test_warning_remains_forbidden_in_unrelated_generated_submodel(tmp_path: Pat
     raw = "{{Argument|résumé=Un raisonnement.|justifications={{Justification|page=Page|titre-affiché=Texte|avertissements=Autre}}|rubriques=Philosophie|mots-clés=raison}}"
     validate_template_shape(ctx, parse_template(raw), "fr", "argument", "output/fr/arguments/A0001.wiki")
     assert any(item.code == "WDV-MWK-003" and "Justification.avertissements" in item.message for item in ctx.report.findings)
+
+
+
+def test_place_lock_cannot_authorize_another_city(tmp_path):
+    ctx = _context(tmp_path)
+    expected = _expected()
+    expected["place"] = "London"
+    next(row for row in expected["parameters"] if row["name"] == "place")["value"] = "London"
+    lock = {"arguments": [{"id": "A0001", "citations": [expected]}]}
+    (tmp_path / "data/en_content_lock.json").write_text(json.dumps(lock), encoding="utf-8")
+    raw = "{{Quote|" + "|".join(row["name"] + "=" + row["value"] for row in expected["parameters"]) + "}}"
+    _validate_citations_against_locks(ctx, parse_template(_argument(raw)), "output/en/arguments/A0001.wiki", "en", "A0001")
+    assert any(item.code == "WDV-MWK-021" and "Geneva" in item.message for item in ctx.report.findings)
+
+
+def test_historical_place_lock_without_localization_remains_readable(tmp_path):
+    ctx = _context(tmp_path)
+    expected = _expected()
+    for key in ("place", "place_translated_or_language_neutral", "place_review_note"):
+        expected.pop(key)
+    next(row for row in expected["parameters"] if row["name"] == "place")["value"] = "Genève"
+    (tmp_path / "data/en_content_lock.json").write_text(json.dumps({"arguments": [{"id": "A0001", "citations": [expected]}]}), encoding="utf-8")
+    raw = "{{Quote|" + "|".join(row["name"] + "=" + row["value"] for row in expected["parameters"]) + "}}"
+    _validate_citations_against_locks(ctx, parse_template(_argument(raw)), "output/en/arguments/A0001.wiki", "en", "A0001")
+    assert not any(item.code == "WDV-MWK-021" for item in ctx.report.findings)
+
+
+def test_link_override_cannot_authorize_different_documentary_parameter(tmp_path):
+    ctx = _context(tmp_path)
+    expected = _expected()
+    expected["documentary_parameter_overrides"] = [{"source_name": "auteurs", "output_name": "authors",
+        "source_value": "Auteur inchangé", "translated_value": "Other author", "reason": "A fabricated documentary replacement."}]
+    next(row for row in expected["parameters"] if row["name"] == "authors")["value"] = "Other author"
+    (tmp_path / "data/en_content_lock.json").write_text(json.dumps({"arguments": [{"id": "A0001", "citations": [expected]}]}), encoding="utf-8")
+    raw = "{{Quote|" + "|".join(row["name"] + "=" + row["value"] for row in expected["parameters"]) + "}}"
+    _validate_citations_against_locks(ctx, parse_template(_argument(raw)), "output/en/arguments/A0001.wiki", "en", "A0001")
+    assert any(item.code == "WDV-MWK-021" for item in ctx.report.findings)
