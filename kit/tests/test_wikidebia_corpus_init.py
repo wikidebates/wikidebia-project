@@ -70,7 +70,7 @@ def make_extraction(root: Path) -> Path:
         encoding="utf-8",
     )
     pages = {
-        "a.wiki": "{{Argument|résumé=A|citations={{Citation|citation=La liberté consiste à vouloir ce que l'on veut.|auteurs=Harry G. Frankfurt|article=Freedom of the Will and the Concept of a Person|ouvrage=The Importance of What We Care About|page=11-25|date=25 juin 2012|avertissements-citation=Texte abrégé}}|justifications={{Justification|page=Argument C|titre-affiché=C soutient A}}|objections=|rubriques=Philosophie|mots-clés=test}}",
+        "a.wiki": "{{Argument|résumé=A|citations={{Citation|citation=La liberté consiste à vouloir ce que l'on veut.|auteurs=Harry G. Frankfurt|article=Freedom of the Will and the Concept of a Person|ouvrage=The Importance of What We Care About|page=11-25|date=25 juin 2012|avertissements=Texte abrégé}}|justifications={{Justification|page=Argument C|titre-affiché=C soutient A}}|objections=|rubriques=Philosophie|mots-clés=test}}",
         "b.wiki": "{{Argument|résumé=B|citations={{Citation|citation=Une cause suffisante n'est pas nécessairement une contrainte.|auteurs=Jane Doe|ouvrage=Original Work|date=juin 2012}}|justifications={{Justification|page=Argument C|titre-affiché=C soutient B}}|objections=|rubriques=Philosophie|mots-clés=test}}",
         "c.wiki": "{{Argument|résumé=C|citations={{Citation|citation=Le raisonnement conserve sa portée dans ce cas.|auteurs=John Smith|article=An Original Article|date=1971}}|justifications=|objections=|rubriques=Philosophie|mots-clés=test}}",
     }

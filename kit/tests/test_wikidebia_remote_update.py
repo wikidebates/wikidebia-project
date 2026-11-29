@@ -1209,9 +1209,12 @@ def test_duplicate_or_unlocated_quote_is_not_a_deletion_permission():
 
 
 def test_retired_french_quote_warning_alias_is_not_a_citation_rewrite():
-    old = "{{Argument|citations={{Citation|citation=Texte historique|avertissements=Citation trop courte}}}}"
-    new = "{{Argument|citations={{Citation|citation=Texte historique|avertissements-citation=Citation trop courte}}}}"
+    old = "{{Argument|citations={{Citation|citation=Texte historique|avertissements-citation=Citation trop courte}}}}"
+    new = "{{Argument|citations={{Citation|citation=Texte historique|avertissements=Citation trop courte}}}}"
     module.assert_citation_change_authorized(old, new)
+    module.assert_citation_change_authorized(old, old)
+    with pytest.raises(module.UpdateError, match="citation existante"):
+        module.assert_citation_change_authorized(new, old)
     with pytest.raises(module.UpdateError, match="citation existante"):
         module.assert_citation_change_authorized(
             old,

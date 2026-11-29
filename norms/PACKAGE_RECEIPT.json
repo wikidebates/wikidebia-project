@@ -1,11 +1,11 @@
 {
   "artifact": "wikidebia-normes",
-  "version": "1.2.90",
-  "normative_revision": "1.2.90",
+  "version": "1.2.91",
+  "normative_revision": "1.2.91",
   "status": "passed",
-  "declared_file_count": 338,
+  "declared_file_count": 339,
   "declared_test_count": 0,
-  "package_manifest_sha256": "6d4c765ab5f4c8259a120f8f38624bd6a536850de8147b15758ec5b4ce77ff87",
-  "generated_date": "2026-11-27",
-  "receipt_sha256": "8203d4d1cf39fe8ae6126ce43287706ee5d8483ea106cfe9bb507f2d56f3c863"
+  "package_manifest_sha256": "136eff64258637b829aba5aeb14670e23a44917449589cfc4cda0acd53df13de",
+  "generated_date": "2026-11-29",
+  "receipt_sha256": "b9014b63418f6d05e161ecb5a4ef19812d4bd67d3254604ebe628ac8fc7866df"
 }

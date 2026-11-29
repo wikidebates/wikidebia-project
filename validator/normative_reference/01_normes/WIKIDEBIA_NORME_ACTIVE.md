@@ -1,7 +1,7 @@
-# Norme opérationnelle active Wikidéb’IA 1.2.90
+# Norme opérationnelle active Wikidéb’IA 1.2.91
 
 **Statut : source normative active unique.**  
-**Date d’effet :** 27 novembre 2026
+**Date d’effet :** 29 novembre 2026
 
 Cette norme contient uniquement les règles actuellement applicables. Les textes de révisions remplacées, snapshots et anciennes formulations sont conservés dans `history/` et dans les changelogs, qui sont informatifs et immuables. Les numéros de norme, validateur, kit et producteur servent à la provenance, à la reproductibilité, à l’installation et aux migrations ; ils ne sélectionnent aucune règle éditoriale.
 
@@ -292,6 +292,8 @@ Les éditions ou traductions d’une même œuvre partagent un identifiant d’�
 
 #### Citations textuelles en traduction anglaise : provenance et unicité
 
+Dans le modèle français `{{Citation}}`, le paramètre canonique facultatif d'avertissement est `avertissements` (équivalent anglais `{{Quote}}.warnings`). Le nom erroné `avertissements-citation` est accepté uniquement comme alias historique en entrée. Le rendu et le checkpoint de contenu corrigent ce nom sans changer sa valeur ni les autres paramètres ; les imports, verrous et preuves scellés restent intacts. Ne pas introduire cet alias dans une nouvelle sortie ; un checkpoint déjà publié et attesté est préservé lors d'un simple ajout interlangue. La coexistence ambiguë des deux noms est bloquée. Les avertissements vides restent omis et les règles des autres sous-modèles sont inchangées.
+
 Une `Citation` française verrouillée donne lieu à une seule occurrence `Quote` anglaise, avec une provenance explicite. Le texte anglais doit couvrir l'intégralité du passage français et préserver son sens, ses limites et ses omissions attestées. Il ne peut être inventé au rendu. Une traduction anglaise réellement publiée, vérifiée et réutilisable est préférée à une traduction par IA.
 
 Pour le fournisseur pris en charge, le choix du parcours documentaire est déterminé par le paramètre `lien=` littéral de la citation française. Pour marxists.org, préparer les correspondances à l'avance dans une base privée, ou les rechercher pendant la traduction, en réutilisant les mêmes reçus et en revalidant la source et le document cible. Les autres fournisseurs suivent la traduction IA tant qu'un résolveur spécifique n'a pas été validé. Une absence de reçu, une recherche sans résultat, une ambiguïté et une panne restent distinctes ; aucune ne prouve l'inexistence d'une traduction publiée. Les pages anglaises déjà réutilisées ne sont pas retraduites automatiquement.
@@ -482,7 +484,7 @@ Avec `translation_status.en=deferred`, les pages anglaises sont absentes du mani
 |lieu=
 |date=
 |lien=
-|avertissements-citation=
+|avertissements=
 }}
 |références-bibliographiques={{Référence bibliographique
 |auteurs=

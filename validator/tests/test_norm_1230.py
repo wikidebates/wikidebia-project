@@ -22,7 +22,7 @@ def _expected() -> dict:
         {"name": "lieu", "value": "Paris"},
         {"name": "date", "value": "25 juin 2012"},
         {"name": "lien", "value": "https://example.org"},
-        {"name": "avertissements-citation", "value": "Texte abrégé"},
+        {"name": "avertissements", "value": "Texte abrégé"},
     ]
     parameters = [
         {"name": "quote", "value": "Translated text."},
@@ -146,7 +146,7 @@ def test_french_quote_lock_accepts_the_retired_warning_alias(tmp_path: Path):
     source_parameters = [
         {"name": "citation", "value": "Texte source."},
         {"name": "auteurs", "value": "Autrice"},
-        {"name": "avertissements", "value": "Citation trop courte"},
+        {"name": "avertissements-citation", "value": "Citation trop courte"},
     ]
     (tmp_path / "data/fr_content_lock.json").write_text(
         json.dumps({"arguments": [{"id": "A0001", "citations": [{
@@ -164,7 +164,7 @@ def test_french_quote_lock_accepts_the_retired_warning_alias(tmp_path: Path):
         cache={"manifest.json": {"normative_versions": {"consolidated_norm": "1.2.88"}}},
     )
     raw = """{{Argument
-|citations={{Citation|citation=Texte source.|auteurs=Autrice|avertissements-citation=Citation trop courte}}
+|citations={{Citation|citation=Texte source.|auteurs=Autrice|avertissements=Citation trop courte}}
 }}"""
     _validate_citations_against_locks(
         ctx, parse_template(raw), "output/fr/arguments/A0001.wiki", "fr", "A0001",
@@ -310,3 +310,22 @@ def test_quote_lock_may_retain_historically_empty_optional_parameters_while_rend
     validate_template_shape(ctx, tmpl, "en", "argument", "output/en/arguments/A0001.wiki")
     _validate_citations_against_locks(ctx, tmpl, "output/en/arguments/A0001.wiki", "en", "A0001")
     assert not any(item.code == "WDV-MWK-021" for item in ctx.report.findings)
+
+
+def test_canonical_french_citation_warning_shape(tmp_path: Path):
+    def check(parameter):
+        ctx = PackageContext(root=tmp_path, report=Report("0.4.108", tmp_path.name, ["wikicode"]))
+        raw = "{{Argument|résumé=Un raisonnement.|citations={{Citation|citation=Texte|" + parameter + "=Texte abrégé}}|rubriques=Philosophie|mots-clés=raison}}"
+        validate_template_shape(ctx, parse_template(raw), "fr", "argument", "output/fr/arguments/A0001.wiki")
+        return ctx.report.findings
+    assert not any(item.code == "WDV-MWK-003" and "Citation.avertissements" in item.message
+                   for item in check("avertissements"))
+    assert any(item.code == "WDV-MWK-012" and "avertissements-citation" in item.message
+               for item in check("avertissements-citation"))
+
+
+def test_warning_remains_forbidden_in_unrelated_generated_submodel(tmp_path: Path):
+    ctx = PackageContext(root=tmp_path, report=Report("0.4.108", tmp_path.name, ["wikicode"]))
+    raw = "{{Argument|résumé=Un raisonnement.|justifications={{Justification|page=Page|titre-affiché=Texte|avertissements=Autre}}|rubriques=Philosophie|mots-clés=raison}}"
+    validate_template_shape(ctx, parse_template(raw), "fr", "argument", "output/fr/arguments/A0001.wiki")
+    assert any(item.code == "WDV-MWK-003" and "Justification.avertissements" in item.message for item in ctx.report.findings)

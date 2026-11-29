@@ -1,4 +1,6 @@
-# Wikidéb’IA Kit 2.16.49
+# Wikidéb’IA Kit 2.16.50
+
+Correction canonique : `Citation.avertissements` ; `Quote.warnings` reste inchangé. Norme 1.2.91 / validateur 0.4.108 / kit 2.16.50.
 
 Déligaturage contrôlé des titres français et des libellés relationnels au premier checkpoint ; aucun changement des citations, des résumés ni des références. Norme 1.2.90 / validateur 0.4.107 / kit 2.16.49.
 

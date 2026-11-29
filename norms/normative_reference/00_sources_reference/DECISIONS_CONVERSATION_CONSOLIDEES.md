@@ -423,3 +423,7 @@ Le propriétaire préfère la traduction anglaise réellement publiée à une tr
 ## Décision propriétaire du 27 novembre 2026 — titres français accessibles au clavier
 
 Les ligatures, notamment œ et Œ, sont dissociées dans les noms de pages et les titres affichés français, y compris historiques. Les utilisateurs doivent pouvoir saisir les titres avec un clavier ordinaire.
+
+## Décision du propriétaire — 29 novembre 2026
+
+Dans le modèle français `{{Citation}}`, le paramètre canonique facultatif d'avertissement est `avertissements` (équivalent anglais `{{Quote}}.warnings`). Le nom erroné `avertissements-citation` est accepté uniquement comme alias historique en entrée. Le rendu et le checkpoint de contenu corrigent ce nom sans changer sa valeur ni les autres paramètres ; les imports, verrous et preuves scellés restent intacts. Ne pas introduire cet alias dans une nouvelle sortie ; un checkpoint déjà publié et attesté est préservé lors d'un simple ajout interlangue. La coexistence ambiguë des deux noms est bloquée. Les avertissements vides restent omis et les règles des autres sous-modèles sont inchangées.

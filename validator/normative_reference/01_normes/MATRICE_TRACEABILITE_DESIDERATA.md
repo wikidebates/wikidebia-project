@@ -1,6 +1,6 @@
 # Matrice de traçabilité des desiderata d'origine
 
-- **Révision :** 1.2.90
+- **Révision :** 1.2.91
 - **Objet :** montrer où chaque grande section des prompts d'origine est consolidée, modifiée ou remplacée.
 
 Les décisions ultérieures qui corrigent les prompts sont consignées dans `00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md`.
@@ -506,3 +506,5 @@ La revue des audits du 9 août 2026 montre que plusieurs pertes sémantiques ava
 RND-003, RND-004 et RND-006 distinguent la provenance IA de la provenance publiée ; RND-007 et RND-008 maintiennent la complétude dans les deux cas. RND-010 interdit les nouveaux doublons entre pages distinctes et exige le contrôle des citations effectivement retenues. RND-011 interdit la perte de provenance par transport dans la mémoire générique. Le § 7.4 de la norme consolidée et les profils de rendu et de workflow portent ces règles ; les formulations historiques ci-dessus restent des traces de provenance.
 
 - TTL-020 : accessibilité des titres français au clavier, y compris libellés historiques et relations rendues (norme § 4.2, WDV-GRA-016).
+
+RND-003 : la correction 1.2.91 impose `Citation.avertissements` et conserve `Quote.warnings` ; alias historique en lecture seulement, tests de rendu, de protection de source et WDV-MWK-012.

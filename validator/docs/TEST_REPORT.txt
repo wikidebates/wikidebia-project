@@ -1,8 +1,8 @@
-Wikidéb’IA Validator 0.4.107 — rapport de tests
+Wikidéb’IA Validator 0.4.108 — rapport de tests
 
-Tests pytest : 1204 réussis
-Norme active : 1.2.90
-Kit recommandé : 2.16.49
+Tests pytest : 1206 réussis
+Norme active : 1.2.91
+Kit recommandé : 2.16.50
 
 Render preflight historical evidence : PASSED ; provenance historique et contenu nouveau restent distingués.
 Keyword multiword exception : PASSED ; une exception contrôlée autorise la locution longue sans désactiver l’atomicité.
@@ -18,3 +18,5 @@ Traduction d’un import publié : PASSED ; champs historiques conservés exacte
 Liens sans schéma dans les citations historiques : PASSED ; conservation exacte depuis un import vérifié par SHA-256, contrôle HTTP(S) maintenu pour les liens nouveaux ou modifiés.
 
 Contrat actif des citations publiées et de l’unicité : 1202 tests du validateur réussis sur 5d426e514982436143d961002bcecd5f34b89ff6 ; compatibilité historique et vérification indépendante des preuves conservées. Aucun accès de publication réel dans ces tests.
+
+Correction Citation.avertissements : 2 nouveaux tests de validation de forme ; le compteur 1206 doit être confirmé par la CI avant fusion.

@@ -1,3 +1,8 @@
+## 0.4.108 — 29 novembre 2026 — correction du paramètre d'avertissement de Citation
+
+- Canonique : `Citation.avertissements` ; `Quote.warnings` inchangé. Correction de l'alias historique sans altération de la valeur, du texte ou de la source.
+- Validation de forme et compatibilité des verrous existants ; aucune publication automatique.
+
 ## 0.4.107 — 27 novembre 2026 — ligatures des titres français
 
 - WDV-GRA-016 contrôle les ligatures françaises dans les noms de pages, titres affichés et relations rendues, sans réécrire les sources.

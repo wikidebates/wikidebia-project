@@ -44,7 +44,7 @@ def historical_citation(citation_id: str, article: str) -> dict:
         "citation": next(row["value"] for row in parameters if row["name"] == "citation"),
         "date": "28 mai 2006",
         "avertissements-citation": "",
-        "preserved_parameters": [row.copy() for row in parameters if row["name"] not in {"citation", "date", "avertissements-citation"}],
+        "preserved_parameters": [row.copy() for row in parameters if row["name"] not in {"citation", "date", "avertissements", "avertissements-citation"}],
     }
 
 

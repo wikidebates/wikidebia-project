@@ -28,7 +28,7 @@ def _quote_context(tmp_path: Path, source: str, translated: str, ratio: float) -
         "parameters": [
             {"name": "quote", "value": translated, "source_name": "citation"},
             {"name": "authors", "value": "Eric Lombard", "source_name": "auteurs"},
-            {"name": "warnings", "value": "AI-translated quote", "source_name": "avertissements-citation"},
+            {"name": "warnings", "value": "AI-translated quote", "source_name": "avertissements"},
         ],
         "warnings": "AI-translated quote",
         "source": {"source_parameters": [

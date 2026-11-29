@@ -167,7 +167,7 @@ def test_render_emits_translated_citations_without_mutating_source_metadata(tmp_
     assert "|article=Freedom of the Will and the Concept of a Person" in en
     assert "|work=The Importance of What We Care About" in en
     assert "|warnings=Texte abrégé, AI-translated quote" in en
-    for forbidden in ("|citation=", "|auteurs=", "|ouvrage=", "|numéro=", "|localisation=", "|édition=", "|lieu=", "|lien=", "|avertissements-citation="):
+    for forbidden in ("|citation=", "|auteurs=", "|ouvrage=", "|numéro=", "|localisation=", "|édition=", "|lieu=", "|lien=", "|avertissements-citation=", "|avertissements="):
         assert forbidden not in en
     assert "|quotes={{Quote" in en
     assert "|quotes={{Citation" not in en
@@ -179,20 +179,20 @@ def test_legacy_french_quote_warning_alias_is_normalized_losslessly():
         "{{Argument\n"
         "|citations={{Citation\n"
         "|citation=Texte historique.\n"
-        "|avertissements=Citation trop courte\n"
+        "|avertissements-citation=Citation trop courte\n"
         "}}\n"
         "|date-création=2022-02-25\n"
         "}}\n"
     )
     expected = source.replace(
-        "|avertissements=Citation trop courte",
         "|avertissements-citation=Citation trop courte",
+        "|avertissements=Citation trop courte",
     )
     assert render._normalize_legacy_french_quote_warnings(source) == expected
 
 
 def test_canonical_french_quote_warning_is_unchanged():
-    source = "{{Argument|citations={{Citation|citation=Texte|avertissements-citation=Texte abrégé}}}}\n"
+    source = "{{Argument|citations={{Citation|citation=Texte|avertissements=Texte abrégé}}}}\n"
     assert render._normalize_legacy_french_quote_warnings(source) == source
 
 
@@ -953,3 +953,30 @@ def test_existing_english_creation_date_is_retired_in_page_manifest_and_registry
     assert '|creation-date=' not in (target/page['file_path']).read_text()
     registry=json.loads((target/'data/registre_debat.json').read_text());node=next(n for n in registry['graph']['nodes'] if n['id']==pid)
     assert 'creation_date' not in node['pages']['en']['generation']
+
+
+def test_structured_french_citation_emits_only_canonical_warning():
+    for spelling in ("avertissements", "avertissements-citation"):
+        row = {"id": "A0001-C001", "source_parameters": [
+            {"name": "citation", "value": "Texte"},
+            {"name": spelling, "value": "Texte abrégé"},
+        ]}
+        text = render._citation_template(row, lang="fr")
+        assert "|avertissements=Texte abrégé" in text
+        assert "|avertissements-citation=" not in text
+        assert row["source_parameters"][1]["name"] == spelling
+
+
+def test_french_warning_correction_never_touches_other_templates_or_comments():
+    source = ("{{Argument|citations={{Citation|citation=Texte|avertissements-citation=Source}}"
+              "|justifications={{Justification|page=Page|avertissements-citation=Autre}}}}"
+              "<!-- {{Citation|avertissements-citation=Commentaire}} -->")
+    expected = source.replace("|avertissements-citation=Source", "|avertissements=Source")
+    assert render._normalize_legacy_french_quote_warnings(source) == expected
+
+
+def test_both_french_warning_spellings_block_render():
+    import pytest
+    source = "{{Citation|citation=Texte|avertissements=Un|avertissements-citation=Deux}}"
+    with pytest.raises(render.RenderError, match="ambigus"):
+        render._normalize_legacy_french_quote_warnings(source)

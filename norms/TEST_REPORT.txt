@@ -1,13 +1,6 @@
-Wikidéb’IA Normes 1.2.90 — rapport de cohérence
-Statut : PASSED
-Norme active unique : 1.2.90 ; norme 1.2.89 archivée à l’identique (SHA-256 5f6cd68818b255148da5563c03e1e7168429d4ad90ff7ece3ab658afdccdde34).
-Catalogue : 544 exigences, 544 identifiants uniques ; toutes les sources et alias déclarés sont résolus.
-Omission canonique : tout paramètre optionnel sans contenu pertinent est omis ; les anciens buckets documentaires Débat présents mais vides sont explicitement supersédés.
-Présence historique : source_parameter_presence reste une provenance d’audit et ne commande pas le wikicode final.
-Préflight : l’omission canonique d’un paramètre optionnel validé est distincte d’une suppression de paramètre protégé ou inconnu.
-Provenance éditoriale : page cible EN (page_origin) distincte de la source française (source_page_origin).
-Titres affichés, mots-clés, rubriques, introduction historique EN et résumés historiques traduits : politiques différentielles 1.2.86 conservées.
-Révision ajoutée : 1.2.89 — provenance des citations publiées et unicité des citations anglaises.
-
-Parité des copies normatives et tests du validateur réussis sur 5d426e514982436143d961002bcecd5f34b89ff6 ; 543 exigences distinctes. La livraison coordonnée reste soumise à la validation des trois composants.
-Révision ajoutée : 1.2.90 — contrôle cumulatif des ligatures des titres français.
+Wikidéb’IA Normes 1.2.91 — rapport de cohérence
+Norme active unique : 1.2.91 ; norme 1.2.90 archivée à l’identique (SHA-256 cadf4b4fa1d5393218fa66b3997787e62a64cf5580bf1b64a5310f9ce4169bda).
+Catalogue : 544 exigences, identifiants et chemins de provenance à contrôler par l'auto-audit.
+Correction RND-003 : le modèle Citation utilise avertissements ; le modèle Quote conserve warnings. L'ancien alias est réservé à la lecture des imports ; les preuves et archives scellées sont inchangées.
+Les règles antérieures, notamment les ligatures dans les titres français, les citations publiées, l'unicité et l'omission canonique restent actives.
+La validation intégrale des composants et de leurs inventaires est requise avant la fusion.
