@@ -21,6 +21,9 @@ def test_active_citation_documents_use_quote_in_english():
     base = ROOT / "normative_reference/01_normes"
     structures = (base / "structures_mediawiki_wikidebia.md").read_text(encoding="utf-8")
     assert "|citations={{Citation" in structures
+    citation_block = structures.split("|citations={{Citation", 1)[1].split("}}", 1)[0]
+    assert "|avertissements=" in citation_block
+    assert "|avertissements-citation=" not in citation_block
     assert "|quotes={{Quote" in structures
     assert "|quotes={{Citation" not in structures
     quote_block = structures.split("|quotes={{Quote", 1)[1].split("}}", 1)[0]

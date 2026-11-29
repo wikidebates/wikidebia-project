@@ -1,7 +1,7 @@
 {
   "requirements_catalog_version": "1.2.58",
   "generated_date": "2026-08-13",
-  "active_package_revision": "1.2.90",
+  "active_package_revision": "1.2.91",
   "precedence": "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.91.md",
   "requirements": [
     {

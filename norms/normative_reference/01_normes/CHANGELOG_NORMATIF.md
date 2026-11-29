@@ -1,9 +1,3 @@
-## 1.2.91 — 29 novembre 2026 — paramètre d'avertissement de Citation
-
-- `Citation.avertissements` est le seul nom canonique ; `avertissements-citation` n'est plus émis.
-- `Quote.warnings` demeure inchangé. Alias historique lu et corrigé au rendu sans changement de valeur ; verrous et archives préservés.
-- Validateur 0.4.108, kit 2.16.50.
-
 ## 24 novembre 2026 — retrait des paramètres de date de création de page
 
 - `date-création` et `creation-date` ne font plus partie des quatre modèles ni des nouveaux artefacts de production ; les archives signées restent intactes.
@@ -823,3 +817,9 @@ Toutes les exigences 1.1.6 restent actives sauf contradiction explicite ci-dessu
 - Dissociation obligatoire des ligatures dans les noms de pages et titres affichés, y compris chaque libellé historique ; aucune translittération générale.
 - Contrôle WDV-GRA-016 avant/après verrou et sur les relations rendues ; correction au premier checkpoint, sans modification des citations ni des textes hors titres.
 - Validateur 0.4.107 et kit 2.16.49.
+
+## 1.2.91 — 29 novembre 2026 — paramètre d'avertissement de Citation
+
+- `Citation.avertissements` est le seul nom canonique ; `avertissements-citation` n'est plus émis.
+- `Quote.warnings` demeure inchangé. Alias historique lu et corrigé au rendu sans changement de valeur ; verrous et archives préservés.
+- Validateur 0.4.108, kit 2.16.50.

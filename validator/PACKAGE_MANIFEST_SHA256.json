@@ -1159,7 +1159,7 @@
     {
       "path": "normative_reference/01_normes/CHANGELOG_NORMATIF.md",
       "size_bytes": 58854,
-      "sha256": "95657d09083610daaf82bfe6bf5592f43d9621f710cc2f16c3019c34de023ea5"
+      "sha256": "0188ca8780cfd9ccb342224ce7fdc50d5149251642da3abd4c602ac39a43b947"
     },
     {
       "path": "normative_reference/01_normes/MATRICE_TRACEABILITE_DESIDERATA.md",
@@ -1688,8 +1688,8 @@
     },
     {
       "path": "normative_reference/01_normes/profils_rendu_wikidebia.md",
-      "size_bytes": 72960,
-      "sha256": "0e7d366b2ab1ee7e4f573b0823d79537af6c4b218e0917d5f93c8e58b48de739"
+      "size_bytes": 73111,
+      "sha256": "47f7c612c584e1e23a72855f979a7cfb91d17a23fe393c794abd9f133067ed35"
     },
     {
       "path": "normative_reference/01_normes/regression/translation_semantic_real_cases_1.0.json",
@@ -1699,7 +1699,7 @@
     {
       "path": "normative_reference/01_normes/requirements_catalog_wikidebia.json",
       "size_bytes": 326190,
-      "sha256": "2df7cff852126d4bc4d054d9b857cee04ec331b358b67b06e70ba0b268c8ab1d"
+      "sha256": "602376bdb2e0ef26a55ade445cfa7ef18a8bbe46b85fa9365f57c1b70e706857"
     },
     {
       "path": "normative_reference/01_normes/schema_graphe_registre_wikidebia.md",
@@ -2298,8 +2298,8 @@
     },
     {
       "path": "tests/test_norm_1228.py",
-      "size_bytes": 2431,
-      "sha256": "f696827835182407f2c2b1645607325b515f15afb84aa3a647c26c489d9ffc0f"
+      "size_bytes": 2627,
+      "sha256": "f3fb554c7576b8b941245d8dcb288d87278faa32db6916632a9c4b8ab915c0ba"
     },
     {
       "path": "tests/test_norm_123.py",
@@ -2429,7 +2429,7 @@
     {
       "path": "tests/test_norm_1260_normative_metadata_coherence.py",
       "size_bytes": 1236,
-      "sha256": "8af5dfc56d4a1af8ff5f5259471d511f527284d3710892a4d8674cf42f455d9a"
+      "sha256": "734844411a27f3fdcb7cfba0b0520e69f704117c4163184d509b6cb73016410f"
     },
     {
       "path": "tests/test_norm_1266_contract.py",

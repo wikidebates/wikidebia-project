@@ -432,7 +432,7 @@ Cette liste ne doit jamais être utilisée pour retirer ces paramètres d’un a
 - `avertissements-références`
 - `avertissements-justifications`
 - `avertissements-objections`
-- tous les `avertissements=` des sous-modèles
+- tous les `avertissements=` des sous-modèles, sauf `Citation.avertissements` lorsque la citation verrouillée porte une valeur non vide
 
 ## 5.5 Profil documentaire adapté au domaine
 
@@ -562,7 +562,7 @@ An objection uses:
 - `reference-warnings`
 - `justification-warnings`
 - `objection-warnings`
-- all nested `warnings=` parameters
+- all nested `warnings=` parameters, except `Quote.warnings` under the active citation contract
 
 English Argument pages never contain an interlanguage parameter.
 
