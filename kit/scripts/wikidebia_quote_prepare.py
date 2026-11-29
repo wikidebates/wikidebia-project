@@ -51,7 +51,7 @@ def _invoke(script, temporary, args, timeout):
         result = subprocess.run(
             [sys.executable, "-I", "-B", "-c", pinned.BOOTSTRAP, str(script), *args],
             cwd=temporary, env=pinned._env(temporary), timeout=timeout, check=False,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, umask=0o077,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise bridge.QuoteBridgeError("resolver_handoff_interrupted") from exc
@@ -100,7 +100,8 @@ def _inspect_result(state, request, result, lock_sha, items, owners,
 
 
 def prepare(project, debate, work, *, resolver_root, state, mode, page_ids=(),
-            batch_size=200, audit_budget=500, retrieval_budget=300, timeout=600):
+            batch_size=200, audit_budget=500, retrieval_budget=300, timeout=600,
+            citation_ids=None):
     """Export, resolve and inspect all selected batches with shared budgets.
 
     A prepared-only miss stays an abstention; no automatic integrated retry.
@@ -116,6 +117,12 @@ def prepare(project, debate, work, *, resolver_root, state, mode, page_ids=(),
     project, resolver_root = Path(project).resolve(), Path(resolver_root).resolve()
     with exclusive_lock(project, debate, "quote_prepare"):
         workspace, lock_sha, items, owners = bridge.snapshot(project, debate, work)
+        if citation_ids is not None:
+            wanted = set(citation_ids)
+            if not wanted <= {item["id"] for item in items}:
+                raise bridge.QuoteBridgeError("unknown_citation_selection")
+            items = [item for item in items if item["id"] in wanted]
+            owners = {cid: owner for cid, owner in owners.items() if cid in wanted}
         requests = bridge.requests_for(lock_sha, items, owners, page_ids=page_ids,
                                       batch_size=batch_size)
         state_counts, reports = Counter(), []
@@ -142,7 +149,12 @@ def prepare(project, debate, work, *, resolver_root, state, mode, page_ids=(),
                     row["request_path"] = str(path)
                     reports.append(row)
                     state_counts.update(row["states"])
-        if bridge.snapshot(project, debate, work) != (workspace, lock_sha, items, owners):
+        current = bridge.snapshot(project, debate, work)
+        if citation_ids is not None:
+            current = (current[0], current[1],
+                       [item for item in current[2] if item["id"] in wanted],
+                       {cid: owner for cid, owner in current[3].items() if cid in wanted})
+        if current != (workspace, lock_sha, items, owners):
             raise bridge.QuoteBridgeError("resolver_source_changed_during_preparation")
         return {"status": "handoffs_inspected", "mode": mode, "source_lock_sha256": lock_sha,
                 "resolver_commit": pinned.RESOLVER_COMMIT, "batches": reports,

@@ -1,3 +1,9 @@
+## Récupération automatique des reçus privés de citations — 29 novembre 2026
+
+- Préparation des citations avant la traduction, consultation du registre puis recherche des seules absences attestées ; aucun repli silencieux sur une base vide ou une traduction IA en cas d'échec documentaire.
+- Relais privé HTTPS optionnel, avec export du registre courant et authentification de la réponse liée à une requête fraîche ; aucun dépôt Git de reçus, aucune copie SQLite ni écriture wiki.
+- Conservation des preuves, des revues éditoriales et des droits ; activation et recette réelle distinctes de la validation du code.
+
 ## Mise à jour du résolveur documentaire — 28 novembre 2026
 
 - épingle le résolveur consolidé issu de la campagne MIA, sans changer le

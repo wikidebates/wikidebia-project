@@ -30,6 +30,8 @@ def exercise(resolver_root):
     assert Path(kit_contract.__file__).read_bytes() == Path(independent_contract.__file__).read_bytes()
     import wikidebia_quote_index_contract as final_index
     import wikidebia_quote_index_collect as collector
+    import wikidebia_quote_receipt_relay as relay
+    import wikidebia_quote_auto as automatic
     from wikidebia_validator import quote_index_contract as independent_index
     assert Path(final_index.__file__).read_bytes() == Path(independent_index.__file__).read_bytes()
     from test_citation_registry import RAW, QUOTE, ENGLISH, FR, candidate, document, ref, review
@@ -213,6 +215,26 @@ def exercise(resolver_root):
                 bridge.inspect_handoff(batches[0], stale, fingerprint(stale),
                                        lock_sha, items, owners)
                 assert calls == ["A0001-C001"]
+        # Exercise the actual pinned private export/import and fresh local cache.
+        (base / "works.sqlite3").chmod(0o600)
+        raw_bundle, bundle_sha = relay.export(ROOT, resolver_root, base)
+        bundle_path = base / "relayed-export.json"
+        bundle_path.write_bytes(raw_bundle)
+        bundle_path.chmod(0o600)
+        assert len(read_private_json(bundle_path)["entries"]) == 2
+        receiving = base / "relayed-state"
+        receiving.mkdir(mode=0o700)
+        transfer = automatic.import_bundle(ROOT, resolver_root, receiving, bundle_path, bundle_sha)
+        assert transfer["inserted"] == 2
+        assert automatic.import_bundle(ROOT, resolver_root, receiving, bundle_path, bundle_sha)["already_present"] == 2
+        with WorkLibrary(receiving / "works.sqlite3") as destination:
+            restored = prepare_handoff(request, CitationRegistry(destination.db), retrieval,
+                                       load_raw, audit, search_missing=False)
+            assert restored["rows"][0]["state"] == "reviewed_receipt_rights_unreviewed"
+            assert restored["rows"][0]["published_passage"] == direct_row["published_passage"]
+        assert calls == ["A0001-C001"]
+        assert (receiving / "works.sqlite3").stat().st_mode & 0o077 == 0
+        assert (receiving / "campaign.lock").stat().st_mode & 0o077 == 0
     # Check the actual producer/consumer hash and snapshot contracts, not
     # just a duplicated synthetic JSON fixture.
     for fragments in (("Un texte très précis.",),("One [...] two",),
