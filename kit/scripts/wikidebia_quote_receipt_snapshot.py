@@ -80,8 +80,11 @@ def fetch(url, key, *, opener=None, now=None):
         valid = False
     if not valid:
         relay.fail("invalid_encrypted_receipt_url")
+    # Identify this application explicitly instead of using urllib's default
+    # User-Agent, which Cloudflare's Browser Integrity Check may reject (1010).
     request = Request(url + "?v=" + secrets.token_hex(16),
-                      headers={"Accept-Encoding": "identity", "Cache-Control": "no-cache"})
+                      headers={"Accept-Encoding": "identity", "Cache-Control": "no-cache",
+                               "User-Agent": "Wikidebia-Quote-Receipts/1.0"})
     # No secret in URL or headers. Allow the environment's normal HTTPS
     # transport, but refuse redirects and retain TLS verification.
     opener = opener or build_opener(relay.NoRedirect())

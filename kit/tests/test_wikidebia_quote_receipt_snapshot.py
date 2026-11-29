@@ -55,6 +55,8 @@ def test_download_sends_no_secret(fault):
             assert req.full_url.startswith(snapshot.DEFAULT_URL + "?v=")
             assert KEY not in req.full_url and KEY not in str(req.header_items())
             assert "authorization" not in {k.lower() for k, _ in req.header_items()}
+            assert req.get_method() == "GET"
+            assert req.get_header("User-agent") == "Wikidebia-Quote-Receipts/1.0"
             return Response(blob)
     now = NOW + snapshot.MAX_AGE_SECONDS + 1 if fault == "stale" else NOW
     if fault:

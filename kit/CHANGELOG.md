@@ -552,3 +552,9 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 
 - Canonique : `Citation.avertissements` ; `Quote.warnings` inchangé. Correction de l'alias historique sans altération de la valeur, du texte ou de la source.
 - Validation de forme et compatibilité des verrous existants ; aucune publication automatique.
+
+## Compatibilité HTTP du transfert statique — 30 novembre 2026
+
+- Identifiant HTTP descriptif `Wikidebia-Quote-Receipts/1.0` pour le client de récupération du fichier chiffré, conformément à la documentation Cloudflare sur l'erreur 1010 ; aucune imitation d'un navigateur ni désactivation des protections.
+- Conserve TLS, refus des redirections, limites de taille, contrôle de fraîcheur et authentification AES-GCM. Le test de téléchargement vérifie aussi le nom de l'application et la méthode GET.
+- La recette réseau réelle reste distincte des tests automatisés.
