@@ -1,8 +1,3 @@
-## 2.16.50 — 29 novembre 2026 — correction du paramètre d'avertissement de Citation
-
-- Canonique : `Citation.avertissements` ; `Quote.warnings` inchangé. Correction de l'alias historique sans altération de la valeur, du texte ou de la source.
-- Validation de forme et compatibilité des verrous existants ; aucune publication automatique.
-
 ## Transfert statique chiffré des reçus — 29 novembre 2026
 
 - Transport recommandé par fichier AES-GCM actualisé périodiquement, sans reverse proxy ni processus HTTP permanent ; vérification d'intégrité et d'âge avant import.
@@ -552,3 +547,8 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 
 - Déligaturage contrôlé des titres français et des libellés relationnels au premier checkpoint ; aucun changement des citations, des résumés ni des références.
 - Conserve les protections historiques et les garde-fous de publication.
+
+## 2.16.50 — 29 novembre 2026 — correction du paramètre d'avertissement de Citation
+
+- Canonique : `Citation.avertissements` ; `Quote.warnings` inchangé. Correction de l'alias historique sans altération de la valeur, du texte ou de la source.
+- Validation de forme et compatibilité des verrous existants ; aucune publication automatique.
