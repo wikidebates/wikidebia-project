@@ -1,0 +1,21 @@
+{
+  "schema": "wikidebia-fr-publication-request-1.2",
+  "request_id": "capitalisme-introduction-280928",
+  "language": "fr",
+  "site": "https://fr.wikidebates.org",
+  "authorization": "explicit_user_request",
+  "pages": [
+    {
+      "page_id": "debat",
+      "old_title": "Le capitalisme doit-il être renversé ?",
+      "new_title": "Le capitalisme doit-il être renversé ?",
+      "source_revision_id": 280928,
+      "source_sha256": "9804312925cd91d217ad571daa29e852305744912c6d240139cc8c93480a9968",
+      "target_sha256": "04a34122776b7265d92445c469e2203388cc8623ee7341172727905f4b3e031e",
+      "before_file": "before/debat.wiki",
+      "after_file": "after/debat.wiki",
+      "edit_summary": "Mise à jour de l'introduction"
+    }
+  ],
+  "request_sha256": "40e7d06d2139ab907484db2825d3b59f907a3f08f8736dc4aaf9f46132e95e7f"
+}

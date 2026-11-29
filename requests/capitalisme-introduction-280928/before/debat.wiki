@@ -1,0 +1,201 @@
+{{Débat
+|sujet=Capitalisme
+|sujet-développé=le renversement du capitalisme
+|avancement=Débat en construction
+|avertissements-débat=Débat sensible, Débat déséquilibré, Plan à améliorer
+|introduction={{Sous-partie
+|titre=Définition d'après Karl Marx
+|contenu=C'est une organisation de la société dans laquelle une élite possédant la propriété des moyens de production (les équipements acquis, les terres louées aux propriétaires terriens), et qui est donc en mesure d’« exploiter » les travailleurs, c’est-à-dire de s’approprier une partie de la valeur qu’ils produisent (la plus-value). Elles peuvent également organiser le travail à leur guise afin d’en tirer le meilleur profit (sans même avoir la possibilité de faire autrement car la concurrence fait en sorte que ces entreprises doivent accroitre les rendements)
+|avertissements=À développer
+}}{{Sous-partie
+|titre=Définition d'après Max Weber
+|contenu=Le capitalisme est le premier système économique entièrement organisé autour de la quête rationnelle du profit. Si l’appât du gain est une affaire ancienne, elle ne devient le principe d’organisation de la société que si certaines conditions sont réunies, parmi lesquelles Weber, comme Marx, place l’appropriation des moyens de production par des entreprises privées, ainsi que l’existence de travailleurs prêts à l’embauche et le développement de marchés libres.
+}}{{Sous-partie
+|titre=Définition d'après Ayn Rand
+|contenu=Ayn Rand adopte une définition du capitalisme qui lui est propre, et qui ne se distingue pas de la définition du libéralisme, puisque selon elle le capitalisme est « un système social fondé sur la reconnaissance des droits individuels, droits de propriété inclus, dans lequel toute propriété est privée ». Une telle définition ne pouvant s'appliquer au capitalisme d'État, il conviendrait de parler plutôt de capitalisme libéral, dont la limite extrême serait l'anarcho-capitalisme. 
+Voir https://www.wikiberal.org/wiki/Capitalisme
+}}
+|articles-Wikipédia={{Article Wikipédia
+|page=Capitalisme
+}}
+|arguments-pour={{Argument pour
+|page=Le capitalisme est incapable de satisfaire les besoins fondamentaux de l'humanité
+|titre-affiché=Le capitalisme est incapable de satisfaire les besoins fondamentaux de l'humanité
+}}{{Argument pour
+|page=Le capitalisme exploite et opprime les travailleurs
+|titre-affiché=Le capitalisme exploite et opprime les travailleurs
+}}{{Argument pour
+|page=Le capitalisme est la cause de guerres incessantes
+|titre-affiché=Le capitalisme est la cause de guerres incessantes
+}}{{Argument pour
+|page=Le capitalisme nuit gravement à la santé physique et mentale de la population
+|titre-affiché=Le capitalisme nuit gravement à la santé physique et mentale de la population
+}}{{Argument pour
+|page=Le capitalisme accentue les inégalités
+|titre-affiché=Le capitalisme accentue les inégalités
+}}{{Argument pour
+|page=Le capitalisme perturbe et détruit les écosystèmes
+|titre-affiché=Le capitalisme perturbe et détruit les écosystèmes
+}}{{Argument pour
+|page=Le capitalisme détériore les relations humaines
+|titre-affiché=Le capitalisme détériore les relations humaines
+}}{{Argument pour
+|page=Le capitalisme appauvrit l'imaginaire et la spiritualité des individus
+|titre-affiché=Le capitalisme appauvrit l'imaginaire et la spiritualité des individus
+}}{{Argument pour
+|page=Le capitalisme appauvrit les différentes formes de culture
+|titre-affiché=Le capitalisme appauvrit les différentes formes de culture
+}}{{Argument pour
+|page=Le capitalisme est immoral
+|titre-affiché=Le capitalisme est immoral
+}}{{Argument pour
+|page=Le capitalisme est amené à s'effondrer
+|titre-affiché=Le capitalisme est amené à s'effondrer
+}}{{Argument pour
+|page=Le capitalisme enlaidit les paysages et détruit la paysannerie
+|titre-affiché=Le capitalisme enlaidit les paysages et détruit la paysannerie
+}}{{Argument pour
+|page=Le capitalisme est liberticide et antidémocratique
+|titre-affiché=Le capitalisme est liberticide et antidémocratique
+}}{{Argument pour
+|page=Le capitalisme est un système économique incontrôlable qui génère des crises à répétition
+|titre-affiché=Le capitalisme est un système économique incontrôlable qui génère des crises à répétition
+}}{{Argument pour
+|page=Le capitalisme est devenu un frein au progrès
+|titre-affiché=Le capitalisme est devenu un frein au progrès
+}}{{Argument pour
+|page=Le capitalisme est entré dans une phase sénile et pourrissante
+|titre-affiché=Le capitalisme est entré dans une phase sénile et pourrissante
+}}{{Argument pour
+|page=Seul le renversement du capitalisme est capable de résoudre les grands problèmes de l'humanité
+|titre-affiché=Seul le renversement du capitalisme est capable de résoudre les grands problèmes de l'humanité
+}}
+|arguments-contre={{Argument contre
+|page=Le capitalisme est un système économique efficace
+|titre-affiché=Le capitalisme est un système économique efficace
+}}{{Argument contre
+|page=Le capitalisme est un système économique stable
+|titre-affiché=Le capitalisme est un système économique stable
+}}{{Argument contre
+|page=Le capitalisme est le garant des libertés individuelles
+|titre-affiché=Le capitalisme est le garant des libertés individuelles
+}}{{Argument contre
+|page=Le capitalisme a un fondement naturel
+|titre-affiché=Le capitalisme a un fondement naturel
+}}{{Argument contre
+|page=Il n'y a pas d'alternative au capitalisme
+|titre-affiché=Il n'y a pas d'alternative au capitalisme
+}}{{Argument contre
+|page=Le capitalisme favorise le progrès
+|titre-affiché=Le capitalisme favorise le progrès
+}}{{Argument contre
+|page=Le capitalisme amène à la mondialisation qui favorise la paix et l'unification planétaire
+|titre-affiché=Le capitalisme amène à la mondialisation qui favorise la paix et l'unification planétaire
+}}{{Argument contre
+|page=Il existe un capitalisme régulé, qui corrige les pires effets du capitalisme
+|titre-affiché=Il existe un capitalisme régulé, qui corrige les pires effets du capitalisme
+}}{{Argument contre
+|page=Les pays capitalistes avancés sont les plus agréables à vivre
+|titre-affiché=Les pays capitalistes avancés sont les plus agréables à vivre
+}}{{Argument contre
+|page=Le capitalisme conduit à la démocratie
+|titre-affiché=Le capitalisme conduit à la démocratie
+}}{{Argument contre
+|page=La mondialisation capitaliste conduit à une diminution objective de la violence et de la misère
+|titre-affiché=Avec la mondialisation capitaliste, la violence et la misère ont significativement baissé
+}}
+|bibliographie-pour={{Référence bibliographique pour
+|auteurs=Nathalie Arthaud
+|ouvrage=Communiste, révolutionnaire, internationaliste !
+|édition=Les bons caractères
+|date=2022
+|lien=https://www.lesbonscaracteres.com/livre/communiste-revolutionnaire-internationaliste
+}}{{Référence bibliographique pour
+|auteurs=Dany-Robert Dufour
+|ouvrage=Baise ton prochain: une histoire souterraine du capitalisme
+|édition=Actes Sud
+|date=2019
+}}{{Référence bibliographique pour
+|auteurs=Jacques Ellul
+|ouvrage=Le Bluff technologique
+|édition=Hachette
+|date=2004
+}}{{Référence bibliographique pour
+|auteurs=Gilbert Rist
+|ouvrage=La tragédie de la croissance : sortir de l'impasse
+|édition=Presses de Sciences Po
+|lieu=Paris
+|date=2018
+}}{{Référence bibliographique pour
+|auteurs=Luc Boltanski, Eve Chiapello
+|ouvrage=Le nouvel esprit du capitalisme
+|édition=Gallimard
+|date=1999
+}}{{Référence bibliographique pour
+|auteurs=Gilles Dostaler, Bernard Maris
+|ouvrage=Capitalisme et pulsion de mort
+|édition=Albin Michel
+}}{{Référence bibliographique pour
+|auteurs=Stéphane Foucart
+|ouvrage=Comment l'économie est devenue religion
+|édition=Folio
+|date=2018
+}}{{Référence bibliographique pour
+|auteurs=Collectif
+|ouvrage=Le Livre noir du capitalisme
+|édition=Le temps des cerises
+|date=1998
+}}{{Référence bibliographique pour
+|auteurs=Thomas Guénolé
+|ouvrage=Le livre noir de la mondialisation
+|édition=Plon
+|date=2020
+}}
+|sitographie-pour={{Référence sitographique pour
+|lien=http://www.carbonmap.org/#
+|page=Carbon map
+|auteurs=Duncan Clark et Robin Houston
+|site=Carbonmap.org
+}}{{Référence sitographique pour
+|lien=https://www.stophateforprofit.org/
+|page=Stop hate for profit
+|site=stophateforprofit.org
+}}{{Référence sitographique pour
+|lien=https://positivr.fr/capitalisme-deregle-inquiete-directeur-general-caisse-depots/
+|page=« Le capitalisme est déréglé », s’inquiète le directeur général de la Caisse des dépôts
+|auteurs=Arièle Bonte
+|site=Positivr.fr
+|date=22 février 2022
+}}
+|sitographie-contre={{Référence sitographique contre
+|lien=https://www.wikiberal.org/wiki/Capitalisme
+|page=Capitalisme
+|site=Wikibéral
+|avertissements=Référence de qualité insuffisante
+}}{{Référence sitographique contre
+|lien=https://www.causeur.fr/neoliberalisme-pourquoi-tant-de-haine-323117
+|page=Néolibéralisme: pourquoi tant de haine?
+|auteurs=Thomas Lepeltier
+|site=Causeur
+|date=20/02/26
+}}
+|vidéographie-pour={{Référence vidéographique pour
+|titre=Capitalisme - Et si Marx avait raison
+|lien=https://tube.nuagelibre.fr/videos/watch/c18005a2-14e3-40ce-86de-aefbc5eda61d
+}}
+|vidéographie-contre={{Référence vidéographique contre
+|titre=Capitalisme: Avantages Théoriques
+|lien=https://skeptikon.fr/w/e1201904-237e-484e-948b-75abd06876a7
+}}
+|débats-connexes={{Débat connexe
+|page=Faut-il réformer le capitalisme ?
+}}{{Débat connexe
+|page=Pour ou contre le communisme ?
+}}{{Débat connexe
+|page=Pour ou contre l'anarchisme ?
+}}{{Débat connexe
+|page=Le néolibéralisme va-t-il s'effondrer ?
+}}
+|rubriques=Économie, Politique
+|mots-clés=capitalisme, anticapitalisme, révolution
+}}
