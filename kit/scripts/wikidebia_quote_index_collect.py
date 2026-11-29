@@ -64,7 +64,7 @@ def materialize(root, temporary, *, entrypoint="public_quote_index.py", include_
     Using the object tree allows a checkout to have a different HEAD and
     avoids accidentally importing changed or ignored local files.
     """
-    if (entrypoint not in {"public_quote_index.py", "translation_handoff.py"}
+    if (entrypoint not in {"public_quote_index.py", "translation_handoff.py", "registry_transfer.py"}
             or (include_search_data and entrypoint != "translation_handoff.py")):
         raise contract.QuoteIndexError("public_quote_resolver_invalid_entrypoint")
     root = Path(root).resolve()

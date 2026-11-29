@@ -95,8 +95,7 @@ restent dans la base privée et les répertoires de handoff existants; le bilan
 contient les chemins et empreintes vérifiés, pas les passages. En cas d'échec
 partiel, les retours déjà écrits restent privés; aucune préparation globale
 réussie n'est annoncée. L'opérateur doit encore traiter les paquets de revue
-et les contrôles des droits. Aucun déclenchement automatique dans le flux
-normal ni sélection ou publication de citation n'est introduit.
+et les contrôles des droits. La commande explicite ne sélectionne et ne publie aucune citation. Le parcours normal configuré est décrit ci-dessous.
 
 ## Inspecter le retour contre le verrou courant
 
@@ -423,3 +422,18 @@ point. Le contrôle avant publication et après écritures partielles
 continue à s'appliquer : renouveler l'index à ces frontières si nécessaire.
 Le kit ne doit pas relancer une traduction ni sa convergence pour cette
 seule raison. Les primitives de validation et de rendu restent hors ligne.
+
+
+## Consultation automatique du registre privé avant la traduction
+
+Pour un nouveau Work, le workflow de haut niveau déclenche la préparation avant le ZIP anglais; la commande de préparation de traduction directe la déclenche aussi après création du brouillon. Configurer une seule fois le chemin du checkout épinglé avec `WIKIDEBIA_QUOTE_RESOLVER_ROOT` et le répertoire privé existant (0700) avec `WIKIDEBIA_QUOTE_RESOLVER_STATE` (par défaut `.state/quote-resolver` si sa base existe). Le registre doit contenir les reçus de la campagne; une base vide ne prouve pas leur absence dans la campagne.
+
+Dans un autre environnement, déposer un export canonique du registre par un canal privé de confiance, mode 0600, et configurer `WIKIDEBIA_QUOTE_RECEIPTS_BUNDLE` (chemin local) et `WIKIDEBIA_QUOTE_RECEIPTS_SHA256` (empreinte canonique obtenue indépendamment). L'import au commit épinglé est transactionnel et idempotent. Les deux variables doivent être renseignées ensemble; le répertoire d'état doit exister. Un export plus récent ou un delta peut être utilisé au Work suivant sans supprimer les reçus importés. Ces chemins et empreintes ne sont pas un service de transport : la campagne et Codex doivent disposer d'un canal privé autorisé; aucun transfert, dépôt Git de reçus ou stockage persistant Cloud n'est fourni implicitement.
+
+Le mode par défaut (`WIKIDEBIA_QUOTE_RESOLVER_MODE=integrated`) consulte **d'abord** le registre en mode lookup-only. Il ne recherche ensuite que les occurrences dont le motif est `prepared_receipt_not_found_search_not_run`, sous budget commun. Un conflit, une ambiguïté ou une revalidation échouée ne déclenche pas une recherche de remplacement. Le mode `prepared` ne lance aucune recherche de correspondance. Les autres fournisseurs restent sur le routage existant. Sans configuration privée, les commandes explicites historiques restent disponibles; cela ne démontre pas que le registre a été consulté.
+
+Les handoffs, candidats et fiches de revue restent sous les audits privés du Work. Le bilan `quote_preparation` du workflow (ou de la préparation CLI directe) indique le rapport par empreinte, les états, compteurs et candidats, sans exposer leurs passages dans le ZIP. Le rapport distingue les lots de consultation et les lots de recherche ciblée; ne pas présenter leurs occurrences communes comme deux citations différentes. L'agent Codex doit examiner le rapport, traiter les paquets documentaires nécessaires, relire l'édition, les droits et la complétude, puis sélectionner les preuves admissibles **avant** la mémoire générique et la traduction IA des autres citations. Un ZIP déjà en attente exige le remplacement contrôlé décrit plus haut. Aucun reçu ne vaut approbation automatique. Pour reprendre une préparation bloquée ou préparer explicitement un Work déjà ouvert, utiliser :
+
+    python kit/scripts/wikidebia_quote_auto.py DEBAT --work-id WORK
+
+Ne pas modifier les fichiers d'un ZIP déjà commencé sans suivre le protocole de remplacement. Le contrôle global d'unicité reste obligatoire, et aucune publication n'est autorisée par cette préparation.

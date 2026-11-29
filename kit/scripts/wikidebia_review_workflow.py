@@ -741,6 +741,7 @@ def _instructions(review_type: str, debate_id: str, work_id: str | None, editabl
             "Pour une introduction française historique, produisez une adaptation anglaise autonome : examinez explicitement le contexte franco-français et condensez, contextualisez ou omettez ce qui ne doit pas être traduit mécaniquement, sans changer la substance du débat. `Stakes of the debate` et les autres contraintes de profil d’une introduction nouvellement créée ne sont pas obligatoires pour les sous-parties historiques inchangées.",
             "Pour un résumé historique, un ratio EN/FR hors 0,60–1,45 est un signal de revue et non un objectif de réécriture ; attestez l’équivalence et fournissez `summary_ratio_exception_rationale` lorsque le ratio reste hors plage.",
             "Avant de traduire les citations MIA, suivre GUIDE_QUOTE_RESOLVER_BRIDGE.md : mode anticipé ou intégré avec le même registre de reçus. Une preuve contestée doit être signalée; aucune panne ni absence de reçu ne prouve l'absence d'une traduction publiée.",
+            "Si la préparation automatique des citations est configurée, consultez d’abord le bilan privé quote_preparation du Work et les candidats générés. Ne lancez pas de recherche pour les reçus revalidés, ni de traduction IA par défaut pour une preuve non revalidée. Dans Codex, examinez les preuves localement et sélectionnez les citations admissibles avant le travail de traduction; si le ZIP est déjà préparé, utilisez le remplacement contrôlé prévu par le guide.",
             "Conservez exactement published_quote_contract, quote_uniqueness_policy, quote_public_index_sha256 et published_quote_withdrawals ainsi que translation_origin, published_quote_evidence et les valeurs traduites de chaque citation publiée présélectionnée. Complétez les attestations éditoriales, mais signalez une preuve contestée au lieu de la supprimer ou de la remplacer dans le ZIP. Toute nouvelle sélection se fait localement.",
             "Dans tous les titres anglais, utilisez exclusivement l’apostrophe droite ASCII `'` pour les possessifs et contractions. Les apostrophes typographiques `’`, `‘`, `ʼ` ou `＇` sont non conformes, y compris dans la traduction d’un titre historique.",
             "Pour toute nouvelle source ajoutée dans `data/sources_en_working.json`, renseignez `verification.verified_at`, `verification.primary_source` (booléen explicite) et `verification.notes` en plus des attestations de langue/auteur. Les anciennes clés `checked_at`, `method` et `note` ne doivent plus être émises par un nouveau paquet ; elles restent lisibles uniquement pour compatibilité avec une revue déjà préparée.",
@@ -1613,8 +1614,14 @@ def _ensure_active_quote_index(project_root: Path, state: Mapping[str, Any], wor
 
 def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, correction: bool = False) -> dict[str, Any]:
     workspace, meta = _current_workspace_meta(project_root, state)
+    quote_preparation = None
     if not correction:
         prepare_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]), overwrite=False)
+        from wikidebia_quote_auto import prepare_configured
+        try:
+            quote_preparation = prepare_configured(project_root, str(state["debate_id"]), str(state["work_id"]))
+        except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
+            raise WorkflowError("Préparation privée des citations bloquée; vérifier la configuration et reprendre le même Work") from exc
     review = load_json(workspace / "reviews/en/translation_review.json", "revue anglaise")
     context = [
         "audits/en_translation_inventory.json", "audits/en_translation_inventory.md",
@@ -1627,6 +1634,10 @@ def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, c
         context.append(FRENCH_NORMALIZATION_RECEIPT)
     if correction:
         context.append("reviews/en/semantic_convergence_findings.json")
+    counts = {"arguments": len(review.get("arguments") or []), "review_units": len(review.get("review_units") or [])}
+    if quote_preparation is not None:
+        state["quote_preparation"] = quote_preparation
+        counts["quote_candidates"] = quote_preparation["candidates"]
     return create_review_package(
         project_root, state,
         review_type="en_translation_correction" if correction else "en_translation_review",
@@ -1638,7 +1649,7 @@ def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, c
             "content-reviewed-copy/imports/fr/**/*.json",
             "reports/en_documentary_review_preflight.json",
         ],
-        counts={"arguments": len(review.get("arguments") or []), "review_units": len(review.get("review_units") or [])},
+        counts=counts,
     )
 
 
@@ -2865,6 +2876,8 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
             print(f"{counts['placements']} placements doivent être analysés par ChatGPT.")
         elif counts.get("arguments") is not None:
             print(f"{counts['arguments']} arguments sont inclus dans cette revue.")
+        if counts.get("quote_candidates") is not None:
+            print(f"{counts['quote_candidates']} passages publiés proposés pour revue documentaire locale.")
         print("\nEnvoyez ce fichier à ChatGPT :")
         print(pending.get("package_path"))
         print("\nAprès correction, réimportez le ZIP rendu avec :")

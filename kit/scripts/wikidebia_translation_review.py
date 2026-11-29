@@ -3319,6 +3319,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = finalize_review(project_root, args.debate_id, work_id)
         else:
             result = apply_review(project_root, args.debate_id, work_id, str(args.confirm_review_sha256))
+    if args.prepare and not result.get("idempotent"):
+        # The preparation takes its own corpus lock, outside the editorial lock.
+        from wikidebia_quote_auto import prepare_configured
+        try:
+            quote_preparation = prepare_configured(project_root, args.debate_id, work_id)
+        except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
+            raise TranslationReviewError("Préparation privée des citations bloquée; reprendre avec wikidebia_quote_auto.py") from exc
+        if quote_preparation is not None:
+            result["quote_preparation"] = quote_preparation
     print(json.dumps(result, ensure_ascii=False, sort_keys=True) if args.machine_readable else json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
