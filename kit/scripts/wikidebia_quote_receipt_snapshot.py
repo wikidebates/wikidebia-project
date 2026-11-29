@@ -100,12 +100,14 @@ def fetch(url, key, *, opener=None, now=None):
         raise
     except Exception:
         relay.fail("encrypted_receipt_snapshot_unavailable")
-    return unseal(blob, key, now=now)
+    raw, sha = unseal(blob, key, now=now)
+    entries(raw)
+    return raw, sha
 
 
 def entries(raw):
     value = json.loads(raw)
-    rows = value.get("entries")
+    rows = value.get("entries") if isinstance(value, dict) else None
     if not isinstance(rows, list) or not rows:
         relay.fail("encrypted_receipt_registry_empty_or_invalid")
     return len(rows)
@@ -152,8 +154,11 @@ def main(argv=None):
     p = sub.add_parser("publish")
     for name in ("project-root", "resolver-root", "state", "key-file", "docroot"):
         p.add_argument("--" + name, type=Path, required=True)
-    c = sub.add_parser("check")
-    c.add_argument("--url", default=os.environ.get("WIKIDEBIA_QUOTE_RECEIPTS_URL") or DEFAULT_URL)
+    for command in ("check", "sync"):
+        c = sub.add_parser(command)
+        c.add_argument("--url", default=os.environ.get("WIKIDEBIA_QUOTE_RECEIPTS_URL") or DEFAULT_URL)
+        if command == "sync":
+            c.add_argument("--project-root", type=Path, default=Path.cwd())
     try:
         args = parser.parse_args(argv)
         if args.command == "publish":
@@ -163,6 +168,15 @@ def main(argv=None):
             raw, sha = fetch(args.url, os.environ.get("WIKIDEBIA_QUOTE_RECEIPTS_KEY"))
             result = {"entries": entries(raw), "bundle_sha256": sha,
                       "authenticated_and_fresh": True, "publication_authorized": False}
+            if args.command == "sync":
+                from wikidebia_quote_auto import import_received
+                project = args.project_root.resolve()
+                resolver = Path(os.environ.get("WIKIDEBIA_QUOTE_RESOLVER_ROOT") or
+                                project / ".state/quote-resolver-code").resolve()
+                state = Path(os.environ.get("WIKIDEBIA_QUOTE_RESOLVER_STATE") or
+                             project / ".state/quote-resolver")
+                imported = import_received(project, resolver, state, raw, sha)
+                result["imported"] = imported
         print(json.dumps(result, sort_keys=True))
     except (ValueError, RuntimeError, OSError, TypeError, KeyError, AttributeError) as exc:
         reason = str(exc) if isinstance(exc, relay.bridge.QuoteBridgeError) else type(exc).__name__

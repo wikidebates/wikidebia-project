@@ -32,7 +32,7 @@ Exécuter dans le script de setup existant (dépendances déjà installées si p
 
 Configurer la clé privée dédiée en variable gérée utilisable à l'exécution, `WIKIDEBIA_QUOTE_RECEIPTS_KEY`. Elle est accessible aux programmes autorisés de cet environnement; ne pas l'imprimer ni l'enregistrer dans Git. Si l'environnement ne peut pas fournir une clé à l'exécution, utiliser le transfert local privé déjà disponible plutôt que de contourner les protections du fournisseur. Supprimer une ancienne configuration de l'URL du relais dynamique si elle n'est plus utilisée. Pas besoin d'autre variable : le kit connaît l'URL et le chemin du checkout par défaut. Le réseau de l'environnement doit permettre les accès HTTPS documentaires autorisés. Les autres paramètres et secrets wiki restent inchangés.
 
-Lancer dans Codex `python kit/scripts/wikidebia_quote_receipt_snapshot.py check`, puis un vrai Work sans publication, en mode `WIKIDEBIA_QUOTE_RESOLVER_MODE=prepared`. Vérifier la disponibilité des reçus, leur import et leurs revalidations; retrieval_requests doit rester à zéro. Le mode normal recherche uniquement les absences explicites du registre. Aucune économie de quota n'est déclarée sans mesure.
+Lancer dans Codex `python kit/scripts/wikidebia_quote_receipt_snapshot.py sync` (téléchargement, vérification et import sans Work ni recherche), puis un vrai Work sans publication, en mode `WIKIDEBIA_QUOTE_RESOLVER_MODE=prepared`. Vérifier la disponibilité des reçus, leur import et leurs revalidations; retrieval_requests doit rester à zéro. Le mode normal recherche uniquement les absences explicites du registre. Aucune économie de quota n'est déclarée sans mesure.
 
 ## Arrêt ou rotation de clé
 

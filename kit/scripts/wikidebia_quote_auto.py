@@ -36,6 +36,21 @@ def import_bundle(project, resolver, state, bundle, sha):
     return result
 
 
+def import_received(project, resolver, state, raw, sha):
+    """Import verified remote bytes through the existing private pinned path."""
+    default = project / ".state/quote-resolver"
+    if state.absolute() == default and not state.exists():
+        if default.resolve() != default:
+            raise bridge.QuoteBridgeError("resolver_state_not_private")
+        default.mkdir(parents=True, mode=0o700, exist_ok=True)
+    runner._private_state(state, project, resolver, "integrated")
+    with tempfile.TemporaryDirectory(prefix="wikidebia-remote-receipts-") as name:
+        path = Path(name) / "receipts.json"
+        path.write_bytes(raw)
+        path.chmod(0o600)
+        return import_bundle(project, resolver, state, path, sha)
+
+
 def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
                        retrieval_budget=300):
     """Lookup all receipts first; search only exact registry misses, never failures.
@@ -82,17 +97,8 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
             url = url or DEFAULT_URL
         else:
             from wikidebia_quote_receipt_relay import fetch
-        if state.absolute() == default and not state.exists():
-            if default.resolve() != default:
-                raise bridge.QuoteBridgeError("resolver_state_not_private")
-            default.mkdir(parents=True, mode=0o700, exist_ok=True)
-        runner._private_state(state, project, resolver, "integrated")
         raw, remote_sha = fetch(url, key)
-        with tempfile.TemporaryDirectory(prefix="wikidebia-remote-receipts-") as name:
-            path = Path(name) / "receipts.json"
-            path.write_bytes(raw)
-            path.chmod(0o600)
-            transfer = import_bundle(project, resolver, state, path, remote_sha)
+        transfer = import_received(project, resolver, state, raw, remote_sha)
     else:
         transfer = import_bundle(project, resolver, state, bundle, sha) if bundle else None
     kwargs = dict(resolver_root=resolver, state=state, retrieval_budget=retrieval_budget)

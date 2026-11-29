@@ -151,3 +151,35 @@ def test_key_only_configuration_sync_before_lookup(tmp_path, monkeypatch):
     with pytest.raises(auto.bridge.QuoteBridgeError, match="expired"):
         auto.prepare_configured(project, "debate", "work", environ={"WIKIDEBIA_QUOTE_RECEIPTS_KEY": KEY})
     assert calls == ["expired"]
+
+
+def test_fresh_empty_registry_is_refused_before_import():
+    raw = b'{"entries":[]}\n'
+    blob = snapshot.seal(raw, hashlib.sha256(raw[:-1]).hexdigest(), KEY, now=NOW)
+    class Response(io.BytesIO):
+        status = 200
+        headers = {}
+    class Opener:
+        def open(self, req, timeout):
+            return Response(blob)
+    with pytest.raises(snapshot.relay.bridge.QuoteBridgeError, match="registry_empty"):
+        snapshot.fetch(snapshot.DEFAULT_URL, KEY, opener=Opener(), now=NOW)
+
+
+def test_explicit_sync_no_work_no_retrieval(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("WIKIDEBIA_QUOTE_RECEIPTS_KEY", KEY)
+    monkeypatch.delenv("WIKIDEBIA_QUOTE_RECEIPTS_URL", raising=False)
+    monkeypatch.delenv("WIKIDEBIA_QUOTE_RESOLVER_ROOT", raising=False)
+    monkeypatch.delenv("WIKIDEBIA_QUOTE_RESOLVER_STATE", raising=False)
+    monkeypatch.setattr(snapshot, "fetch", lambda url, key: (RAW, SHA))
+    calls = []
+    def receive(project, resolver, state, raw, sha):
+        assert project == tmp_path and resolver == tmp_path / ".state/quote-resolver-code"
+        assert state == tmp_path / ".state/quote-resolver" and raw == RAW and sha == SHA
+        calls.append("import")
+        return {"entries": 1, "inserted": 1, "auto_publish": False}
+    monkeypatch.setattr(auto, "import_received", receive)
+    assert snapshot.main(["sync", "--project-root", str(tmp_path)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert calls == ["import"] and result["imported"]["inserted"] == 1
+    assert result["authenticated_and_fresh"] and not result["publication_authorized"]

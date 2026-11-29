@@ -1595,7 +1595,7 @@ def _ensure_active_quote_index(project_root: Path, state: Mapping[str, Any], wor
             raise QuoteIndexPreparationError("Index des citations anglaises incohérent : " + str(exc)) from exc
         root = os.environ.get("WIKIDEBIA_QUOTE_RESOLVER_ROOT")
         if not root and os.environ.get("WIKIDEBIA_QUOTE_RECEIPTS_KEY"):
-            root = str(project / ".state/quote-resolver-code")
+            root = str(project_root / ".state/quote-resolver-code")
         if not root:
             raise QuoteIndexPreparationError(
                 "Index des citations anglaises requis : " + str(exc) +

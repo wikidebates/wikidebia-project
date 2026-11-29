@@ -22,6 +22,9 @@ fi
   --key-file "$key" --docroot "$docroot"
 units="$HOME/.config/systemd/user"
 mkdir -p "$units"
+for name in wikidebia-quote-snapshot.service wikidebia-quote-snapshot.timer; do
+  [[ ! -L "$units/$name" && ( ! -e "$units/$name" || -f "$units/$name" ) ]]
+done
 # The renderer escapes all literal systemd arguments; no secret values in units.
 unit=$("$py" "$repo/deploy/render-quote-snapshot-service.py" "$repo" "$campaign" "$docroot")
 printf '%s\n' "$unit" > "$units/wikidebia-quote-snapshot.service"

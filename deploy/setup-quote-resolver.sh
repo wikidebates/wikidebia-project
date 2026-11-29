@@ -16,12 +16,14 @@ else:
 PY
 )
 [[ "$pin" =~ ^[a-f0-9]{40}$ ]]
+[[ ! -L .state ]]
+mkdir -p .state
 if [[ ! -e "$root" && ! -L "$root" ]]; then
-  git clone --no-checkout https://github.com/wikinuma/wikidebia-quote-resolver.git "$root"
+  git init --quiet "$root"
 fi
-[[ ! -L "$root" && -d "$root/.git" ]]
+[[ ! -L "$root" && -d "$root/.git" && ! -L "$root/.git" ]]
 if ! git -C "$root" cat-file -e "$pin^{commit}"; then
-  git -C "$root" fetch --no-tags https://github.com/wikinuma/wikidebia-quote-resolver.git "$pin"
+  git -C "$root" fetch --depth=1 --no-tags https://github.com/wikinuma/wikidebia-quote-resolver.git "$pin"
 fi
 # Read requirements from the reviewed Git object; never execute arbitrary HEAD.
 tmp=$(mktemp -d)
