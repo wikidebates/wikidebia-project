@@ -1,0 +1,26 @@
+{
+  "schema": "wikidebia-fr-publication-request-1.2",
+  "request_id": "capitalisme-resume-senile-273395",
+  "language": "fr",
+  "site": "https://fr.wikidebates.org",
+  "authorization": "explicit_user_request",
+  "pages": [
+    {
+      "page_id": "argument",
+      "old_title": "Le capitalisme est entré dans une phase sénile et pourrissante",
+      "new_title": "Le capitalisme est entré dans une phase sénile et pourrissante",
+      "source_revision_id": 273395,
+      "source_sha256": "b437f02591edbc87ce00ec26b81c545c4d100bebcd415814a5022fc0dfc5dde8",
+      "target_sha256": "20b99274c84971fce5378dde0aa508adefeb43fd7d3f7d433208b760c0a05057",
+      "before_file": "before/argument.wiki",
+      "after_file": "after/argument.wiki",
+      "summary_change_authorization": {
+        "decision": "explicit_user_request",
+        "action": "edit",
+        "instruction": "Oui"
+      },
+      "edit_summary": "Mise à jour du résumé et des références"
+    }
+  ],
+  "request_sha256": "e37e6c7d6463640e045b15b4866ccbde0edfd626829bcb2f0da5ec16340dee79"
+}

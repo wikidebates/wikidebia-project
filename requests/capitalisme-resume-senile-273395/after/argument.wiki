@@ -1,0 +1,26 @@
+{{Argument
+|initialisation=Argument pour@774
+|résumé=Quand quelques grands groupes contrôlent les décisions de production et de financement, ils peuvent capter une part des revenus des autres entreprises grâce à leur position dominante. Samir Amin voit dans cette concentration un trait du « capitalisme sénile ». Selon lui, les groupes dominants privilégient les placements financiers au détriment de l’investissement dans la production. La crise de 2008 illustre, dans cette lecture, la fragilité d’une économie organisée autour de ces revenus. Amin y voit une raison de changer les règles qui concentrent le pouvoir de décision entre les mains de ces groupes.
+|références-sitographiques={{Référence sitographique
+|page=Le capitalisme sénile
+|auteurs=Samir Amin
+|site=Nouveaux Cahiers du socialisme
+|date=15 juillet 2008
+|lien=https://www.cahiersdusocialisme.org/le-capitalisme-senile/
+}}{{Référence sitographique
+|page=Débâcle financière, crise systémique
+|auteurs=Samir Amin
+|site=L'aut'journal
+|date=3 novembre 2008
+|lien=https://www.lautjournal.info/20081103/debacle-financiere-crise-systemique
+}}
+|justifications={{Justification
+|page=Le capitalisme favorise des processus irrationnels notamment en économie
+|titre-affiché=Le capitalisme fonctionne en dépit de tout bon sens
+}}{{Justification
+|page=Le capitalisme est un système de plus en plus parasitaire
+|titre-affiché=Le capitalisme est un système de plus en plus parasitaire
+}}
+|rubriques=Économie, Politique
+|mots-clés=capitalisme, pourrissant, sénile
+}}

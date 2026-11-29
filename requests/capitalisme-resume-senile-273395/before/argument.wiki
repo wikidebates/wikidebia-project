@@ -1,0 +1,12 @@
+{{Argument
+|initialisation=Argument pour@774
+|justifications={{Justification
+|page=Le capitalisme favorise des processus irrationnels notamment en économie
+|titre-affiché=Le capitalisme fonctionne en dépit de tout bon sens
+}}{{Justification
+|page=Le capitalisme est un système de plus en plus parasitaire
+|titre-affiché=Le capitalisme est un système de plus en plus parasitaire
+}}
+|rubriques=Économie, Politique
+|mots-clés=capitalisme, pourrissant, sénile
+}}
