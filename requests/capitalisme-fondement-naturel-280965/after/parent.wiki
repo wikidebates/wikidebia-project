@@ -1,0 +1,33 @@
+{{Argument
+|justifications={{Justification
+|page=Le communisme a échoué
+|titre-affiché=Le communisme a échoué
+}}{{Justification
+|page=Le capitalisme est le pire des systèmes à l'exception de tous les autres
+|titre-affiché=Le capitalisme est le pire des systèmes à l'exception de tous les autres
+}}{{Justification
+|page=Les gens veulent le capitalisme et pas un autre système
+|titre-affiché=Les gens veulent le capitalisme et pas un autre système
+}}{{Justification
+|page=La sociale-démocratie a été jusqu'à présent le meilleur système, et c'est un capitalisme régulé
+|titre-affiché=La sociale-démocratie a été jusqu'à présent le meilleur système, et c'est un capitalisme régulé
+}}{{Justification
+|page=Le capitalisme a un fondement naturel
+|titre-affiché=Le capitalisme a un fondement naturel
+}}
+|objections={{Objection
+|page=Il existe de meilleures alternatives au capitalisme que le communisme
+|titre-affiché=Il faux créer de nouveaux systèmes
+}}{{Objection
+|page=Le capitalisme détruit par la force les expérimentations alternatives
+|titre-affiché=Le capitalisme détruit par la force les expérimentations alternatives
+}}{{Objection
+|page=La soi-disant absence d'alternative est une fable entretenue par les oligarques pour se maintenir au pouvoir
+|titre-affiché=La soi-disant absence d'alternative est une fable entretenue par les oligarques pour se maintenir au pouvoir
+}}{{Objection
+|page=Le capitalisme est un système criminel
+|titre-affiché=En laissant le capitalisme sans alternatives, on se rend complice de ses crimes
+}}
+|rubriques=Économie, Politique
+|mots-clés=Capitalisme
+}}

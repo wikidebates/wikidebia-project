@@ -1,0 +1,32 @@
+{
+  "schema": "wikidebia-fr-publication-request-1.2",
+  "request_id": "capitalisme-fondement-naturel-280965",
+  "language": "fr",
+  "site": "https://fr.wikidebates.org",
+  "authorization": "explicit_user_request",
+  "pages": [
+    {
+      "page_id": "parent",
+      "old_title": "Il n'y a pas d'alternative au capitalisme",
+      "new_title": "Il n'y a pas d'alternative au capitalisme",
+      "source_revision_id": 265313,
+      "source_sha256": "560477c60600b063ea549b01846cedb81c5cde6103025de1fcfe955f2bfd2eef",
+      "target_sha256": "fdf1740e90df31ccfbb50871de0245abdc1f2509c1f3ba9c5bb4c3bc5d2200ee",
+      "before_file": "before/parent.wiki",
+      "after_file": "after/parent.wiki",
+      "edit_summary": "Mise à jour des justifications"
+    },
+    {
+      "page_id": "debat",
+      "old_title": "Le capitalisme doit-il être renversé ?",
+      "new_title": "Le capitalisme doit-il être renversé ?",
+      "source_revision_id": 280965,
+      "source_sha256": "04a34122776b7265d92445c469e2203388cc8623ee7341172727905f4b3e031e",
+      "target_sha256": "9244c761a707e9966be993dc361e8575460f2b9b05f534c2db1f3d8d18373af2",
+      "before_file": "before/debat.wiki",
+      "after_file": "after/debat.wiki",
+      "edit_summary": "Mise à jour du plan argumentatif"
+    }
+  ],
+  "request_sha256": "813139b3d9430c1e212fed507278ac4e7f0efd6f22f1f6839a57b16f40ac5e64"
+}
