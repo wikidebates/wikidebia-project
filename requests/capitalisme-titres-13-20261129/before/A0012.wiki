@@ -1,0 +1,36 @@
+{{Argument
+|références-vidéographiques={{Référence vidéographique
+|titre=Agriculture : il est temps de tourner la page du productivisme et du néolibéralisme
+|auteur=Aurélie Trouvé
+|lien=https://peertube.stream/w/3e5e80d4-6538-4c9f-93f9-99194fd0e238
+}}
+|justifications={{Justification
+|page=Le capitalisme favorise les zones industrielles autour des villes et des bourgades
+|titre-affiché=Le capitalisme favorise les zones industrielles autour des villes et des bourgades
+}}{{Justification
+|page=Le capitalisme remplace les petits commerces par les grandes surfaces
+|titre-affiché=Le capitalisme remplace les petits commerces par les grandes surfaces
+}}{{Justification
+|page=Le capitalisme pousse à bétonner les territoires et construire des autoroutes
+|titre-affiché=Le capitalisme pousse à bétonner les territoires et construire des autoroutes
+}}{{Justification
+|page=A cause du capitalisme, les publicités nous envahissent
+|titre-affiché=A cause du capitalisme, les publicités nous envahissent
+}}{{Justification
+|page=Le capitalisme favorise l'agriculture intensive qui arase les paysages
+|titre-affiché=Le capitalisme favorise l'agriculture intensive qui arase les paysages
+}}{{Justification
+|page=Le capitalisme aliène et appauvrit les paysans
+|titre-affiché=Le capitalisme aliène et appauvrit les paysans
+}}
+|objections={{Objection
+|page=Ces maux sont dus à la surpopulation
+|titre-affiché=Ces maux sont dus à la surpopulation
+}}{{Objection
+|page=Seul le capitalisme permet de répondre à l'explosion démographique
+|titre-affiché=Seul le capitalisme permet de répondre à l'explosion démographique
+}}{{Objection
+|page=Peu à peu, le capitalisme corrige ses excès et réintroduit de la qualité de vie
+|titre-affiché=Peu à peu, le capitalisme corrige ses excès et réintroduit de la qualité de vie
+}}
+}}

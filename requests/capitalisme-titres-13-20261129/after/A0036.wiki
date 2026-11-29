@@ -1,0 +1,6 @@
+{{Argument
+|objections={{Objection
+|page=La croissance capitaliste répond de moins en moins aux besoins d'une population en forte croissance
+|titre-affiché=Il y répond de moins en moins
+}}
+}}

@@ -1,0 +1,250 @@
+{
+  "schema": "wikidebia-fr-publication-request-1.2",
+  "request_id": "capitalisme-titres-13-20261129",
+  "language": "fr",
+  "site": "https://fr.wikidebates.org",
+  "pages": [
+    {
+      "page_id": "A0183",
+      "old_title": "Ces maux sont dus à la surpopulation",
+      "new_title": "La dégradation des paysages et le recul de la paysannerie sont dus à la surpopulation",
+      "source_revision_id": 258058,
+      "source_sha256": "2c7af9cbd4002e5887b983734d339fb93f1bacf1647497eab6f05f1c7f875794",
+      "target_sha256": "2c7af9cbd4002e5887b983734d339fb93f1bacf1647497eab6f05f1c7f875794",
+      "before_file": "before/A0183.wiki",
+      "after_file": "after/A0183.wiki"
+    },
+    {
+      "page_id": "A0329",
+      "old_title": "Il y répond de moins en moins",
+      "new_title": "La croissance capitaliste répond de moins en moins aux besoins d'une population en forte croissance",
+      "source_revision_id": 254865,
+      "source_sha256": "6aaf782a7ff86e08109998f0c3ff326cf1d18c42c9d492f44544b46b7c31bca9",
+      "target_sha256": "6aaf782a7ff86e08109998f0c3ff326cf1d18c42c9d492f44544b46b7c31bca9",
+      "before_file": "before/A0329.wiki",
+      "after_file": "after/A0329.wiki"
+    },
+    {
+      "page_id": "A0622",
+      "old_title": "Cet accroissement se fait au détriment de travailleurs exploités",
+      "new_title": "Le développement économique sous le capitalisme se fait au détriment de travailleurs exploités",
+      "source_revision_id": 255301,
+      "source_sha256": "6aaf782a7ff86e08109998f0c3ff326cf1d18c42c9d492f44544b46b7c31bca9",
+      "target_sha256": "6aaf782a7ff86e08109998f0c3ff326cf1d18c42c9d492f44544b46b7c31bca9",
+      "before_file": "before/A0622.wiki",
+      "after_file": "after/A0622.wiki"
+    },
+    {
+      "page_id": "A0641",
+      "old_title": "Il en a surtout été la cause",
+      "new_title": "Le capitalisme a surtout provoqué les crises économiques qu'il a surmontées",
+      "source_revision_id": 263125,
+      "source_sha256": "6aaf782a7ff86e08109998f0c3ff326cf1d18c42c9d492f44544b46b7c31bca9",
+      "target_sha256": "6aaf782a7ff86e08109998f0c3ff326cf1d18c42c9d492f44544b46b7c31bca9",
+      "before_file": "before/A0641.wiki",
+      "after_file": "after/A0641.wiki"
+    },
+    {
+      "page_id": "A0642",
+      "old_title": "Ça, ce n’est pas un point de vue objectif : va-t-on accuser le capitalisme d’être a l’origine de la crise Covid-19 ?",
+      "new_title": "Imputer au capitalisme l'origine de la crise du Covid-19 est contestable",
+      "source_revision_id": 266215,
+      "source_sha256": "da1398bf831a0983c141988f616eb7e8d36ca0acf13c459df1d15e35b67c006f",
+      "target_sha256": "da1398bf831a0983c141988f616eb7e8d36ca0acf13c459df1d15e35b67c006f",
+      "before_file": "before/A0642.wiki",
+      "after_file": "after/A0642.wiki"
+    },
+    {
+      "page_id": "A0744",
+      "old_title": "Ces produits nous créent une dépendance délétère par rapport à eux",
+      "new_title": "Les produits dont le capitalisme stimule l'invention créent une dépendance néfaste à leur usage",
+      "source_revision_id": 253526,
+      "source_sha256": "6aaf782a7ff86e08109998f0c3ff326cf1d18c42c9d492f44544b46b7c31bca9",
+      "target_sha256": "6aaf782a7ff86e08109998f0c3ff326cf1d18c42c9d492f44544b46b7c31bca9",
+      "before_file": "before/A0744.wiki",
+      "after_file": "after/A0744.wiki"
+    },
+    {
+      "page_id": "A0901",
+      "old_title": "Ils représentent surtout l'opinion de leurs propriétaires",
+      "new_title": "Les médias capitalistes reflètent surtout l'opinion de leurs propriétaires",
+      "source_revision_id": 256770,
+      "source_sha256": "6aaf782a7ff86e08109998f0c3ff326cf1d18c42c9d492f44544b46b7c31bca9",
+      "target_sha256": "6aaf782a7ff86e08109998f0c3ff326cf1d18c42c9d492f44544b46b7c31bca9",
+      "before_file": "before/A0901.wiki",
+      "after_file": "after/A0901.wiki"
+    },
+    {
+      "page_id": "A0994",
+      "old_title": "Cet accroissement provoque des désastres écologiques",
+      "new_title": "La croissance de la production sous le capitalisme provoque des désastres écologiques",
+      "source_revision_id": 257080,
+      "source_sha256": "6aaf782a7ff86e08109998f0c3ff326cf1d18c42c9d492f44544b46b7c31bca9",
+      "target_sha256": "6aaf782a7ff86e08109998f0c3ff326cf1d18c42c9d492f44544b46b7c31bca9",
+      "before_file": "before/A0994.wiki",
+      "after_file": "after/A0994.wiki"
+    },
+    {
+      "page_id": "A0995",
+      "old_title": "Cet accroissement nous rend technodépendants",
+      "new_title": "La croissance de la production sous le capitalisme rend la société dépendante des technologies",
+      "source_revision_id": 268277,
+      "source_sha256": "6aaf782a7ff86e08109998f0c3ff326cf1d18c42c9d492f44544b46b7c31bca9",
+      "target_sha256": "6aaf782a7ff86e08109998f0c3ff326cf1d18c42c9d492f44544b46b7c31bca9",
+      "before_file": "before/A0995.wiki",
+      "after_file": "after/A0995.wiki"
+    },
+    {
+      "page_id": "A0996",
+      "old_title": "Cet accroissement se fait au détriment des droits des travailleurs",
+      "new_title": "La croissance de la production sous le capitalisme se fait au détriment des droits des travailleurs",
+      "source_revision_id": 269554,
+      "source_sha256": "6aaf782a7ff86e08109998f0c3ff326cf1d18c42c9d492f44544b46b7c31bca9",
+      "target_sha256": "6aaf782a7ff86e08109998f0c3ff326cf1d18c42c9d492f44544b46b7c31bca9",
+      "before_file": "before/A0996.wiki",
+      "after_file": "after/A0996.wiki"
+    },
+    {
+      "page_id": "A1568",
+      "old_title": "Cette émancipation était incomplète",
+      "new_title": "L'émancipation professionnelle des femmes soviétiques de Lénine à Brejnev était incomplète",
+      "source_revision_id": 259127,
+      "source_sha256": "b9a028f4572a2b8115daa0a3a93623e313f93a0ff13df2e3c6f102fa82d38ee6",
+      "target_sha256": "b9a028f4572a2b8115daa0a3a93623e313f93a0ff13df2e3c6f102fa82d38ee6",
+      "before_file": "before/A1568.wiki",
+      "after_file": "after/A1568.wiki"
+    },
+    {
+      "page_id": "A1793",
+      "old_title": "Ces problèmes sont dus à la relégation sociale et à l'échec scolaire",
+      "new_title": "Les problèmes attribués à la culture patriarcale de certains musulmans résultent de la relégation sociale et de l'échec scolaire",
+      "source_revision_id": 264002,
+      "source_sha256": "6aaf782a7ff86e08109998f0c3ff326cf1d18c42c9d492f44544b46b7c31bca9",
+      "target_sha256": "6aaf782a7ff86e08109998f0c3ff326cf1d18c42c9d492f44544b46b7c31bca9",
+      "before_file": "before/A1793.wiki",
+      "after_file": "after/A1793.wiki"
+    },
+    {
+      "page_id": "A1823",
+      "old_title": "Ce sont les wokes qui ont eux-mêmes utilisé et défini ce terme",
+      "new_title": "Les militants qualifiés de \"wokes\" ont eux-mêmes employé et défini le terme \"woke\"",
+      "source_revision_id": 253646,
+      "source_sha256": "52398d0d1b402da8acb25d7dc6778caa769918bd6c3727253e857a8555429403",
+      "target_sha256": "52398d0d1b402da8acb25d7dc6778caa769918bd6c3727253e857a8555429403",
+      "before_file": "before/A1823.wiki",
+      "after_file": "after/A1823.wiki"
+    },
+    {
+      "page_id": "A0012",
+      "old_title": "Le capitalisme enlaidit les paysages et détruit la paysannerie",
+      "new_title": "Le capitalisme enlaidit les paysages et détruit la paysannerie",
+      "source_revision_id": 268577,
+      "source_sha256": "3cfc6b9a057d4213b2bfa32bdd7376771778f485a0330641c9ff837abb98b647",
+      "target_sha256": "d2d2620852b5d50478cba90ed44317c8671e5c0b4c899c4a97eefb7dde8ea789",
+      "before_file": "before/A0012.wiki",
+      "after_file": "after/A0012.wiki",
+      "edit_summary": "Mise à jour des objections"
+    },
+    {
+      "page_id": "A0036",
+      "old_title": "Seule la croissance obtenue par le capitalisme permet de répondre à l'explosion démographique",
+      "new_title": "Seule la croissance obtenue par le capitalisme permet de répondre à l'explosion démographique",
+      "source_revision_id": 264480,
+      "source_sha256": "dc3ee745bef6491a51ca129e04651050f45926a29e3004c8069526136f42192b",
+      "target_sha256": "7dd2eab3c04cf4802306e51b862d5b2905953a87f3382fa885a9c4cac937510e",
+      "before_file": "before/A0036.wiki",
+      "after_file": "after/A0036.wiki",
+      "edit_summary": "Mise à jour des objections"
+    },
+    {
+      "page_id": "A0220",
+      "old_title": "Le capitalisme a permis un développement économique sans précédent",
+      "new_title": "Le capitalisme a permis un développement économique sans précédent",
+      "source_revision_id": 272147,
+      "source_sha256": "7bb2e9d8f33b93ccfdd8df35d3d8ac67a4ae9feea9e5afc020d635c60132446a",
+      "target_sha256": "8cff309e61b875200e5b6c12f491ee68f28fa052b2a8fdf797496f59864b78c6",
+      "before_file": "before/A0220.wiki",
+      "after_file": "after/A0220.wiki",
+      "edit_summary": "Mise à jour des objections"
+    },
+    {
+      "page_id": "A0229",
+      "old_title": "Le capitalisme a surmonté des crises économiques profondes",
+      "new_title": "Le capitalisme a surmonté des crises économiques profondes",
+      "source_revision_id": 261382,
+      "source_sha256": "124fcf629703f7ccc9bbb43dfcd967a4304ffc2da91d2ff406a70a32d5245cd2",
+      "target_sha256": "a817d2409639751d9ae51834dceb8d4d746aee9f947d84e67cdbe52f42db7b3c",
+      "before_file": "before/A0229.wiki",
+      "after_file": "after/A0229.wiki",
+      "edit_summary": "Mise à jour des objections"
+    },
+    {
+      "page_id": "A0276",
+      "old_title": "Le capitalisme pousse à l'invention de nouveaux produits",
+      "new_title": "Le capitalisme pousse à l'invention de nouveaux produits",
+      "source_revision_id": 268925,
+      "source_sha256": "c8959624f22159ef8d815e39f09e34e5019ac02528395b869427452118a5a3e9",
+      "target_sha256": "310cb81109ceece1b2e766f103492b5d168fe6d5bf12d270891be204b3d5b8c0",
+      "before_file": "before/A0276.wiki",
+      "after_file": "after/A0276.wiki",
+      "edit_summary": "Mise à jour des objections"
+    },
+    {
+      "page_id": "A0492",
+      "old_title": "L'état des médias capitalistes reflète les différents groupes humains qui sont les clients des médias",
+      "new_title": "L'état des médias capitalistes reflète les différents groupes humains qui sont les clients des médias",
+      "source_revision_id": 268129,
+      "source_sha256": "2bddd83ecb0853b3db467dff2f204e39a94ddcad1a4a28d252ca82b18c2bcc7b",
+      "target_sha256": "d35e7eb58d63379af7184eec5b1c72d37a4886efe0384e70ac5cfc49241dd302",
+      "before_file": "before/A0492.wiki",
+      "after_file": "after/A0492.wiki",
+      "edit_summary": "Mise à jour des objections"
+    },
+    {
+      "page_id": "A0621",
+      "old_title": "La production croît chaque année grâce au capitalisme",
+      "new_title": "La production croît chaque année grâce au capitalisme",
+      "source_revision_id": 258349,
+      "source_sha256": "a2a16b944762e4e2214ccadc60bb1191f9c5bbb18d26c7192f2470bdf18fa4dd",
+      "target_sha256": "e2402a068c7a6edefcfd8a390ec52242bdb15721d27ffd55234478481f077a3d",
+      "before_file": "before/A0621.wiki",
+      "after_file": "after/A0621.wiki",
+      "edit_summary": "Mise à jour des objections"
+    },
+    {
+      "page_id": "A1481",
+      "old_title": "De Lénine à Brejnev la femme soviétique s'est professionnellement émancipée",
+      "new_title": "De Lénine à Brejnev la femme soviétique s'est professionnellement émancipée",
+      "source_revision_id": 265864,
+      "source_sha256": "18067f1ebbf3c845e86786cde411932ecb59096e1b7ae0a254e216377ba17858",
+      "target_sha256": "eac07b586586bf7932b0197bdd40eee6123b755439c1f32f839e711ae401801c",
+      "before_file": "before/A1481.wiki",
+      "after_file": "after/A1481.wiki",
+      "edit_summary": "Mise à jour des objections"
+    },
+    {
+      "page_id": "A1733",
+      "old_title": "Certains musulmans véhiculent une culture patriarcale posant parfois problèmes",
+      "new_title": "Certains musulmans véhiculent une culture patriarcale posant parfois problèmes",
+      "source_revision_id": 254022,
+      "source_sha256": "271391514862fca972fc0b5243986875c77adf4a1759816e037988baccae0378",
+      "target_sha256": "2d603b70dbfac575224fb646135e8d6fa5bc7a66eba8a186c486ad83fc767749",
+      "before_file": "before/A1733.wiki",
+      "after_file": "after/A1733.wiki",
+      "edit_summary": "Mise à jour des objections"
+    },
+    {
+      "page_id": "A1752",
+      "old_title": "Le terme \"wokisme\" sert à qualifier tout et n'importe quoi",
+      "new_title": "Le terme \"wokisme\" sert à qualifier tout et n'importe quoi",
+      "source_revision_id": 280871,
+      "source_sha256": "7961bc39fd7dc3c0eca093737945af0f059c660408651b80517563eb6740311e",
+      "target_sha256": "40dddab66ce8c4d038e345a854b6c0ee0825e2387e3db14f3afd5e9d4a945fb3",
+      "before_file": "before/A1752.wiki",
+      "after_file": "after/A1752.wiki",
+      "edit_summary": "Mise à jour des objections"
+    }
+  ],
+  "authorization": "explicit_user_request",
+  "request_sha256": "bb397062fd7e8534ca252c34f73cf8f38929856d1f0f3b66ea7b2ebb1be88cdf"
+}

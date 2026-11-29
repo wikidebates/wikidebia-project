@@ -1,0 +1,6 @@
+{{Argument
+|objections={{Objection
+|page=Il y répond de moins en moins
+|titre-affiché=Il y répond de moins en moins
+}}
+}}

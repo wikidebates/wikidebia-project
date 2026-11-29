@@ -1,0 +1,41 @@
+{{Argument
+|citations={{Citation
+|citation=Le monde se porte beaucoup mieux aujourd’hui qu’hier. La pauvreté par exemple a globalement chuté de 42 % en 1981 à 8,6 % aujourd’hui. Moins de personnes vivent dans la pauvreté absolue aujourd’hui qu’en 1820, malgré une multiplication par 7 de la population mondiale.
+
+Les famines ont pratiquement disparu, elles sévissent surtout dans des pays comme la Corée du Nord, Cuba ou le Venezuela, pays dirigés par des dictateurs marxistes qui affament leurs populations.
+
+L’espérance de vie a doublé depuis 1900 et dépasse 72 ans. La plupart des maladies mortelles ont été éradiquées grâce aux découvertes médicales. Avons-nous oublié que la variole a provoqué la mort de 400 millions personnes dans le monde au XXe siècle ?
+
+Avons-nous oublié de quoi était constitué le repas classique d’un Français moyen il y a un siècle ? D’une soupe au chou ou aux fèves dans laquelle on trempait un morceau de pain de seigle. Ou qu’en 1900, le taux d’homicides était trois fois plus élevé qu’aujourd’hui ? (Pour plus de comparaisons, voir l’excellent ouvrage de Pierre-Antoine Delhommais et Marion Cocquet : Au bon vieux temps).
+|auteurs=Nicolas Lecaussin
+|article=Non, ce n'était pas mieux avant
+|ouvrage=Contrepoints
+|date=26/06/2021
+|lien=https://www.contrepoints.org/2021/06/26/400390-non-ce-netait-pas-mieux-avant
+}}
+|justifications={{Justification
+|page=Avec l'explosion démographique mondiale, seul le capitalisme permet de répondre aux besoins
+|titre-affiché=Avec l'explosion démographique mondiale, seul le capitalisme permet de répondre aux besoins
+}}{{Justification
+|page=La production croît chaque année grâce au capitalisme
+|titre-affiché=La production croît chaque année grâce au capitalisme
+}}
+|objections={{Objection
+|page=La majorité des pays sont tenus dans le sous-développement et la domination des pays riches
+|titre-affiché=La majorité des pays sont tenus dans le sous-développement et la domination des pays riches
+}}{{Objection
+|page=La croissance économique n'est pas un bienfait
+|titre-affiché=La croissance économique n'est pas un bienfait
+}}{{Objection
+|page=Les inégalités augmentent en même temps que la richesse des plus fortunés
+|titre-affiché=Cet accroissement ne bénéficie qu'à une minorité déjà bien favorisée
+}}{{Objection
+|page=Le développement économique sous le capitalisme se fait au détriment de travailleurs exploités
+|titre-affiché=Cet accroissement se fait au détriment de travailleurs exploités
+}}{{Objection
+|page=Les richesses du capitalisme s'accroissent au détriment des nations prolétaires du Sud
+|titre-affiché=Les richesses du capitalisme s'accroissent au détriment des nations prolétaires du Sud
+}}
+|rubriques=Économie, Politique
+|mots-clés=capitalisme, croissance, productivité, richesses, explosion démographique
+}}

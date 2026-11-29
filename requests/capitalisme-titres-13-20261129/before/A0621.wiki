@@ -1,0 +1,12 @@
+{{Argument
+|objections={{Objection
+|page=Cet accroissement provoque des désastres écologiques
+|titre-affiché=Cet accroissement provoque des désastres écologiques
+}}{{Objection
+|page=Cet accroissement nous rend technodépendants
+|titre-affiché=Cet accroissement nous rend technodépendants
+}}{{Objection
+|page=Cet accroissement se fait au détriment des droits des travailleurs
+|titre-affiché=Cet accroissement se fait au détriment des droits des travailleurs
+}}
+}}

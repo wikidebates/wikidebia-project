@@ -1,0 +1,9 @@
+{{Argument
+|objections={{Objection
+|page=Les médias capitalistes reflètent surtout l'opinion de leurs propriétaires
+|titre-affiché=Ils représentent surtout l'opinion de leurs propriétaires
+}}{{Objection
+|page=L'info devrait être présentée de façon impartiale, et non tronquée voire falsifiée dans le but de plaire au public
+|titre-affiché=Le clientélisme médiatique est dangereux pour la démocratie
+}}
+}}

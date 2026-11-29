@@ -1,0 +1,9 @@
+{{Argument
+|objections={{Objection
+|page=Le problème de surpopulation serait nettement moins néfaste sans le consumérisme
+|titre-affiché=À la surpopulation + le capitalisme
+}}{{Objection
+|page=La surpopulation est un faux problème créé à des fins de diversion
+|titre-affiché=La surpopulation est un faux problème créé à des fins de diversion
+}}
+}}

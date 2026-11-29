@@ -1,0 +1,21 @@
+{{Argument
+|citations={{Citation
+|citation=Mais ce triomphalisme excessif mérite que l'on s'y arrête un instant. De nombreuses études sociologiques ont montré que l'émancipation très réelle des femmes avait deux limites : leur présence purement symbolique dans les structures du pouvoir, et un système patriarcal qui se refusait à quitter la scène, y compris dans les familles urbaines. La rareté des appareils ménagers n'arrangeait rien. En, rentrant à la maison après une dure journée de travail, la femme avait encore trois bonnes heures de  tâches ménagères devant elle, d'où une fatigue chronique très répandue.
+|auteurs=Moshe Lewin
+|ouvrage=Le siècle soviétique
+|localisation=troisième partie: chapitre III: la modernité avec une torsion
+|page=395-396
+|édition=Fayard/Le Monde diplomatique
+|lieu=Paris
+|date=2003
+}}{{Citation
+|citation=Dans les années soixante, L'Etat a fait des efforts "héroîques" pour accroitre la production d'appareils ménagers et a obtenu des résultats satisfaisants, mais on restait loin du niveau qu'il aurait fallu atteindre.
+|auteurs=Moshe Lewin
+|ouvrage=Le siècle soviétique
+|localisation=troisième partie, cha)pitre III : la modernité avec une torsion
+|page=396
+|édition=Fayard/Le Monde diplomatique
+|lieu=Paris
+|date=2003
+}}
+}}

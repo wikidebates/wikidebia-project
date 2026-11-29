@@ -1,0 +1,81 @@
+{{Argument
+|résumé=Il n'y a aucun consensus quant à ce qu'un fourre-tout tel que "wokisme" est censé contenir, et pour cause, l'absence de définition de ce terme est ce qui fait tout son intérêt vu que ça permet à l'extrême droite d'y ranger tout ce qu'elle veut selon les circonstances.
+|citations={{Citation
+|citation=Tout est devenu de sa faute. Absolument tout. La mise en examen d’Agnès Buzyn ? Le «wokisme», selon la secrétaire d’Etat à la Jeunesse, Sarah el-Haïry. La montée du RN ? Le wokisme, selon l’essayiste Rachel Khan sur LCI. La fin des messes en latin ? Le wokisme, d’après le philosophe Michel Onfray. L’empaquetage de l’Arc de triomphe par Christo ? Des salariés qui demandent égalité de traitement et ''«inclusivité»'' en entreprise ? Saloperie de wokisme… Sandrine Rousseau ? Ambassadrice du wokisme ! Wokisme encore. Wokisme toujours. Vous ne voyez aucun rapport ? C’est normal. Il n’y en a pas. Peu importe, le wokisme tu dénonceras.
+|auteurs=Simon Blin
+|article=En 2022, le «wokisme» tu dénonceras
+|ouvrage=Libération
+|date=22 septembre 2021
+|lien=https://www.liberation.fr/idees-et-debats/en-2022-le-wokisme-tu-denonceras-20210922_Q3PM6RALFFD4HD6A727EJKUMZA/
+}}{{Citation
+|citation=D'une manière générale, en se refusant à donner une définition rigoureuse de son adversaire, l'anti-"wokiste" se limite à fustiger excès et médiocrité dans des domaines très divers sans que l'on ne puisse percevoir ce qui rattache la variété de ces occurrences à une essence commune.
+|auteurs=Alain Policar
+|ouvrage=Le wokisme n'existe pas: la fabrication d'un mythe
+|localisation=Conclusion: un "wokisme" introuvable
+|page=131
+|édition=Le bord de l'eau
+|date=2024
+}}{{Citation
+|citation=« Wokisme » partout, définition nulle part.
+|auteurs=Cyprien Caddeo
+|article=Alain Policar : « Les conservateurs nomment “wokisme” tout ce qu’ils n’aiment pas »
+|ouvrage=L'Humanité
+|date=2 mai 2024
+|lien=https://www.humanite.fr/politique/wokisme/alain-policar-les-conservateurs-nomment-wokisme-tout-ce-quils-naiment-pas
+}}{{Citation
+|citation=Ce n'est d'ailleurs pas du tout un hasard que la définition de 'woke' soit difficile à poser : les conservateurs n'ont aucun intérêt à ce que l'on puisse définir le terme.
+|auteurs=Albin Wagener
+}}{{Citation
+|citation=Pour François Cusset, le woke n'existe pas
+
+"Ce n'est pas parce qu'il est passé dans le dictionnaire qu'il existe. Il n'y a '''pas d'unité à ce concept'''. Vous avez remarqué qu'on emploie souvent le "isme", ce qui prouve que c'est principalement '''un fantasme de la droite réactionnaire''' qu'elle a mis sur le marché des fantasmes politiques, ce qui d'ailleurs lui a valu certains succès électoraux ; c'est un '''courant de mode dans les entreprises''' pour se refaire une virginité sociale ou de genre, mais ca ne recoupe rien de cohérent et d'unitaire.
+|auteurs=François Cusset
+|article=Qu'est-ce que le wokisme ?
+|ouvrage=Radio France
+|date=11 juin 2022
+|lien=https://www.radiofrance.fr/franceculture/podcasts/repliques/qu-est-ce-que-le-wokisme-3619967
+}}{{Citation
+|citation=En France, le mot n’a aucun contenu sémantique sérieux, si ce n’est de vouloir détruire l’adversaire qu’on désigne ainsi, de manière malhonnête parce qu’il s’agit de faire croire qu’il y a là un ennemi dangereux pour la République.
+|auteurs=Florent Le Du
+|article=Diabolisation de la gauche. « User du mot “wokisme” sert une propagande politique »
+|ouvrage=L'Humanité
+|date=6 novembre 2021
+|lien=https://www.humanite.fr/politique/woke/diabolisation-de-la-gauche-user-du-mot-wokisme-sert-une-propagande-politique-726320
+}}
+|références-sitographiques={{Référence sitographique
+|lien=https://www.washingtonpost.com/politics/2022/12/05/desantis-florida-woke-critical-race-theory/
+|page=What does woke mean to Ron DeSantis? Whatever he wants it to mean.
+|site=Washington Post
+|date=5 décembre 2022
+}}
+|justifications={{Justification
+|page=L'ultradroite qualifie de "woke" toutes les idées avec lesquelles elle n'est pas d'accord
+|titre-affiché=à force de voir des wokes partout, on en vient à des situations absurdes
+}}{{Justification
+|page=Il n'y a même pas de consensus au sein de l'extrême droite sur ce qui est woke ou pas
+|titre-affiché=Il n'y a même pas de consensus au sein de l'extrême droite sur ce qui est woke ou pas
+}}{{Justification
+|page=L'écrasante majorité des concepts assimilés au wokisme ne correspondent en rien à ses tentatives de définition
+|titre-affiché=L'écrasante majorité des concepts assimilés au wokisme ne correspondent en rien à ses tentatives de définition
+}}{{Justification
+|page=Le terme "woke" englobe des concepts qui existaient déjà longtemps avant la réappropriation du terme par l'extrême droite
+|titre-affiché=Le terme "woke" englobe des concepts qui existaient déjà longtemps avant la réappropriation du terme par l'extrême droite
+}}{{Justification
+|page=La non-adhésion au climatonégationnisme est une raison suffisante pour être qualifié de "woke"
+|titre-affiché=La non-adhésion au climatonégationnisme est une raison suffisante pour être qualifié de "woke"
+}}{{Justification
+|page=Toute marque d'opposition au racisme et la lgbtphobie, même symbolique, est qualifiée de "woke"
+|titre-affiché=Toute marque d'opposition au racisme et la lgbtphobie, même symbolique, est qualifiée de "woke"
+}}{{Justification
+|page=Les tentatives de définition du wokisme font du cherry picking et occultent ses usages les plus contestables
+|titre-affiché=Les tentatives de définition du wokisme font du cherry picking et occultent ses usages les plus contestables
+}}
+|objections={{Objection
+|page=Les militants qualifiés de "wokes" ont eux-mêmes employé et défini le terme "woke"
+|titre-affiché=Ce sont les wokes qui ont eux-mêmes utilisé et défini ce terme
+}}{{Objection
+|page=Il y a des études universitaires qui définissent le wokisme
+|titre-affiché=Il y a des études universitaires qui définissent le wokisme
+}}
+|mots-clés=wokisme
+}}

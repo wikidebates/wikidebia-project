@@ -1,0 +1,17 @@
+{{Argument
+|résumé=La femme soviétique s'est ainsi insérée dans la vie active selon le principe "à travail égal salaire égal", valable dans toutes les professions, et non seulement comme en France dans la Fonction Publique. Elle a également accédé à de très hautes fonctions scientifiques ; on a vu ainsi en juin 1963, pour la première fois dans le monde, une femme soviétique cosmonaute se déplacer dans l'espace.
+|citations={{Citation
+|citation=Et de fait les femmes sont devenues une composante importante de la main-d'oeuvre dans tous les secteurs-clé. En 1970, leur niveau d'instruction s'est considérablement élevé ; elles étaient bien représentées dans les professions techniques et très présentes dans la recherche scientifique. Mironov (historien et statisticien russe ND JDP ) a raison de souligner qu'aucun autre pays au monde n'a connu une telle professionnalisation et une telle accuturation des femmes".
+|auteurs=Moshe Lewin
+|ouvrage=Le siècle soviétique
+|localisation=le siècle soviétique. La Russie dans son cheminement historique chapitre III. La modernité avec une torsion
+|page=395
+|édition=Fayard/Le Monde diplomatique
+|lieu=Paris
+|date=2003
+}}
+|objections={{Objection
+|page=Cette émancipation était incomplète
+|titre-affiché=Cette émancipation était incomplète
+}}
+}}

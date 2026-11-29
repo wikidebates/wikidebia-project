@@ -1,0 +1,20 @@
+{{Argument
+|objections={{Objection
+|page=L'omniprésence de la publicité impacte nos schémas cognitifs au profit du consumérisme sauvage
+|titre-affiché=Produits dont la nécessité a été fabriquée artificiellement
+}}{{Objection
+|page=Les produits dont le capitalisme stimule l'invention créent une dépendance néfaste à leur usage
+|titre-affiché=Ces produits nous créent une dépendance délétère par rapport à eux
+}}{{Objection
+|page=La faébrication de ces produits est polluante et gourmande en ressources naturelles
+|titre-affiché=La faébrication de ces produits est polluante et gourmande en ressources naturelles
+}}{{Objection
+|page=Les produits créés sont souvent néfaste à notre qualité de vie
+|titre-affiché=Les produits créés sont souvent néfaste à notre qualité de vie
+}}{{Objection
+|page=La technocratie prend des allures de plus en plus dystopiques
+|titre-affiché=La course à la technologie prend des allures dystopiques
+}}
+|rubriques=Économie, Politique
+|mots-clés=Capitalisme
+}}

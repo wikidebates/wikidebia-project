@@ -1,0 +1,17 @@
+{{Argument
+|objections={{Objection
+|page=Le capitalisme a surtout provoqué les crises économiques qu'il a surmontées
+|titre-affiché=Il en a surtout été la cause
+}}{{Objection
+|page=Imputer au capitalisme l'origine de la crise du Covid-19 est contestable
+|titre-affiché=Ça, ce n’est pas un point de vue objectif : va-t-on accuser le capitalisme d’être a l’origine de la crise Covid-19 ?
+}}{{Objection
+|page=Que le capitalisme ait survécu aux crises n'a pas empêché ces dernières d'avoir des effets cataclysmiques
+|titre-affiché=Que le capitalisme ait survécu aux crises n'a pas empêché ces dernières d'avoir des effets cataclysmiques
+}}{{Objection
+|page=L'humanité a payé très cher le prix de la pérénnité du capitalisme
+|titre-affiché=L'humanité a payé très cher le prix de la pérénnité du capitalisme
+}}
+|rubriques=Économie, Politique
+|mots-clés=Capitalisme
+}}

@@ -1,0 +1,18 @@
+{{Argument
+|citations={{Citation
+|citation=« Être woke est définitivement une expérience noire […]. [C’est] comprendre ce que vos ancêtres ont traversé. Être en contact avec la lutte que notre peuple a menée ici et comprendre que nous nous battons depuis le jour où nous avons atterri ici<sup>[https://www.fondapol.org/etude/lideologie-woke-1-anatomie-du-wokisme/#note4_2 3]</sup>. » Si le terme vient se détacher partiellement des luttes afro-américaines lorsque Erykah Badu soutient en 2012 les actions de Pussy Riot, il ne se propage de manière significative qu’à partir du moment où '''le mouvement Black Lives Matter s’en empare''' en 2013 et 2014<sup>[https://www.fondapol.org/etude/lideologie-woke-1-anatomie-du-wokisme/#note4_3 4]</sup>.
+
+'''Contrairement à ce que l’on peut lire très souvent, le terme « woke » n’est donc pas d’abord un anathème créé par ses adversaires mais une auto- désignation'''. Son caractère péjoratif ne se développera que progressivement, dans les feux de la critique. D’ailleurs, en 2016, le documentaire sur le mouvement Black Lives Matter réalisé avec certains membres du mouvement s’intitulait Stay Woke: The Black Lives Matter Movement<sup>[https://www.fondapol.org/etude/lideologie-woke-1-anatomie-du-wokisme/#note4_4 5]</sup>. En 2018, le quotidien Le Monde considérait encore qu’« être woke » avait plus ou moins pour synonyme « être cool » dans la culture noire américaine<sup>[https://www.fondapol.org/etude/lideologie-woke-1-anatomie-du-wokisme/#note4_5 6]</sup>.
+
+'''Ce terme se prête également à une définition relativement précise'''. Radio- Canada, par exemple, utilise la définition suivante : « Dans un contexte de combat en matière de justice sociale, cette expression définit quelqu’un qui est sensibilisé aux injustices qui peuvent avoir lieu autour de lui. On utilise souvent cette expression en opposition à “être endormi”, soit ne pas être éduqué sur les enjeux socio-économiques et sur les questions raciales<sup>[https://www.fondapol.org/etude/lideologie-woke-1-anatomie-du-wokisme/#note4_6 7]</sup>. »
+|auteurs=Pierre Valentin
+|article=Anatomie du wokisme
+|ouvrage=Fondapol
+|date=Juillet 2021
+|lien=https://www.fondapol.org/etude/lideologie-woke-1-anatomie-du-wokisme/
+}}
+|objections={{Objection
+|page=Le terme a été dénaturé et a fait l'objet d'une réappropriation
+|titre-affiché=Avec sa réappropriation par les groupes  réactionnaires, le terme "woke" a perdu sa signification originelle
+}}
+}}

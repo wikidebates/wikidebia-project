@@ -1,0 +1,32 @@
+{{Argument
+|résumé=L'homophobie est encore très répandue parmi les musulmans, ainsi que l'intolérance religieuse ou une vision patriarcale de la femme. Sans parler de problèmes tels que les mariages forcés, les crimes d'honneur, l'excision, qui sont marginaux mais existent encore dans les communautés de l'immigration ou les quartiers ghettoïsés.
+|justifications={{Justification
+|page=L'homophobie est importante parmi les musulmans, comme l'indiquent des sondages
+|titre-affiché=L'homophobie est importante parmi les musulmans, comme l'indiquent des sondages
+}}{{Justification
+|page=Certains migrants musulmans sont intolérants et véhiculent des persécutions relgieuses
+|titre-affiché=Certains migrants musulmans sont intolérants et véhiculent des persécutions religieuses
+}}{{Justification
+|page=L'antisémitisme qui gangrène les pays musulmans rejaillit sur l'immigration de ces pays
+|titre-affiché=L'antisémitisme qui gangrène les pays musulmans rejaillit sur l'immigration de ces pays
+}}
+|objections={{Objection
+|page=Les problèmes attribués à la culture patriarcale de certains musulmans résultent de la relégation sociale et de l'échec scolaire
+|titre-affiché=Ces problèmes sont dus à la relégation sociale et à l'échec scolaire
+}}{{Objection
+|page=La grande majorité des musulmans ne pose pas de problèmes, ceux-ci concernent quelques islamistes marginaux
+|titre-affiché=La grande majorité des musulmans ne pose pas de problèmes, ceux-ci concernent quelques islamistes marginaux
+}}{{Objection
+|page=L'intolérance, l'homophobie et l'antisémitisme sont surtout caractéristiques de l'extrême droite
+|titre-affiché=L'intolérance, l'homophobie et l'antisémitisme sont surtout caractéristiques de l'extrême droite
+}}{{Objection
+|page=Sans arrêt critiquer des musulmans ou l'islam alimente les stéréotypes racistes
+|titre-affiché=Sans arrêt critiquer des musulmans ou l'islam alimente les stéréotypes racistes
+}}{{Objection
+|page=Les pays européens ont besoin des valeurs véhiculées par les musulmans
+|titre-affiché=Les pays européens ont besoin des valeurs véhiculées par les musulmans
+}}{{Objection
+|page=L'islam affirme la croyance en Dieu, qui lutte contre le nihilisme qui ronge nos sociétés
+|titre-affiché=L'islam affirme la croyance en Dieu, qui lutte contre le nihilisme qui ronge nos sociétés
+}}
+}}
