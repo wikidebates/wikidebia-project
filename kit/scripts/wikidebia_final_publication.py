@@ -1224,12 +1224,12 @@ def _migrate_english_plan_after_kit_change(
         return new_plans, new_preflight, new_authorization
 
 
-def _check_current_portable_package(project_root, release_copy, *, remote_execution_started=False):
+def _check_current_portable_package(project_root, release_copy, *, remote_execution_started=False, synchronize=False):
     from wikidebia_quote_auto import check_portable_package
     from wikidebia_quote_bridge import QuoteBridgeError
     from wikidebia_published_quote_contract import PublishedQuoteError
     try:
-        return check_portable_package(project_root, release_copy)
+        return check_portable_package(project_root, release_copy, synchronize=synchronize)
     except (QuoteBridgeError, PublishedQuoteError, ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
         reason = str(exc) if isinstance(exc, (QuoteBridgeError, PublishedQuoteError)) else type(exc).__name__
         raise FinalPublicationError("Attestations portables à vérifier hors Codex : " + reason,
@@ -1552,7 +1552,7 @@ def publish_final_release(
             )
             if baseline["fr"]["mode"] == PRESERVED_IMPORT_MODE:
                 _verify_preserved_preflight(release_copy, baseline, preflight)
-            _check_current_portable_package(project_root, release_copy)
+            _check_current_portable_package(project_root, release_copy, synchronize=True)
             quote_check = _quote_preflight(project_root,debate_id,work_id,release_copy)
             authorization = _authorization(state_dir, baseline, preflight, revalidation=revalidation,
                                            quote_check=quote_check)
@@ -1579,7 +1579,8 @@ def publish_final_release(
                 project_root, debate_id, release_copy, state_dir, baseline, plans, preflight, authorization
             )
             if resuming:
-                _check_current_portable_package(project_root, release_copy, remote_execution_started=True)
+                _check_current_portable_package(project_root, release_copy, remote_execution_started=True,
+                                                synchronize=True)
                 _fresh_quote_resume(project_root,debate_id,work_id,release_copy,authorization,plans)
         if verified_receipts is not None:
             en_receipt = verified_receipts[0]
