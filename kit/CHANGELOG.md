@@ -570,3 +570,8 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 - Contrôle des noms d’auteurs et des annotations de crédit ; pas de normalisation automatique ni de découpage des noms d’organismes.
 - Revue contextuelle des résumés directs ; préservation des attributions nécessaires et des textes verrouillés.
 - Tests ciblés, norme 1.2.93, validation de livraison requise avant fusion.
+
+## Consultation du registre privé limitée en amont aux liens MIA — 30 novembre 2026
+
+- Filtre hors ligne des liens littéraux des citations verrouillées avant validation de la configuration, téléchargement, import ou consultation du registre privé. Les débats sans candidat MIA passent directement à la traduction ordinaire ; les débats mixtes transmettent uniquement les candidats MIA.
+- Conserve les règles du résolveur épinglé, le contrôle d'unicité public, les erreurs de transfert pour les citations éligibles et les verrous éditoriaux.

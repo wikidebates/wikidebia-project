@@ -6,6 +6,7 @@ import json
 import pytest
 
 import wikidebia_quote_auto as auto
+from test_wikidebia_quote_bridge import item
 import wikidebia_quote_receipt_snapshot as snapshot
 
 KEY = "a" * 64
@@ -123,7 +124,7 @@ def test_key_only_configuration_sync_before_lookup(tmp_path, monkeypatch):
     for path in (project, workspace):
         path.mkdir(mode=0o700)
     monkeypatch.setattr(auto.bridge, "snapshot",
-                        lambda *a: (workspace, "e"*64, [{"id": "C1"}], {"C1": "A1"}))
+                        lambda *a: (workspace, "e"*64, [item("A0001-C001")], {"A0001-C001": "A0001"}))
     calls = []
     def fetch(url, key):
         assert url == snapshot.DEFAULT_URL and key == KEY

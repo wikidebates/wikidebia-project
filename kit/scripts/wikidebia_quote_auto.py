@@ -5,6 +5,7 @@ import argparse
 from collections import Counter
 import json
 import os
+import re
 from pathlib import Path
 import tempfile
 
@@ -51,9 +52,30 @@ def import_received(project, resolver, state, raw, sha):
         return import_bundle(project, resolver, state, path, sha)
 
 
+# Cheap, offline, conservative gate. The pinned resolver remains authoritative
+# for canonical MIA paths, revision binding, receipt matching and revalidation.
+# Match the literal host, never a mention of it in a title, label or query.
+_MIA_LINK = re.compile(
+    r"(?:https?://|//)?(?:www\.)?marxists\.org(?::[0-9]+)?"
+    r"(?:[/?#][^\s<>{}\[\]|\"\x27]*)?", re.I
+)
+_COMMENT = re.compile(r"<!--.*?-->", re.S)
+
+
+def potential_mia_link(item):
+    """Only a literal MIA link can justify opening the private registry."""
+    link = bridge.parameter_pairs(item["source_parameters"]).get("lien", "")
+    link = _COMMENT.sub("", link).strip()
+    # MediaWiki's labelled external link: only the URL, not its label.
+    if link.startswith("[") and not link.startswith("[[") and link.endswith("]"):
+        parts = link[1:-1].strip().split(maxsplit=1)
+        link = parts[0] if parts else ""
+    return _MIA_LINK.fullmatch(link) is not None
+
+
 def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
                        retrieval_budget=300):
-    """Lookup all receipts first; search only exact registry misses, never failures.
+    """Lookup eligible MIA receipts first; search only exact misses, never failures.
 
     An unconfigured installation retains the explicit manual workflow. No
     candidate becomes a translation or a rights attestation automatically.
@@ -69,13 +91,22 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     transport = env.get("WIKIDEBIA_QUOTE_RECEIPTS_TRANSPORT") or (
         "private_https" if url and not url.endswith(".enc") else "encrypted_snapshot")
     remote = bool(url or key or env.get("WIKIDEBIA_QUOTE_RECEIPTS_TRANSPORT"))
+    default = project / ".state/quote-resolver"
+    # An unconfigured workflow keeps its previous fast path. With any private
+    # configuration, inspect the locked citations before validating credentials,
+    # opening private state, downloading/importing receipts or running the resolver.
+    if not any((state, bundle, sha, remote)) and not (default / "works.sqlite3").is_file():
+        return None
+    workspace, lock, items, owners = bridge.snapshot(project, debate, work)
+    eligible = {item["id"] for item in items if potential_mia_link(item)}
+    if not eligible:
+        return None
     if remote and (not key or bundle or sha or
                    transport not in {"encrypted_snapshot", "private_https"} or
                    (transport == "private_https" and not url)):
         raise bridge.QuoteBridgeError("incomplete_private_quote_relay_configuration")
     if remote and not root:
         root = str(project / ".state/quote-resolver-code")
-    default = project / ".state/quote-resolver"
     if remote and not state:
         state = str(default)
     if not state and (default / "works.sqlite3").is_file():
@@ -88,9 +119,6 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     mode = env.get("WIKIDEBIA_QUOTE_RESOLVER_MODE", "integrated")
     if mode not in runner.MODES:
         raise bridge.QuoteBridgeError("invalid_automatic_quote_mode")
-    workspace, lock, items, owners = bridge.snapshot(project, debate, work)
-    if not items:
-        return None
     if remote:
         if transport == "encrypted_snapshot":
             from wikidebia_quote_receipt_snapshot import fetch, DEFAULT_URL
@@ -103,9 +131,12 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
         transfer = import_bundle(project, resolver, state, bundle, sha) if bundle else None
     kwargs = dict(resolver_root=resolver, state=state, retrieval_budget=retrieval_budget)
     lookup = runner.prepare(project, debate, work, mode="prepared",
-                            audit_budget=audit_budget, **kwargs)
+                            audit_budget=audit_budget, citation_ids=eligible, **kwargs)
     missing = set()
-    rows = {}
+    # Retain full occurrence accounting, but do not send unrelated citations
+    # to the resolver. These go directly through the ordinary AI route.
+    rows = {item["id"]: "ai_translation_required" for item in items
+            if item["id"] not in eligible}
     candidates = []
 
     def consume(result, expected):
@@ -136,7 +167,7 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
         if seen != expected:
             raise bridge.QuoteBridgeError("automatic_quote_coverage_mismatch")
 
-    consume(lookup, {item["id"] for item in items})
+    consume(lookup, eligible)
     searched = None
     if missing and mode == "integrated":
         remaining = audit_budget - lookup["fresh_audit_requests"]
@@ -175,7 +206,7 @@ def main(argv=None):
         reason = str(exc) if isinstance(exc, bridge.QuoteBridgeError) else type(exc).__name__
         print(json.dumps({"status": "blocked", "reason": reason, "publication_authorized": False}))
         return 1
-    print(json.dumps(result or {"status": "not_configured_or_no_citations", "publication_authorized": False}, sort_keys=True))
+    print(json.dumps(result or {"status": "not_configured_or_no_mia_citations", "publication_authorized": False}, sort_keys=True))
     return 0
 
 
