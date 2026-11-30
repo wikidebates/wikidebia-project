@@ -2189,7 +2189,7 @@
     {
       "path": "tests/test_editorial_orchestration_schemas_1273.py",
       "size_bytes": 4216,
-      "sha256": "57931dbb31a1fb80accdba261cb12513d714298a918f641f8f4ec7b8cad31462"
+      "sha256": "d7fcdb421758e42b2b89a26225ccdbec07979a231f5f005e46e9049a399bb4f4"
     },
     {
       "path": "tests/test_files_batches_workflow.py",
