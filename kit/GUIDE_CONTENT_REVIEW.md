@@ -97,6 +97,8 @@ La finalisation vérifie notamment :
 - la densité informative et la non-redondance des sous-parties ;
 - l’présence obligatoire d’une rubrique « Enjeux du débat » qui expose au moins deux conséquences concrètes sans recopier le graphe ;
 - l’absence de point final dans une simple notice `<ref>` ; toute note conservant un point doit être une phrase complète attestée par SHA-256 ;
+- pour les résumés nouveaux ou substantiellement réécrits, l’exposition directe et impersonnelle du raisonnement : supprimer les attributions dispensables (`selon X`, `X estime que`, `X y voit`), sans changer la modalité ni transformer une hypothèse en fait établi. Si un auteur doit être nommé pour comprendre la proposition, expliquer pourquoi dans `summary_rationale` ; les résumés historiques préservés ne sont pas réécrits pour ce motif ;
+- pour toute référence reconstruite, un nom de personne ou d’organisme vérifié par élément de `metadata.authors`, sans `(dir.)`, `(éd.)`, `avec` ni autre annotation de crédit. Les personnes distinctes sont séparées ; une conjonction qui appartient à un nom d’organisme est conservée. Vérifier les responsabilités documentaires avant de changer les noms, et ne pas réécrire une citation historique verrouillée ;
 - pour les résumés nouveaux ou explicitement réécrits, l’absence de métadiscours et d’auto-objection ; les résumés historiques préservés ne sont pas réécrits pour ce motif ;
 - pour les résumés nouveaux ou explicitement réécrits, la présence réelle de l’expression attestant la force du résumé ;
 - la vérification explicite des affirmations chiffrées lorsqu’elles existent.

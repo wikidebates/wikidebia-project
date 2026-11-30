@@ -111,7 +111,11 @@ Chaque argument reçoit un titre canonique et un displayed title idiomatiques, d
 
 Les relations, occurrences, orientations et profondeurs sont linguistiquement neutres : elles ne peuvent pas être modifiées pendant cette phase.
 
+Pour le `summary`, traduire le raisonnement directement lorsque le français l’expose directement, sans ajouter de tournure `according to X` ou `X argues that`. Ne pas supprimer une attribution nécessaire ou historiquement présente dans la source verrouillée ; la traduction reste fidèle. Dans la revue sémantique, justifier toute attribution qui serait indispensable au sens.
+
 ### Références anglaises
+
+Pour les nouvelles notices anglaises, `metadata.authors` contient un nom vérifié par élément, sans annotation de rôle (`(ed.)`, `(eds.)`, `with`, etc.) ni coordination de plusieurs personnes. Les conjonctions faisant partie du véritable nom d’un organisme sont conservées. Le rendu `authors=` sépare les noms par `, `. Ne pas modifier une attribution historique verrouillée sans autorisation ni déduire automatiquement un auteur de la mention d’un collaborateur.
 
 Une référence française n'est **jamais traduite comme notice anglaise**. Pour chaque référence française pertinente, rechercher si une version anglaise réelle existe : édition ou traduction anglaise publiée, publication originale anglaise, version anglaise officielle d'une page ou d'un rapport, version audiovisuelle anglaise officielle, ou autre équivalent documentaire vérifiable.
 

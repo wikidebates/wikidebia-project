@@ -5,6 +5,7 @@ from typing import Any
 
 from .package import PackageContext
 from .wikicode import documentary_date_is_machine
+from .author_format import author_entry_issues, possible_joined_author_names
 
 
 def _fold(value: Any) -> str:
@@ -41,6 +42,16 @@ def validate_sources(ctx: PackageContext) -> None:
         usage = source.get("usage", [])
         verification = source.get("verification") or {}
         metadata = source.get("metadata") or {}
+        authors_raw = metadata.get("authors")
+        if isinstance(authors_raw, list):
+            for author in authors_raw:
+                if not isinstance(author, str):
+                    continue
+                issues = author_entry_issues(author)
+                if issues:
+                    ctx.report.error("WDV-DOC-007", f"Un élément auteur de {sid} contient une liste ou une annotation de crédit", path=ctx.core_paths()["sources"], details={"source_id": sid, "actual": author, "issues": issues})
+                if possible_joined_author_names(author):
+                    ctx.report.info("WDV-DOC-007", f"Vérifier si {sid} réunit plusieurs personnes dans un seul élément auteur", path=ctx.core_paths()["sources"], details={"source_id": sid, "actual": author})
         documentary_date = metadata.get("date")
         if isinstance(documentary_date, str) and documentary_date_is_machine(documentary_date):
             ctx.report.error("WDV-DOC-005", f"La date documentaire de la source {sid} est au format machine; utiliser le langage naturel", path=ctx.core_paths()["sources"], details={"source_id": sid, "value": documentary_date})

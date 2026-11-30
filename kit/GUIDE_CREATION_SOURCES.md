@@ -108,3 +108,5 @@ exécutée par le kit pendant la préparation ou l'import.
 ```sh
 python -m pytest -q kit/tests/test_wikidebia_creation_sources.py
 ```
+
+Pour une notice retenue, `metadata.authors` contient exactement un nom de personne ou d’organisme vérifié par élément. Ne pas y insérer de mentions de rôle (`(dir.)`, `(éd.)`, `avec`, etc.) ni réunir plusieurs personnes avec « et ». Conserver les conjonctions appartenant réellement au nom d’un organisme. Le rendu `auteurs=` emploie `, ` entre les noms. Une responsabilité de direction ou de collaboration ne suffit pas à établir l’attribution d’auteur : vérifier les crédits, sans découpage ni correction aveugle.
