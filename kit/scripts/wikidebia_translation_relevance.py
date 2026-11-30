@@ -150,6 +150,8 @@ def prepare(registry: dict, metadata: dict, content: dict) -> dict:
             "debate": {"decision": "include"},
             "pages": {},
             "occurrences": {},
+            "relocations": {},
+            "primary_overrides": {},
         },
         "context": {
             "debate_title": registry["debate"]["pages"]["fr"]["canonical_title"],
@@ -203,10 +205,151 @@ def _decisions(value: Any, known: Mapping, label: str) -> dict[str, str]:
     return {key: _decision(row, f"{label}:{key}") for key, row in value.items()}
 
 
+def _explicit_overrides(value: Any, known: Mapping, fields: set[str], label: str) -> dict:
+    if not isinstance(value, dict) or set(value) - set(known):
+        raise RelevanceError(f"{label}: unknown identifiers or invalid map")
+    for key, row in value.items():
+        if (not isinstance(row, dict) or set(row) != fields
+                or not isinstance(row.get("reason"), str) or not row["reason"].strip()):
+            raise RelevanceError(f"{label}:{key}: explicit fields and reason required")
+    return value
+
+
+def _target_graph(source: dict, kept: set[str], review: dict, issues: list) -> dict:
+    """Construct an independent target occurrence graph; source data is immutable.
+
+    A relocation is an explicit new placement, not an edit to a French edge.
+    Roots and relation polarity are preserved; changing the proposition or
+    promoting an objection to a main argument needs a separate editorial flow.
+    """
+    occs, edges = source["occurrences"], source["edges"]
+    moves = _explicit_overrides(review.get("relocations", {}), occs,
+                                {"parent_occurrence_id", "reason"}, "relocation")
+    primary = _explicit_overrides(review.get("primary_overrides", {}), source["nodes"],
+                                  {"occurrence_id", "reason"}, "primary")
+    rows = {}
+    kept_by_node = defaultdict(list)
+    for oid in sorted(kept):
+        original = occs[oid]
+        old_parent = original["parent_occurrence_id"]
+        parent = moves[oid]["parent_occurrence_id"] if oid in moves else old_parent
+        if oid in moves and (old_parent is None or not isinstance(parent, str)
+                             or parent not in kept or parent == old_parent):
+            raise RelevanceError(f"relocation:{oid}: requires a different retained parent for a non-root occurrence")
+        if parent is not None and parent not in kept:
+            issues.append({"code": "retained_descendant_requires_review", "occurrence_id": oid,
+                           "parent_occurrence_id": parent})
+        row = {key: original[key] for key in ("id", "node_id", "branch", "depth", "order",
+                                              "occurrence_role", "render_children")}
+        row["parent_occurrence_id"] = parent
+        row["source_edge_id"] = original["edge_id"]
+        row["relation"] = edges.get(original["edge_id"], {}).get("relation")
+        row["edge_id"] = None
+        rows[oid] = row
+        kept_by_node[row["node_id"]].append(oid)
+    if set(moves) - kept or set(primary) - set(kept_by_node):
+        raise RelevanceError("Override refers to an omitted occurrence or page")
+    for nid, ids in sorted(kept_by_node.items()):
+        selected = next((oid for oid in ids if occs[oid]["occurrence_role"] == "primary"), None)
+        if nid in primary:
+            new_primary = primary[nid]["occurrence_id"]
+            if not isinstance(new_primary, str) or new_primary not in ids or new_primary == selected:
+                raise RelevanceError(f"primary:{nid}: requires a different retained occurrence of the page")
+            selected = new_primary
+        if selected is None:
+            issues.append({"code": "primary_reselection_required", "page_id": nid,
+                           "remaining_occurrences": ids})
+        for oid in ids:
+            rows[oid]["occurrence_role"] = "primary" if oid == selected else "secondary"
+            rows[oid]["render_children"] = False
+
+    children = defaultdict(list)
+    roots = []
+    for oid, row in rows.items():
+        parent = row["parent_occurrence_id"]
+        if parent is None:
+            roots.append(oid)
+            if row["occurrence_role"] != "primary":
+                issues.append({"code": "root_not_primary", "occurrence_id": oid})
+        elif parent in rows:
+            children[parent].append(oid)
+            if rows[parent]["occurrence_role"] != "primary":
+                issues.append({"code": "secondary_parent_requires_review", "occurrence_id": oid})
+            rows[parent]["render_children"] = True
+    # Recompute depth and branch from the selected roots; detect disconnected
+    # cycles without recursion. Keep source relative order; normalize siblings
+    # after explicit relocations, never reorder the source.
+    queue = sorted(roots, key=lambda oid: (rows[oid]["branch"], rows[oid]["order"], oid))
+    visited = set()
+    for oid in queue:
+        row = rows[oid]
+        parent = row["parent_occurrence_id"]
+        if parent is None:
+            row["depth"] = 1
+        else:
+            row["depth"] = rows[parent]["depth"] + 1
+            row["branch"] = rows[parent]["branch"]
+        visited.add(oid)
+        queue.extend(sorted(children[oid], key=lambda child: (rows[child]["order"], child)))
+    if len(visited) != len(rows):
+        issues.append({"code": "unreachable_target_occurrences",
+                       "occurrence_ids": sorted(set(rows) - visited)})
+    root_groups = defaultdict(list)
+    for oid in roots:
+        root_groups[rows[oid]["branch"]].append(oid)
+    for group in [*root_groups.values(), *children.values()]:
+        for order, oid in enumerate(sorted(group, key=lambda x: (rows[x]["order"], x)), 1):
+            rows[oid]["order"] = order
+
+    edge_keys = {(edge["parent_node_id"], edge["child_node_id"], edge["relation"]): eid
+                 for eid, edge in edges.items()}
+    relations = {}
+    placement_keys = set()
+    for oid, row in rows.items():
+        parent = rows.get(row["parent_occurrence_id"])
+        if parent is None:
+            continue
+        key = (parent["node_id"], row["node_id"], row["relation"])
+        if key[0] == key[1]:
+            issues.append({"code": "target_self_relation", "occurrence_id": oid})
+        placement_key = (parent["id"], key[1], key[2])
+        if placement_key in placement_keys:
+            issues.append({"code": "duplicate_target_placement", "occurrence_id": oid})
+        placement_keys.add(placement_key)
+        # New placements have their own identity namespace, outside the French registry.
+        eid = edge_keys.get(key) or "EN-" + _digest(key)[:24]
+        row["edge_id"] = eid
+        if eid not in relations:
+            relations[eid] = {"id": eid, "parent_node_id": key[0], "child_node_id": key[1],
+                              "relation": key[2], "source_edge_ids": []}
+        if row["source_edge_id"] not in relations[eid]["source_edge_ids"]:
+            relations[eid]["source_edge_ids"].append(row["source_edge_id"])
+    # The page-level graph must also be acyclic even if occurrence depth is valid.
+    degrees = dict.fromkeys(kept_by_node, 0)
+    outgoing = defaultdict(list)
+    for rel in relations.values():
+        degrees[rel["child_node_id"]] += 1
+        outgoing[rel["parent_node_id"]].append(rel["child_node_id"])
+        rel["source_edge_ids"].sort()
+    pending = [nid for nid, degree in degrees.items() if not degree]
+    processed = 0
+    while pending:
+        nid = pending.pop()
+        processed += 1
+        for child in outgoing[nid]:
+            degrees[child] -= 1
+            if not degrees[child]:
+                pending.append(child)
+    if processed != len(degrees):
+        issues.append({"code": "target_page_graph_cycle"})
+    return {"node_ids": sorted(kept_by_node), "occurrences": list(rows.values()),
+            "relations": [relations[eid] for eid in sorted(relations)]}
+
+
 def preview(registry: dict, metadata: dict, content: dict, review: dict) -> dict:
     source = _snapshot(registry, metadata, content)
-    if (set(review) != {"schema", "debate_id", "source_sha256", "reviewed_all",
-                        "debate", "pages", "occurrences"}
+    required = {"schema", "debate_id", "source_sha256", "reviewed_all", "debate", "pages", "occurrences"}
+    if (not required <= set(review) or set(review) - (required | {"relocations", "primary_overrides"})
             or review["schema"] != REVIEW_SCHEMA or review["debate_id"] != source["debate_id"]
             or review["source_sha256"] != source["source_sha256"]
             or type(review["reviewed_all"]) is not bool):
@@ -220,7 +363,7 @@ def preview(registry: dict, metadata: dict, content: dict, review: dict) -> dict
     if not review["reviewed_all"]:
         issues.append({"code": "review_incomplete"})
     if debate_decision == "exclude":
-        if pages or placements:
+        if pages or placements or review.get("relocations") or review.get("primary_overrides"):
             raise RelevanceError("Deferred debate cannot contain page/occurrence overrides")
         kept = set()
     else:
@@ -230,25 +373,17 @@ def preview(registry: dict, metadata: dict, content: dict, review: dict) -> dict
             row = occs[oid]
             if pages.get(row["node_id"]) == "exclude":
                 issues.append({"code": "excluded_page_has_retained_occurrence", "occurrence_id": oid})
-            parent_id = row["parent_occurrence_id"]
-            if parent_id is not None and parent_id not in kept:
-                issues.append({"code": "retained_descendant_requires_review", "occurrence_id": oid,
-                               "parent_occurrence_id": parent_id})
-        kept_by_node = defaultdict(list)
-        for oid in sorted(kept):
-            kept_by_node[occs[oid]["node_id"]].append(oid)
-        for nid, ids in sorted(kept_by_node.items()):
-            if not any(occs[oid]["occurrence_role"] == "primary" for oid in ids):
-                issues.append({"code": "primary_reselection_required", "page_id": nid,
-                               "remaining_occurrences": ids})
         roots = {occs[oid]["branch"] for oid in kept if occs[oid]["parent_occurrence_id"] is None}
         if roots != {"pro", "con"}:
             issues.append({"code": "orientation_lost", "remaining_root_branches": sorted(roots)})
-    retained_pages = {occs[oid]["node_id"] for oid in kept}
-    retained_edges = {occs[oid]["edge_id"] for oid in kept if occs[oid]["edge_id"] is not None}
+    graph = _target_graph(source, kept, review, issues)
+    retained_pages = set(graph["node_ids"])
+    retained_edges = {rel["id"] for rel in graph["relations"] if rel["id"] in edges}
+    # A source relation rendered on a shared page cannot be partly retained
+    # on different paths. Check the effective target edges, not merely source IDs.
+    effective = {row["id"]: row["edge_id"] for row in graph["occurrences"]}
     for eid in sorted(retained_edges):
-        # A MediaWiki relation is rendered on a page, not separately per path.
-        if any(oid not in kept for oid in source["by_edge"][eid]):
+        if any(effective.get(oid) != eid for oid in source["by_edge"][eid]):
             issues.append({"code": "inconsistent_shared_relation", "edge_id": eid})
     for eid in sorted(set(edges) - retained_edges):
         parent_id = edges[eid]["parent_node_id"]
@@ -269,6 +404,7 @@ def preview(registry: dict, metadata: dict, content: dict, review: dict) -> dict
                    "source_occurrences": len(occs), "selected_occurrences": len(kept)},
         "review_sha256": _digest(review),
         "status": "blocked" if issues else ("deferred" if debate_decision == "exclude" else "candidate"),
+        "target_graph": graph,
         "selected_page_ids": sorted(retained_pages),
         "selected_occurrence_ids": sorted(kept),
         "selected_edge_ids": sorted(retained_edges),
