@@ -1291,7 +1291,14 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
     review_path = workspace / "reviews/en/translation_review.json"
     sources_path = workspace / "data/sources_en_working.json"
     normalization = verify_normalization(project_root, workspace, source, meta)
-    _assert_selected_scope(project_root, workspace, meta, source, normalization)
+    from wikidebia_translation_scope import (
+        require_draft_scope, assert_draft_coverage, scoped_vocabulary,
+        scoped_relation_labels, RelevanceError,
+    )
+    try:
+        selection = require_draft_scope(project_root, workspace, meta, source, normalization)
+    except (RelevanceError, OSError, KeyError, TypeError) as exc:
+        raise TranslationReviewError(str(exc)) from exc
     verify_live_pages(normalization["pages"], receipt_path=workspace / LIVE_PAGES_RECEIPT_PATH)
     normalization_sha = normalization["receipt_sha256"]
     if review_path.exists() and not overwrite:
@@ -1300,6 +1307,7 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
                 or current.get("work_id") != work_id
                 or current.get("prepared_content_reviewed_copy_sha256") != normalization["french_source_tree_sha256"]):
             raise TranslationReviewError("Le brouillon anglais ne correspond pas à la source française revue")
+        assert_draft_coverage(current, selection)
         current["french_normalization_receipt_sha256"] = normalization_sha
         write_json(workspace / FRENCH_NORMALIZATION_RECEIPT, normalization)
         write_json(review_path, current)
@@ -1326,6 +1334,17 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
     ]
     if set(active_ids) != set(fr_meta_by_id) or set(active_ids) != set(fr_content_by_id):
         raise TranslationReviewError("Les verrous français ne couvrent pas exactement les arguments actifs")
+    omitted_ids = set()
+    reused_count = len(active_ids) - len(translation_ids)
+    if selection is not None:
+        plan = selection["execution_plan"]
+        selected_ids = set(plan["argument_translation_ids"])
+        translation_ids = [nid for nid in translation_ids if nid in selected_ids]
+        if set(translation_ids) != selected_ids:
+            raise TranslationReviewError("La sélection ne correspond plus aux arguments à traduire")
+        omitted_ids = set(plan["excluded_page_ids"])
+        reused_count = len(plan["reuse_existing_english_ids"])
+        vocabulary = scoped_vocabulary(vocabulary, selection)
     now = now_iso()
     review = {
         "schema": TRANSLATION_REVIEW_SCHEMA,
@@ -1370,7 +1389,12 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
         {"id": node_id, "review_risk": _translation_risk_profile(fr_meta_by_id[node_id], fr_content_by_id[node_id]), "translation": _blank_argument(fr_meta_by_id[node_id], fr_content_by_id[node_id])}
         for node_id in translation_ids
     ]
-    if (
+    if selection is not None:
+        review["translation_scope_receipt_sha256"] = selection["receipt_sha256"]
+        review["relation_labels"] = scoped_relation_labels(source, registry, selection)
+        review["global_review"].pop("relations_and_occurrences_unchanged")
+        review["global_review"]["selected_relations_and_occurrences_reviewed"] = False
+    elif (
         _requires_relation_label_review(metadata_lock, content_lock)
         or _historical_relation_labels_required(content_lock)
     ):
@@ -1386,6 +1410,7 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
     unit_by_page = {page_id: unit["id"] for unit in review["review_units"] for page_id in unit["page_ids"]}
     for item in review["arguments"]:
         item["review_unit_id"] = unit_by_page[item["id"]]
+    assert_draft_coverage(review, selection)
     write_json(workspace / FRENCH_NORMALIZATION_RECEIPT, normalization)
     write_json(review_path, review)
     write_json(sources_path, {
@@ -1401,7 +1426,8 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
         "schema": "wikidebia-en-translation-inventory-1.0",
         "debate_id": debate_id, "work_id": work_id, "generated_at": now,
         "arguments": len(translation_ids),
-        "reused_existing_arguments": len(active_ids) - len(translation_ids),
+        "reused_existing_arguments": reused_count,
+        **({"excluded_arguments": len(omitted_ids), "scope_receipt_sha256": selection["receipt_sha256"]} if selection else {}),
         "vocabulary_entries": len(review["vocabulary"]),
         "review_units": len(review["review_units"]),
         "risk_levels": dict(collections.Counter(item["review_risk"]["level"] for item in review["arguments"])),
@@ -1409,7 +1435,7 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
         "boundaries": {"automatic_translation": False, "final_pages_generated": False, "remote_access": True, "remote_write": False},
     })
     (workspace / "audits/en_translation_inventory.md").write_text(
-        "\n".join(["# English translation inventory", "", f"- Debate: `{debate_id}`", f"- Arguments to translate: {len(translation_ids)}", f"- Existing English arguments reused: {len(active_ids) - len(translation_ids)}", f"- Controlled terms: {len(review['vocabulary'])}", "", "No automatic translation or final page generation was performed.", ""]),
+        "\n".join(["# English translation inventory", "", f"- Debate: `{debate_id}`", f"- Arguments to translate: {len(translation_ids)}", f"- Existing English arguments reused: {reused_count}", f"- Controlled terms: {len(review['vocabulary'])}", "", "No automatic translation or final page generation was performed.", ""]),
         encoding="utf-8", newline="\n",
     )
     meta = copy.deepcopy(meta)
@@ -1426,15 +1452,14 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
     write_json(workspace / "workspace.json", meta)
     readiness["status"] = "translation_review_in_progress"
     for item in readiness.get("items") or []:
+        item_id = str(item.get("entity_id") or item.get("id") or item.get("page_id") or "")
         item["translation_status"] = (
-            "reuse_existing_english_page"
-            if item.get("entity_type") == "argument"
-            and str(item.get("entity_id") or item.get("id") or item.get("page_id") or "")
-            not in set(translation_ids)
+            "excluded_by_translation_scope" if item.get("entity_type") == "argument" and item_id in omitted_ids
+            else "reuse_existing_english_page" if item.get("entity_type") == "argument" and item_id not in set(translation_ids)
             else "translation_review_in_progress"
         )
     write_json(workspace / "reviews/en/translation_readiness.json", readiness)
-    return {"status": "en_translation_review_ready", "debate_id": debate_id, "work_id": work_id, "review_path": relative_to_project(review_path, project_root), "sources_path": relative_to_project(sources_path, project_root), "arguments": len(translation_ids), "reused_existing_arguments": len(active_ids) - len(translation_ids), "automatic_translation": False, "final_pages_generated": False}
+    return {"status": "en_translation_review_ready", "debate_id": debate_id, "work_id": work_id, "review_path": relative_to_project(review_path, project_root), "sources_path": relative_to_project(sources_path, project_root), "arguments": len(translation_ids), "reused_existing_arguments": reused_count, **({"excluded_arguments": len(omitted_ids), "scope_receipt_sha256": selection["receipt_sha256"], "selective_draft_only": True} if selection else {}), "automatic_translation": False, "final_pages_generated": False}
 
 
 LEGACY_SOURCE_VERIFICATION_KEYS = {"checked_at", "method", "note"}
