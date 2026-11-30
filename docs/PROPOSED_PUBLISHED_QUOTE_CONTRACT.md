@@ -303,10 +303,17 @@ est volontairement limitée aux droits documentaires explicitement
 applicables à tous les passages ; les droits contextuels ne sont pas
 généralisés à partir du seul verrou français.
 
-Restent à établir dans le parcours actif l'identité autoritative de la
-politique cible, l'acceptation et la préservation de l'enveloppe portable
-dans les verrous et la revue, les contrôles de validité/fraîcheur et de
-conflits au moment de la sélection/finalisation, puis la collecte des
-nouveaux dossiers documentaires hors Codex et le traitement explicite
-des absences. Aucune recherche rétrospective des anciens Works. Les tests
-actuels ne constituent pas une attestation juridique réelle.
+Le raccordement avant le premier ZIP est préparé sous profil inactif.
+La politique cible est identifiée par le périmètre versionné de la page
+publique Wikidebates:Copyrights (CC BY-SA 4.0). L'enveloppe de preuve
+existante conserve les attestations originales ; le kit et le validateur
+recalculent la projection indépendamment. La consultation du registre
+courant est obligatoire pour une présélection portable ; les preuves
+contraires, concurrentes ou expirées bloquent cette récupération.
+Les fiches de revue redondantes sont évitées pour les preuves complètes.
+Restent le contrôle des décisions apparues après la consultation initiale
+à la finalisation et à la reprise des écritures, le traitement séparé des
+absences, la collecte des nouveaux dossiers documentaires hors Codex,
+la conservation autorisée de texte et l'activation normative coordonnée.
+Aucune recherche rétrospective des anciens Works. Les tests actuels ne
+constituent pas une attestation juridique réelle.
