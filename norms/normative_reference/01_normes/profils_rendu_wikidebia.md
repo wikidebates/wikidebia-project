@@ -1050,3 +1050,7 @@ Cette correction orthographique est une exception obligatoire à la préservatio
 ## Correction 1.2.91 — avertissements des citations
 
 Dans le modèle français `{{Citation}}`, le paramètre canonique facultatif d'avertissement est `avertissements` (équivalent anglais `{{Quote}}.warnings`). Le nom erroné `avertissements-citation` est accepté uniquement comme alias historique en entrée. Le rendu et le checkpoint de contenu corrigent ce nom sans changer sa valeur ni les autres paramètres ; les imports, verrous et preuves scellés restent intacts. Ne pas introduire cet alias dans une nouvelle sortie ; un checkpoint déjà publié et attesté est préservé lors d'un simple ajout interlangue. La coexistence ambiguë des deux noms est bloquée. Les avertissements vides restent omis et les règles des autres sous-modèles sont inchangées.
+
+## Consolidation 1.2.93 — auteurs et voix des résumés
+
+Les résumés nouveaux exposent directement le raisonnement, sans attribution dispensable ; une attribution indispensable conserve le sens, et les résumés historiques restent protégés. Les modèles documentaires rendent un nom vérifié par élément de `metadata.authors`, séparés par `, ` sans annotation de rôle. Se reporter aux §§ 5.1 et 7.7 de la norme active ; aucune correction automatique des auteurs ou des citations historiques.

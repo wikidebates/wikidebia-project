@@ -1,4 +1,4 @@
-# Norme opérationnelle active Wikidéb’IA 1.2.92
+# Norme opérationnelle active Wikidéb’IA 1.2.93
 
 **Statut : source normative active unique.**  
 **Date d’effet :** 30 novembre 2026
@@ -181,6 +181,8 @@ La rédaction suit normalement cet ordre :
 2. explication concrète du mécanisme ;
 3. exemple, donnée ou distinction réellement utile ;
 4. délimitation indispensable, seulement si elle appartient à l'identité de la proposition.
+
+Le résumé expose le raisonnement dans une voix directe et impersonnelle : il présente les prémisses, le mécanisme et la conclusion de la proposition, plutôt que de rapporter ce qu’en disent les personnes qui la défendent. Les formulations telles que « selon X », « X estime que », « X y voit » et leurs équivalents anglais sont à reformuler lorsqu’une attribution n’est pas indispensable. L’auteur et son œuvre sont identifiés dans les citations et les références. Une attribution reste pertinente si l’identité de l’auteur, une doctrine précisément attribuée, un témoignage, un fait historique ou un résultat dont l’attribution est nécessaire fait partie du raisonnement ou de sa portée probante. Le test est sémantique : retirer le nom ne doit ni modifier le sens, la modalité ou la force documentaire, ni transformer une hypothèse en fait établi. La règle vise les résumés nouveaux et le périmètre des réécritures substantielles expressément autorisées ; elle ne justifie jamais la modification d’un résumé historique préservé. Une traduction conserve les attributions nécessaires ou présentes dans la source verrouillée et n’introduit pas de récit attributif absent de celle-ci. La revue existante examine cette règle et motive les attributions nécessaires dans sa note de justification. Les heuristiques lexicales ne constituent qu’un signal de relecture, sans rejet fondé sur la seule présence d’un nom.
 
 Les noms d'auteurs, d'études et de méthodes ne précèdent pas l'explication qu'ils doivent éclairer. Ils sont mentionnés uniquement lorsqu'ils ajoutent une information nécessaire. Le résumé n'explique pas tout le dossier : il développe un seul nœud logique avec assez de précision pour être compris seul.
 
@@ -385,6 +387,8 @@ Chaque usage bibliographique du débat indique s’il s’agit d’une œuvre fo
 `auteurs=` ou `authors=` n’est émis que lorsqu’une personne ou une organisation est explicitement responsable du contenu. À défaut, le paramètre est omis ; le nom du site n’est jamais recopié mécaniquement comme auteur. La vérification de l’attribution est enregistrée.
 
 Le registre JSON conserve `authors` sous forme de liste, mais cette liste ne doit jamais être sérialisée littéralement dans le wikicode. La conversion vers MediaWiki est obligatoire : une liste d’un élément devient le texte brut de cet élément (`["L'Encyclopédie philosophique"]` devient `|auteurs=L'Encyclopédie philosophique`) ; plusieurs éléments sont séparés par une virgule suivie d’une espace (`Auteur 1, Auteur 2`) ; une liste vide entraîne l’omission du paramètre. Les crochets, guillemets et virgules syntaxiques du JSON ne sont jamais publiés.
+
+Dans tous les modèles documentaires FR/EN (citations, bibliographie, sitographie et vidéographie), `auteurs=` / `authors=` est une liste de noms et non une mention de responsabilité rédigée. Chaque élément du registre `metadata.authors` contient exactement un nom vérifié de personne ou d’organisme ; le wikicode sépare les éléments par `, `. Les annotations de rôle (`(dir.)`, `(éd.)`, `(ed.)`, `(eds.)`, etc.), les expressions de crédit telles que `avec X` / `with X` et les coordinations de plusieurs personnes distinctes sont interdites dans les nouvelles valeurs ou les références reconstruites. Exemple : `|auteurs=Pablo Servigne et Raphaël Stevens (dir.), avec Hugues Dorzée` n’est pas une liste conforme ; les noms ne sont retenus séparément qu’après vérification de leurs crédits réels. Il ne faut ni transformer un directeur, traducteur ou collaborateur en auteur par simple découpage, ni scinder un nom d’organisme contenant légitimement « et » / `and`. Les contrôles de forme portent sur les séparateurs et annotations explicites ; les coordinations ambiguës nécessitent une revue documentaire. Une citation ou une attribution historique verrouillée ne doit jamais être modifiée silencieusement pour appliquer cette règle ; les nouvelles valeurs des éditions publiées vérifiées suivent leur propre contrôle documentaire.
 
 Lorsque le titre de la page et le nom du site sont identiques, seul `site=` est conservé. Les triples identiques `page`, `auteurs` et `site` sont interdits.
 
