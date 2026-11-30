@@ -550,7 +550,7 @@ def _documentary_origin_receipt(value, expected_sha, document):
     hexes(source, ("source_key", "quote_sha256", "quote_wikitext_sha256", "metadata_sha256"))
     if (source["schema"] != "wikidebia-mia-prepared-source-1" or source["provider"] != "mia"
             or type(source["has_explicit_ellipsis"]) is not bool
-            or source["mia_url"] != canonical_source_link(source["mia_url"])
+            or not source["mia_url"] or source["mia_url"] != canonical_source_link(source["mia_url"])
             or source["source_key"] != digest({k: source[k] for k in SOURCE_FIELDS})):
         fail("portable_origin_source_mismatch")
     occurrence = source["occurrence"]
@@ -706,6 +706,8 @@ def _project_documentary_review(candidate, proof, *, target_policy_sha256, as_of
             or rights["all_conditions_representable"] is not True):
         fail("portable_rights_scope_not_reusable")
     conditions = text(rights["conditions"])
+    if conditions != rights["conditions"]:
+        fail("portable_rights_conditions_invalid")
     er, pr, rr = (reviews[k] for k in DOCUMENTARY_SCOPES[:3])
     if document["url"] not in er["evidence_urls"] or document["url"] not in pr["evidence_urls"]:
         fail("portable_target_evidence_missing")
