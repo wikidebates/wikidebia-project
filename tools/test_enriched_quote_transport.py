@@ -1,4 +1,4 @@
-"""Offline cross-repository v2 transport exercise; no real rights or data."""
+"""Offline cross-repository v2/v3 transport exercise; no real rights or data."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import argparse
@@ -179,7 +179,85 @@ def exercise(resolver, expected_sha):
         restored = auto.import_received(ROOT, resolver, dest, raw, sha)
         assert not restored.get("import_skipped", False)
         assert restored["attestations_inserted"] == 4
-    print("Enriched transport and portable projection: pinned export/query, encrypted snapshot, atomic import, cache recovery and independent verification passed; synthetic only")
+        # V3 remains a separate, explicit opt-in on the same encrypted
+        # static transport. V2 still carries no quote text.
+        from retained_passages import RetainedPassages, BATCH
+        from citation_registry import fingerprint
+        from unittest.mock import patch
+        from io import BytesIO
+        dest_v3 = base / "dest-v3"
+        dest_v3.mkdir(mode=0o700)
+        def retention(receipt, *, transfer=False, denied=False):
+            return {**common, "origin_receipt_sha256": receipt,
+                    "scope": {"kind": "retention", "receipt_sha256": receipt},
+                    "decision": {"status": "denied" if denied else "retention_reviewed",
+                                 "basis": None if denied else "public_domain",
+                                 "conditions": "Synthetic retention permission only.",
+                                 "local_storage_allowed": not denied,
+                                 "encrypted_transfer_allowed": transfer and not denied,
+                                 "conditions_satisfied": not denied}}
+        with WorkLibrary(state / "works.sqlite3") as lib:
+            reg = CitationRegistry(lib.db)
+            retained = RetainedPassages(reg)
+            passages = []
+            for index, (receipt, source) in enumerate(zip(receipts, raws)):
+                permission = retained.reviews.record(retention(receipt, transfer=index == 0))
+                fragments = reg.reconstruct(source, ref(source), doc)["fragments"]
+                passages.append({"receipt_sha256": receipt, "retention_sha256": permission,
+                                 "fragments": fragments})
+            batch = {"schema": BATCH, "passages": passages}
+            assert retained.record_many(batch, fingerprint(batch))["inserted"] == 2
+        current = snapshot.publish(ROOT, resolver, state, key_file, web,
+                                   include_retained_passages=True)
+        assert current["entries"] == 2 and current["attestations"] == 6
+        assert current["retained_passages"] == 1
+        cipher = (web / snapshot.FILENAME).read_bytes()
+        class Response(BytesIO):
+            status = 200
+            headers = {}
+        class Opener:
+            def open(self, req, timeout):
+                return Response(cipher)
+        raw3, sha3 = snapshot.fetch(snapshot.DEFAULT_URL, "a"*64, opener=Opener())
+        bundle3 = json.loads(raw3)
+        assert bundle3["schema"] == relay.BUNDLE_V3
+        assert bundle3["retained_passages"] == passages[:1]
+        for fragment in passages[0]["fragments"]:
+            assert fragment["text"].encode() not in cipher
+        try:
+            auto.import_received(ROOT, resolver, dest_v3, raw3, sha3)
+        except published.bridge.QuoteBridgeError:
+            pass
+        else:
+            raise AssertionError("A direct import cannot silently accept retained text")
+        result3 = auto.import_received(ROOT, resolver, dest_v3, raw3, sha3, allow_retained_passages=True)
+        assert result3["retained_inserted"] == 1 and not result3["retained_skipped"]
+        again3 = auto.import_received(ROOT, resolver, dest_v3, raw3, sha3, allow_retained_passages=True)
+        assert again3["import_skipped"] and again3["retained_already_present"] == 1
+        with WorkLibrary(dest_v3 / "works.sqlite3") as lib:
+            reg = CitationRegistry(lib.db)
+            retained = RetainedPassages(reg)
+            assert retained.load(receipts[0]) == passages[0]["fragments"]
+            assert retained.load(receipts[1]) is None
+            with patch("citation_registry.selected_fragments",
+                       side_effect=AssertionError("Unexpected fragment reconstruction")):
+                assert reg.reconstruct(raws[0], ref(raws[0]), doc, retained=retained)["fragments"] == passages[0]["fragments"]
+            with lib.db:
+                lib.db.execute("DELETE FROM retained_passages_v1")
+        restored3 = auto.import_received(ROOT, resolver, dest_v3, raw3, sha3, allow_retained_passages=True)
+        assert not restored3.get("import_skipped", False) and restored3["retained_inserted"] == 1
+        with WorkLibrary(state / "works.sqlite3") as lib:
+            RetainedPassages(CitationRegistry(lib.db)).reviews.record(retention(receipts[0], denied=True))
+        revised = snapshot.publish(ROOT, resolver, state, key_file, web,
+                                   include_retained_passages=True)
+        assert revised["retained_passages"] == 0
+        raw4, sha4 = snapshot.unseal((web / snapshot.FILENAME).read_bytes(), "a"*64)
+        auto.import_received(ROOT, resolver, dest_v3, raw4, sha4, allow_retained_passages=True)
+        replay = auto.import_received(ROOT, resolver, dest_v3, raw3, sha3, allow_retained_passages=True)
+        assert replay["retained_skipped"] == 1 and not replay.get("import_skipped", False)
+        with WorkLibrary(dest_v3 / "works.sqlite3") as lib:
+            assert RetainedPassages(CitationRegistry(lib.db)).load(receipts[0]) is None
+    print("V2/V3 encrypted transport and portable projection: pinned export/query, exact fragment transfer, atomic import, cache recovery, revocation and independent verification passed; synthetic only")
 
 
 if __name__ == "__main__":
