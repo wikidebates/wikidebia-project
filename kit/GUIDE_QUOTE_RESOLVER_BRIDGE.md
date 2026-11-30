@@ -460,3 +460,25 @@ Le téléchargement authentifié et le contrôle de fraîcheur restent obligatoi
 Pendant la campagne anticipée, privilégier la configuration explicite `WIKIDEBIA_QUOTE_RESOLVER_MODE=prepared` pour éviter toute recherche nouvelle de correspondance dans Codex. Le défaut général `integrated` reste inchangé pour les installations qui souhaitent la recherche ciblée. Ce choix ne dispense pas des revalidations mécaniques ni des attestations manquantes. Voir la feuille de route consolidée dans `docs/PROPOSED_PUBLISHED_QUOTE_CONTRACT.md`.
 
 Les compteurs du rapport distinguent les occurrences MIA admissibles au parcours, les consultations de reçus, les occurrences confiées à la recherche intégrée (`correspondence_search_requested_occurrences`), les candidats revalidés, les requêtes mécaniques et les preuves complètes reprises. Un dispatch de recherche n'est pas une mesure du nombre de recherches effectivement nécessaires à l'intérieur du résolveur. Les compteurs ne mesurent pas les appels ou crédits de Codex.
+
+### Transport enrichi v2 (préparation expérimentale)
+
+Le fichier statique chiffré, la clé et le contrat d'authentification/fraîcheur
+restent les mêmes. Le client distingue les deux enveloppes canoniques et
+rapporte séparément les nombres de reçus et d'attestations. Pour v2, un import
+identique peut être évité uniquement si les deux tables complètes concordent
+exactement sous le verrou de campagne ; toute absence, modification ou
+attestation locale supplémentaire fait repasser par l'import épinglé. Cette
+égalité n'est ni une nouvelle revue documentaire ni une preuve de droits.
+
+L'émission v2 est optionnelle (`publish --include-attestations`) et exige
+un résolveur épinglé compatible, les clients mis à jour et une décision
+autorisant ce transfert privé. Le pin de production et le timer ne sont
+pas modifiés dans cette étape ; ne pas activer cette option sur le serveur
+avant la migration coordonnée. Le relais HTTP historique reste v1. Les
+reçus v1 et le contrat de recherche restent inchangés. Un instantané v2
+déjà publié ne peut pas être écrasé par une émission v1 involontaire.
+Aucun passage textuel supplémentaire ni droit de publication n'est transféré
+par cette évolution ; les notes doivent respecter la confidentialité et ne
+pas contenir de citations. La réutilisation des attestations lors de la
+projection reste un chantier séparé.
