@@ -55,7 +55,11 @@ def test_receipt_first_only_searches_true_misses(tmp_path, monkeypatch, mode):
     else:
         assert len(calls) == 1 and result["retrieval_requests"] == 0
     assert result["candidates"] == 1 and result["states"]["retry_documentary"] == 1
+    assert result["receipt_lookup_occurrences"] == result["eligible_occurrences"] == 4
+    assert result["correspondence_search_requested_occurrences"] == int(mode == "integrated")
+    assert result["revalidated_candidates"] == 1
     report = json.loads(Path(result["report_path"]).read_text())
+    assert report["counters"]["correspondence_search_requested_occurrences"] == int(mode == "integrated")
     assert report["occurrence_states"][hit["id"]] == auto.bridge.REVIEWED
     assert report["occurrence_states"][ai["id"]] == "ai_translation_required"
     assert report["states"]["ai_translation_required"] == 1

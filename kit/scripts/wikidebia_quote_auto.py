@@ -289,28 +289,36 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
 
     consume(lookup, eligible)
     searched = None
+    search_requested = 0
     if missing and mode == "integrated":
         remaining = audit_budget - lookup["fresh_audit_requests"]
         if remaining <= 0:
             raise bridge.QuoteBridgeError("resolver_work_budget_exhausted")
         selected = set(missing)
+        search_requested = len(selected)
         searched = runner.prepare(project, debate, work, mode="integrated",
                                   audit_budget=remaining, citation_ids=selected, **kwargs)
         consume(searched, selected)
     if bridge.snapshot(project, debate, work) != (workspace, lock, items, owners):
         raise bridge.QuoteBridgeError("automatic_quote_source_changed")
+    # Count dispatches, not inferred savings or total Codex/model usage.
+    counters = {"eligible_occurrences": len(eligible), "receipt_lookup_occurrences": len(eligible),
+                "correspondence_search_requested_occurrences": search_requested,
+                "revalidated_candidates": len(candidates),
+                "fresh_audit_requests": lookup["fresh_audit_requests"] + (searched or {}).get("fresh_audit_requests", 0),
+                "retrieval_requests": (searched or {}).get("retrieval_requests", 0)}
     report = {"schema": "wikidebia-automatic-quote-preparation-1", "source_lock_sha256": lock,
               "mode": mode, "states": dict(Counter(rows.values())),
               "occurrence_states": rows,
               "receipt_import": transfer, "receipt_transport": transport if remote else "local",
-              "lookup": lookup, "search": searched,
+              "lookup": lookup, "search": searched, "counters": counters,
               "candidates": candidates, "rights": "unreviewed",
               "publication_authorized": False, "translation_mutated": False}
     path = published.write_private(workspace, report, "automatic-report")
     return {"report_path": str(path), "states": report["states"],
-            "candidates": len(candidates), "fresh_audit_requests": lookup["fresh_audit_requests"] +
-            (searched or {}).get("fresh_audit_requests", 0),
-            "retrieval_requests": (searched or {}).get("retrieval_requests", 0),
+            "candidates": len(candidates),
+            "candidate_hashes": {candidate["id"]: candidate["candidate_sha256"] for candidate in candidates},
+            **counters,
             "publication_authorized": False}
 
 

@@ -3,7 +3,9 @@
 No rights, completeness or editorial approval is created here. The existing
 French locks, resolved receipts and independent edition/rights reviews are
 read-only inputs. The command only copies an explicitly selected, fully
-reviewed proposal into an otherwise untouched draft citation row.
+reviewed proposal and its existing completeness attestation into an otherwise
+untouched draft citation row. A low-ratio exception stays pending; no new
+editorial or legal decision is manufactured.
 """
 from __future__ import annotations
 
@@ -20,7 +22,9 @@ import wikidebia_quote_bridge as bridge
 import wikidebia_published_quote_contract as contract
 import wikidebia_quote_index_contract as index_contract
 from wikidebia_quote_index_stage import load_index, stored_index, latest_selected_sha, require_refresh_complete
-from wikidebia_translation_review import TRANSLATION_REVIEW_SCHEMA, _blank_citation
+from wikidebia_translation_review import (
+    TRANSLATION_REVIEW_SCHEMA, _blank_citation, _citation_source_text, _lexical_word_count,
+)
 
 
 def fail(reason):
@@ -59,6 +63,7 @@ def select_draft(review, lock_sha, items, owners, french_arguments, evidence_row
     result = copy.deepcopy(review)
     draft_pages = bridge.unique_rows(result.get("arguments") or [],"id")
     selected, unchanged, seen = [], [], set()
+    attested, second_review = [], []
     for evidence in evidence_rows:
         if not isinstance(evidence,dict) or not isinstance(evidence.get("candidate"),dict):
             fail("published_quote_selection_invalid_evidence")
@@ -96,11 +101,26 @@ def select_draft(review, lock_sha, items, owners, french_arguments, evidence_row
         if translation.get("status") != "pending" or row != _blank_citation(source):
             fail("published_quote_selection_existing_editorial_work")
         row.update(updates)
+        # verify_evidence already checked the explicit, occurrence-bound
+        # edition, rights and completeness reviews. Reuse that decision,
+        # not an inferred legal conclusion or a newly invented reviewer.
+        comp = evidence["review"]["completeness_review"]
+        row.update(quote_completeness_reviewed=True, quote_completeness_note=comp["note"],
+                   reviewer=comp["reviewer"], reviewed_at=comp["reviewed_on"],
+                   note="Prior explicit completeness review reused; evidence " + evidence["evidence_sha256"])
+        source_words = _lexical_word_count(_citation_source_text(source))
+        target_words = _lexical_word_count(params["quote"])
+        if source_words >= 8 and target_words / source_words < 0.60:
+            second_review.append(cid)
+        else:
+            row["status"] = "approved"
+            attested.append(cid)
         selected.append(cid)
     if not seen:
         fail("published_quote_selection_empty")
     result["published_quote_contract"] = contract.EVIDENCE
-    return result, {"selected":sorted(selected),"already_selected":sorted(unchanged)}
+    return result, {"selected":sorted(selected), "already_selected":sorted(unchanged),
+                    "attested_complete":sorted(attested), "second_review_required":sorted(second_review)}
 
 
 def withdraw_draft(review, lock_sha, items, owners, french_arguments, citation_id,
@@ -265,7 +285,76 @@ def _commit_selection(project, debate_id, work_id, workspace, path, before, upda
             "superseded_package_id": pending["package_id"]}
 
 
-def select_workspace(project, debate_id, work_id, evidence_paths, index_sha=None, *, replace_pending_package=False, withdrawal=None):
+
+def matching_attested_evidence(workspace, draft, lock_sha, items, owners, candidate_hashes):
+    """Recover exact, fully reviewed local proofs after a fresh resolver run.
+
+    No cross-Work remapping, rights inference or selection between competing
+    reviews. Only untouched citation rows can be filled automatically.
+    """
+    source_items = bridge.unique_rows(items, "id")
+    if (not isinstance(candidate_hashes, dict)
+            or any(cid not in source_items or not bridge.is_digest(sha)
+                   for cid, sha in candidate_hashes.items())):
+        fail("published_quote_recovery_invalid_candidates")
+    outcomes = {cid: "documentary_review_required" for cid in candidate_hashes}
+    withdrawn = {entry.get("citation_id") for entry in draft.get("published_quote_withdrawals") or []}
+    rows = {}
+    for page in draft.get("arguments") or []:
+        trans = page.get("translation") or {}
+        for row in trans.get("citations") or []:
+            cid = row.get("id")
+            if cid in candidate_hashes:
+                if cid in rows or owners.get(cid) != page.get("id"):
+                    fail("published_quote_recovery_ambiguous_draft")
+                rows[cid] = (trans, row)
+    eligible = set()
+    for cid in candidate_hashes:
+        if cid in withdrawn:
+            outcomes[cid] = "withdrawal_preserved"
+            continue
+        trans, row = rows.get(cid, ({}, {}))
+        if (trans.get("status") == "pending" and row.get("source") is not None
+                and row == _blank_citation(row["source"])):
+            eligible.add(cid)
+        else:
+            outcomes[cid] = "existing_editorial_work_preserved"
+    directory = workspace / "audits/quote-resolver/published-quotes/evidence"
+    if not eligible or not directory.exists():
+        return [], outcomes, 0
+    if directory.is_symlink() or not directory.resolve().is_relative_to(workspace.resolve()):
+        fail("published_quote_recovery_unsafe_evidence_directory")
+    found = {}
+    unreadable = 0
+    for path in sorted(directory.glob("*.json")):
+        try:
+            value = read_evidence(workspace, path)
+            candidate = value["candidate"]
+            cid = candidate["item"]["id"]
+            if cid not in eligible or value["candidate_sha256"] != candidate_hashes[cid]:
+                continue
+            contract.verify_evidence(value, lock_sha, source_items[cid], owners[cid])
+            found.setdefault(cid, []).append(value)
+        except (ValueError, RuntimeError, OSError, KeyError, TypeError, AttributeError):
+            unreadable += 1
+    # A damaged local file might have contained a competing review. Do not
+    # silently choose a winner. Keep the remaining debate editable.
+    if unreadable:
+        for cid in eligible:
+            outcomes[cid] = "local_evidence_audit_required"
+        return [], outcomes, unreadable
+    evidence = []
+    for cid in sorted(eligible):
+        values = found.get(cid, [])
+        if len(values) > 1:
+            outcomes[cid] = "competing_local_reviews"
+        elif len(values) == 1:
+            outcomes[cid] = "exact_review_recovered"
+            evidence.append(values[0])
+    return evidence, outcomes, unreadable
+
+
+def select_workspace(project, debate_id, work_id, evidence_paths, index_sha=None, *, replace_pending_package=False, withdrawal=None, candidate_hashes=None):
     from wikidebia_corpus_build import full_tree_sha256
     from wikidebia_editorial_review import _load_workspace
     workspace,meta = _load_workspace(project,debate_id,work_id)
@@ -284,6 +373,25 @@ def select_workspace(project, debate_id, work_id, evidence_paths, index_sha=None
     if (current.get("debate_id")!=debate_id or current.get("work_id")!=work_id
             or current.get("prepared_content_reviewed_copy_sha256")!=full_tree_sha256(source)):
         fail("published_quote_selection_draft_identity_mismatch")
+    if candidate_hashes is not None:
+        if evidence_paths or withdrawal is not None or replace_pending_package or index_sha is not None:
+            fail("published_quote_recovery_requires_unissued_draft")
+        evidence, outcomes, unreadable = matching_attested_evidence(
+            workspace, current, lock_sha, items, owners, candidate_hashes)
+        summary = {"selected": [], "already_selected": [], "attested_complete": [], "second_review_required": []}
+        if evidence:
+            updated, summary = select_draft(current, lock_sha, items, owners,
+                content.get("arguments") or [], evidence)
+            # This is only draft population, never selection or validation of
+            # a public index. The mandatory fresh-index gates remain later.
+            _commit_selection(project, debate_id, work_id, workspace, path, before, updated)
+        for cid in summary["attested_complete"]:
+            outcomes[cid] = "attested_complete"
+        for cid in summary["second_review_required"]:
+            outcomes[cid] = "second_review_required"
+        return {**summary, "occurrence_states": outcomes, "unreadable_evidence_files": unreadable,
+                "translation_draft_mutated": bool(summary["selected"]), "source_locks_mutated": False,
+                "new_documentary_attestations": 0, "publication_authorized": False}
     if withdrawal is not None:
         if evidence_paths:
             fail("published_quote_selection_and_withdrawal_conflict")
