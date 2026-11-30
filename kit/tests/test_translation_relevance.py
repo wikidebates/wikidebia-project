@@ -264,7 +264,8 @@ def test_management_cli_dispatches_preview(tmp_path, monkeypatch):
             "test", "--work-id", "WORK-TEST"]
     assert manage.main(args + ["--page-id", "C"]) == 2
     assert calls[0] == (tmp_path, "test", {"work_id": "WORK-TEST", "page_id": "C", "review": None,
-                                          "page_ids": None, "occurrence_id": None})
+                                          "page_ids": None, "occurrence_id": None,
+                                          "confirm_preview_sha256": None})
     with pytest.raises(SystemExit):
         manage.main(args + ["--page-id", "C", "--review", "review.json"])
 
@@ -404,3 +405,115 @@ def test_group_and_occurrence_contexts_are_separate_and_nominative():
     assert "Private summary E" not in json.dumps(context)
     with pytest.raises(RelevanceError, match="Unknown"):
         occurrence_context(*inputs, "O999")
+
+
+def _scope_fixture():
+    inputs = fixture()
+    inputs[1]["work_id"] = inputs[2]["work_id"] = "WORK-TEST"
+    normalization = {"debate_id": "test", "work_id": "WORK-TEST",
+                     "receipt_sha256": "a" * 64, "french_source_tree_sha256": "b" * 64}
+    review = review_for(inputs)
+    return inputs, normalization, review
+
+
+def test_sealed_scope_only_plans_selected_documentary_pages():
+    from wikidebia_translation_scope import build_receipt
+    inputs, normalization, review = _scope_fixture()
+    node = inputs[0]["graph"]["nodes"][2]
+    node["en"] = {"canonical_title": "Existing C", "title_status": "locked"}
+    node["pages"] = {"en": {"wiki": {"check_status": "equivalent_existing",
+                                     "decision": "reuse_existing"}}}
+    inputs[2]["arguments"][-1]["citations"] = [{"text": "Excluded French quote"}]
+    review = review_for(inputs)
+    omit(review, "O6")
+    candidate = preview(*inputs, review)
+    receipt = build_receipt(inputs, normalization, "WORK-TEST", review, candidate["preview_sha256"])
+    assert receipt["scope"] == "selective"
+    assert receipt["execution_plan"]["argument_translation_ids"] == ["A", "B", "D"]
+    assert receipt["execution_plan"]["reuse_existing_english_ids"] == ["C"]
+    assert receipt["execution_plan"]["documentary_candidate_page_ids"] == ["A", "B", "D"]
+    assert receipt["execution_plan"]["excluded_page_ids"] == ["E"]
+    assert "Excluded French quote" not in json.dumps(receipt)
+    assert not receipt["execution_plan"]["execute"]
+    assert not receipt["publication_authorized"]
+    with pytest.raises(RelevanceError, match="Confirmed preview"):
+        build_receipt(inputs, normalization, "WORK-TEST", review, "0" * 64)
+
+
+def test_sealed_scope_exhaustive_and_deferred_are_distinct():
+    from wikidebia_translation_scope import build_receipt
+    inputs, normalization, review = _scope_fixture()
+    candidate = preview(*inputs, review)
+    receipt = build_receipt(inputs, normalization, "WORK-TEST", review, candidate["preview_sha256"])
+    assert receipt["scope"] == "exhaustive"
+    assert len(receipt["execution_plan"]["argument_translation_ids"]) == 5
+    review["debate"] = {"decision": "exclude", "reason": "Local controversy"}
+    candidate = preview(*inputs, review)
+    receipt = build_receipt(inputs, normalization, "WORK-TEST", review, candidate["preview_sha256"])
+    assert receipt["scope"] == "deferred"
+    assert not receipt["execution_plan"]["debate_selected"]
+    assert not receipt["execution_plan"]["documentary_candidate_page_ids"]
+
+
+def test_scope_persistence_is_idempotent_and_missing_receipt_fails_closed(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    import wikidebia_translation_scope as scope
+    import wikidebia_translation_review as translation
+    from wikidebia_corpus_build import load_json
+
+    inputs, normalization, review = _scope_fixture()
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    meta = {"status": "fr_content_applied", "debate_id": "test", "work_id": "WORK-TEST"}
+    monkeypatch.setattr(scope, "_validated_inputs",
+                        lambda *args: (workspace, meta, inputs, normalization))
+    monkeypatch.setattr(scope, "exclusive_lock", lambda *args: nullcontext())
+    monkeypatch.setattr(translation, "_source_snapshot", lambda source: (*inputs, {}))
+    candidate = preview(*inputs, review)
+    digest = candidate["preview_sha256"]
+    assert scope.verify_scope(tmp_path, workspace, meta, workspace, normalization) is None
+    sealed = scope.seal_scope(tmp_path, "test", "WORK-TEST", review, digest)
+    assert sealed["receipt_sha256"] == load_json(workspace / "workspace.json")[scope.SCOPE_MARKER]
+    assert scope.seal_scope(tmp_path, "test", "WORK-TEST", review, digest) == sealed
+    assert scope.require_legacy_compatible_scope(tmp_path, workspace, meta, workspace, normalization) == sealed
+    changed = deepcopy(review)
+    omit(changed, "O6")
+    with pytest.raises(RelevanceError, match="different scope"):
+        scope.seal_scope(tmp_path, "test", "WORK-TEST", changed,
+                         preview(*inputs, changed)["preview_sha256"])
+    path = workspace / scope.SCOPE_PATH
+    path.unlink()
+    with pytest.raises(RelevanceError, match="disappeared"):
+        scope.verify_scope(tmp_path, workspace, meta, workspace, normalization)
+
+
+def test_partial_scope_blocks_real_translation_before_live_or_documentary_work(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    import wikidebia_translation_scope as scope
+    import wikidebia_translation_review as translation
+    from wikidebia_corpus_build import write_json
+
+    inputs, normalization, review = _scope_fixture()
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    source = workspace / "content-reviewed-copy"
+    meta = {"status": "fr_content_applied", "debate_id": "test", "work_id": "WORK-TEST"}
+    monkeypatch.setattr(scope, "_validated_inputs",
+                        lambda *args: (workspace, meta, inputs, normalization))
+    monkeypatch.setattr(scope, "exclusive_lock", lambda *args: nullcontext())
+    monkeypatch.setattr(translation, "_source_snapshot", lambda source: (*inputs, {}))
+    monkeypatch.setattr(translation, "_load_workspace", lambda *args: (workspace, meta))
+    monkeypatch.setattr(translation, "_assert_source_unchanged", lambda *args: None)
+    monkeypatch.setattr(translation, "_assert_content_copy", lambda *args: source)
+    monkeypatch.setattr(translation, "verify_normalization", lambda *args: normalization)
+    monkeypatch.setattr(translation, "verify_live_pages",
+                        lambda *args, **kwargs: pytest.fail("No network before scope gate"))
+    write_json(workspace / "reviews/en/translation_readiness.json", {"status": "ready_for_translation"})
+    omit(review, "O6")
+    scope.seal_scope(tmp_path, "test", "WORK-TEST", review,
+                     preview(*inputs, review)["preview_sha256"])
+    with pytest.raises(translation.TranslationReviewError, match="sélective pas encore activée"):
+        translation.prepare_review(tmp_path, "test", "WORK-TEST")
+    assert not (workspace / "reviews/en/translation_review.json").exists()
+    assert not (workspace / "data/sources_en_working.json").exists()
+    assert not (workspace / "translated-copy").exists()
