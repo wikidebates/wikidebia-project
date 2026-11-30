@@ -13,19 +13,22 @@ from collections.abc import Mapping
 from urllib.parse import urlsplit
 
 
+PLACE_POLICY = "reviewed_same_publication_place_v1"
+
+# Do not guess an exonym for ambiguous names (e.g. Vienne in France vs Austria).
 FR_PLACES_EXPECTED_EN = {
     "Londres": "London", "Bruxelles": "Brussels", "Genève": "Geneva",
     "Copenhague": "Copenhagen", "La Haye": "The Hague",
     "Anvers": "Antwerp", "Bruges": "Bruges", "Gand": "Ghent",
     "Cologne": "Cologne", "Munich": "Munich", "Francfort-sur-le-Main": "Frankfurt am Main",
-    "Nuremberg": "Nuremberg", "Vienne": "Vienna", "Prague": "Prague",
+    "Nuremberg": "Nuremberg", "Prague": "Prague",
     "Varsovie": "Warsaw", "Cracovie": "Krakow", "Moscou": "Moscow",
     "Saint-Pétersbourg": "Saint Petersburg", "Athènes": "Athens",
     "Lisbonne": "Lisbon", "Florence": "Florence", "Venise": "Venice",
     "Naples": "Naples", "Turin": "Turin", "Milan": "Milan", "Gênes": "Genoa",
     "Bâle": "Basel", "Berne": "Bern", "Zurich": "Zurich",
     "Édimbourg": "Edinburgh", "Dublin": "Dublin", "Le Caire": "Cairo",
-    "Pékin": "Beijing", "Tokyo": "Tokyo", "Bombay": "Bombay",
+    "Pékin": "Beijing", "Tokyo": "Tokyo",
     "Paris": "Paris", "Rome": "Rome", "Berlin": "Berlin", "Madrid": "Madrid",
     "New York": "New York", "Amsterdam": "Amsterdam",
 }

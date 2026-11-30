@@ -15,7 +15,7 @@ from .historical_summary import (
     owner_removed_summary_keys as _shared_owner_removed_summary_keys,
 )
 from .translation import english_translation_deferred
-from .citation_documentary import validate_place, validate_link_override
+from .citation_documentary import PLACE_POLICY, validate_place, validate_link_override
 
 @dataclass
 class Template:
@@ -1469,10 +1469,15 @@ def _validate_citations_against_locks(ctx: PackageContext, tmpl: Template, rel: 
                 # Pre-existing sealed locks may lack the place field; they must
                 # retain the original place, not fabricate a localization.
                 places = [v for n, v in source_params if _quote_parameter_name(n) == "place"]
-                if "place" in expected:
+                place_policy = lock.get("citation_place_policy")
+                if place_policy not in (None, PLACE_POLICY):
+                    ctx.report.error("WDV-MWK-021", "Contrat de localisation du lieu d’édition inconnu", path=rel, pointer=f"{parameter}/{index}")
+                if "place" in expected or (place_policy == PLACE_POLICY and any(places)):
                     try:
-                        if len(places) != 1 or not places[0] or expected.get("place_translated_or_language_neutral") is not True:
-                            raise ValueError("Lieu d’édition source ou attestation absent")
+                        if len(places) != 1 or not places[0]:
+                            raise ValueError("Lieu d’édition source absent ou ambigu")
+                        if place_policy == PLACE_POLICY and expected.get("place_translated_or_language_neutral") is not True:
+                            raise ValueError("Attestation du lieu d’édition absente")
                         target_place = expected.get("place")
                         note = expected.get("place_review_note", "")
                         if not isinstance(target_place, str) or not isinstance(note, str):

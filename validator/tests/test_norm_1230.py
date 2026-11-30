@@ -394,3 +394,45 @@ def test_link_override_cannot_authorize_different_documentary_parameter(tmp_path
     raw = "{{Quote|" + "|".join(row["name"] + "=" + row["value"] for row in expected["parameters"]) + "}}"
     _validate_citations_against_locks(ctx, parse_template(_argument(raw)), "output/en/arguments/A0001.wiki", "en", "A0001")
     assert any(item.code == "WDV-MWK-021" for item in ctx.report.findings)
+
+
+
+def test_new_place_policy_does_not_accept_missing_localization(tmp_path):
+    from wikidebia_validator.citation_documentary import PLACE_POLICY
+    ctx = _context(tmp_path)
+    expected = _expected()
+    for key in ("place", "place_translated_or_language_neutral", "place_review_note"):
+        expected.pop(key)
+    next(row for row in expected["parameters"] if row["name"] == "place")["value"] = "Genève"
+    lock = {"citation_place_policy": PLACE_POLICY, "arguments": [{"id": "A0001", "citations": [expected]}]}
+    (tmp_path / "data/en_content_lock.json").write_text(json.dumps(lock), encoding="utf-8")
+    raw = "{{Quote|" + "|".join(row["name"] + "=" + row["value"] for row in expected["parameters"]) + "}}"
+    _validate_citations_against_locks(ctx, parse_template(_argument(raw)), "output/en/arguments/A0001.wiki", "en", "A0001")
+    assert any(item.code == "WDV-MWK-021" and "Attestation" in item.message for item in ctx.report.findings)
+
+
+def test_verified_file_replacement_is_checked_by_validator(tmp_path):
+    ctx = _context(tmp_path)
+    expected = _expected()
+    local, public = "file:///test/document.pdf", "https://example.org/document.pdf"
+    next(row for row in expected["source"]["source_parameters"] if row["name"] == "lien")["value"] = local
+    next(row for row in expected["parameters"] if row["name"] == "link")["value"] = public
+    override = {"source_name": "lien", "output_name": "link", "source_value": local,
+                "translated_value": public, "reason": "Replace a non-publishable local path.",
+                "policy": "verified_local_file_replacement", "verification_url": public,
+                "same_resource_verified": True, "verification_method": "identical_file_sha256",
+                "verification_note": "Synthetic fixture: both complete files have matching SHA-256 digests.",
+                "source_file_sha256": "a" * 64, "target_file_sha256": "a" * 64}
+    expected["documentary_parameter_overrides"] = [override]
+    path = tmp_path / "data/en_content_lock.json"
+    lock = {"arguments": [{"id": "A0001", "citations": [expected]}]}
+    path.write_text(json.dumps(lock), encoding="utf-8")
+    raw = "{{Quote|" + "|".join(row["name"] + "=" + row["value"] for row in expected["parameters"]) + "}}"
+    tmpl = parse_template(_argument(raw))
+    _validate_citations_against_locks(ctx, tmpl, "output/en/arguments/A0001.wiki", "en", "A0001")
+    assert not any(item.code == "WDV-MWK-021" for item in ctx.report.findings)
+    override["target_file_sha256"] = "b" * 64
+    path.write_text(json.dumps(lock), encoding="utf-8")
+    ctx = PackageContext(root=tmp_path, report=Report("test", tmp_path.name, ["wikicode"]))
+    _validate_citations_against_locks(ctx, tmpl, "output/en/arguments/A0001.wiki", "en", "A0001")
+    assert any(item.code == "WDV-MWK-021" and "empreintes" in item.message for item in ctx.report.findings)

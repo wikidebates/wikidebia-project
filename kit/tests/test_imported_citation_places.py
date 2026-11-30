@@ -57,7 +57,7 @@ def test_known_french_publication_place_cannot_remain_untranslated():
 
 
 
-@pytest.mark.parametrize("source,target", [("Vienne", "Vienna"), ("GENÈVE", "Geneva"), ("Gand", "Ghent")])
+@pytest.mark.parametrize("source,target", [("Lisbonne", "Lisbon"), ("GENÈVE", "Geneva"), ("Gand", "Ghent")])
 def test_more_established_place_forms(source, target):
     assert reviewed_place(source, target)["place"] == target
 

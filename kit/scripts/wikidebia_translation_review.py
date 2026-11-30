@@ -11,6 +11,9 @@ Read-only French wiki checks bind the English work to the published source.
 from __future__ import annotations
 
 from wikidebia_citation_passages import blank_translations, validate_translations
+from wikidebia_citation_documentary import (
+    FR_PLACES_EXPECTED_EN, PLACE_POLICY, expected_place, validate_place, validate_link_override,
+)
 
 from wikidebia_release_info import KIT_VERSION
 from wikidebia_french_normalization import (
@@ -454,10 +457,6 @@ EN_MONTHS = {
     "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
     "july": 7, "august": 8, "september": 9, "october": 10, "november": 11, "december": 12,
 }
-# Keep the public review helper name for existing callers.
-from wikidebia_citation_documentary import (
-    FR_PLACES_EXPECTED_EN, expected_place, validate_place, validate_link_override,
-)
 CITATION_CONTROLLED_NAMES = {"citation", "date", "avertissements-citation", "avertissements citation", "avertissements"}
 CITATION_PARAMETER_MAP = {
     "citation": "quote",
@@ -2858,6 +2857,7 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
     finalized = copy.deepcopy(review)
     finalized.update({
         "kit_version": KIT_VERSION, "status": "approved", "finalized_at": now_iso(),
+        "citation_place_policy": PLACE_POLICY,
         "source_registry_sha256": sha256_bytes(canonical_json({"source_registry_version": "1.0", "debate_id": debate_id, "sources": english_rows})),
         "final_values": {"debate": final_debate, "arguments": final_arguments, "vocabulary": vocabulary, "sources": english_rows},
         "summary": {"arguments": len(final_arguments), "vocabulary_entries": len(vocabulary), "sources": len(english_rows), "debate_documentary_references": sum(len(v) for v in final_debate["documentation"].values()), "argument_documentary_references": sum(len(v) for arg in final_arguments for v in arg["sources"].values()), "citations": sum(len(arg.get("citations") or []) for arg in final_arguments)},
@@ -3055,6 +3055,14 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
             "warning_separator": ", ",
         },
     }
+    if "citation_place_policy" in review:
+        if review["citation_place_policy"] != PLACE_POLICY:
+            raise TranslationReviewError("Contrat de localisation du lieu d’édition inconnu")
+        content_lock["citation_place_policy"] = PLACE_POLICY
+        policy = translation_lock["citation_translation_policy"]
+        policy["place_policy"] = PLACE_POLICY
+        policy["translated_value_fields"].append("lieu->place")
+        policy["preserved_values"] = "all_values_except_quote_date_and_place_subject_to_reviewed_documentary_exceptions"
     if review.get("published_quote_contract") is not None:
         from wikidebia_published_quote_contract import EVIDENCE
         if review["published_quote_contract"] != EVIDENCE:
