@@ -137,6 +137,29 @@ def locked_items(source, registry, metadata, content, provenance, *, include_reu
     return items, owners
 
 
+def _selected_quote_inputs(registry, metadata, content, provenance, selection):
+    """Ephemeral quote-only view; keep the real source path and full lock hash.
+
+    All callers of locked_items (including documentary continuation and
+    selection of attested quotes) receive the same exact page population.
+    This is not a second registry and must never be written to the corpus.
+    """
+    nodes = unique_rows([n for n in registry["graph"]["nodes"] if n.get("status") == "active"], "id")
+    metas = unique_rows(metadata["arguments"], "entity_id")
+    bodies = unique_rows(content["arguments"], "id")
+    imports = unique_rows([p for p in provenance.get("pages") or [] if p.get("kind") == "argument"], "page_id")
+    if set(nodes) != set(metas) or set(nodes) != set(bodies) or not set(nodes) <= set(imports):
+        raise QuoteBridgeError("incomplete_locked_argument_coverage")
+    selected = set(selection["preview"]["selected_page_ids"])
+    if not selected <= set(nodes):
+        raise QuoteBridgeError("invalid_selected_quote_pages")
+    return (
+        {**registry, "graph": {**registry["graph"], "nodes": [n for n in nodes.values() if n["id"] in selected]}},
+        {**metadata, "arguments": [r for key, r in metas.items() if key in selected]},
+        {**content, "arguments": [r for key, r in bodies.items() if key in selected]},
+    )
+
+
 def _snapshot_inputs(project, debate_id, work_id):
     workspace, meta = _load_workspace(project, debate_id, work_id)
     if meta.get("status") not in {"fr_content_applied", "fr_source_preserved",
@@ -150,6 +173,13 @@ def _snapshot_inputs(project, debate_id, work_id):
                                             "frozen_as_imported"}):
         raise QuoteBridgeError("content_lock_identity_mismatch")
     provenance = load_json(source / "data/import_provenance.json")
+    from wikidebia_translation_scope import require_draft_scope, assert_draft_coverage
+    selection = require_draft_scope(project, workspace, meta, source)
+    if selection is not None:
+        draft_path = workspace / "reviews/en/translation_review.json"
+        if draft_path.is_file():
+            assert_draft_coverage(load_json(draft_path, "revue anglaise"), selection)
+        registry, metadata, content = _selected_quote_inputs(registry, metadata, content, provenance, selection)
     return workspace, sha256_file(source / "data/fr_content_lock.json"), (
         source, registry, metadata, content, provenance)
 
@@ -161,7 +191,7 @@ def snapshot(project, debate_id, work_id):
 
 
 def duplicate_snapshot(project, debate_id, work_id):
-    """Include all locked French citations, even those on reused EN pages."""
+    """Include all in-scope locked French citations, even on reused EN pages."""
     workspace, lock_sha, inputs = _snapshot_inputs(project, debate_id, work_id)
     items, owners = locked_items(*inputs, include_reused=True)
     reused = {n["id"] for n in (inputs[1].get("graph") or {}).get("nodes") or []
