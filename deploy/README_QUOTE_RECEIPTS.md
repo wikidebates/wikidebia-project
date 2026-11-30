@@ -106,3 +106,20 @@ Le relais HTTPS historique reste v1. Les droits et la sélection des citations
 ne sont pas décidés par le transfert. Ne transférer les attestations privées
 que si leur conservation et leur transmission sont autorisées ; aucune note
 ne doit contenir de secret ou de texte de citation.
+
+## Préparation du format V3 avec fragments autorisés (non activé)
+
+Le client candidat accepte également le format V3 sur le même instantané
+AES-GCM. Ne pas modifier le timer existant tant que le résolveur et tous
+les clients n'ont pas été mis à jour. L'option producteur
+`publish --include-retained-passages` inclut les attestations V2 et
+seulement les fragments pour lesquels la conservation durable et le
+transfert chiffré sont explicitement autorisés. Le producteur refuse de
+rétrograder accidentellement un instantané V3 ; le relais HTTPS historique
+ne sert pas V3. Ne jamais déposer le JSON déchiffré dans le document root,
+Git, un ZIP de revue ou des logs. La permission de transférer doit être
+établie pour les environnements privés concernés ; le chiffrement ne
+constitue pas cette permission. La révocation logique dans les registres
+et le remplacement de l'instantané ne garantissent pas l'effacement de
+toutes les anciennes copies et sauvegardes. Le format de production, le
+pin et la configuration existants restent inchangés.
