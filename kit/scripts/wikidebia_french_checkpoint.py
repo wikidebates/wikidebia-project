@@ -477,9 +477,9 @@ def _graph_migrations(source: Path, debate_id: str) -> list[dict[str, Any]]:
             target_id = str(action.get("target_node_id") or "")
             if not target_id:
                 raise FrenchCheckpointError(f"Fusion sans cible : {node_id}")
-            entries.append({"language": "fr", "old_page_id": node_id, "kind": "merge", "target_page_id": target_id, "policy": "redirect", "reason": "fusion validée lors de la revue du graphe"})
+            entries.append({"language": "fr", "old_page_id": node_id, "kind": "merge", "target_page_id": target_id, "policy": "redirect", "reason": str(action.get("reason") or "fusion validée lors de la revue du graphe")})
         elif kind == "remove" and node_id:
-            entries.append({"language": "fr", "old_page_id": node_id, "kind": "remove", "reason": "retrait validé lors de la revue du graphe"})
+            entries.append({"language": "fr", "old_page_id": node_id, "kind": "remove", "reason": str(action.get("reason") or "motif non documenté")})
     return entries
 
 
