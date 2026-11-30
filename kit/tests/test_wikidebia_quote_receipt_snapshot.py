@@ -336,3 +336,32 @@ def test_v3_sync_explicitly_permits_private_text_import(tmp_path, monkeypatch, c
     assert json.loads(out)["retained_passages"] == 1
     assert calls == ["import"]
 
+
+def test_installed_timer_keeps_explicitly_migrated_format_without_upgrading_by_itself(tmp_path, monkeypatch, capsys):
+    project, resolver, state, web, private = [tmp_path / x for x in
+                                             ("project", "resolver", "state", "web", "private")]
+    for path in (project, resolver, state, web, private):
+        path.mkdir(mode=0o700)
+    key = private / "key"
+    key.write_text(KEY)
+    key.chmod(0o600)
+    calls = []
+    def export(*args, include_attestations=False, include_retained_passages=False):
+        calls.append((include_attestations, include_retained_passages))
+        return retained_bundle() if include_retained_passages else (enriched() if include_attestations else (RAW, SHA))
+    monkeypatch.setattr(snapshot.relay, "export", export)
+    args = ["publish", "--project-root", str(project), "--resolver-root", str(resolver),
+            "--state", str(state), "--docroot", str(web), "--key-file", str(key)]
+    for flags, schema in (([], snapshot.relay.BUNDLE_V1),
+                          (["--include-attestations"], snapshot.relay.BUNDLE_V2),
+                          ([], snapshot.relay.BUNDLE_V2),
+                          (["--include-retained-passages"], snapshot.relay.BUNDLE_V3),
+                          ([], snapshot.relay.BUNDLE_V3)):
+        assert snapshot.main(args + flags) == 0
+        capsys.readouterr()
+        raw, _ = snapshot.unseal((web / snapshot.FILENAME).read_bytes(), KEY)
+        assert json.loads(raw)["schema"] == schema
+    assert calls == [(False, False), (True, False), (True, False), (True, True), (True, True)]
+    assert snapshot.main(args + ["--include-attestations"]) == 1
+    assert "downgrade_refused" in capsys.readouterr().out
+
