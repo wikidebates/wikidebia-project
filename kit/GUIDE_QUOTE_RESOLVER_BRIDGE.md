@@ -482,3 +482,33 @@ Aucun passage textuel supplémentaire ni droit de publication n'est transféré
 par cette évolution ; les notes doivent respecter la confidentialité et ne
 pas contenir de citations. La réutilisation des attestations lors de la
 projection reste un chantier séparé.
+
+### Projection portable (expérimentale, hors workflow actif)
+
+Le consommateur construit une seule requête privée par lot de candidats
+revalidés, sans texte de citation. Le résolveur épinglé expérimental renvoie
+les preuves dédupliquées et les reçus d'origine. Le kit vérifie les
+empreintes et la couverture du lot puis recalcule le dossier de revue à
+partir des attestations originales ; le validateur peut refaire ce calcul
+sans importer le kit ou le résolveur. La projection bibliographique
+annoncée par le producteur n'est pas autoritative. Les données propres au
+passage (page et localisation) restent distinctes.
+
+Ce contrat expérimental exige l'empreinte de la politique du site cible
+fournie par le consommateur de confiance, et la date UTC de vérification.
+La première projection automatique est limitée aux droits documentaires
+explicitement applicables à tous les passages et dont les conditions sont
+représentables ; elle ne couvre pas les exceptions contextuelles. Le
+contexte de consultation est lié au verrou français et ne constitue pas
+le contexte final du texte anglais. L'enveloppe portable conserve les
+attestations et leurs reçus d'origine ; ne pas extraire la seule revue v1
+pour contourner cette conservation. Une preuve absente, concurrente,
+expirée, incompatible ou non représentable reste en attente.
+
+Le sélecteur actif ne reconnaît pas encore cette enveloppe expérimentale.
+La définition et le raccordement de la politique cible autoritative,
+la vérification de la fraîcheur et de l'état du registre avant sélection,
+la conservation de la preuve jusqu'au verrou et son contrôle lors de la
+finalisation restent des préconditions d'activation. Le test inter-dépôts
+emploie une empreinte de politique fictive ; aucune décision réelle de
+droits ni autorisation de publication n'en résulte.
