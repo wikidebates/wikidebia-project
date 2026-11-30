@@ -788,13 +788,13 @@
     },
     {
       "path": "docs/SELF_AUDIT_REPORT.txt",
-      "size_bytes": 1667,
-      "sha256": "fee235e539b8939a770f47a993d7287bb055f4d82dd9e4f7ade438cd46a38867"
+      "size_bytes": 1924,
+      "sha256": "f22a0bbb6e5f2728ce2582f8e53fe9e5f6bdefb5933ceb8ade7300dfebf82934"
     },
     {
       "path": "docs/TEST_REPORT.txt",
-      "size_bytes": 2274,
-      "sha256": "f0ef8d3226cb3751494c181bbbb153844a21d4425964cb8e0be437fa464b7471"
+      "size_bytes": 2531,
+      "sha256": "ccaed345e0b93b5d17e3d14b20f929c2da2c15f2cce799fa5f73111ecbe72efc"
     },
     {
       "path": "docs/history/README.md",
