@@ -380,7 +380,17 @@ def test_portable_preparation_queries_once_and_omits_redundant_review_template(t
         return {"evidence": {src["id"]: portable_fixture(candidates[0])}, "pending": {},
                 "blocked_local": [], "publication_authorized": False}
 
-    monkeypatch.setattr(auto.runner, "prepare", lookup)
+    state = tmp_path / "state"
+    state.mkdir(mode=0o700)
+    import sqlite3
+    db = sqlite3.connect(state / "works.sqlite3")
+    with db:
+        db.execute("CREATE TABLE documentary_attestations_v1 (fixture TEXT)")
+    db.close()
+    (state / "works.sqlite3").chmod(0o600)
+    monkeypatch.setattr(auto.runner, "SHARED_WAVE_ACTIVE", True)
+    monkeypatch.setattr(auto.runner, "prepare_receipt_first_wave",
+                        lambda *a, **kw: (lookup(*a, **kw), None))
     monkeypatch.setattr(auto.published, "query_portable_reviews", documentary)
     env = {"WIKIDEBIA_QUOTE_RESOLVER_ROOT": str(tmp_path / "resolver"),
            "WIKIDEBIA_QUOTE_RESOLVER_STATE": str(tmp_path / "state"),
@@ -494,4 +504,47 @@ def test_portable_registry_requires_enriched_remote_snapshot(tmp_path, monkeypat
     with pytest.raises(auto.bridge.QuoteBridgeError, match="requires_enriched_snapshot"):
         auto._configured_registry(tmp_path, {"WIKIDEBIA_QUOTE_RECEIPTS_KEY": "a"*64},
                                   require_enriched_remote=True)
+
+
+@pytest.mark.parametrize("transport", ["local", "encrypted_snapshot", "private_https"])
+def test_documentary_capability_depends_on_actual_enriched_registry(tmp_path, transport):
+    import sqlite3
+    project, resolver, state = (tmp_path / name for name in ("project", "resolver", "state"))
+    for p in (project, resolver, state):
+        p.mkdir(mode=0o700)
+    db = sqlite3.connect(state / "works.sqlite3")
+    (state / "works.sqlite3").chmod(0o600)
+    try:
+        with db:
+            db.execute("CREATE TABLE prepared_citations_v1 (fixture TEXT)")
+        assert not auto._documentary_registry_available(project, resolver, state, None, transport)
+        assert auto._documentary_registry_available(project, resolver, state,
+                                                    {"entries": 1, "attestations": 0}, transport)
+        with db:
+            db.execute("CREATE TABLE documentary_attestations_v1 (fixture TEXT)")
+        assert auto._documentary_registry_available(project, resolver, state, None, transport) == (transport == "local")
+    finally:
+        db.close()
+
+
+def test_remote_v1_cannot_downgrade_previously_enriched_registry(tmp_path, monkeypatch):
+    import sqlite3
+    import wikidebia_quote_receipt_snapshot as snapshot
+    from test_wikidebia_quote_receipt_snapshot import RAW, SHA, KEY
+    project, state, resolver = (tmp_path / name for name in ("project", "state", "resolver"))
+    for p in (project, state, resolver):
+        p.mkdir(mode=0o700)
+    db = sqlite3.connect(state / "works.sqlite3")
+    with db:
+        db.execute("CREATE TABLE documentary_attestations_v1 (fixture TEXT)")
+    db.close()
+    (state / "works.sqlite3").chmod(0o600)
+    monkeypatch.setattr(snapshot, "fetch", lambda *a: (RAW, SHA))
+    monkeypatch.setattr(auto, "import_received",
+                        lambda *a, **kw: pytest.fail("Must not import downgrade"))
+    env = {"WIKIDEBIA_QUOTE_RECEIPTS_KEY": KEY,
+           "WIKIDEBIA_QUOTE_RESOLVER_ROOT": str(resolver),
+           "WIKIDEBIA_QUOTE_RESOLVER_STATE": str(state)}
+    with pytest.raises(auto.bridge.QuoteBridgeError, match="requires_enriched_snapshot"):
+        auto._configured_registry(project, env)
 
