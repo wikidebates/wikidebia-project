@@ -7,7 +7,7 @@ It deliberately leaves the production graph, locks and existing pages untouched.
 from __future__ import annotations
 
 import argparse
-from collections import Counter, defaultdict
+from collections import defaultdict
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -58,10 +58,12 @@ def _snapshot(registry: dict, metadata: dict, content: dict) -> dict:
     bodies = _index(content["arguments"], "content lock")
     if set(meta) != set(nodes) or set(bodies) != set(nodes):
         raise RelevanceError("French locks must cover exactly the active nodes")
+    if metadata.get("work_id") != content.get("work_id"):
+        raise RelevanceError("French locks belong to different Works")
     if not isinstance(metadata.get("debate"), dict) or not isinstance(content.get("debate"), dict):
         raise RelevanceError("Missing French debate lock")
     by_node = defaultdict(list)
-    edge_counts = Counter()
+    by_edge = defaultdict(list)
     children = defaultdict(list)
     for oid, row in occurrences.items():
         nid = row["node_id"]
@@ -86,10 +88,13 @@ def _snapshot(registry: dict, metadata: dict, content: dict) -> dict:
                     or edge["relation"] not in {"justification", "objection"}):
                 raise RelevanceError(f"Invalid source relation {oid}")
             children[parent_id].append(oid)
-            edge_counts[edge_id] += 1
+            by_edge[edge_id].append(oid)
         by_node[nid].append(oid)
-    if set(edge_counts) != set(edges) or set(by_node) != set(nodes):
+    if set(by_edge) != set(edges) or set(by_node) != set(nodes):
         raise RelevanceError("Source graph has unrepresented active nodes or edges")
+    for oid, row in occurrences.items():
+        if row["occurrence_role"] == "secondary" and (row.get("render_children") or children[oid]):
+            raise RelevanceError(f"Expanded secondary occurrence {oid}")
     for nid, ids in by_node.items():
         if sum(occurrences[oid]["occurrence_role"] == "primary" for oid in ids) != 1:
             raise RelevanceError(f"Invalid source primary occurrence for {nid}")
@@ -119,7 +124,7 @@ def _snapshot(registry: dict, metadata: dict, content: dict) -> dict:
         "debate_id": debate_id,
         "source_sha256": _digest({"registry": registry, "metadata": metadata, "content": content}),
         "nodes": nodes, "edges": edges, "occurrences": occurrences,
-        "by_node": by_node, "children": children, "meta": meta, "bodies": bodies,
+        "by_node": by_node, "by_edge": by_edge, "meta": meta, "bodies": bodies,
     }
 
 
@@ -243,7 +248,7 @@ def preview(registry: dict, metadata: dict, content: dict, review: dict) -> dict
     retained_edges = {occs[oid]["edge_id"] for oid in kept if occs[oid]["edge_id"] is not None}
     for eid in sorted(retained_edges):
         # A MediaWiki relation is rendered on a page, not separately per path.
-        if any(oid not in kept for oid, row in occs.items() if row["edge_id"] == eid):
+        if any(oid not in kept for oid in source["by_edge"][eid]):
             issues.append({"code": "inconsistent_shared_relation", "edge_id": eid})
     for eid in sorted(set(edges) - retained_edges):
         parent_id = edges[eid]["parent_node_id"]
@@ -255,11 +260,13 @@ def preview(registry: dict, metadata: dict, content: dict, review: dict) -> dict
     excluded_target_hints = [
         {"page_id": nid, **_page_target(nodes[nid])}
         for nid in sorted(set(nodes) - retained_pages)
-        if any(v is not None for v in _page_target(nodes[nid]).values())
+        if _page_target(nodes[nid])["title_en"] or _page_target(nodes[nid])["remote_revision_id"]
     ]
     result = {
         "schema": PREVIEW_SCHEMA,
         "debate_id": source["debate_id"], "source_sha256": source["source_sha256"],
+        "counts": {"source_pages": len(nodes), "selected_pages": len(retained_pages),
+                   "source_occurrences": len(occs), "selected_occurrences": len(kept)},
         "review_sha256": _digest(review),
         "status": "blocked" if issues else ("deferred" if debate_decision == "exclude" else "candidate"),
         "selected_page_ids": sorted(retained_pages),
