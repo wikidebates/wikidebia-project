@@ -135,7 +135,7 @@ def test_locked_and_rendered_published_quote_is_independently_checked(tmp_path,m
     path.write_bytes(b"Changed import\n")
     assert any(f.code=="WDV-MWK-021" for f in audit(locked))
 
-def portable_fixture():
+def portable_fixture(policy=None):
     c, _, source, imported = sample()
     receipt = c["row"]["published_passage"]["receipt"]
     current = receipt["entry_sha256"]
@@ -144,7 +144,7 @@ def portable_fixture():
     other = deepcopy(origin)
     other["reviewer"] = "Another synthetic reviewer"
     prior = p.digest(other)
-    policy = "3"*64
+    policy = policy or "3"*64
     date = "2026-11-30"
     review = {"reviewer": "Synthetic documentary editor", "reviewed_on": "2026-11-27",
               "valid_until": "2026-12-31", "evidence_urls": [doc["url"]],
@@ -266,4 +266,46 @@ def test_portable_consumer_recomputes_the_review_after_digest_is_resealed():
     with pytest.raises(p.PublishedQuoteError, match="portable_review_projection_mismatch"):
         p.verify_portable_evidence(value, c["source_lock_sha256"], c["item"], c["page_id"],
                                    target_policy_sha256=policy, as_of=date)
+
+
+def test_portable_lock_uses_pinned_policy_and_keeps_original_proof(monkeypatch):
+    c, proof, policy, date, _, _ = portable_fixture(p.documentary_policy_sha256())
+    wrapper = p.make_portable_evidence(c, p.digest(c), proof,
+                                     target_policy_sha256=policy, as_of=date)
+    monkeypatch.setattr(p, "documentary_today", lambda: date)
+    monkeypatch.setattr(p, "PORTABLE_ACTIVE", False)
+    with pytest.raises(p.PublishedQuoteError, match="profile_inactive"):
+        p.lockable_portable_evidence(wrapper)
+    monkeypatch.setattr(p, "PORTABLE_ACTIVE", True)
+    locked = p.lockable_portable_evidence(wrapper)
+    assert locked["schema"] == p.EVIDENCE
+    assert locked["documentary_proof"] == proof
+    assert p.verify_evidence(locked, c["source_lock_sha256"], c["item"], c["page_id"]) == wrapper["evidence"]["proposal"]
+    # A model cannot replace a retained attestation with a re-sealed review.
+    changed = deepcopy(locked)
+    changed["review"]["edition"]["page"] = "99"
+    changed["proposal"] = p.proposal(c, p.digest(c), changed["review"])
+    changed["evidence_sha256"] = p.digest({k:v for k,v in changed.items() if k != "evidence_sha256"})
+    with pytest.raises(p.PublishedQuoteError, match="review_projection_mismatch"):
+        p.verify_evidence(changed, c["source_lock_sha256"], c["item"], c["page_id"])
+    monkeypatch.setattr(p, "documentary_policy_sha256", lambda: "4"*64)
+    with pytest.raises(p.PublishedQuoteError, match="applicability_mismatch"):
+        p.verify_evidence(locked, c["source_lock_sha256"], c["item"], c["page_id"])
+
+
+def test_portable_lock_refuses_expiration_but_allows_explicit_withdrawal_audit(monkeypatch):
+    c, proof, policy, date, _, _ = portable_fixture(p.documentary_policy_sha256())
+    wrapper = p.make_portable_evidence(c, p.digest(c), proof,
+                                     target_policy_sha256=policy, as_of=date)
+    monkeypatch.setattr(p, "PORTABLE_ACTIVE", True)
+    monkeypatch.setattr(p, "documentary_today", lambda: date)
+    locked = p.lockable_portable_evidence(wrapper)
+    monkeypatch.setattr(p, "documentary_today", lambda: "2026-12-01")
+    with pytest.raises(p.PublishedQuoteError, match="lookup_not_current"):
+        p.lockable_portable_evidence(wrapper)
+    monkeypatch.setattr(p, "documentary_today", lambda: "2027-01-01")
+    with pytest.raises(p.PublishedQuoteError, match="expired"):
+        p.verify_evidence(locked, c["source_lock_sha256"], c["item"], c["page_id"])
+    assert p.verify_evidence(locked, c["source_lock_sha256"], c["item"], c["page_id"],
+                             historical_portable=True) == locked["proposal"]
 
