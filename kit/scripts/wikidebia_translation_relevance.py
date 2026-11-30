@@ -171,7 +171,10 @@ def prepare(registry: dict, metadata: dict, content: dict) -> dict:
 
 def page_context(registry: dict, metadata: dict, content: dict, page_id: str) -> dict:
     """Only expand the requested page (and placement titles), not every summary."""
-    source = _snapshot(registry, metadata, content)
+    return _page_context(_snapshot(registry, metadata, content), page_id)
+
+
+def _page_context(source: dict, page_id: str) -> dict:
     if page_id not in source["nodes"]:
         raise RelevanceError("Unknown active page")
     placements = []
@@ -185,6 +188,54 @@ def page_context(registry: dict, metadata: dict, content: dict, page_id: str) ->
     return {"source_sha256": source["source_sha256"], "page_id": page_id,
             "metadata": source["meta"][page_id], "content": source["bodies"][page_id],
             "placements": placements}
+
+
+def pages_context(registry: dict, metadata: dict, content: dict, page_ids: list[str]) -> dict:
+    """Read the immutable source only once for a nominative group of arguments."""
+    source = _snapshot(registry, metadata, content)
+    if not page_ids or len(set(page_ids)) != len(page_ids):
+        raise RelevanceError("Expected distinct requested page identities")
+    return {"source_sha256": source["source_sha256"],
+            "pages": [_page_context(source, nid) for nid in page_ids]}
+
+
+def occurrence_context(registry: dict, metadata: dict, content: dict, occurrence_id: str) -> dict:
+    """Separate the interest of the argument from its local argumentative function."""
+    source = _snapshot(registry, metadata, content)
+    occs, nodes, bodies, edges = (source[key] for key in ("occurrences", "nodes", "bodies", "edges"))
+    if occurrence_id not in occs:
+        raise RelevanceError("Unknown source occurrence")
+    selected = occs[occurrence_id]
+
+    def card(nid):
+        return {"page_id": nid, "title_fr": nodes[nid]["fr"]["canonical_title"],
+                "summary_fr": bodies[nid].get("summary"), "target": _page_target(nodes[nid])}
+
+    def placement(row):
+        return {"occurrence_id": row["id"], "page_id": row["node_id"],
+                "title_fr": nodes[row["node_id"]]["fr"]["canonical_title"],
+                "parent_occurrence_id": row["parent_occurrence_id"],
+                "branch": row["branch"],
+                "relation": edges.get(row["edge_id"], {}).get("relation")}
+
+    parent = occs.get(selected["parent_occurrence_id"])
+    root = registry["debate"]
+    parent_context = (card(parent["node_id"]) if parent else
+                      {"debate_id": source["debate_id"],
+                       "title_fr": root["pages"]["fr"]["canonical_title"],
+                       "scope": root.get("scope", {})})
+    siblings = [row for row in occs.values()
+                if row["parent_occurrence_id"] == selected["parent_occurrence_id"]
+                and row["branch"] == selected["branch"] and row["id"] != occurrence_id]
+    return {
+        "source_sha256": source["source_sha256"], "occurrence": placement(selected),
+        "argument": card(selected["node_id"]), "parent": parent_context,
+        "siblings": [placement(row) for row in siblings],
+        "children": [placement(row) for row in occs.values()
+                     if row["parent_occurrence_id"] == occurrence_id],
+        "other_placements": [placement(occs[oid]) for oid in source["by_node"][selected["node_id"]]
+                             if oid != occurrence_id],
+    }
 
 
 def _decision(row: Any, label: str) -> str:
@@ -467,6 +518,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("prepare")
     context = sub.add_parser("context")
     context.add_argument("page_id")
+    group = sub.add_parser("pages-context")
+    group.add_argument("page_ids", nargs="+")
+    occurrence = sub.add_parser("occurrence-context")
+    occurrence.add_argument("occurrence_id")
     project = sub.add_parser("preview")
     project.add_argument("review", type=Path)
     args = parser.parse_args(argv)
@@ -484,6 +539,10 @@ def main(argv: list[str] | None = None) -> int:
             result = prepare(*inputs)
         elif args.command == "context":
             result = page_context(*inputs, args.page_id)
+        elif args.command == "pages-context":
+            result = pages_context(*inputs, args.page_ids)
+        elif args.command == "occurrence-context":
+            result = occurrence_context(*inputs, args.occurrence_id)
         else:
             result = preview(*inputs, _read(args.review))
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
