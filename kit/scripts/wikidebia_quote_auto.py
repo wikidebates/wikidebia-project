@@ -357,8 +357,15 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
         return None
     resolver, state, mode, transfer, transport = settings
     kwargs = dict(resolver_root=resolver, state=state, retrieval_budget=retrieval_budget)
-    lookup = runner.prepare(project, debate, work, mode="prepared",
-                            audit_budget=audit_budget, citation_ids=eligible, **kwargs)
+    shared_wave = runner.SHARED_WAVE_ACTIVE
+    if shared_wave:
+        lookup, searched = runner.prepare_receipt_first_wave(
+            project, debate, work, mode=mode, audit_budget=audit_budget,
+            citation_ids=eligible, **kwargs)
+    else:
+        lookup = runner.prepare(project, debate, work, mode="prepared",
+                                audit_budget=audit_budget, citation_ids=eligible, **kwargs)
+        searched = None
     missing = set()
     # Retain full occurrence accounting, but do not send unrelated citations
     # to the resolver. These go directly through the ordinary AI route.
@@ -395,17 +402,21 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
             raise bridge.QuoteBridgeError("automatic_quote_coverage_mismatch")
 
     consume(lookup, eligible)
-    searched = None
     search_requested = 0
     if missing and mode == "integrated":
-        remaining = audit_budget - lookup["fresh_audit_requests"]
-        if remaining <= 0:
-            raise bridge.QuoteBridgeError("resolver_work_budget_exhausted")
         selected = set(missing)
         search_requested = len(selected)
-        searched = runner.prepare(project, debate, work, mode="integrated",
-                                  audit_budget=remaining, citation_ids=selected, **kwargs)
+        if not shared_wave:
+            remaining = audit_budget - lookup["fresh_audit_requests"]
+            if remaining <= 0:
+                raise bridge.QuoteBridgeError("resolver_work_budget_exhausted")
+            searched = runner.prepare(project, debate, work, mode="integrated",
+                                      audit_budget=remaining, citation_ids=selected, **kwargs)
+        if searched is None:
+            raise bridge.QuoteBridgeError("automatic_quote_coverage_mismatch")
         consume(searched, selected)
+    elif searched is not None:
+        raise bridge.QuoteBridgeError("automatic_quote_coverage_mismatch")
     if bridge.snapshot(project, debate, work) != (workspace, lock, items, owners):
         raise bridge.QuoteBridgeError("automatic_quote_source_changed")
     portable_reuse = None
