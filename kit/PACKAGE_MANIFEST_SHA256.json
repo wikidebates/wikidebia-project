@@ -1,11 +1,11 @@
 {
   "artifact": "wikidebia-kit",
-  "version": "2.16.52",
-  "normative_revision": "1.2.93",
+  "version": "2.16.53",
+  "normative_revision": "1.2.94",
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
   "declared_file_count": 583,
-  "declared_test_count": 2279,
+  "declared_test_count": 2285,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -213,18 +213,18 @@
     },
     {
       "path": "CAPABILITIES.json",
-      "size_bytes": 5965,
-      "sha256": "8172e3debe969af22fad0c8483946b4e7b11535ec98cd1d842564983df139930"
+      "size_bytes": 6141,
+      "sha256": "eb7aefe62622f7c047643152d2b4803a61e39c68ee090852737639a472c66fb5"
     },
     {
       "path": "CHANGELOG.md",
-      "size_bytes": 61748,
-      "sha256": "391ed72efbf1aab3a006d555c3860bb8c9d59e20b2233039e8acb07b1024403a"
+      "size_bytes": 62452,
+      "sha256": "d371c6f5db827342ed5775355593b93fb875877943116d89f13ac74ee79b61a4"
     },
     {
       "path": "COMPATIBILITY.json",
       "size_bytes": 524,
-      "sha256": "bd09366eb8b2be25aee55fde1658d770c739da23f0b37873ae1a1d07d747754a"
+      "sha256": "1b3250b24d5e1bcfa48cf660d59d0209324852d8faf9febc4d13611d76b45e61"
     },
     {
       "path": "GUIDE_BILINGUAL_RENDER.md",
@@ -308,8 +308,8 @@
     },
     {
       "path": "GUIDE_EDITORIAL_ORCHESTRATION.md",
-      "size_bytes": 17143,
-      "sha256": "c31646adc53964547ce8529089c85e9cae035afaaea9a08a3a64ba40b1af0978"
+      "size_bytes": 17801,
+      "sha256": "40b1f7370ba4b224a06b27c0d4dc4670d90caf5e2d2a0f0419ed7be2b4089f1e"
     },
     {
       "path": "GUIDE_EDITORIAL_REVIEW.md",
@@ -353,8 +353,8 @@
     },
     {
       "path": "GUIDE_QUOTE_RESOLVER_BRIDGE.md",
-      "size_bytes": 42746,
-      "sha256": "e7e8622566f29a2e468c67068e064ab7082ed59fd65101df3d5fdf4e59384a6d"
+      "size_bytes": 43261,
+      "sha256": "fb72836b2b31a603f2984e0d2f074df39593e115ff6ff84005288ddb7099e1c2"
     },
     {
       "path": "GUIDE_REMOTE_COMPARISON.md",
@@ -428,8 +428,8 @@
     },
     {
       "path": "GUIDE_TRANSLATION_REVIEW.md",
-      "size_bytes": 35490,
-      "sha256": "b970c1d97061ef2153a4f91e3e1674287df10431589fb90a70fb25f2698c9047"
+      "size_bytes": 36162,
+      "sha256": "f109008421b3bc93bb49b0f2521a48fae496f9a33855170c4ad79585abc77766"
     },
     {
       "path": "GUIDE_TRANSLATION_SOURCE_PRESERVATION.md",
@@ -464,7 +464,7 @@
     {
       "path": "KIT_MANIFEST.json",
       "size_bytes": 29963,
-      "sha256": "e0e2d27d0e7384ccaf76bb7417eb78be5fdba7108e2b3b016222d1a903536f17"
+      "sha256": "17557c693d231042133ee17645f49a06ed120dd928ba9bba866d7e7c316e58c8"
     },
     {
       "path": "MIGRATION_2.1.11.md",
@@ -1078,8 +1078,8 @@
     },
     {
       "path": "README.md",
-      "size_bytes": 34905,
-      "sha256": "3b9300b9f59e8134ee75586fed89f065a880057eebb57e2d515c93eabd233f75"
+      "size_bytes": 34964,
+      "sha256": "a8ad17efebd5dc306c952cb2b0463d07e429f1ac7b77b6b63e0b5c30196e1a8d"
     },
     {
       "path": "REGRESSION_AUDIT_2.15.38.md",
@@ -1183,13 +1183,13 @@
     },
     {
       "path": "TEST_REPORT.txt",
-      "size_bytes": 9403,
-      "sha256": "cca9b134f455a850212c647e07a5853166095db2d8d84957b5e68f5a90d3c751"
+      "size_bytes": 9702,
+      "sha256": "b83c0ead83d2a9e3dc721a08e51c77b731be3ebb140f6519ddd3ed811677fb76"
     },
     {
       "path": "VERSIONS.json",
       "size_bytes": 69,
-      "sha256": "e1871c0bef93d35e8cea72adc5e3bce2d83ab37f57ad2c720889c782f693e20e"
+      "sha256": "b1593db567370f05154a49d4d984b53c908626330e93e58312a0931f10fbcb9c"
     },
     {
       "path": "branch_history/publication_branch_github_8b46816_1.2.60_0.4.64_2.15.45/CHANGELOG.md",
