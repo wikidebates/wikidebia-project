@@ -334,3 +334,52 @@ def test_enriched_import_cache_requires_exact_documentary_registry(tmp_path, mon
         assert result["attestations_already_present"] == 1
         assert result["attestations_inserted"] == 0
         assert result["auto_publish"] is False
+
+def test_portable_preparation_queries_once_and_omits_redundant_review_template(tmp_path, monkeypatch):
+    from test_wikidebia_published_quote_review import portable_fixture
+
+    src, row = fixture()
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+    owners = {src["id"]: "A0001"}
+    monkeypatch.setattr(auto.bridge, "snapshot", lambda *a: (workspace, LOCK, [src], owners))
+    monkeypatch.setattr(auto.published.contract, "PORTABLE_ACTIVE", True)
+    req = {"schema": auto.bridge.REQUEST, "source_lock_sha256": LOCK, "items": [src]}
+    handoff = envelope(req, [row])
+    request_path, output_path = tmp_path / "request.json", tmp_path / "handoff.json"
+    request_path.write_text(json.dumps(req))
+    output_path.write_text(json.dumps(handoff))
+    calls = []
+
+    def lookup(*args, **kwargs):
+        assert kwargs["mode"] == "prepared"
+        calls.append("lookup")
+        return {"source_lock_sha256": LOCK, "fresh_audit_requests": 2, "retrieval_requests": 0,
+                "batches": [{"request_path": str(request_path), "handoff_path": str(output_path),
+                             "handoff_sha256": auto.bridge.digest(handoff)}]}
+
+    def documentary(*args, **kwargs):
+        candidates = args[3]
+        assert len(candidates) == 1
+        assert kwargs["target_policy_sha256"] == auto.published.contract.documentary_policy_sha256()
+        calls.append("documentary")
+        return {"evidence": {src["id"]: portable_fixture(candidates[0])}, "pending": {},
+                "blocked_local": [], "publication_authorized": False}
+
+    monkeypatch.setattr(auto.runner, "prepare", lookup)
+    monkeypatch.setattr(auto.published, "query_portable_reviews", documentary)
+    env = {"WIKIDEBIA_QUOTE_RESOLVER_ROOT": str(tmp_path / "resolver"),
+           "WIKIDEBIA_QUOTE_RESOLVER_STATE": str(tmp_path / "state"),
+           "WIKIDEBIA_QUOTE_RESOLVER_MODE": "prepared"}
+    result = auto.prepare_configured(tmp_path, "debate", "work", environ=env)
+    assert calls == ["lookup", "documentary"] and result["retrieval_requests"] == 0
+    report = json.loads(Path(result["report_path"]).read_text())
+    entry, = report["candidates"]
+    assert "review_template_path" not in entry
+    assert entry["documentary_evidence_sha256"] == result["portable_reuse"]["evidence_hashes"][src["id"]]
+    proof_path, = (workspace / "audits/quote-resolver/published-quotes/evidence").glob("*.json")
+    proof = json.loads(proof_path.read_text())
+    assert proof["documentary_proof"] and proof_path.stat().st_mode & 0o077 == 0
+    assert proof["evidence_sha256"] == entry["documentary_evidence_sha256"]
+    assert not result["publication_authorized"]
+
