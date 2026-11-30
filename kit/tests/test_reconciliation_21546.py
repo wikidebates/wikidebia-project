@@ -6,9 +6,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_reconciliation_manifest_and_publication_literals():
     manifest = json.loads((ROOT / 'KIT_MANIFEST.json').read_text(encoding='utf-8'))
-    assert manifest['version'] == '2.16.51'
-    assert manifest['validator_version'] == '0.4.109'
-    assert manifest['normative_revision'] == '1.2.92'
+    versions = json.loads((ROOT / 'VERSIONS.json').read_text(encoding='utf-8'))
+    assert manifest['version'] == versions['kit']
+    assert manifest['validator_version'] == versions['validator']
+    assert manifest['normative_revision'] == versions['norm']
     assert manifest['translation_change_tag'] == 'translated-fr'
     publish = (ROOT / 'scripts' / 'wikidebia_publish.py').read_text(encoding='utf-8')
     update = (ROOT / 'scripts' / 'wikidebia_update.py').read_text(encoding='utf-8')
@@ -38,6 +39,10 @@ def test_reconciliation_preserves_translation_quality_tools_and_publication_tool
 
 def test_reconciliation_versions_are_coherent():
     versions = json.loads((ROOT / 'VERSIONS.json').read_text(encoding='utf-8'))
-    assert versions['norm'] == '1.2.92'
-    assert versions['validator'] == '0.4.109'
-    assert versions['kit'] == '2.16.51'
+    assert set(versions) == {'norm', 'validator', 'kit'}
+    compatibility = json.loads((ROOT / 'COMPATIBILITY.json').read_text(encoding='utf-8'))
+    capabilities = json.loads((ROOT / 'CAPABILITIES.json').read_text(encoding='utf-8'))
+    assert compatibility['normative_revision'] == versions['norm']
+    assert compatibility['validator_version'] == versions['validator']
+    assert compatibility['kit_version'] == versions['kit']
+    assert capabilities['release'] == versions

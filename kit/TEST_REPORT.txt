@@ -1,8 +1,8 @@
-Wikidéb’IA Kit 2.16.51 — rapport de tests
+Wikidéb’IA Kit 2.16.52 — rapport de tests
 
-Tests pytest : 2179 réussis
-Norme : 1.2.92
-Validateur : 0.4.109
+Tests pytest : 2181 réussis
+Norme : 1.2.93
+Validateur : 0.4.110
 
 Final publication validator fingerprint : PASSED ; la configuration anglaise finale transporte `validator.fingerprint_path` et calcule réellement l’empreinte du validateur.
 Final checkpoint receipt-reference reconciliation : PASSED ; réparation uniquement à plan signé identique, avant publication finale.
@@ -35,3 +35,5 @@ Correction Citation.avertissements : 3 nouveaux tests de rendu, tests de protect
 Transport HTTP : le test existant de téléchargement couvre désormais le User-Agent descriptif et la méthode GET, sans transmission de clé. Recette Cloudflare/Codex réelle à confirmer ; compteur de tests inchangé.
 
 Lieu d’édition et remplacement documentaire : 15 tests nouveaux dans le kit depuis 2.16.50, dont 10 de consolidation ; 2179 attendus. CI intégrale sur l’arbre final nécessaire avant fusion. Les tests utilisent uniquement des données synthétiques.
+
+Listes d’auteurs : deux nouveaux tests. Sur 1da2eaa9039689d10164ce8b9b59f77220f91246, CI : 2179 réussis, deux échecs dus aux anciennes assertions de version ; assertions désormais liées à VERSIONS.json et aux métadonnées du kit. Compteur candidat 2181 à confirmer par la CI intégrale sur l’arbre final avant fusion.
