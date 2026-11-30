@@ -3,7 +3,9 @@
 No rights, completeness or editorial approval is created here. The existing
 French locks, resolved receipts and independent edition/rights reviews are
 read-only inputs. The command only copies an explicitly selected, fully
-reviewed proposal into an otherwise untouched draft citation row.
+reviewed proposal and its existing completeness attestation into an otherwise
+untouched draft citation row. A low-ratio exception stays pending; no new
+editorial or legal decision is manufactured.
 """
 from __future__ import annotations
 
@@ -43,7 +45,7 @@ def read_evidence(workspace, path):
     return value
 
 
-def select_draft(review, lock_sha, items, owners, french_arguments, evidence_rows, *, reuse_attestations=False):
+def select_draft(review, lock_sha, items, owners, french_arguments, evidence_rows):
     """Return a new draft after ALL selections validate; never modify input.
 
     Idempotent for an already selected identical proposal. Never overwrite a
@@ -99,29 +101,26 @@ def select_draft(review, lock_sha, items, owners, french_arguments, evidence_row
         if translation.get("status") != "pending" or row != _blank_citation(source):
             fail("published_quote_selection_existing_editorial_work")
         row.update(updates)
-        if reuse_attestations:
-            # verify_evidence already checked the explicit, occurrence-bound
-            # edition, rights and completeness reviews. Reuse that decision,
-            # not an inferred legal conclusion or a newly invented reviewer.
-            comp = evidence["review"]["completeness_review"]
-            row.update(quote_completeness_reviewed=True, quote_completeness_note=comp["note"],
-                       reviewer=comp["reviewer"], reviewed_at=comp["reviewed_on"],
-                       note="Prior explicit completeness review reused; evidence " + evidence["evidence_sha256"])
-            source_words = _lexical_word_count(_citation_source_text(source))
-            target_words = _lexical_word_count(params["quote"])
-            if source_words >= 8 and target_words / source_words < 0.60:
-                second_review.append(cid)
-            else:
-                row["status"] = "approved"
-                attested.append(cid)
+        # verify_evidence already checked the explicit, occurrence-bound
+        # edition, rights and completeness reviews. Reuse that decision,
+        # not an inferred legal conclusion or a newly invented reviewer.
+        comp = evidence["review"]["completeness_review"]
+        row.update(quote_completeness_reviewed=True, quote_completeness_note=comp["note"],
+                   reviewer=comp["reviewer"], reviewed_at=comp["reviewed_on"],
+                   note="Prior explicit completeness review reused; evidence " + evidence["evidence_sha256"])
+        source_words = _lexical_word_count(_citation_source_text(source))
+        target_words = _lexical_word_count(params["quote"])
+        if source_words >= 8 and target_words / source_words < 0.60:
+            second_review.append(cid)
+        else:
+            row["status"] = "approved"
+            attested.append(cid)
         selected.append(cid)
     if not seen:
         fail("published_quote_selection_empty")
     result["published_quote_contract"] = contract.EVIDENCE
-    summary = {"selected":sorted(selected),"already_selected":sorted(unchanged)}
-    if reuse_attestations:
-        summary.update(attested_complete=sorted(attested), second_review_required=sorted(second_review))
-    return result, summary
+    return result, {"selected":sorted(selected), "already_selected":sorted(unchanged),
+                    "attested_complete":sorted(attested), "second_review_required":sorted(second_review)}
 
 
 def withdraw_draft(review, lock_sha, items, owners, french_arguments, citation_id,
@@ -382,7 +381,7 @@ def select_workspace(project, debate_id, work_id, evidence_paths, index_sha=None
         summary = {"selected": [], "already_selected": [], "attested_complete": [], "second_review_required": []}
         if evidence:
             updated, summary = select_draft(current, lock_sha, items, owners,
-                content.get("arguments") or [], evidence, reuse_attestations=True)
+                content.get("arguments") or [], evidence)
             # This is only draft population, never selection or validation of
             # a public index. The mandatory fresh-index gates remain later.
             _commit_selection(project, debate_id, work_id, workspace, path, before, updated)

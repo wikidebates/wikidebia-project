@@ -29,25 +29,28 @@ def pick(draft,src,content,*evidence):
     return selection.select_draft(draft,LOCK,[src],{src["id"]:"A0001"},[content],evidence)
 
 
-def test_select_exact_proposal_without_approving_or_mutating_source():
+def test_select_exact_proposal_reuses_attestation_without_approving_argument_or_mutating_source():
     draft,src,content,evidence=draft_fixture()
     before=deepcopy(draft)
     updated,summary=pick(draft,src,content,evidence)
     row=updated["arguments"][0]["translation"]["citations"][0]
     assert updated["published_quote_contract"]==contract.EVIDENCE
-    assert updated["status"]=="draft" and row["status"]=="pending"
+    assert updated["status"]=="draft" and row["status"]=="approved"
+    assert updated["arguments"][0]["translation"]["status"]=="pending"
     assert row["translated_citation"]==evidence["candidate"]["plain_quote"]
     assert row["translated_date"]==""
     assert row["published_quote_evidence"]==evidence
-    assert not row["quote_completeness_reviewed"] and not row["translation_warning_appended"]
+    assert row["quote_completeness_reviewed"] and not row["translation_warning_appended"]
     assert row["source"]==content["citations"][0]
-    assert summary=={"selected":[src["id"]],"already_selected":[]}
+    assert summary=={"selected":[src["id"]],"already_selected":[],
+                     "attested_complete":[src["id"]],"second_review_required":[]}
     assert draft==before
     # Another invocation preserves even subsequent editorial work on that row.
     row["status"]="approved"
     again,summary=pick(updated,src,content,evidence)
     assert again==updated
-    assert summary=={"selected":[],"already_selected":[src["id"]]}
+    assert summary=={"selected":[],"already_selected":[src["id"]],
+                     "attested_complete":[],"second_review_required":[]}
 
 
 @pytest.mark.parametrize("change",["draft_text","approved","argument_approved","sealed","wrong_source","wrong_lock"])
@@ -431,7 +434,7 @@ def test_thirty_exact_local_attestations_reused_without_new_review(tmp_path):
     assert errors == 0 and len(recovered) == 30
     assert set(states.values()) == {"exact_review_recovered"}
     updated, summary = selection.select_draft(
-        draft, LOCK, items, owners, [content], recovered, reuse_attestations=True)
+        draft, LOCK, items, owners, [content], recovered)
     assert len(summary["attested_complete"]) == 30
     assert not summary["second_review_required"]
     assert updated["status"] == "draft" and updated["arguments"][0]["translation"]["status"] == "pending"
@@ -463,7 +466,7 @@ def test_recovery_preserves_low_ratio_second_review():
     trans["french"]["content"] = deepcopy(content)
     trans["citations"] = [_blank_citation(source)]
     updated, summary = selection.select_draft(draft, LOCK, [src], {src["id"]: "A0001"},
-                                              [content], [evidence], reuse_attestations=True)
+                                              [content], [evidence])
     row = updated["arguments"][0]["translation"]["citations"][0]
     assert summary["second_review_required"] == [src["id"]] and not summary["attested_complete"]
     assert row["status"] == "pending" and row["quote_completeness_reviewed"]

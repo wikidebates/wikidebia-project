@@ -2931,7 +2931,13 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
         elif counts.get("arguments") is not None:
             print(f"{counts['arguments']} arguments sont inclus dans cette revue.")
         if counts.get("quote_candidates") is not None:
-            print(f"{counts['quote_candidates']} passages publiés proposés pour revue documentaire locale.")
+            reused = counts.get("quote_attested_reused")
+            if reused is None:
+                print(f"{counts['quote_candidates']} passages publiés proposés pour revue documentaire locale.")
+            else:
+                print(f"{counts['quote_candidates']} correspondances publiées revalidées ; "
+                      f"{reused} attestations complètes intégrées automatiquement.")
+                print("Consultez quote_preparation.attested_reuse uniquement pour identifier les cas restant à traiter.")
         print("\nEnvoyez ce fichier à ChatGPT :")
         print(pending.get("package_path"))
         print("\nAprès correction, réimportez le ZIP rendu avec :")
