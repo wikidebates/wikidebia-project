@@ -524,8 +524,19 @@ def main(argv: list[str] | None = None) -> int:
     occurrence.add_argument("occurrence_id")
     project = sub.add_parser("preview")
     project.add_argument("review", type=Path)
+    seal = sub.add_parser("seal")
+    seal.add_argument("review", type=Path)
+    seal.add_argument("--confirm-preview-sha256", required=True)
     args = parser.parse_args(argv)
     try:
+        if args.command == "seal":
+            if args.project_root is None or not args.debate_id or not args.work_id:
+                raise RelevanceError("Sealing requires a verified local Work")
+            from wikidebia_translation_scope import seal_scope
+            result = seal_scope(args.project_root, args.debate_id, args.work_id,
+                                _read(args.review), args.confirm_preview_sha256)
+            print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
+            return 0
         if args.project_root is not None:
             if not args.debate_id or not args.work_id:
                 raise RelevanceError("Workspace mode requires debate-id and work-id")
