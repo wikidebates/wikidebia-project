@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.52 — rapport de tests
 
-Tests pytest : 2271 réussis
+Tests pytest : 2279 réussis
 Norme : 1.2.93
 Validateur : 0.4.110
 
@@ -63,3 +63,5 @@ Contrôle final des attestations portables : huit cas supplémentaires, dont sta
 Attente documentaire séparée : onze cas synthétiques supplémentaires. Conservation du ZIP rendu comme brouillon non finalisé ; refus de modifier ou supprimer une citation réservée, contrôle du contexte et du verrou, reprise ciblée des candidats conservés, remplacement du paquet et rollback. Compteur candidat 2264 à confirmer par CI complète.
 
 Transfert chiffré V3 des fragments explicitement autorisés : sept nouveaux cas synthétiques (refus par relais historique, chiffrement, rétrogradations, enveloppes invalides, synchronisation). Exercice inter-dépôts étendu au producteur réel, autorisations locales seulement, import idempotent, récupération du cache et révocation. Compteur candidat 2271 à confirmer par CI complète. Les 2264 tests précédents ont réussi sur 54fa643cdaf3fe5c3e262412aa6195d17a096b0d. Aucun texte ni droit réel importé.
+
+Vague de préparation partagée : huit cas kit supplémentaires (deux modes, sous-ensemble de recherches, couverture, empreinte, budget et routage). Le résolveur teste les véritables mécanismes de cache sur plusieurs lots : une lecture française, une lecture anglaise, une seule recherche de correspondance pour le manque réel. Exercice inter-dépôts du nouveau point d'entrée épinglé sans accès réseau pour les citations non MIA. Compteur candidat 2279 à confirmer par CI complète.
