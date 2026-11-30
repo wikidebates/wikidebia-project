@@ -1901,7 +1901,7 @@ def corpus_workspace_semantic_convergence(
 
 def editorial_workflow(
     root: Path, debate_title: str, *, debate_id: str | None, short_code: str | None,
-    snapshot: Path | None, force_refresh: bool,
+    snapshot: Path | None, force_refresh: bool, review_relevance: bool = False,
 ) -> int:
     script = root / "kit" / "scripts" / "wikidebia_review_workflow.py"
     if not script.is_file():
@@ -1918,6 +1918,8 @@ def editorial_workflow(
         command.extend(["--snapshot", str(selected.resolve())])
     if force_refresh:
         command.append("--force-refresh")
+    if review_relevance:
+        command.append("--review-relevance")
     return run(command, cwd=root, check=False).returncode
 
 
@@ -2915,6 +2917,7 @@ def build_parser() -> argparse.ArgumentParser:
     workflow.add_argument("--short-code", help="Code court du débat; par défaut dérivé automatiquement")
     workflow.add_argument("--snapshot", type=Path, help="Snapshot graph-extract existant; sinon extraction automatique")
     workflow.add_argument("--force-refresh", action="store_true", help="Forcer la relecture distante lors de l'extraction initiale")
+    workflow.add_argument("--review-relevance", action="store_true", help="Activer la revue expérimentale du périmètre anglais avant traduction")
 
     review_import_parser = sub.add_parser(
         "review-import",
@@ -3556,9 +3559,10 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             raise ManagementError(f"Relais de publication arrêté : {exc}") from exc
     if args.command == "workflow":
+        options = {"review_relevance": True} if args.review_relevance else {}
         return editorial_workflow(
             root, args.debate_title, debate_id=args.debate_id, short_code=args.short_code,
-            snapshot=args.snapshot, force_refresh=args.force_refresh,
+            snapshot=args.snapshot, force_refresh=args.force_refresh, **options,
         )
     if args.command == "review-import":
         return review_import(
