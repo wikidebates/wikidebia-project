@@ -46,7 +46,7 @@ def read_evidence(workspace, path):
 
 
 def select_draft(review, lock_sha, items, owners, french_arguments, evidence_rows, *,
-                 portable_hashes=None):
+                 portable_hashes=None, deferred_candidates=None):
     """Return a new draft after ALL selections validate; never modify input.
 
     Idempotent for an already selected identical proposal. Never overwrite a
@@ -102,7 +102,12 @@ def select_draft(review, lock_sha, items, owners, french_arguments, evidence_row
         if all(row.get(k)==v for k,v in updates.items()):
             unchanged.append(cid)
             continue
-        if translation.get("status") != "pending" or row != _blank_citation(source):
+        deferred = ((deferred_candidates or {}).get(cid) == evidence["candidate_sha256"]
+                    and "documentary_proof" in evidence
+                    and (portable_hashes or {}).get(cid) == evidence["evidence_sha256"])
+        if ((translation.get("status") != "pending"
+                and not (deferred and translation.get("status") == "approved"))
+                or row != _blank_citation(source)):
             fail("published_quote_selection_existing_editorial_work")
         row.update(updates)
         # verify_evidence already checked the explicit, occurrence-bound
@@ -292,7 +297,7 @@ def _commit_selection(project, debate_id, work_id, workspace, path, before, upda
 
 
 def matching_attested_evidence(workspace, draft, lock_sha, items, owners, candidate_hashes, *,
-                               portable_hashes=None, registry_blocked=None):
+                               portable_hashes=None, registry_blocked=None, deferred_candidates=None):
     """Recover exact, fully reviewed local proofs after a fresh resolver run.
 
     No remapping of local proofs, rights inference or selection between
@@ -330,8 +335,10 @@ def matching_attested_evidence(workspace, draft, lock_sha, items, owners, candid
             outcomes[cid] = "withdrawal_preserved"
             continue
         trans, row = rows.get(cid, ({}, {}))
-        if (trans.get("status") == "pending" and row.get("source") is not None
-                and row == _blank_citation(row["source"])):
+        deferred = (cid in portable_hashes
+                    and (deferred_candidates or {}).get(cid) == candidate_hashes[cid])
+        if ((trans.get("status") == "pending" or (deferred and trans.get("status") == "approved"))
+                and row.get("source") is not None and row == _blank_citation(row["source"])):
             if cid in registry_blocked:
                 outcomes[cid] = "registry_documentary_review_required"
             else:
