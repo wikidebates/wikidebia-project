@@ -99,6 +99,19 @@ def review_date(value):
         fail("published_quote_invalid_review_date")
 
 
+EXACT_EXTERNAL_TARGETS = frozenset({
+    "https://en.wikisource.org/wiki/The_State_and_Revolution_(n._d.)/Chapter_3",
+    "https://en.wikisource.org/wiki/The_State_and_Revolution_(n._d.)/Chapter_5",
+    "https://en.wikisource.org/wiki/The_State_and_Revolution_(n._d.)/Chapter_6",
+    "https://www.worldsocialism.org/spgb/kautsky-on-capitalist-class-1908/",
+    "https://www.worldsocialism.org/spgb/kautsky-on-working-class-1908/",
+    "https://www.worldsocialism.org/spgb/socialist-standard/1900s/1908/no-50-october-1908/the-capitalist-class-by-karl-kautsky-continued-2/",
+    "https://archive.workersliberty.org/wlmags/solid/kautsky.htm",
+    "https://archive.workersliberty.org/publications/solidarity/kautsky.htm",
+    "https://www.socialistparty.org.uk/articles/100606/25-08-2000/stalinism-and-bolshevism/",
+})
+
+
 def https(value, *, provider=False):
     if not isinstance(value,str) or any(c.isspace() for c in value):
         fail("published_quote_invalid_url")
@@ -111,6 +124,8 @@ def https(value, *, provider=False):
     except ValueError:
         fail("published_quote_invalid_url")
     if provider:
+        if value in EXACT_EXTERNAL_TARGETS:
+            return
         if p.hostname in {"marxists.org","www.marxists.org"} and "/francais/" not in p.path:
             return
         if p.hostname=="wikirouge.net" and p.path.startswith("/texts/en/"):

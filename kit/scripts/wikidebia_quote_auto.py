@@ -59,6 +59,15 @@ def _import_cache_marker(state, sha, result):
                 or skipped or added + present != retained):
             return
         marker["retained_passages"] = retained
+    if "correspondences" in result:
+        leads = result["correspondences"]
+        added, present = result.get("correspondences_inserted"), result.get("correspondences_already_present")
+        if ("retained_passages" not in marker or type(leads) is not int
+                or not 0 <= leads <= MAX_TRANSFER_ENTRIES-count-marker["attestations"]-marker["retained_passages"]
+                or type(added) is not int or type(present) is not int
+                or min(added, present) < 0 or added+present != leads):
+            return
+        marker["correspondences"] = leads
     marker["receipt_sha256"] = bridge.digest(marker)
     temporary = None
     try:
@@ -123,6 +132,20 @@ def _reuse_verified_import(state, raw, sha, *, allow_retained_passages=False):
                     return None
                 expected_retained[key] = (permission, bridge.digest(fragments),
                                           bridge.canonical_json(fragments).decode("utf-8"))
+        with_correspondences = "correspondences" in counts
+        if with_correspondences != ("correspondences" in marker):
+            return None
+        expected_correspondences = {}
+        if with_correspondences:
+            leads = marker["correspondences"]
+            if type(leads) is not int or leads != counts["correspondences"]:
+                return None
+            for row in bundle["prepared_correspondences"]:
+                key, entry = row["entry_sha256"], row["entry"]
+                if (not bridge.is_digest(key) or bridge.digest(entry) != key
+                        or not bridge.is_digest(entry["source_key"]) or key in expected_correspondences):
+                    return None
+                expected_correspondences[key] = (entry["source_key"], bridge.canonical_json(entry).decode("utf-8"))
         expected_attestations = {}
         if extended:
             att = marker["attestations"]
@@ -188,6 +211,11 @@ def _reuse_verified_import(state, raw, sha, *, allow_retained_passages=False):
                             "FROM retained_passages_v1 WHERE receipt_sha256=?", (key,)).fetchone()
                         if row is None or tuple(row) != expected_row:
                             return None
+                if with_correspondences:
+                    actual = {key: (source, entry) for key, source, entry in db.execute(
+                        "SELECT entry_sha256,source_key,entry FROM prepared_correspondences_v1")}
+                    if actual != expected_correspondences:
+                        return None
         result = {"bundle_sha256": sha, "entries": count, "inserted": 0,
                 "already_present": count, "conflicting_sources": 0,
                 "rights": "unreviewed", "auto_publish": False,
@@ -198,6 +226,9 @@ def _reuse_verified_import(state, raw, sha, *, allow_retained_passages=False):
         if with_text:
             result.update(retained_passages=retained, retained_inserted=0,
                           retained_already_present=retained, retained_skipped=0)
+        if with_correspondences:
+            result.update(correspondences=leads, correspondences_inserted=0,
+                          correspondences_already_present=leads)
         return result
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, sqlite3.Error):
         return None
@@ -282,6 +313,17 @@ def _has_documentary_registry(project, resolver, state):
                           "AND name='documentary_attestations_v1'").fetchone() is not None
 
 
+def _has_prepared_correspondences(project, resolver, state):
+    path = state / "works.sqlite3"
+    if not path.exists() and not path.is_symlink():
+        return False
+    state = runner._private_state(state, project, resolver, "prepared")
+    with closing(sqlite3.connect((state / "works.sqlite3").as_uri() + "?mode=ro", uri=True)) as db:
+        return (db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                           "AND name='prepared_correspondences_v1'").fetchone() is not None
+                and db.execute("SELECT 1 FROM prepared_correspondences_v1 LIMIT 1").fetchone() is not None)
+
+
 def _documentary_registry_available(project, resolver, state, transfer, transport):
     """A V1 snapshot does not establish current portable documentary scope."""
     if transfer is not None and "attestations" in transfer:
@@ -341,6 +383,9 @@ def _configured_registry(project, env, *, require_enriched_remote=False, synchro
                 (require_enriched_remote or
                  _has_documentary_registry(project, resolver, state))):
             raise bridge.QuoteBridgeError("portable_registry_requires_enriched_snapshot")
+        if ("correspondences" not in counts and
+                _has_prepared_correspondences(project, resolver, state)):
+            raise bridge.QuoteBridgeError("prepared_correspondence_snapshot_downgrade_refused")
         options = {}
         if "retained_passages" in counts:
             if transport != "encrypted_snapshot":

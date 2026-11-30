@@ -29,7 +29,7 @@ from wikidebia_quote_index_stage import (
 )
 
 # Tested producer version; update together with the cross-repository CI pin.
-RESOLVER_COMMIT = "8cdad17e6510e8c2a608de25d8954b8abc6a7f34"
+RESOLVER_COMMIT = "516309f66bf83576bd1f74b6f3e182871f2eacf1"
 # The installed V1 timer may still have only this already reviewed object.
 # A legacy text-free export alone may use it during migration.
 LEGACY_V1_EXPORT_COMMIT = "488f05ac1d787a4abd9d9630b3b25eb75648eb53"
