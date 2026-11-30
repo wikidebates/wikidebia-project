@@ -1,0 +1,206 @@
+"""Regression tests for the read-only relevance preview (#257)."""
+from copy import deepcopy
+import json
+
+import pytest
+
+from wikidebia_translation_relevance import RelevanceError, main, page_context, prepare, preview
+
+
+def fixture():
+    # A and B are roots. C is a justification of A and an objection of B.
+    # D develops C; E is a separate, local example under A.
+    nodes = [
+        {"id": nid, "status": "active",
+         "fr": {"canonical_title": f"French {nid}", "displayed_title": nid}}
+        for nid in "ABCDE"
+    ]
+    edges = [
+        {"id": eid, "parent_node_id": parent, "child_node_id": child,
+         "status": "active", "relation": relation, "order": order}
+        for eid, parent, child, relation, order in [
+            ("E1", "A", "C", "justification", 1),
+            ("E2", "B", "C", "objection", 1),
+            ("E3", "C", "D", "justification", 1),
+            ("E4", "A", "E", "justification", 2),
+        ]
+    ]
+    occs = [
+        {"id": oid, "node_id": nid, "parent_occurrence_id": parent,
+         "edge_id": edge, "branch": branch, "depth": depth,
+         "occurrence_role": role, "render_children": children, "order": order}
+        for oid, nid, parent, edge, branch, depth, role, children, order in [
+            ("O1", "A", None, None, "pro", 1, "primary", True, 1),
+            ("O2", "B", None, None, "con", 1, "primary", True, 1),
+            ("O3", "C", "O1", "E1", "pro", 2, "primary", True, 1),
+            ("O4", "C", "O2", "E2", "con", 2, "secondary", False, 1),
+            ("O5", "D", "O3", "E3", "pro", 3, "primary", False, 1),
+            ("O6", "E", "O1", "E4", "pro", 2, "primary", False, 2),
+        ]
+    ]
+    registry = {"debate": {"id": "test", "pages": {"fr": {"canonical_title": "Debate FR"}}},
+                "graph": {"lifecycle": {"status": "locked"}, "nodes": nodes,
+                          "edges": edges, "occurrences": occs}}
+    metadata = {"debate_id": "test", "debate": {}, "arguments": [
+        {"entity_id": nid, "canonical_title": f"French {nid}"} for nid in "ABCDE"]}
+    content = {"debate_id": "test", "debate": {}, "arguments": [
+        {"id": nid, "summary": f"Private summary {nid}"} for nid in "ABCDE"]}
+    return registry, metadata, content
+
+
+def review_for(inputs):
+    review = prepare(*inputs)["review"]
+    review["reviewed_all"] = True
+    return review
+
+
+def omit(review, *oids):
+    for oid in oids:
+        review["occurrences"][oid] = {"decision": "exclude", "reason": "Local context only"}
+
+
+def codes(result):
+    return {row["code"] for row in result["blocking_issues"]}
+
+
+def test_default_full_projection_and_no_mutation():
+    inputs = fixture()
+    before = deepcopy(inputs)
+    context = prepare(*inputs)
+    assert "Private summary" not in json.dumps(context)
+    assert not context["review"]["reviewed_all"]
+    assert preview(*inputs, context["review"])["status"] == "blocked"
+    review = review_for(inputs)
+    result = preview(*inputs, review)
+    assert result["status"] == "candidate"
+    assert result["selected_page_ids"] == list("ABCDE")
+    assert result["selected_occurrence_ids"] == [f"O{i}" for i in range(1, 7)]
+    assert result["selected_edge_ids"] == [f"E{i}" for i in range(1, 5)]
+    assert result == preview(*inputs, review)
+    assert inputs == before
+    assert not result["translation_authorized"]
+    assert not result["publication_authorized"]
+
+
+def test_local_leaf_and_one_shared_occurrence_excluded():
+    inputs = fixture()
+    review = review_for(inputs)
+    omit(review, "O4", "O6")
+    review["pages"]["E"] = {"decision": "exclude", "reason": "Local detail"}
+    result = preview(*inputs, review)
+    assert result["status"] == "candidate"
+    assert result["omitted_page_ids"] == ["E"]
+    assert "C" in result["selected_page_ids"]
+    assert result["omitted_edge_ids"] == ["E2", "E4"]
+
+
+def test_page_decision_does_not_silently_remove_occurrences():
+    inputs = fixture()
+    review = review_for(inputs)
+    review["pages"]["C"] = {"decision": "exclude", "reason": "Not transferable"}
+    assert "excluded_page_has_retained_occurrence" in codes(preview(*inputs, review))
+
+
+def test_child_review_and_primary_reselection_not_automatic():
+    inputs = fixture()
+    review = review_for(inputs)
+    omit(review, "O3")
+    result = preview(*inputs, review)
+    assert {"retained_descendant_requires_review", "primary_reselection_required"} <= codes(result)
+    omit(review, "O5")
+    assert codes(preview(*inputs, review)) == {"primary_reselection_required"}
+    omit(review, "O4")
+    assert preview(*inputs, review)["status"] == "candidate"
+
+
+def test_shared_parent_exclusion_warns_about_page_wide_effect():
+    inputs = fixture()
+    review = review_for(inputs)
+    omit(review, "O5")
+    result = preview(*inputs, review)
+    assert result["status"] == "candidate"
+    assert result["review_warnings"] == [
+        {"code": "shared_parent_relation_excluded", "edge_id": "E3", "page_id": "C"}]
+
+
+def test_uncertain_included_and_no_orientation_loss():
+    inputs = fixture()
+    review = review_for(inputs)
+    review["occurrences"]["O6"] = {"decision": "uncertain", "reason": "Comparative value possible"}
+    assert "O6" in preview(*inputs, review)["selected_occurrence_ids"]
+    omit(review, "O2", "O4")
+    assert "orientation_lost" in codes(preview(*inputs, review))
+
+
+def test_deferred_debate_and_existing_target_protection():
+    inputs = fixture()
+    inputs[0]["graph"]["nodes"][0]["en"] = {"canonical_title": "Existing English"}
+    inputs[0]["graph"]["nodes"][0]["pages"] = {"en": {"wiki": {"remote_revision_id": 123}}}
+    review = review_for(inputs)
+    review["debate"] = {"decision": "exclude", "reason": "Local controversy"}
+    result = preview(*inputs, review)
+    assert result["status"] == "deferred"
+    assert not result["selected_page_ids"]
+    assert result["excluded_target_hints"][0]["remote_revision_id"] == 123
+    assert "delete" not in result
+    assert not result["publication_authorized"]
+    omit(review, "O1")
+    with pytest.raises(RelevanceError, match="overrides"):
+        preview(*inputs, review)
+
+
+def test_review_staleness_and_invalid_decisions():
+    inputs = fixture()
+    review = review_for(inputs)
+    review["occurrences"]["O6"] = {"decision": "exclude"}
+    with pytest.raises(RelevanceError, match="reason"):
+        preview(*inputs, review)
+    review["occurrences"] = {"O999": {"decision": "include"}}
+    with pytest.raises(RelevanceError, match="identifiers"):
+        preview(*inputs, review)
+    review = review_for(inputs)
+    inputs[2]["arguments"][0]["summary"] = "Changed French summary"
+    with pytest.raises(RelevanceError, match="stale"):
+        preview(*inputs, review)
+
+
+def test_page_context_is_nominative():
+    inputs = fixture()
+    context = page_context(*inputs, "C")
+    assert context["content"]["summary"] == "Private summary C"
+    assert {row["parent_title"] for row in context["placements"]} == {"French A", "French B"}
+    assert "Private summary A" not in json.dumps(context)
+    with pytest.raises(RelevanceError, match="Unknown"):
+        page_context(*inputs, "Z")
+
+
+def test_invalid_source_graph_or_lock_refused():
+    inputs = fixture()
+    inputs[2]["arguments"].pop()
+    with pytest.raises(RelevanceError, match="cover"):
+        prepare(*inputs)
+    inputs = fixture()
+    inputs[0]["graph"]["occurrences"][2]["parent_occurrence_id"] = "O999"
+    with pytest.raises(RelevanceError, match="relation"):
+        prepare(*inputs)
+
+
+def test_cli_read_only(tmp_path, capsys):
+    inputs = fixture()
+    folder = tmp_path / "data"
+    folder.mkdir()
+    for name, value in zip(("registre_debat.json", "fr_page_metadata_lock.json",
+                            "fr_content_lock.json"), inputs):
+        (folder / name).write_text(json.dumps(value), encoding="utf-8")
+    before = {p: p.read_bytes() for p in folder.iterdir()}
+    args = ["--source", str(tmp_path)]
+    assert main(args + ["prepare"]) == 0
+    review = json.loads(capsys.readouterr().out)["review"]
+    review["reviewed_all"] = True
+    omit(review, "O6")
+    review_file = tmp_path / "review.json"
+    review_file.write_text(json.dumps(review), encoding="utf-8")
+    assert main(args + ["preview", str(review_file)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["omitted_page_ids"] == ["E"]
+    assert before == {p: p.read_bytes() for p in folder.iterdir()}
