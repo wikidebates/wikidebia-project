@@ -21,6 +21,19 @@ les effets sur toutes ses réutilisations doivent être examinés.
 
 ## Essai local, sans écriture de corpus
 
+Sur un Work existant, la commande de prévisualisation réutilise les gardes
+d'identité et d'intégrité de la source française de la vraie phase de traduction :
+
+```sh
+./wikidebia corpus-workspace-translation-relevance DEBAT --work-id WORK
+./wikidebia corpus-workspace-translation-relevance DEBAT --work-id WORK --page-id A0001
+./wikidebia corpus-workspace-translation-relevance DEBAT --work-id WORK --review REVIEW.json
+```
+
+Elle n'ouvre pas une phase de workflow, ne produit pas de reçu de publication
+et ne déclenche pas de recherche de citations. L'essai hors workspace suivant
+est réservé au développement et ne bénéficie pas des gardes d'intégrité du Work.
+
 Depuis la racine du dépôt, sur une copie de travail française déjà verrouillée
 (`content-reviewed-copy` contenant le registre et les deux verrous français) :
 
@@ -74,9 +87,10 @@ Aucune opération distante n'est produite, même pour une page déjà traduite.
 
 ## Raccordements restant à réaliser avant activation
 
-- Faire entrer le module par les vérifications existantes du workspace
-  (`_assert_source_unchanged`, `_assert_content_copy`, `_source_snapshot`)
-  et les reçus de normalisation et des checkpoints français.
+- Le chemin CLI expérimental réutilise déjà les vérifications existantes du
+  workspace (`_assert_source_unchanged`, `_assert_content_copy`, `_source_snapshot`).
+  Avant activation, lier aussi la décision aux reçus de normalisation et des
+  checkpoints français.
 - Introduire le paquet de revue de pertinence à la frontière précédant
   `prepare_review` et les recherches de citations. Lier l'autorisation
   propriétaire au Work et au périmètre exact ; ne pas assimiler reviewed_all
