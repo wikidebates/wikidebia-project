@@ -21,6 +21,11 @@ from wikidebia_corpus_build import exclusive_lock, validate_debate_id
 from wikidebia_editorial_workspace import validate_work_id
 
 MODES = {"prepared", "integrated"}
+# Coordinated activation with the new reviewed resolver pin. Legacy direct
+# preparation and its per-batch contract remain available.
+SHARED_WAVE_ACTIVE = False
+WAVE = "wikidebia-translation-handoff-wave-1"
+MAX_WAVE_SUMMARY_BYTES = 16 * 1024 * 1024
 
 
 def _private_state(state, project, resolver, mode):
@@ -163,6 +168,116 @@ def prepare(project, debate, work, *, resolver_root, state, mode, page_ids=(),
                 "retrieval_requests": retrieval_budget-retrieval_left,
                 "rights": "unreviewed", "editorial_review_required": True,
                 "publication_authorized": False, "translation_mutated": False}
+
+
+
+def prepare_receipt_first_wave(project, debate, work, *, resolver_root, state, mode,
+                               citation_ids, batch_size=200, audit_budget=500,
+                               retrieval_budget=300, timeout=1800):
+    """Inspect a single-process Work wave, preserving individual handoffs.
+
+    The pinned producer shares its fresh audit and loader only for this
+    invocation. Independently derive the search subset from verified
+    lookup handoffs, verify every batch and debit the same total budgets.
+    No rights decision, translation or publication mutation.
+    """
+    if (mode not in MODES or type(batch_size) is not int or not 1 <= batch_size <= bridge.MAX_ITEMS
+            or any(type(n) is not int or not 1 <= n <= 5000
+                   for n in (audit_budget, retrieval_budget))
+            or type(timeout) is not int or not 1 <= timeout <= 1800):
+        raise bridge.QuoteBridgeError("invalid_resolver_limits")
+    debate, work = validate_debate_id(debate), validate_work_id(work)
+    project, resolver_root = Path(project).resolve(), Path(resolver_root).resolve()
+    wanted = set(citation_ids)
+    with exclusive_lock(project, debate, "quote_prepare_wave"):
+        snapshot = bridge.snapshot(project, debate, work)
+        workspace, lock_sha, all_items, owners = snapshot
+        if not wanted <= {item["id"] for item in all_items}:
+            raise bridge.QuoteBridgeError("unknown_citation_selection")
+        items = [item for item in all_items if item["id"] in wanted]
+        requests = bridge.requests_for(lock_sha, items, owners, batch_size=batch_size)
+        audit_left, retrieval_left = audit_budget, retrieval_budget
+
+        def phase(rows, phase_mode):
+            return {"status": "handoffs_inspected", "mode": phase_mode,
+                    "source_lock_sha256": lock_sha, "resolver_commit": pinned.RESOLVER_COMMIT,
+                    "batches": rows, "occurrences": sum(r["occurrences"] for r in rows),
+                    "states": dict(sum((Counter(r["states"]) for r in rows), Counter())),
+                    "fresh_audit_requests": sum(r["fresh_audit_requests"] for r in rows),
+                    "retrieval_requests": sum(r["retrieval_requests"] for r in rows),
+                    "rights": "unreviewed", "editorial_review_required": True,
+                    "publication_authorized": False, "translation_mutated": False}
+
+        if not requests:
+            return phase([], "prepared"), None
+        state = _private_state(state, project, resolver_root, "prepared")
+        with tempfile.TemporaryDirectory(prefix="wikidebia-handoff-wave-") as directory:
+            temporary = Path(directory)
+            script = pinned.materialize(resolver_root, temporary,
+                entrypoint="translation_handoff.py", include_search_data=mode == "integrated")
+            output = temporary / "wave.json"
+            args = ["--state", str(state), "--audit-budget", str(audit_budget),
+                    "prepare-wave", "--out", str(output), "--budget", str(retrieval_budget)]
+            if mode == "prepared":
+                args.append("--lookup-only")
+            for request in requests:
+                args.extend(["--request", str(bridge.write_private_request(workspace, request))])
+            result = _invoke(script, temporary, args, timeout)
+            if (set(result) != {"wave_sha256", "rights", "auto_publish"}
+                    or result["rights"] != "unreviewed" or result["auto_publish"] is not False
+                    or not bridge.is_digest(result["wave_sha256"])
+                    or output.is_symlink() or not output.is_file()
+                    or output.stat().st_mode & 0o077
+                    or output.stat().st_size > MAX_WAVE_SUMMARY_BYTES):
+                raise bridge.QuoteBridgeError("invalid_resolver_wave_summary")
+            wave = bridge.load_json(output)
+            if (not isinstance(wave, dict) or set(wave) != {"schema", "source_lock_sha256",
+                    "lookup", "search", "rights", "auto_publish"}
+                    or wave["schema"] != WAVE or bridge.digest(wave) != result["wave_sha256"]
+                    or wave["source_lock_sha256"] != lock_sha or wave["rights"] != "unreviewed"
+                    or wave["auto_publish"] is not False
+                    or not isinstance(wave["lookup"], list) or not isinstance(wave["search"], list)
+                    or len(wave["lookup"]) != len(requests)):
+                raise bridge.QuoteBridgeError("invalid_resolver_wave_summary")
+
+            def inspect(request, summary, phase_mode):
+                nonlocal audit_left, retrieval_left
+                if not isinstance(summary, dict):
+                    raise bridge.QuoteBridgeError("invalid_resolver_wave_summary")
+                row = _inspect_result(state, request, summary, lock_sha, items, owners,
+                                      audit_left, retrieval_left, phase_mode)
+                audit_left -= row["fresh_audit_requests"]
+                retrieval_left -= row["retrieval_requests"]
+                row["request_path"] = str(bridge.write_private_request(workspace, request))
+                return row
+
+            lookup, followups, seen_pinned = [], [], set()
+            for request, summary in zip(requests, wave["lookup"]):
+                row = inspect(request, summary, "prepared")
+                lookup.append(row)
+                handoff = bridge.load_json(Path(row["handoff_path"]))
+                missing = set()
+                for occurrence in handoff["rows"]:
+                    ref = occurrence.get("citation_ref")
+                    if ref is not None:
+                        key = (ref["revision"], ref["template_index"])
+                        if key in seen_pinned:
+                            raise bridge.QuoteBridgeError("duplicate_pinned_wave_occurrence")
+                        seen_pinned.add(key)
+                    if (occurrence["state"] == "insufficient_evidence"
+                            and (occurrence.get("evidence") or {}).get("reason")
+                            == "prepared_receipt_not_found_search_not_run"):
+                        missing.add(occurrence["id"])
+                if missing and mode == "integrated":
+                    followups.append({**request, "items": [
+                        item for item in request["items"] if item["id"] in missing]})
+            if len(followups) != len(wave["search"]):
+                raise bridge.QuoteBridgeError("resolver_wave_search_coverage_mismatch")
+            searched = [inspect(req, summary, "integrated")
+                        for req, summary in zip(followups, wave["search"])]
+        if bridge.snapshot(project, debate, work) != snapshot:
+            raise bridge.QuoteBridgeError("resolver_source_changed_during_preparation")
+        return phase(lookup, "prepared"), phase(searched, "integrated") if searched else None
 
 
 def main(argv=None):
