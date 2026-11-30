@@ -33,6 +33,9 @@ def exercise(resolver, expected_sha):
     # Only this test process may substitute the experimental producer.
     # The production pin and existing cross-repository test are unchanged.
     auto.runner.pinned.RESOLVER_COMMIT = expected_sha
+    policy = published.contract.documentary_policy_sha256()
+    assert policy == independent.documentary_policy_sha256()
+    published.contract.PORTABLE_ACTIVE = independent.PORTABLE_ACTIVE = True
     with TemporaryDirectory(prefix="enriched-quote-contract-") as tmp:
         base = Path(tmp)
         state, web, dest, private = [base / name for name in ("state", "web", "dest", "private")]
@@ -61,7 +64,7 @@ def exercise(resolver, expected_sha):
                                        "missing_metadata_reviewed": True,
                                        "translation_credit_reviewed": True}})
             rights_scope = {"kind": "rights_document", "target_origin": "https://en.wikidebates.org",
-                            "target_policy_sha256": "1"*64}
+                            "target_policy_sha256": policy}
             store.record({**common, "scope": rights_scope,
                           "decision": {"status": "reuse_reviewed", "basis": "compatible_license",
                                        "conditions": "Synthetic conditions only.",
@@ -100,7 +103,7 @@ def exercise(resolver, expected_sha):
             store = DocumentaryAttestations(CitationRegistry(lib.db))
             for receipt in receipts:
                 evidence = store.lookup(receipt, identity,
-                    target_origin="https://en.wikidebates.org", target_policy_sha256="1"*64,
+                    target_origin="https://en.wikidebates.org", target_policy_sha256=policy,
                     use_sha256="2"*64, as_of="2026-02-01")
                 assert evidence["edition"]["status"] == "attestation_found"
                 assert evidence["rights_document"]["status"] == "attestation_found"
@@ -124,23 +127,38 @@ def exercise(resolver, expected_sha):
         # projects and the separately packaged validator checks independently.
         today = datetime.now(timezone.utc).date().isoformat()
         outcome = published.query_portable_reviews(ROOT, resolver, dest, candidates,
-            target_policy_sha256="1"*64, as_of=today)
+            target_policy_sha256=policy, as_of=today)
         assert not outcome["pending"] and len(outcome["evidence"]) == 2
         assert outcome["publication_authorized"] is False
         for cand, page in zip(candidates, ("12", "28")):
             proof = outcome["evidence"][cand["item"]["id"]]
             params = independent.verify_portable_evidence(
                 proof, req["source_lock_sha256"], cand["item"], cand["page_id"],
-                target_policy_sha256="1"*64, as_of=today)["parameters"]
+                target_policy_sha256=policy, as_of=today)["parameters"]
             actual = {p["name"]: p["value"] for p in params}
             assert actual["page"] == page and actual["quote"] == cand["plain_quote"]
             assert actual["work"] == "Synthetic work"
+            lockable = published.contract.lockable_portable_evidence(proof)
+            assert independent.verify_evidence(lockable, req["source_lock_sha256"],
+                cand["item"], cand["page_id"]) == lockable["proposal"]
+        with WorkLibrary(dest / "works.sqlite3") as lib:
+            store = DocumentaryAttestations(CitationRegistry(lib.db))
+            store.record({**common, "scope": rights_scope,
+                          "decision": {"status": "denied", "basis": None,
+                                       "conditions": "Synthetic contrary decision.",
+                                       "all_passages_covered": True,
+                                       "all_conditions_representable": False}})
+        conflict = published.query_portable_reviews(ROOT, resolver, dest, candidates,
+            target_policy_sha256=policy, as_of=today)
+        assert not conflict["evidence"]
+        assert set(conflict["blocked_local"]) == set(owners)
         with WorkLibrary(dest / "works.sqlite3") as lib:
             with lib.db:
                 lib.db.execute("DELETE FROM documentary_attestations_v1")
         pending = published.query_portable_reviews(ROOT, resolver, dest, candidates,
-            target_policy_sha256="1"*64, as_of=today)
+            target_policy_sha256=policy, as_of=today)
         assert not pending["evidence"] and len(pending["pending"]) == 2
+        assert not pending["blocked_local"]
         restored = auto.import_received(ROOT, resolver, dest, raw, sha)
         assert not restored.get("import_skipped", False)
         assert restored["attestations_inserted"] == 4
