@@ -1607,7 +1607,7 @@ def _ensure_active_quote_index(project_root: Path, state: Mapping[str, Any], wor
     from wikidebia_quote_index_collect import collect
     try:
         with exclusive_lock(project_root, str(state["debate_id"]), "workflow_quote_index"):
-            collect(workspace, Path(root), previous_sha=previous_sha)
+            collect(workspace, Path(root), previous_sha=previous_sha, project_root=project_root)
         return checked()
     except (ValueError, RuntimeError, OSError, KeyError, TypeError, AttributeError) as exc:
         reason = str(exc) if isinstance(exc, QuoteIndexError) else type(exc).__name__
