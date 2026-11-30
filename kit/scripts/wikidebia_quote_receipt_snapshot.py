@@ -122,8 +122,13 @@ def entries(raw):
 
 
 def publish(project, resolver, state, key_file, docroot, *, include_attestations=False,
-            include_retained_passages=False):
-    """Only ciphertext can be written to the explicit web document root."""
+            include_retained_passages=False, preserve_existing=False):
+    """Only ciphertext can be written to the explicit web document root.
+
+    The installed timer can preserve the already authenticated format after
+    an explicit one-time migration. It never upgrades a new V1 by itself.
+    Explicit format requests still cannot downgrade an existing snapshot.
+    """
     project, resolver, state = (Path(p).resolve(strict=True) for p in (project, resolver, state))
     docroot = Path(docroot).resolve(strict=True)
     key_file = Path(key_file).absolute()
@@ -143,6 +148,9 @@ def publish(project, resolver, state, key_file, docroot, *, include_attestations
         with target.open("rb") as stream:
             previous, _ = unseal(stream.read(MAX_CIPHERTEXT + 1), key, require_fresh=False)
         prior = counts(previous)
+        if preserve_existing and not (include_attestations or include_retained_passages):
+            include_attestations = "attestations" in prior
+            include_retained_passages = "retained_passages" in prior
         if (("attestations" in prior and not include_attestations)
                 or ("retained_passages" in prior and not include_retained_passages)):
             relay.fail("encrypted_receipt_downgrade_refused")
@@ -190,7 +198,8 @@ def main(argv=None):
             result = publish(args.project_root, args.resolver_root, args.state,
                              args.key_file, args.docroot,
                              include_attestations=args.include_attestations,
-                             include_retained_passages=args.include_retained_passages)
+                             include_retained_passages=args.include_retained_passages,
+                             preserve_existing=not (args.include_attestations or args.include_retained_passages))
         else:
             raw, sha = fetch(args.url, os.environ.get("WIKIDEBIA_QUOTE_RECEIPTS_KEY"))
             result = {**counts(raw), "bundle_sha256": sha,
