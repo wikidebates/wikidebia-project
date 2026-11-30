@@ -2,7 +2,7 @@
 
 Ce raccordement est une interface documentaire **en lecture seule**, et non une
 nouvelle procédure de publication. Il est testé contre le commit
-`8cdad17e6510e8c2a608de25d8954b8abc6a7f34` du dépôt
+`516309f66bf83576bd1f74b6f3e182871f2eacf1` du dépôt
 [wikidebia-quote-resolver](https://github.com/wikinuma/wikidebia-quote-resolver).
 
 Les améliorations consolidées du résolveur (routages de chapitres, preuves
@@ -616,3 +616,13 @@ nouvelle recherche sur un reçu non revalidé, aucune attestation implicite.
 Le parcours de préparation explicite par lots reste disponible. Le
 parcours automatique utilise le nouveau pin ; exécuter le setup existant
 pour disposer de cet objet Git si nécessaire.
+
+### Correspondances préparées : V4
+
+Le format V4 ajoute des métadonnées de correspondance au même registre SQLite et au même instantané AES-GCM. Les reçus V1 à V3 restent lisibles. V4 exige le canal chiffré et une migration explicite du producteur après mise à jour des clients ; le timer conserve ensuite le format. Les décisions documentaires et droits ne sont jamais déduits de l'index.
+
+Après un échec de consultation d'un reçu, une correspondance déjà connue reste réservée : le résolveur conserve l'identité française et la source anglaise sélectionnée, reconstruit seulement les fragments déjà délimités dont les empreintes concordent, et ne recherche aucune autre édition. Un localisateur seul ne permet pas de reconstruire le texte ; un conflit ou un dossier non résolu reste en attente.
+
+Le bilan privé `quote_preparation` distingue les reçus revalidés et les `known_correspondence_hashes`. Le rapport automatique privé référence le handoff et le motif précis. Si le rapport de contexte `reports/en_quote_documentary_pending.json` contient `candidate_hashes` ou `known_correspondence_hashes`, conserver toutes les lignes réservées vierges ; traduire les autres champs sans attendre une nouvelle recherche. La reprise ne consulte que les réservations antérieures en mode `prepared`, et ne sélectionne un nouveau passage qu'après production d'un véritable reçu et des preuves nécessaires. Les fragments d'une correspondance ne sont jamais une preuve de publication.
+
+Pour la campagne de novembre 2026, le dépôt privé conserve l'index de 206 dossiers et un transfert vérifié de 74 reçus supplémentaires. Importer celui-ci dans le registre principal sans écraser les reçus historiques, puis utiliser `publish --include-correspondences` sur le fichier chiffré existant. Les contrôles de droits et l'unicité restent indépendants.

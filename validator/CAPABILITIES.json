@@ -5,8 +5,8 @@
   "release_source": "VERSIONS.json",
   "release": {
     "norm": "1.2.94",
-    "validator": "0.4.111",
-    "kit": "2.16.53"
+    "validator": "0.4.112",
+    "kit": "2.16.54"
   },
   "emits": {
     "validator_report": [

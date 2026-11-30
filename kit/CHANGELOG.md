@@ -634,3 +634,9 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 - Norme 1.2.94, validateur 0.4.111. Résolveur fusionné et épinglé à 8cdad17e6510e8c2a608de25d8954b8abc6a7f34 ; préparation groupée active. Projection portable, contrôle indépendant et attente documentaire disponibles avec un registre enrichi. Les sections de développement ci-dessus décrivent leurs étapes antérieures, alors inactives.
 - Compatibilité du timer V1 avec son ancien objet vérifié uniquement pour l'export sans texte. V2/V3 sur émission explicite après migration des clients ; le timer conserve ensuite le format authentifié. Le serveur existant n'est pas modifié par cette PR.
 - Conserve les résumés MediaWiki explicites des PR #254 et #255, leurs motifs, contrôles et tests ; réconciliation de la norme § 12.1 et des manifestes.
+
+## 2.16.54 — 30 novembre 2026 — intégration des correspondances préparées
+
+- Résolveur épinglé à 516309f66bf83576bd1f74b6f3e182871f2eacf1 ; V4 sur le même transport chiffré, sans nouvelle clé ni service. Les reçus et attestations existants sont conservés.
+- Les correspondances connues sans reçu sont réservées avant le ZIP de traduction. Reconstruction exacte seulement lorsque les coordonnées et empreintes documentaires concordent ; reprise des seules occurrences réservées en mode `prepared`. Aucune recherche de remplacement ni autorisation de publication implicite.
+- Neuf adresses externes explicitement admises ; validation indépendante inchangée sur la provenance, les droits, la complétude et les doublons. Norme 1.2.94, validateur 0.4.112.

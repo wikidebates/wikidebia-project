@@ -1,8 +1,8 @@
-Wikidéb’IA Kit 2.16.53 — rapport de tests
+Wikidéb’IA Kit 2.16.54 — rapport de tests
 
-Tests pytest : 2291 réussis
+Tests pytest : 2303 réussis
 Norme : 1.2.94
-Validateur : 0.4.111
+Validateur : 0.4.112
 
 Final publication validator fingerprint : PASSED ; la configuration anglaise finale transporte `validator.fingerprint_path` et calcule réellement l’empreinte du validateur.
 Final checkpoint receipt-reference reconciliation : PASSED ; réparation uniquement à plan signé identique, avant publication finale.
@@ -73,3 +73,5 @@ Résumés de suppressions relationnelles : 4 nouveaux tests ciblent les quatre f
 Résumés de changement de titre : 2 tests supplémentaires couvrent les motifs scellés de renommage, les liens parents, les titres affichés FR/EN, les corrections de ligatures et les suppressions simultanées. Compteur candidat 2231 à confirmer par la CI intégrale ; aucune publication réelle.
 
 Réconciliation des deux chantiers : 2291 tests attendus sur l'arbre commun ; CI intégrale et export requis avant fusion.
+
+Intégration de campagne : 2303 tests du kit et contrat inter-dépôts réussis sur le code testé 6c660b49504b56d5bba31e9d34f85bfcd77df663 ; nouvelle CI de livraison requise.

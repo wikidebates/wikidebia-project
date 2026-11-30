@@ -24,7 +24,7 @@ def test_receipt_first_only_searches_true_misses(tmp_path, monkeypatch, mode, sh
     monkeypatch.setattr(auto.bridge, "snapshot", lambda *a: (workspace, LOCK, values, owners))
     first_rows = [hit_row,
                   {**row_for(missing, "insufficient_evidence"), "evidence": {"reason": "prepared_receipt_not_found_search_not_run"}},
-                  {**row_for(retry, "retry_documentary"), "evidence": {"reason": "stored_passage_not_revalidated"}},
+                  {**row_for(retry, "retry_documentary"), "evidence": {"reason": "prepared_correspondence_pending"}},
                   {**row_for(conflict, "insufficient_evidence"), "evidence": {"reason": "conflicting_reviewed_passages"}}]
     calls = []
 
@@ -69,6 +69,8 @@ def test_receipt_first_only_searches_true_misses(tmp_path, monkeypatch, mode, sh
     else:
         assert len(calls) == 1 and result["retrieval_requests"] == 0
     assert result["candidates"] == 1 and result["states"]["retry_documentary"] == 1
+    assert result["known_correspondence_hashes"] == {retry["id"]: auto.bridge.digest(first_rows[2])}
+    assert result["known_correspondence_reasons"] == {"prepared_correspondence_pending": 1}
     assert result["receipt_lookup_occurrences"] == result["eligible_occurrences"] == 4
     assert result["correspondence_search_requested_occurrences"] == int(mode == "integrated")
     assert result["revalidated_candidates"] == 1

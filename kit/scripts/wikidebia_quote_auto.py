@@ -59,6 +59,15 @@ def _import_cache_marker(state, sha, result):
                 or skipped or added + present != retained):
             return
         marker["retained_passages"] = retained
+    if "correspondences" in result:
+        leads = result["correspondences"]
+        added, present = result.get("correspondences_inserted"), result.get("correspondences_already_present")
+        if ("retained_passages" not in marker or type(leads) is not int
+                or not 0 <= leads <= MAX_TRANSFER_ENTRIES-count-marker["attestations"]-marker["retained_passages"]
+                or type(added) is not int or type(present) is not int
+                or min(added, present) < 0 or added+present != leads):
+            return
+        marker["correspondences"] = leads
     marker["receipt_sha256"] = bridge.digest(marker)
     temporary = None
     try:
@@ -123,6 +132,20 @@ def _reuse_verified_import(state, raw, sha, *, allow_retained_passages=False):
                     return None
                 expected_retained[key] = (permission, bridge.digest(fragments),
                                           bridge.canonical_json(fragments).decode("utf-8"))
+        with_correspondences = "correspondences" in counts
+        if with_correspondences != ("correspondences" in marker):
+            return None
+        expected_correspondences = {}
+        if with_correspondences:
+            leads = marker["correspondences"]
+            if type(leads) is not int or leads != counts["correspondences"]:
+                return None
+            for row in bundle["prepared_correspondences"]:
+                key, entry = row["entry_sha256"], row["entry"]
+                if (not bridge.is_digest(key) or bridge.digest(entry) != key
+                        or not bridge.is_digest(entry["source_key"]) or key in expected_correspondences):
+                    return None
+                expected_correspondences[key] = (entry["source_key"], bridge.canonical_json(entry).decode("utf-8"))
         expected_attestations = {}
         if extended:
             att = marker["attestations"]
@@ -188,6 +211,11 @@ def _reuse_verified_import(state, raw, sha, *, allow_retained_passages=False):
                             "FROM retained_passages_v1 WHERE receipt_sha256=?", (key,)).fetchone()
                         if row is None or tuple(row) != expected_row:
                             return None
+                if with_correspondences:
+                    actual = {key: (source, entry) for key, source, entry in db.execute(
+                        "SELECT entry_sha256,source_key,entry FROM prepared_correspondences_v1")}
+                    if actual != expected_correspondences:
+                        return None
         result = {"bundle_sha256": sha, "entries": count, "inserted": 0,
                 "already_present": count, "conflicting_sources": 0,
                 "rights": "unreviewed", "auto_publish": False,
@@ -198,6 +226,9 @@ def _reuse_verified_import(state, raw, sha, *, allow_retained_passages=False):
         if with_text:
             result.update(retained_passages=retained, retained_inserted=0,
                           retained_already_present=retained, retained_skipped=0)
+        if with_correspondences:
+            result.update(correspondences=leads, correspondences_inserted=0,
+                          correspondences_already_present=leads)
         return result
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, sqlite3.Error):
         return None
@@ -282,6 +313,17 @@ def _has_documentary_registry(project, resolver, state):
                           "AND name='documentary_attestations_v1'").fetchone() is not None
 
 
+def _has_prepared_correspondences(project, resolver, state):
+    path = state / "works.sqlite3"
+    if not path.exists() and not path.is_symlink():
+        return False
+    state = runner._private_state(state, project, resolver, "prepared")
+    with closing(sqlite3.connect((state / "works.sqlite3").as_uri() + "?mode=ro", uri=True)) as db:
+        return (db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                           "AND name='prepared_correspondences_v1'").fetchone() is not None
+                and db.execute("SELECT 1 FROM prepared_correspondences_v1 LIMIT 1").fetchone() is not None)
+
+
 def _documentary_registry_available(project, resolver, state, transfer, transport):
     """A V1 snapshot does not establish current portable documentary scope."""
     if transfer is not None and "attestations" in transfer:
@@ -341,6 +383,9 @@ def _configured_registry(project, env, *, require_enriched_remote=False, synchro
                 (require_enriched_remote or
                  _has_documentary_registry(project, resolver, state))):
             raise bridge.QuoteBridgeError("portable_registry_requires_enriched_snapshot")
+        if ("correspondences" not in counts and
+                _has_prepared_correspondences(project, resolver, state)):
+            raise bridge.QuoteBridgeError("prepared_correspondence_snapshot_downgrade_refused")
         options = {}
         if "retained_passages" in counts:
             if transport != "encrypted_snapshot":
@@ -353,7 +398,8 @@ def _configured_registry(project, env, *, require_enriched_remote=False, synchro
 
 
 def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
-                       retrieval_budget=300):
+                       retrieval_budget=300, citation_ids=None, registry_settings=None,
+                       query_documentary=True):
     """Lookup eligible MIA receipts first; search only exact misses, never failures.
 
     An unconfigured installation retains the explicit manual workflow. No
@@ -366,16 +412,24 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
         "WIKIDEBIA_QUOTE_RESOLVER_STATE", "WIKIDEBIA_QUOTE_RECEIPTS_BUNDLE",
         "WIKIDEBIA_QUOTE_RECEIPTS_SHA256", "WIKIDEBIA_QUOTE_RECEIPTS_URL",
         "WIKIDEBIA_QUOTE_RECEIPTS_KEY", "WIKIDEBIA_QUOTE_RECEIPTS_TRANSPORT"))
-    if not configured and not (project / ".state/quote-resolver/works.sqlite3").is_file():
+    if registry_settings is None and not configured and not (project / ".state/quote-resolver/works.sqlite3").is_file():
         return None
     workspace, lock, items, owners = bridge.snapshot(project, debate, work)
     eligible = {item["id"] for item in items if potential_mia_link(item)}
+    if citation_ids is not None:
+        selected = set(citation_ids)
+        if not selected or not selected <= eligible:
+            raise bridge.QuoteBridgeError("invalid_prepared_correspondence_resume_selection")
+        eligible = selected
     if not eligible:
         return None
-    settings = _configured_registry(project, env)
+    settings = registry_settings if registry_settings is not None else _configured_registry(project, env)
     if settings is None:
         return None
     resolver, state, mode, transfer, transport = settings
+    if citation_ids is not None:
+        # Only a targeted continuation can use this option; never search again.
+        mode = "prepared"
     documentary_available = (published.contract.PORTABLE_ACTIVE and
                              _documentary_registry_available(project, resolver, state, transfer, transport))
     kwargs = dict(resolver_root=resolver, state=state, retrieval_budget=retrieval_budget)
@@ -392,7 +446,8 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     # Retain full occurrence accounting, but do not send unrelated citations
     # to the resolver. These go directly through the ordinary AI route.
     rows = {item["id"]: "ai_translation_required" for item in items
-            if item["id"] not in eligible}
+            if item["id"] not in eligible and citation_ids is None}
+    known_correspondences = {}
     candidates = []
     candidate_values = []
 
@@ -410,6 +465,11 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
                     raise bridge.QuoteBridgeError("automatic_quote_coverage_mismatch")
                 seen.add(cid)
                 rows[cid] = row["state"]
+                reason = (row.get("evidence") or {}).get("reason", "")
+                if row["state"] == "retry_documentary" and isinstance(reason, str) and reason.startswith("prepared_correspondence_"):
+                    known_correspondences[cid] = {"sha256": bridge.digest(row), "reason": reason,
+                        "handoff_sha256": batch["handoff_sha256"],
+                        "handoff_path": str(batch["handoff_path"])}
                 if (row["state"] == "insufficient_evidence" and
                         (row.get("evidence") or {}).get("reason") ==
                         "prepared_receipt_not_found_search_not_run"):
@@ -442,7 +502,7 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     if bridge.snapshot(project, debate, work) != (workspace, lock, items, owners):
         raise bridge.QuoteBridgeError("automatic_quote_source_changed")
     portable_reuse = None
-    if documentary_available and candidate_values:
+    if documentary_available and candidate_values and query_documentary:
         contract = published.contract
         outcome = published.query_portable_reviews(project, resolver, state, candidate_values,
             target_policy_sha256=contract.documentary_policy_sha256(),
@@ -479,6 +539,8 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
               "lookup": lookup, "search": searched, "counters": counters,
               "candidates": candidates, "rights": "unreviewed",
               "publication_authorized": False, "translation_mutated": False}
+    if known_correspondences:
+        report["known_correspondences"] = known_correspondences
     if portable_reuse is not None:
         report["portable_reuse"] = portable_reuse
     path = published.write_private(workspace, report, "automatic-report")
@@ -488,6 +550,9 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
             "candidate_hashes": {candidate["id"]: candidate["candidate_sha256"] for candidate in candidates},
             **counters,
             "publication_authorized": False}
+    if known_correspondences:
+        result["known_correspondence_hashes"] = {cid: value["sha256"] for cid, value in known_correspondences.items()}
+        result["known_correspondence_reasons"] = dict(Counter(value["reason"] for value in known_correspondences.values()))
     if portable_reuse is not None:
         result["portable_reuse"] = portable_reuse
     return result

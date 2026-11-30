@@ -314,7 +314,43 @@ def exercise(resolver, expected_sha, legacy_root):
         assert replay["retained_skipped"] == 1 and not replay.get("import_skipped", False)
         with WorkLibrary(dest_v3 / "works.sqlite3") as lib:
             assert RetainedPassages(CitationRegistry(lib.db)).load(receipts[0]) is None
-    print("V2/V3 encrypted transport and portable projection: pinned export/query, exact fragment transfer, atomic import, cache recovery, revocation and independent verification passed; synthetic only")
+        # V4 uses the exact same encrypted file and key, with metadata-only
+        # correspondence rows alongside the existing receipts/attestations.
+        from prepared_correspondences import INDEX, PreparedCorrespondences, lookup_known
+        from citation_registry import source_identity
+        from external_documents import WIKISOURCE, EDITORIAL
+        assert independent.EXACT_EXTERNAL_TARGETS == published.contract.EXACT_EXTERNAL_TARGETS == frozenset(WIKISOURCE) | frozenset(EDITORIAL)
+        identity = source_identity(raws[0], ref(raws[0]))
+        known = {"case_id": "synthetic-known", "source_key": identity["source_key"],
+                 "citation_ref": ref(raws[0]), "wiki_title": "Synthetic fixture",
+                 "cohort": "synthetic", "route": "candidate_semantic_or_boundary_review",
+                 "disposition": "located_pending", "target_url": doc.url,
+                 "evidence": {"path": "synthetic-only"}, "receipt_sha256": None,
+                 "staging_report": None, "rights": "unreviewed", "auto_publish": False}
+        index = {"schema": INDEX, "inventory_sha256": "a"*64, "entries": [known]}
+        with WorkLibrary(state / "works.sqlite3") as lib:
+            reg = CitationRegistry(lib.db)
+            assert PreparedCorrespondences(reg).record_index(index, fingerprint(index))["correspondences_inserted"] == 1
+        summary4 = snapshot.publish(ROOT, resolver, state, key_file, web, include_correspondences=True)
+        assert summary4["correspondences"] == 1
+        cipher4 = (web / snapshot.FILENAME).read_bytes()
+        assert b"synthetic-known" not in cipher4
+        raw5, sha5 = snapshot.unseal(cipher4, "a"*64)
+        assert json.loads(raw5)["schema"] == relay.BUNDLE_V4
+        dest_v4 = base / "dest-v4"
+        dest_v4.mkdir(mode=0o700)
+        result4 = auto.import_received(ROOT, resolver, dest_v4, raw5, sha5, allow_retained_passages=True)
+        assert result4["correspondences_inserted"] == 1
+        repeat4 = auto.import_received(ROOT, resolver, dest_v4, raw5, sha5, allow_retained_passages=True)
+        assert repeat4["import_skipped"] and repeat4["correspondences_already_present"] == 1
+        with WorkLibrary(dest_v4 / "works.sqlite3") as lib:
+            reg = CitationRegistry(lib.db)
+            assert lookup_known(reg, known, None)["reason"] == "prepared_correspondence_pending"
+            with lib.db:
+                lib.db.execute("DELETE FROM prepared_correspondences_v1")
+        repaired = auto.import_received(ROOT, resolver, dest_v4, raw5, sha5, allow_retained_passages=True)
+        assert repaired["correspondences_inserted"] == 1 and not repaired.get("import_skipped", False)
+    print("V2/V3/V4 encrypted transport and portable projection: pinned export/query, exact fragment transfer, atomic import, cache recovery, revocation and independent verification passed; synthetic only")
 
 
 if __name__ == "__main__":

@@ -1,3 +1,7 @@
+# Wikidéb’IA Validator 0.4.112
+
+Compatibilité contrôlée avec les neuf témoins externes préparés. Norme 1.2.94 / kit 2.16.54 ; aucune autorisation de réutilisation déduite du fournisseur.
+
 # Wikidéb’IA Validator 0.4.111
 
 Réutilisation des preuves documentaires des citations anglaises, transport privé enrichi et reprise des brouillons sans nouvelle recherche redondante ; contrôles historiques conservés. Norme 1.2.94 / validateur 0.4.111 / kit 2.16.53.

@@ -122,7 +122,7 @@ def entries(raw):
 
 
 def publish(project, resolver, state, key_file, docroot, *, include_attestations=False,
-            include_retained_passages=False, preserve_existing=False):
+            include_retained_passages=False, include_correspondences=False, preserve_existing=False):
     """Only ciphertext can be written to the explicit web document root.
 
     The installed timer can preserve the already authenticated format after
@@ -141,6 +141,8 @@ def publish(project, resolver, state, key_file, docroot, *, include_attestations
     target = docroot / FILENAME
     if target.is_symlink() or (target.exists() and not target.is_file()):
         relay.fail("invalid_encrypted_receipt_output")
+    if include_correspondences:
+        include_retained_passages = True
     if include_retained_passages:
         include_attestations = True
     if target.exists():
@@ -148,19 +150,24 @@ def publish(project, resolver, state, key_file, docroot, *, include_attestations
         with target.open("rb") as stream:
             previous, _ = unseal(stream.read(MAX_CIPHERTEXT + 1), key, require_fresh=False)
         prior = counts(previous)
-        if preserve_existing and not (include_attestations or include_retained_passages):
+        if preserve_existing and not (include_attestations or include_retained_passages or include_correspondences):
             include_attestations = "attestations" in prior
             include_retained_passages = "retained_passages" in prior
+            include_correspondences = "correspondences" in prior
         if (("attestations" in prior and not include_attestations)
-                or ("retained_passages" in prior and not include_retained_passages)):
+                or ("retained_passages" in prior and not include_retained_passages)
+                or ("correspondences" in prior and not include_correspondences)):
             relay.fail("encrypted_receipt_downgrade_refused")
     options = {"include_attestations": include_attestations}
     if include_retained_passages:
         options["include_retained_passages"] = True
+    if include_correspondences:
+        options["include_correspondences"] = True
     raw, sha = relay.export(project, resolver, state, **options)
     summary = counts(raw)
     if (("attestations" in summary) != include_attestations
-            or ("retained_passages" in summary) != include_retained_passages):
+            or ("retained_passages" in summary) != include_retained_passages
+            or ("correspondences" in summary) != include_correspondences):
         relay.fail("encrypted_receipt_unexpected_bundle_schema")
     blob = seal(raw, sha, key)
     fd, name = tempfile.mkstemp(prefix=".wikidebia-ciphertext-", dir=docroot)
@@ -187,6 +194,8 @@ def main(argv=None):
                    help="opt-in v2; requires a compatible pinned resolver and clients")
     p.add_argument("--include-retained-passages", action="store_true",
                    help="opt-in encrypted v3; only explicitly permitted fragments")
+    p.add_argument("--include-correspondences", action="store_true",
+                   help="opt-in encrypted v4; includes prepared correspondence metadata")
     for command in ("check", "sync"):
         c = sub.add_parser(command)
         c.add_argument("--url", default=os.environ.get("WIKIDEBIA_QUOTE_RECEIPTS_URL") or DEFAULT_URL)
@@ -199,7 +208,8 @@ def main(argv=None):
                              args.key_file, args.docroot,
                              include_attestations=args.include_attestations,
                              include_retained_passages=args.include_retained_passages,
-                             preserve_existing=not (args.include_attestations or args.include_retained_passages))
+                             include_correspondences=args.include_correspondences,
+                             preserve_existing=not (args.include_attestations or args.include_retained_passages or args.include_correspondences))
         else:
             raw, sha = fetch(args.url, os.environ.get("WIKIDEBIA_QUOTE_RECEIPTS_KEY"))
             result = {**counts(raw), "bundle_sha256": sha,

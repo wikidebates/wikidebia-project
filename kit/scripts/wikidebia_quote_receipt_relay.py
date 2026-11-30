@@ -29,6 +29,7 @@ MAX_ENTRIES = 50000
 BUNDLE_V1 = "wikidebia-prepared-receipt-transfer-1"
 BUNDLE_V2 = "wikidebia-prepared-receipt-transfer-2"
 BUNDLE_V3 = "wikidebia-prepared-receipt-transfer-3"
+BUNDLE_V4 = "wikidebia-prepared-receipt-transfer-4"
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 ROUTE = "/receipts"
 
@@ -80,24 +81,30 @@ def bundle_envelope(raw):
             fail("invalid_private_receipt_bundle_envelope")
         schema = value.get("schema")
         fields = {"schema", "entries", "rights", "auto_publish"}
-        if schema in (BUNDLE_V2, BUNDLE_V3):
+        if schema in (BUNDLE_V2, BUNDLE_V3, BUNDLE_V4):
             fields.add("documentary_attestations")
-        if schema == BUNDLE_V3:
+        if schema in (BUNDLE_V3, BUNDLE_V4):
             fields.add("retained_passages")
-        if (schema not in (BUNDLE_V1, BUNDLE_V2, BUNDLE_V3) or set(value) != fields
+        if schema == BUNDLE_V4:
+            fields.add("prepared_correspondences")
+        if (schema not in (BUNDLE_V1, BUNDLE_V2, BUNDLE_V3, BUNDLE_V4) or set(value) != fields
                 or value["rights"] != "unreviewed" or value["auto_publish"] is not False
                 or raw != bridge.canonical_json(value) + b"\n"
                 or not isinstance(value["entries"], list)):
             fail("invalid_private_receipt_bundle_envelope")
         counts = {"entries": len(value["entries"])}
-        if schema in (BUNDLE_V2, BUNDLE_V3):
+        if schema in (BUNDLE_V2, BUNDLE_V3, BUNDLE_V4):
             if not isinstance(value["documentary_attestations"], list):
                 fail("invalid_private_receipt_bundle_envelope")
             counts["attestations"] = len(value["documentary_attestations"])
-        if schema == BUNDLE_V3:
+        if schema in (BUNDLE_V3, BUNDLE_V4):
             if not isinstance(value["retained_passages"], list):
                 fail("invalid_private_receipt_bundle_envelope")
             counts["retained_passages"] = len(value["retained_passages"])
+        if schema == BUNDLE_V4:
+            if not isinstance(value["prepared_correspondences"], list):
+                fail("invalid_private_receipt_bundle_envelope")
+            counts["correspondences"] = len(value["prepared_correspondences"])
         if sum(counts.values()) > MAX_ENTRIES:
             fail("invalid_private_receipt_bundle_envelope")
         return value, counts
@@ -158,8 +165,11 @@ def fetch(url, key, *, opener=None):
     return raw, sha
 
 
-def export(project, resolver, state, *, include_attestations=False, include_retained_passages=False):
+def export(project, resolver, state, *, include_attestations=False, include_retained_passages=False,
+           include_correspondences=False):
     """Run the pinned export under the resolver's own campaign lock."""
+    if include_correspondences:
+        include_attestations = include_retained_passages = True
     state = runner._private_state(state, project, resolver, "prepared")
     with tempfile.TemporaryDirectory(prefix="wikidebia-receipt-export-") as name:
         temporary = Path(name)
@@ -171,6 +181,8 @@ def export(project, resolver, state, *, include_attestations=False, include_reta
             args.append("--include-attestations")
         if include_retained_passages:
             args.append("--include-retained-passages")
+        if include_correspondences:
+            args.append("--include-correspondences")
         result = runner._invoke(script, temporary, args, 90)
         if (result.get("rights") != "unreviewed" or result.get("auto_publish") is not False
                 or bundle.is_symlink() or not bundle.is_file() or bundle.stat().st_mode & 0o077
@@ -181,6 +193,7 @@ def export(project, resolver, state, *, include_attestations=False, include_reta
         counts = bundle_counts(raw)
         if (("attestations" in counts) != (include_attestations or include_retained_passages)
                 or ("retained_passages" in counts) != include_retained_passages
+                or ("correspondences" in counts) != include_correspondences
                 or any(type(result.get(k)) is not int or result[k] != n
                        for k, n in counts.items())):
             fail("invalid_private_receipt_relay_export")

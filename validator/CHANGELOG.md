@@ -1,3 +1,7 @@
+## 0.4.112 — 30 novembre 2026 — citations publiées externes préparées
+
+- Admet uniquement les neuf adresses anglaises déjà contrôlées par le résolveur épinglé. Les contrôles de provenance, d'intégrité, de complétude, d'attribution, de droits et d'unicité restent obligatoires. Norme 1.2.94, kit 2.16.54.
+
 ## 0.4.111 — 30 novembre 2026 — validation des preuves documentaires portables
 
 - Norme 1.2.94, kit 2.16.53. Active la lecture et la vérification indépendante des preuves portables, sans altérer les verrous historiques, ni lever les contrôles de complétude, d'unicité ou de droits.
