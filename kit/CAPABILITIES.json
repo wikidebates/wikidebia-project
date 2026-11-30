@@ -4,9 +4,9 @@
   "component": "kit",
   "release_source": "VERSIONS.json",
   "release": {
-    "norm": "1.2.93",
-    "validator": "0.4.110",
-    "kit": "2.16.52"
+    "norm": "1.2.94",
+    "validator": "0.4.111",
+    "kit": "2.16.53"
   },
   "emits": {
     "publication_plan": [
@@ -213,7 +213,11 @@
     "validation_diagnostic_rollback_persistence": "1.0",
     "published_quote_evidence": "1.0",
     "quote_uniqueness_audit": "1.0",
-    "quote_review_package_provenance": "1.0"
+    "quote_review_package_provenance": "1.0",
+    "portable_documentary_quote_reuse": "1.0",
+    "shared_receipt_first_wave": "1.0",
+    "deferred_documentary_translation": "1.0",
+    "encrypted_quote_registry_v3": "1.0"
   },
   "features": [
     "page_specific_remote_update_edit_summary",
