@@ -271,6 +271,24 @@ def potential_mia_link(item):
     return _MIA_LINK.fullmatch(link) is not None
 
 
+def _has_documentary_registry(project, resolver, state):
+    """Recognize a local enriched registry, never create it by probing."""
+    path = state / "works.sqlite3"
+    if not path.exists() and not path.is_symlink():
+        return False
+    runner._private_state(state, project, resolver, "prepared")
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                          "AND name='documentary_attestations_v1'").fetchone() is not None
+
+
+def _documentary_registry_available(project, resolver, state, transfer, transport):
+    """A V1 snapshot does not establish current portable documentary scope."""
+    if transfer is not None and "attestations" in transfer:
+        return True
+    return transport == "local" and _has_documentary_registry(project, resolver, state)
+
+
 def _configured_registry(project, env, *, require_enriched_remote=False, synchronize=True):
     """Resolve and synchronize using the existing transport and import cache.
 
@@ -317,15 +335,17 @@ def _configured_registry(project, env, *, require_enriched_remote=False, synchro
         else:
             from wikidebia_quote_receipt_relay import fetch
         raw, remote_sha = fetch(url, key)
-        if require_enriched_remote:
-            from wikidebia_quote_receipt_relay import bundle_counts
-            if "attestations" not in bundle_counts(raw):
-                raise bridge.QuoteBridgeError("portable_registry_requires_enriched_snapshot")
+        from wikidebia_quote_receipt_relay import bundle_counts
+        counts = bundle_counts(raw)
+        if ("attestations" not in counts and
+                (require_enriched_remote or
+                 _has_documentary_registry(project, resolver, state))):
+            raise bridge.QuoteBridgeError("portable_registry_requires_enriched_snapshot")
         options = {}
-        if transport == "encrypted_snapshot":
-            from wikidebia_quote_receipt_relay import bundle_counts
-            if "retained_passages" in bundle_counts(raw):
-                options["allow_retained_passages"] = True
+        if "retained_passages" in counts:
+            if transport != "encrypted_snapshot":
+                raise bridge.QuoteBridgeError("retained_passages_require_encrypted_snapshot")
+            options["allow_retained_passages"] = True
         transfer = import_received(project, resolver, state, raw, remote_sha, **options)
     else:
         transfer = import_bundle(project, resolver, state, bundle, sha) if bundle else None
@@ -356,6 +376,8 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     if settings is None:
         return None
     resolver, state, mode, transfer, transport = settings
+    documentary_available = (published.contract.PORTABLE_ACTIVE and
+                             _documentary_registry_available(project, resolver, state, transfer, transport))
     kwargs = dict(resolver_root=resolver, state=state, retrieval_budget=retrieval_budget)
     shared_wave = runner.SHARED_WAVE_ACTIVE
     if shared_wave:
@@ -420,7 +442,7 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     if bridge.snapshot(project, debate, work) != (workspace, lock, items, owners):
         raise bridge.QuoteBridgeError("automatic_quote_source_changed")
     portable_reuse = None
-    if published.contract.PORTABLE_ACTIVE and candidate_values:
+    if documentary_available and candidate_values:
         contract = published.contract
         outcome = published.query_portable_reviews(project, resolver, state, candidate_values,
             target_policy_sha256=contract.documentary_policy_sha256(),
@@ -453,6 +475,7 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
               "mode": mode, "states": dict(Counter(rows.values())),
               "occurrence_states": rows,
               "receipt_import": transfer, "receipt_transport": transport,
+              "documentary_registry_status": ("available" if documentary_available else "legacy_receipts_only"),
               "lookup": lookup, "search": searched, "counters": counters,
               "candidates": candidates, "rights": "unreviewed",
               "publication_authorized": False, "translation_mutated": False}
@@ -460,6 +483,7 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
         report["portable_reuse"] = portable_reuse
     path = published.write_private(workspace, report, "automatic-report")
     result = {"report_path": str(path), "states": report["states"],
+            "documentary_registry_status": report["documentary_registry_status"],
             "candidates": len(candidates),
             "candidate_hashes": {candidate["id"]: candidate["candidate_sha256"] for candidate in candidates},
             **counters,
