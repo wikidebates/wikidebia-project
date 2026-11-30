@@ -3,10 +3,14 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from contextlib import closing
+import fcntl
+import hashlib
 import json
 import os
 import re
 from pathlib import Path
+import sqlite3
 import tempfile
 
 import wikidebia_quote_bridge as bridge
@@ -14,8 +18,120 @@ import wikidebia_quote_prepare as runner
 import wikidebia_published_quote_review as published
 
 
+
+# This marker is only an optimization of the pinned, transactional import.
+# Its presence is never sufficient to skip an import: the received canonical
+# bytes and every affected registry row must still match. The registry schema
+# read below is specific to the pinned producer; incompatibility is a miss.
+IMPORT_CACHE = "last-receipt-import.json"
+IMPORT_CACHE_SCHEMA = "wikidebia-receipt-import-cache-1"
+MAX_TRANSFER_BYTES = 64 * 1024 * 1024
+MAX_TRANSFER_ENTRIES = 50000
+
+
+def _import_cache_marker(state, sha, result):
+    count = result.get("entries")
+    if (type(count) is not int or not 0 < count <= MAX_TRANSFER_ENTRIES
+            or type(result.get("inserted")) is not int
+            or type(result.get("already_present")) is not int
+            or min(result["inserted"], result["already_present"]) < 0
+            or result["inserted"] + result["already_present"] != count
+            or type(result.get("conflicting_sources")) is not int
+            or result["conflicting_sources"] != 0):
+        return
+    marker = {"schema": IMPORT_CACHE_SCHEMA, "bundle_sha256": sha,
+              "resolver_commit": runner.pinned.RESOLVER_COMMIT, "entries": count}
+    marker["receipt_sha256"] = bridge.digest(marker)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", dir=state, prefix=".receipt-import-",
+                                         delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(bridge.canonical_json(marker) + b"\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, state / IMPORT_CACHE)
+    except OSError:
+        # A successful pinned import is not invalidated by an optional cache.
+        pass
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _reuse_verified_import(state, raw, sha):
+    """Read-only equality check, never an independent receipt validator."""
+    marker_path = state / IMPORT_CACHE
+    db_path = state / "works.sqlite3"
+    lock_path = state / "campaign.lock"
+    try:
+        if (marker_path.is_symlink() or not marker_path.is_file()
+                or marker_path.stat().st_mode & 0o077 or marker_path.stat().st_size > 4096
+                or not db_path.is_file() or not lock_path.is_file()):
+            return None
+        marker = bridge.load_json(marker_path)
+        count = marker.get("entries")
+        if (type(count) is not int or not 0 < count <= MAX_TRANSFER_ENTRIES
+                or marker.get("schema") != IMPORT_CACHE_SCHEMA
+                or marker.get("resolver_commit") != runner.pinned.RESOLVER_COMMIT
+                or marker.get("bundle_sha256") != sha
+                or marker.get("receipt_sha256") != bridge.digest(
+                    {k: v for k, v in marker.items() if k != "receipt_sha256"})):
+            return None
+        # Match the exact canonical bytes which the pinned importer accepted.
+        with raw.open("rb") as stream:
+            data = stream.read(MAX_TRANSFER_BYTES + 1)
+        if (len(data) > MAX_TRANSFER_BYTES or not data.endswith(b"\n")
+                or hashlib.sha256(data[:-1]).hexdigest() != sha):
+            return None
+        bundle = json.loads(data)
+        if data != bridge.canonical_json(bundle) + b"\n":
+            return None
+        rows = bundle["entries"]
+        if (bundle.get("schema") != "wikidebia-prepared-receipt-transfer-1"
+                or bundle.get("rights") != "unreviewed" or bundle.get("auto_publish") is not False
+                or not isinstance(rows, list) or len(rows) != count):
+            return None
+        expected = {}
+        sources = set()
+        for row in rows:
+            key = row["entry_sha256"]
+            entry = row["entry"]
+            source = entry["source"]["source_key"]
+            if not bridge.is_digest(key) or not bridge.is_digest(source) or key in expected:
+                return None
+            expected[key] = (source, bridge.canonical_json(entry).decode("utf-8"))
+            sources.add(source)
+        # Same campaign lock as the pinned transfer and resolver. Recheck all
+        # rows of the affected sources, not just the known keys: an extra
+        # competing receipt must go through the real conflict-aware import.
+        with lock_path.open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                db.execute("BEGIN")
+                selected = sorted(sources)
+                seen = set()
+                for start in range(0, len(selected), 200):
+                    chunk = selected[start:start + 200]
+                    placeholders = ",".join("?" for _ in chunk)
+                    for key, source, entry in db.execute(
+                            "SELECT entry_sha256,source_key,entry FROM prepared_citations_v1 "
+                            "WHERE source_key IN (" + placeholders + ")", chunk):
+                        if key in seen or expected.get(key) != (source, entry):
+                            return None
+                        seen.add(key)
+                if seen != set(expected):
+                    return None
+        return {"bundle_sha256": sha, "entries": count, "inserted": 0,
+                "already_present": count, "conflicting_sources": 0,
+                "rights": "unreviewed", "auto_publish": False,
+                "fresh_documentary_verification": False, "import_skipped": True}
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, sqlite3.Error):
+        return None
+
+
 def import_bundle(project, resolver, state, bundle, sha):
-    """Use only the pinned transfer implementation; no copy of the registry DB."""
+    """Import through the pinned transfer, or reuse an exactly verified prior import."""
     state = runner._private_state(state, project, resolver, "integrated")
     raw = Path(bundle).absolute()
     if (not bridge.is_digest(sha) or raw != raw.resolve(strict=True)
@@ -25,6 +141,9 @@ def import_bundle(project, resolver, state, bundle, sha):
                             (Path(resolver).resolve(), (".cache",))):
         if raw.is_relative_to(parent) and not any(raw.is_relative_to(parent / name) for name in allowed):
             raise bridge.QuoteBridgeError("receipt_bundle_overlaps_repository")
+    reused = _reuse_verified_import(state, raw, sha)
+    if reused is not None:
+        return reused
     with tempfile.TemporaryDirectory(prefix="wikidebia-receipts-") as directory:
         temporary = Path(directory)
         script = runner.pinned.materialize(resolver, temporary, entrypoint="registry_transfer.py")
@@ -34,6 +153,7 @@ def import_bundle(project, resolver, state, bundle, sha):
             or result.get("auto_publish") is not False
             or result.get("fresh_documentary_verification") is not False):
         raise bridge.QuoteBridgeError("invalid_receipt_import_summary")
+    _import_cache_marker(state, sha, result)
     return result
 
 

@@ -174,3 +174,104 @@ def test_no_mia_skips_private_configuration_transport_and_resolver(tmp_path, mon
                 env = {**config, "WIKIDEBIA_QUOTE_RESOLVER_MODE": mode}
                 assert auto.prepare_configured(tmp_path, "debate", "work", environ=env) is None
     assert not (tmp_path / ".state" / "quote-resolver").exists()
+
+
+def _import_cache_fixture(tmp_path, monkeypatch):
+    import sqlite3
+
+    project, resolver, state = [tmp_path / name for name in ("project", "resolver", "state")]
+    for path in (project, resolver, state):
+        path.mkdir(mode=0o700)
+    db_path = state / "works.sqlite3"
+    lock = state / "campaign.lock"
+    lock.touch(mode=0o600)
+    rows = []
+    for n in range(2):
+        entry = {"source": {"source_key": str(n + 1) * 64}, "fixture": n}
+        rows.append({"entry_sha256": auto.bridge.digest(entry), "entry": entry})
+    rows.sort(key=lambda row: row["entry_sha256"])
+    value = {"schema": "wikidebia-prepared-receipt-transfer-1", "entries": rows,
+             "rights": "unreviewed", "auto_publish": False}
+    bundle = tmp_path / "bundle.json"
+    bundle.write_bytes(auto.bridge.canonical_json(value) + b"\n")
+    bundle.chmod(0o600)
+    sha = auto.bridge.digest(value)
+    calls = []
+
+    def pinned_import(script, temporary, args, timeout):
+        calls.append(args)
+        with sqlite3.connect(db_path) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS prepared_citations_v1 "
+                       "(entry_sha256 TEXT PRIMARY KEY, source_key TEXT, entry TEXT)")
+            for row in rows:
+                entry = row["entry"]
+                db.execute("INSERT OR REPLACE INTO prepared_citations_v1 VALUES (?,?,?)",
+                           (row["entry_sha256"], entry["source"]["source_key"],
+                            auto.bridge.canonical_json(entry).decode("utf-8")))
+        db_path.chmod(0o600)
+        return {"bundle_sha256": sha, "entries": len(rows), "inserted": len(rows),
+                "already_present": 0, "conflicting_sources": 0, "rights": "unreviewed",
+                "auto_publish": False, "fresh_documentary_verification": False}
+
+    monkeypatch.setattr(auto.runner.pinned, "materialize", lambda *a, **kw: Path("fake.py"))
+    monkeypatch.setattr(auto.runner, "_invoke", pinned_import)
+    return (project, resolver, state, bundle, sha), rows, calls
+
+
+def test_unchanged_verified_import_skips_pinned_transfer(tmp_path, monkeypatch):
+    import sqlite3
+
+    args, rows, calls = _import_cache_fixture(tmp_path, monkeypatch)
+    state = args[2]
+    assert auto.import_bundle(*args)["inserted"] == 2
+    assert (state / auto.IMPORT_CACHE).stat().st_mode & 0o077 == 0
+    # Additional local receipts for unrelated sources must not cause a reimport.
+    with sqlite3.connect(state / "works.sqlite3") as db:
+        db.execute("INSERT INTO prepared_citations_v1 VALUES (?,?,?)", ("a"*64, "b"*64, "{}"))
+    result = auto.import_bundle(*args)
+    assert result["import_skipped"] is True
+    assert result["already_present"] == 2 and result["inserted"] == 0
+    assert result["fresh_documentary_verification"] is False and result["auto_publish"] is False
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("fault", ["missing", "altered", "conflict", "marker", "pin", "database"])
+def test_import_cache_falls_back_to_pinned_transfer(tmp_path, monkeypatch, fault):
+    import sqlite3
+
+    args, rows, calls = _import_cache_fixture(tmp_path, monkeypatch)
+    state = args[2]
+    auto.import_bundle(*args)
+    db_path = state / "works.sqlite3"
+    if fault == "marker":
+        (state / auto.IMPORT_CACHE).write_text("{}")
+    elif fault == "pin":
+        monkeypatch.setattr(auto.runner.pinned, "RESOLVER_COMMIT", "f"*40)
+    elif fault == "database":
+        db_path.unlink()
+    else:
+        with sqlite3.connect(db_path) as db:
+            if fault == "missing":
+                db.execute("DELETE FROM prepared_citations_v1 WHERE entry_sha256=?",
+                           (rows[0]["entry_sha256"],))
+            elif fault == "altered":
+                db.execute("UPDATE prepared_citations_v1 SET entry='{}' WHERE entry_sha256=?",
+                           (rows[0]["entry_sha256"],))
+            else:
+                db.execute("INSERT INTO prepared_citations_v1 VALUES (?,?,?)",
+                           ("a"*64, rows[0]["entry"]["source"]["source_key"], "{}"))
+    assert not auto.import_bundle(*args).get("import_skipped", False)
+    assert len(calls) == 2
+
+
+def test_import_cache_does_not_bypass_bundle_validation(tmp_path, monkeypatch):
+    args, rows, calls = _import_cache_fixture(tmp_path, monkeypatch)
+    auto.import_bundle(*args)
+    args[3].write_bytes(b"{}\n")
+
+    def refuse(*a, **kw):
+        raise auto.bridge.QuoteBridgeError("pinned_refuses_changed_bundle")
+
+    monkeypatch.setattr(auto.runner, "_invoke", refuse)
+    with pytest.raises(auto.bridge.QuoteBridgeError, match="pinned_refuses_changed_bundle"):
+        auto.import_bundle(*args)
