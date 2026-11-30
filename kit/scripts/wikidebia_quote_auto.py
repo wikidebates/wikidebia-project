@@ -294,6 +294,7 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     rows = {item["id"]: "ai_translation_required" for item in items
             if item["id"] not in eligible}
     candidates = []
+    candidate_values = []
 
     def consume(result, expected):
         if result["source_lock_sha256"] != lock:
@@ -315,11 +316,10 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
                     missing.add(cid)
             for candidate in published.prepare(request, handoff, batch["handoff_sha256"],
                                                lock, items, owners):
+                candidate_values.append(candidate)
                 candidates.append({"id": candidate["item"]["id"],
                     "candidate_sha256": bridge.digest(candidate),
-                    "candidate_path": str(published.write_private(workspace, candidate, "candidate")),
-                    "review_template_path": str(published.write_private(
-                        workspace, published.blank(candidate), "review-template"))})
+                    "candidate_path": str(published.write_private(workspace, candidate, "candidate"))})
         if seen != expected:
             raise bridge.QuoteBridgeError("automatic_quote_coverage_mismatch")
 
@@ -337,6 +337,30 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
         consume(searched, selected)
     if bridge.snapshot(project, debate, work) != (workspace, lock, items, owners):
         raise bridge.QuoteBridgeError("automatic_quote_source_changed")
+    portable_reuse = None
+    if published.contract.PORTABLE_ACTIVE and candidate_values:
+        contract = published.contract
+        outcome = published.query_portable_reviews(project, resolver, state, candidate_values,
+            target_policy_sha256=contract.documentary_policy_sha256(),
+            as_of=contract.documentary_today())
+        hashes = {}
+        for cid, value in outcome["evidence"].items():
+            proof = contract.lockable_portable_evidence(value)
+            if proof["candidate"]["item"]["id"] != cid:
+                raise bridge.QuoteBridgeError("portable_query_occurrence_binding_mismatch")
+            published.write_private(workspace, proof, "evidence")
+            hashes[cid] = proof["evidence_sha256"]
+        portable_reuse = {"evidence_hashes": hashes, "pending": outcome["pending"],
+                          "blocked_local": outcome["blocked_local"]}
+        if bridge.snapshot(project, debate, work) != (workspace, lock, items, owners):
+            raise bridge.QuoteBridgeError("automatic_quote_source_changed")
+    for entry, candidate in zip(candidates, candidate_values):
+        sha = (portable_reuse or {}).get("evidence_hashes", {}).get(entry["id"])
+        if sha is not None:
+            entry["documentary_evidence_sha256"] = sha
+        else:
+            entry["review_template_path"] = str(published.write_private(
+                workspace, published.blank(candidate), "review-template"))
     # Count dispatches, not inferred savings or total Codex/model usage.
     counters = {"eligible_occurrences": len(eligible), "receipt_lookup_occurrences": len(eligible),
                 "correspondence_search_requested_occurrences": search_requested,
@@ -350,12 +374,17 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
               "lookup": lookup, "search": searched, "counters": counters,
               "candidates": candidates, "rights": "unreviewed",
               "publication_authorized": False, "translation_mutated": False}
+    if portable_reuse is not None:
+        report["portable_reuse"] = portable_reuse
     path = published.write_private(workspace, report, "automatic-report")
-    return {"report_path": str(path), "states": report["states"],
+    result = {"report_path": str(path), "states": report["states"],
             "candidates": len(candidates),
             "candidate_hashes": {candidate["id"]: candidate["candidate_sha256"] for candidate in candidates},
             **counters,
             "publication_authorized": False}
+    if portable_reuse is not None:
+        result["portable_reuse"] = portable_reuse
+    return result
 
 
 def main(argv=None):
