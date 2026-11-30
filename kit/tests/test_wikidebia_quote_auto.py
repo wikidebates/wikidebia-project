@@ -11,7 +11,8 @@ from test_wikidebia_quote_prepare import setup, fake_resolver
 
 
 @pytest.mark.parametrize("mode", ["integrated", "prepared"])
-def test_receipt_first_only_searches_true_misses(tmp_path, monkeypatch, mode):
+@pytest.mark.parametrize("shared_wave", [False, True])
+def test_receipt_first_only_searches_true_misses(tmp_path, monkeypatch, mode, shared_wave):
     hit, hit_row = fixture()
     ids = ["A0002-C001", "A0003-C001", "A0004-C001", "A0005-C001"]
     missing, retry, conflict, ai = [item(cid) for cid in ids]
@@ -42,7 +43,20 @@ def test_receipt_first_only_searches_true_misses(tmp_path, monkeypatch, mode):
                 "batches": [{"request_path": str(req), "handoff_path": str(out),
                              "handoff_sha256": auto.bridge.digest(handoff)}]}
 
-    monkeypatch.setattr(auto.runner, "prepare", fake)
+    monkeypatch.setattr(auto.runner, "SHARED_WAVE_ACTIVE", shared_wave)
+    if shared_wave:
+        def wave(*args, **kwargs):
+            assert kwargs["mode"] == mode
+            first = fake(*args, **{**kwargs, "mode": "prepared"})
+            second = (fake(*args, **{**kwargs, "mode": "integrated",
+                                     "citation_ids": {missing["id"]}, "audit_budget": 7})
+                      if mode == "integrated" else None)
+            return first, second
+        monkeypatch.setattr(auto.runner, "prepare_receipt_first_wave", wave)
+        monkeypatch.setattr(auto.runner, "prepare",
+                            lambda *a, **kw: pytest.fail("Shared wave must not dispatch a second process"))
+    else:
+        monkeypatch.setattr(auto.runner, "prepare", fake)
     env = {"WIKIDEBIA_QUOTE_RESOLVER_ROOT": str(tmp_path / "resolver"),
            "WIKIDEBIA_QUOTE_RESOLVER_STATE": str(tmp_path / "state"),
            "WIKIDEBIA_QUOTE_RESOLVER_MODE": mode}
