@@ -2718,8 +2718,8 @@
     },
     {
       "path": "tests/test_wikidebia_quote_auto.py",
-      "size_bytes": 28866,
-      "sha256": "ee6e80f5e656537252f94219ae154b6d007143be26c86342567077ee80042fb2"
+      "size_bytes": 28887,
+      "sha256": "dc79e6219d210d57b3b76d9a2f8f0d7a5d286e2b6e49c8cb4de9237d92ad6840"
     },
     {
       "path": "tests/test_wikidebia_quote_bridge.py",
