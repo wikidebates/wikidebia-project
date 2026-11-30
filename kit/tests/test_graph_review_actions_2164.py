@@ -69,7 +69,7 @@ def test_merge_redirect_removes_parent_link_and_requires_target_in_summary(tmp_p
     }])
     parent = next(x for x in plan["mutations"] if x["page_type"] == "debate")
     child = next(x for x in plan["mutations"] if x.get("page_id") == nid)
-    assert "[[Argument B]]" in parent["edit_summary"]
+    assert parent["edit_summary"].startswith("Suppression de l\'argument pour (doublon avec [[Argument B]]")
     assert "Argument A" not in desired[parent["source_path"]]
     assert child["operation"] == "redirect"
     assert desired[child["source_path"]] == "#REDIRECTION [[Argument B]]\n"
@@ -512,3 +512,9 @@ def test_repair_legacy_multiround_provenance_uses_historical_state_plans(tmp_pat
     provenance = json.loads(prov_path.read_text(encoding="utf-8"))
     parent_row = next(r for r in provenance["pages"] if r["import_path"] == parent["source_path"])
     read_import_metadata(build, parent_row)
+
+
+def test_multiple_graph_removals_with_same_reason_are_counted():
+    one = ga._parent_remove_summary("A", {"action": "remove", "reason": "hors sujet"}, None, "justification")
+    two = ga._parent_remove_summary("B", {"action": "remove", "reason": "hors sujet"}, None, "justification")
+    assert ga._summary_join([one, two]) == "Suppression de 2 justifications (hors sujet)"

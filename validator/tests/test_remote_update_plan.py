@@ -133,3 +133,50 @@ def test_translation_creation_plan_rejects_fake_language_or_summary(tmp_path: Pa
     path = tmp_path / "invalid-translation-plan.json"
     path.write_text(json.dumps(plan), encoding="utf-8")
     assert any(f.code == "WDV-RMT-008" for f in validate_remote_plan(path).findings)
+
+
+def test_relation_removal_summary_requires_signed_context_and_explicit_removal(tmp_path: Path):
+    plan = valid_plan()
+    op = {
+        "wiki":"fr","language":"fr","title":"A","page_id":"A1","page_type":"argument",
+        "old_sha256":"3"*64,"new_sha256":"4"*64,"expected_revision_id":1,"observed_revision_id":1,
+        "justification":"update","preconditions":["baserevid_unchanged"],"result":None,"phase":3,
+        "edit_summary_policy":"content_diff_relations_v2",
+        "edit_summary":"Suppression de l'objection (hors sujet)",
+        "relation_summary_context":{"renames":{},"reasons":{"objections":{"B":"hors sujet"}}},
+    }
+    plan["operations"]["update"] = [op]
+    plan["counts"]["update"] = 1
+    path = tmp_path / "plan.json"
+    def findings():
+        plan["plan_sha256"] = sha_object({k:v for k,v in plan.items() if k!="plan_sha256"})
+        path.write_text(json.dumps(plan), encoding="utf-8")
+        return validate_remote_plan(path).findings
+    assert not any(f.code == "WDV-RMT-008" for f in findings())
+    op["edit_summary"] = "Mise à jour des objections"
+    assert any(f.code == "WDV-RMT-008" for f in findings())
+    op["edit_summary"] = "Suppression de l'objection (hors sujet)"
+    op.pop("relation_summary_context")
+    assert any(f.code == "WDV-RMT-008" for f in findings())
+
+
+def test_title_summary_contract_rejects_generic_update(tmp_path: Path):
+    plan = valid_plan()
+    row = {
+        "wiki": "fr", "language": "fr", "title": "A", "page_id": "A1", "page_type": "argument",
+        "old_sha256": "3"*64, "new_sha256": "4"*64, "expected_revision_id": 1, "observed_revision_id": 1,
+        "justification": "update", "preconditions": ["baserevid_unchanged"], "result": None, "phase": 3,
+        "edit_summary_policy": "content_diff_titles_v3",
+        "edit_summary": "Actualisation du lien de l'objection après renommage vers [[Nouveau titre]] (clarification)",
+        "relation_summary_context": {"renames": {"Ancien titre": "Nouveau titre"}, "reasons": {}, "title_reasons": {}},
+    }
+    plan["operations"]["update"] = [row]
+    plan["counts"]["update"] = 1
+    path = tmp_path / "plan.json"
+    def findings():
+        plan["plan_sha256"] = sha_object({k:v for k,v in plan.items() if k != "plan_sha256"})
+        path.write_text(json.dumps(plan), encoding="utf-8")
+        return validate_remote_plan(path).findings
+    assert not any(f.code == "WDV-RMT-008" for f in findings())
+    row["edit_summary"] = "Mise à jour des objections"
+    assert any(f.code == "WDV-RMT-008" for f in findings())

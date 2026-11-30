@@ -1,6 +1,6 @@
 Wikidéb’IA Validator 0.4.111 — rapport de tests
 
-Tests pytest : 1231 réussis
+Tests pytest : 1233 réussis
 Norme active : 1.2.94
 Kit recommandé : 2.16.53
 
@@ -28,3 +28,9 @@ Projection documentaire portable expérimentale : 14 nouveaux cas synthétiques 
 Conservation portable dans le verrou : deux nouveaux cas synthétiques (politique épinglée, refus de modification, expiration et audit explicite de retrait). Compteur candidat 1231 à confirmer par CI complète.
 
 Activation du contrat portable et norme 1.2.94 : compteur 1231 inchangé. Le lot précédent a passé la CI complète ; nouvelle validation requise pour la livraison coordonnée.
+
+Résumés de suppressions relationnelles : 1 nouveau test vérifie le contexte scellé et le rejet d'un résumé générique. Compteur candidat 1216 à confirmer par la CI intégrale ; aucune publication réelle.
+
+Résumés de changement de titre : 1 test supplémentaire vérifie le rejet d’une mise à jour générique pour un lien vers un argument renommé. Compteur candidat 1217 à confirmer par la CI intégrale ; aucune publication réelle.
+
+Réconciliation des deux chantiers : 1233 tests attendus sur l'arbre commun ; CI intégrale et export requis avant fusion.

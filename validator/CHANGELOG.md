@@ -2,6 +2,7 @@
 
 - Norme 1.2.94, kit 2.16.53. Active la lecture et la vérification indépendante des preuves portables, sans altérer les verrous historiques, ni lever les contrôles de complétude, d'unicité ou de droits.
 - Vérifie la politique cible, les attestations originales, leur portée et leur validité courante ; aucun nouveau champ MediaWiki. Les étapes expérimentales historiques ci-dessous restent informatives.
+- Conserve les résumés MediaWiki explicites des PR #254 et #255, leurs contrôles et leurs tests ; réconciliation de la norme § 12.1 et des manifestes.
 
 ## 0.4.109 — 30 novembre 2026 — lieu d’édition et preuve documentaire de Quote
 

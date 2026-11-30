@@ -282,8 +282,12 @@
             "corpus_page_creation",
             "english_translation_creation",
             "content_diff_v1",
+            "content_diff_relations_v2",
+            "content_diff_titles_v3",
             "french_interlanguage_addition",
             "canonical_title_move_v1",
+            "canonical_title_move_relations_v2",
+            "canonical_title_move_titles_v3",
             "merge_redirect_v1",
             "retirement_v1"
           ]

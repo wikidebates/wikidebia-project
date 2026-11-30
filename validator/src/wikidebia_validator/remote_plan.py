@@ -55,8 +55,8 @@ def validate_remote_plan(path: str | Path) -> Report:
     individualized_contract = str(plan.get("edit_summary_contract") or "")
     allowed_summary_policies = {
         "create": {"corpus_page_creation", "english_translation_creation"},
-        "update": {"content_diff_v1", "french_interlanguage_addition"},
-        "move": {"canonical_title_move_v1"},
+        "update": {"content_diff_v1", "content_diff_relations_v2", "content_diff_titles_v3", "french_interlanguage_addition"},
+        "move": {"canonical_title_move_v1", "canonical_title_move_relations_v2", "canonical_title_move_titles_v3"},
         "redirect": {"merge_redirect_v1"},
         "delete": {"retirement_v1"},
     }
@@ -83,7 +83,35 @@ def validate_remote_plan(path: str | Path) -> Report:
                             or not summary.endswith("]]")
                         )
                     )
-                    if policy not in allowed_summary_policies.get(name, set()) or not summary or summary.casefold() == "corrections" or translation_invalid:
+                    relation_invalid = (
+                        policy in {"content_diff_relations_v2", "canonical_title_move_relations_v2"}
+                        and (
+                            not isinstance(row.get("relation_summary_context"), dict)
+                            or not all(isinstance(row["relation_summary_context"].get(k), dict) for k in ("renames", "reasons"))
+                            or ("Suppression " if row.get("language") == "fr" else "Removal ") not in summary
+                        )
+                    )
+                    title_invalid = False
+                    if policy in {"content_diff_titles_v3", "canonical_title_move_titles_v3"}:
+                        context = row.get("relation_summary_context")
+                        title_invalid = not isinstance(context, dict) or not all(
+                            isinstance(context.get(k), dict) for k in ("renames", "reasons", "title_reasons")
+                        )
+                        if not title_invalid:
+                            rename = context.get("page_rename")
+                            if name == "move":
+                                prefixes = ("Renommage du titre canonique (", "Correction orthographique du titre canonique (") if row.get("language") == "fr" else (
+                                    "Canonical-title rename (", "Spelling correction of the canonical title (")
+                                title_invalid = (
+                                    not isinstance(rename, dict) or rename.get("old_title") != row.get("old_title")
+                                    or rename.get("new_title") != row.get("new_title")
+                                    or not str(rename.get("reason") or "").strip() or not summary.startswith(prefixes)
+                                )
+                            else:
+                                markers = ("après renommage", "titre affiché", "titres affichés") if row.get("language") == "fr" else (
+                                    "after rename", "displayed title", "displayed titles")
+                                title_invalid = rename is not None or not any(marker in summary for marker in markers)
+                    if policy not in allowed_summary_policies.get(name, set()) or not summary or summary.casefold() == "corrections" or translation_invalid or relation_invalid or title_invalid:
                         report.error(
                             "WDV-RMT-008",
                             "Opération mutante sans résumé MediaWiki individualisé conforme au contrat page_specific_v1",

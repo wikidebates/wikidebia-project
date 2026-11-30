@@ -269,8 +269,8 @@ def test_07_renamed_argument_is_move(tmp_path):
     p, *_ = plan(tmp_path, old_pages=[("fr","A1","Ancien titre",old)], new_pages=[("fr","A1","Nouveau titre",new)], remote_pages={("fr","Ancien titre"):(10,old)})
     assert p["counts"]["move"] == 1
     row = p["operations"]["move"][0]
-    assert row["edit_summary_policy"] == "canonical_title_move_v1"
-    assert row["edit_summary"] == "Renommage du titre canonique et mise à jour du résumé"
+    assert row["edit_summary_policy"] == "canonical_title_move_titles_v3"
+    assert row["edit_summary"] == "Renommage du titre canonique (motif non documenté); Mise à jour du résumé"
 
 
 def test_08_merged_argument_can_redirect(tmp_path):
@@ -1825,3 +1825,101 @@ def test_relation_rendering_guard_allows_only_exact_ligature_expansion():
         module.assert_relation_rendering_safe(old, old, 'fr', 'argument')
     with pytest.raises(module.UpdateError, match='Modification silencieuse'):
         module.assert_relation_rendering_safe(old, corrected.replace('OEuvre et effet', 'Autre libellé'), 'fr', 'argument')
+
+
+def test_relation_removal_summary_all_four_families_both_languages():
+    examples = [
+        ("fr", "argument", "Argument", "justifications", "Justification", "Suppression de la justification"),
+        ("fr", "argument", "Argument", "objections", "Objection", "Suppression de l'objection"),
+        ("fr", "debate", "Débat", "arguments-pour", "Argument pour", "Suppression de l'argument pour"),
+        ("fr", "debate", "Débat", "arguments-contre", "Argument contre", "Suppression de l'argument contre"),
+        ("en", "argument", "Argument", "justifications", "Justification", "Removal of the justification"),
+        ("en", "argument", "Argument", "objections", "Objection", "Removal of the objection"),
+        ("en", "debate", "Debate", "pro-arguments", "Pro argument", "Removal of the pro argument"),
+        ("en", "debate", "Debate", "con-arguments", "Con argument", "Removal of the con argument"),
+    ]
+    for lang, kind, model, parameter, template, expected in examples:
+        old = "{{" + model + "|" + parameter + "={{" + template + "|page=A}}}}"
+        new = "{{" + model + "}}"
+        reason = "redondance" if lang == "fr" else "redundancy"
+        context = {"renames": {}, "reasons": {parameter: {"A": reason}}}
+        assert module.relation_diff_edit_summary(old, new, lang, kind, context) == f"{expected} ({reason})"
+
+
+def test_relation_removal_does_not_confuse_rename_reorder_or_empty_parameter():
+    before = "{{Argument|objections={{Objection|page=A}}{{Objection|page=B}}|justifications=}}"
+    after = "{{Argument|objections={{Objection|page=B}}{{Objection|page=A renommé}}}}"
+    assert module._removed_relation_targets(before, after, "fr", "argument", {"A": "A renommé"}) == {}
+    assert module._removed_relation_targets(before, before, "fr", "argument", {"A": "A renommé"}) == {}
+    new = "{{Argument|résumé=Texte}}"
+    context = {"renames": {}, "reasons": {"objections": {"A": "redondance", "B": "redondance"}}}
+    assert module.relation_diff_edit_summary(before, new, "fr", "argument", context, move=True) == (
+        "Renommage du titre canonique; Suppression de 2 objections (redondance); Mise à jour du résumé et des justifications"
+    )
+
+
+def test_relation_removal_planner_and_executor_keep_migration_reason(tmp_path):
+    old = argument("Texte").replace("}}", "|objections={{Objection|page=Enfant|titre-affiché=Enfant}}}}", 1)
+    new = argument("Texte")
+    child = argument("Texte enfant")
+    p, config, path, adapter = plan(
+        tmp_path, old_pages=[("fr", "A1", "Parent", old), ("fr", "A2", "Enfant", child)],
+        new_pages=[("fr", "A1", "Parent", new)],
+        migrations=[{"language": "fr", "old_page_id": "A2", "kind": "remove", "reason": "hors sujet"}],
+        remote_pages={("fr", "Parent"): (10, old), ("fr", "Enfant"): (10, child)},
+    )
+    row = p["operations"]["update"][0]
+    assert row["edit_summary_policy"] == "content_diff_relations_v2"
+    assert row["edit_summary"] == "Suppression de l'objection (hors sujet)"
+    executor = module.PlanExecutor(config, adapter, path)
+    receipt = executor.execute(p, p["plan_sha256"])
+    assert any(row.get("edit_summary") == "Suppression de l'objection (hors sujet)" for row in receipt["results"])
+
+
+def test_title_summary_uses_sealed_review_and_reaches_parent_and_move(tmp_path):
+    child = argument("Texte enfant")
+    old_parent = argument("Texte parent").replace("}}", "|objections={{Objection|page=Ancien titre|titre-affiché=Libellé conservé}}}}", 1)
+    new_parent = old_parent.replace("page=Ancien titre", "page=Nouveau titre")
+    config, path = make_fixture(
+        tmp_path, old_pages=[("fr", "A1", "Parent", old_parent), ("fr", "A2", "Ancien titre", child)],
+        new_pages=[("fr", "A1", "Parent", new_parent), ("fr", "A2", "Nouveau titre", child)],
+    )
+    review = {
+        "debate_id": "demo", "status": "approved",
+        "items": [{"entity_id": "A2", "source": {"canonical_title": "Ancien titre"}}],
+        "final_values": [{"entity_id": "A2", "canonical_title": "Nouveau titre",
+                          "decisions": {"canonical_title": "change"},
+                          "rationales": {"canonical_title": "Précision du raisonnement exposé"}}],
+    }
+    import hashlib
+    review["review_sha256"] = hashlib.sha256(json.dumps(review, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    review_path = tmp_path / "corpus/demo/reviews/fr/graph_title_review.json"
+    review_path.parent.mkdir(parents=True)
+    review_path.write_text(json.dumps(review), encoding="utf-8")
+    adapter = FakeAdapter({("fr", "Parent"): (10, old_parent), ("fr", "Ancien titre"): (10, child)})
+    planned = module.RemoteUpdatePlanner(config, adapter, path).build_plan()
+    move = planned["operations"]["move"][0]
+    update = planned["operations"]["update"][0]
+    assert move["edit_summary"] == "Renommage du titre canonique (Précision du raisonnement exposé)"
+    assert update["edit_summary"] == "Actualisation du lien de l'objection après renommage vers [[Nouveau titre]] (Précision du raisonnement exposé)"
+    assert update["edit_summary_policy"] == "content_diff_titles_v3"
+    receipt = module.PlanExecutor(config, adapter, path).execute(planned, planned["plan_sha256"])
+    assert any(row.get("edit_summary") == update["edit_summary"] for row in receipt["results"])
+
+
+def test_title_summary_differentiates_displayed_title_spelling_and_removal():
+    for language, model, template, display_key in (
+        ("fr", "Argument", "Objection", "titre-affiché"),
+        ("en", "Argument", "Objection", "displayed-title"),
+    ):
+        old = "{{" + model + "|objections={{" + template + "|page=Coeur|" + display_key + "=Cœur}}{{" + template + "|page=B}}}}"
+        new = "{{" + model + "|objections={{" + template + "|page=Coeur|" + display_key + "=Coeur}}}}"
+        context = {"renames": {}, "reasons": {"objections": {"B": "redondance" if language == "fr" else "redundancy"}}, "title_reasons": {}}
+        summary = module.relation_diff_edit_summary(old, new, language, "argument", context)
+        assert ("Modification du titre affiché" if language == "fr" else "Change of the displayed title") in summary
+        assert ("Suppression de l'objection" if language == "fr" else "Removal of the objection") in summary
+        assert ("dissociation des ligatures" if language == "fr" else "ligature expansion") in summary
+        assert module._relation_title_events(old, old, language, "argument", {}) == []
+    assert module._canonical_title_summary("fr", {"old_title": "Cœur", "new_title": "Coeur"}) == (
+        "Correction orthographique du titre canonique (dissociation des ligatures)"
+    )

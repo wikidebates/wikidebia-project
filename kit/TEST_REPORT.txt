@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.53 — rapport de tests
 
-Tests pytest : 2285 réussis
+Tests pytest : 2291 réussis
 Norme : 1.2.94
 Validateur : 0.4.111
 
@@ -67,3 +67,9 @@ Transfert chiffré V3 des fragments explicitement autorisés : sept nouveaux cas
 Vague de préparation partagée : huit cas kit supplémentaires (deux modes, sous-ensemble de recherches, couverture, empreinte, budget et routage). Le résolveur teste les véritables mécanismes de cache sur plusieurs lots : une lecture française, une lecture anglaise, une seule recherche de correspondance pour le manque réel. Exercice inter-dépôts du nouveau point d'entrée épinglé sans accès réseau pour les citations non MIA. Compteur candidat 2279 à confirmer par CI complète.
 
 Migration coordonnée : six nouveaux cas (capacité enrichie réelle, refus du retour distant V1, repli V1 strictement borné, conservation du format par le timer). Compteur candidat 2285 à confirmer par CI. Le lot précédent de 2279 tests a réussi sur efb5ffe3cf4d02b5f87299316e9e5cdc4013adce.
+
+Résumés de suppressions relationnelles : 4 nouveaux tests ciblent les quatre familles FR/EN, les renommages, le motif scellé et le pluriel. Compteur candidat 2229 à confirmer par la CI intégrale ; aucune publication réelle.
+
+Résumés de changement de titre : 2 tests supplémentaires couvrent les motifs scellés de renommage, les liens parents, les titres affichés FR/EN, les corrections de ligatures et les suppressions simultanées. Compteur candidat 2231 à confirmer par la CI intégrale ; aucune publication réelle.
+
+Réconciliation des deux chantiers : 2291 tests attendus sur l'arbre commun ; CI intégrale et export requis avant fusion.

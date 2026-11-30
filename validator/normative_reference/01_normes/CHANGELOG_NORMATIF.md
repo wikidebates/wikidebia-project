@@ -841,3 +841,4 @@ Toutes les exigences 1.1.6 restent actives sauf contradiction explicite ci-dessu
 - Attestations portables d'édition, de droits et de passage ; présélection et contrôle courant avant finalisation et nouvelles écritures ; attente documentaire et reprise ciblée du brouillon.
 - Transport privé enrichi et conservation de fragments uniquement sur permissions distinctes ; compatibilité V1 préservée. Mutualisation des lectures fraîches au sein d'un Work, sans affaiblissement des contrôles.
 - Validateur 0.4.111, kit 2.16.53.
+- Intègre les améliorations des résumés MediaWiki (PR #254 et #255) : principe général de lisibilité, suppressions et changements de titre explicites, motifs attestés et contrôles des plans signés (§ 12.1).
