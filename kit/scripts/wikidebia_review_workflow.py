@@ -219,6 +219,45 @@ def _save_workflow(project_root: Path, state: Mapping[str, Any]) -> None:
     write_json(path, dict(state))
 
 
+# The same pending English review types are used by the mechanical advance:
+# they cannot be served by a local-only resume until both French checkpoints
+# are present. Never infer publication authorization from this predicate.
+_EN_PENDING_REVIEW_TYPES = {
+    "en_translation_review", "en_translation_correction", "en_documentation_correction",
+    "semantic_convergence_1", "semantic_convergence_2",
+}
+
+
+def _local_review_resume(project_root: Path, state: Mapping[str, Any]) -> bool:
+    """Identify an existing review that can be returned without advancing."""
+    pending = state.get("pending_review")
+    if (state.get("remote_publication_stage") or state.get("last_remote_publication_execution_started")
+            or (state.get("french_publication") and not state.get("french_content_publication"))):
+        return False
+    if pending is None:
+        return (state.get("phase") == "already_translated"
+                and state.get("status") == "completed_existing_translation")
+    if (not isinstance(pending, dict)
+            or state.get("status") not in {"awaiting_review", "blocked_access_preflight"}):
+        return False
+    review_type = pending.get("review_type")
+    if (review_type not in REVIEW_TYPES or state.get("phase") != review_type
+            or pending.get("work_id") != state.get("work_id")):
+        return False
+    if review_type in _EN_PENDING_REVIEW_TYPES:
+        return bool(state.get("work_id") and state.get("french_graph_publication")
+                    and state.get("french_content_publication"))
+    if review_type in {"fr_metadata_review", "fr_content_review"} and not state.get("work_id"):
+        return False
+    if review_type == "fr_content_review":
+        _, meta = _current_workspace_meta(project_root, state)
+        if meta.get("status") == "fr_source_preserved":
+            # The mechanical advance can supersede this review and proceed
+            # towards English preparation; that is not a read-only resume.
+            return False
+    return True
+
+
 def _ensure_access_preflight(project_root: Path, state: dict[str, Any]) -> dict[str, Any]:
     """Authenticate both publication identities before costly editorial work."""
     if state.get("phase") == "published":
@@ -1746,7 +1785,7 @@ def _mechanical_advance(
                     state["updated_at"] = now_iso()
                     _save_workflow(project_root, state)
                     continue
-            if pending_type in {"en_translation_review", "en_translation_correction", "en_documentation_correction", "semantic_convergence_1", "semantic_convergence_2"} and state.get("work_id"):
+            if pending_type in _EN_PENDING_REVIEW_TYPES and state.get("work_id"):
                 if not state.get("french_graph_publication"):
                     publication = publish_checkpoint(project_root, debate_id, str(state["work_id"]), stage="graph")
                     state["french_graph_publication"] = copy.deepcopy(publication)
@@ -2364,6 +2403,11 @@ def start_workflow(
             state["short_code"] = automatic_short_code
             state["updated_at"] = now_iso()
             _save_workflow(project_root, state)
+        if _local_review_resume(project_root, state):
+            # Return the already prepared review. In particular, do not call
+            # _mechanical_advance after bypassing the access preflight. All
+            # actual advances and publication boundaries retain their gates.
+            return state
         if state.get("phase") == "initial_validation_blocked":
             state["phase"] = "initialize_graph"
             state["status"] = "running"

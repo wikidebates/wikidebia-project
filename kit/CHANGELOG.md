@@ -591,3 +591,7 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 ## Import conditionnel du registre privé — 30 novembre 2026
 
 - Évite de rejouer un import épinglé sans conflit lorsque le bundle canonique et toutes les lignes locales concernées sont strictement identiques ; contrôle sous le verrou de campagne, repli vers l'import normal au moindre doute. Authentification, fraîcheur du transport, revalidation documentaire et droits inchangés.
+
+## Reprise locale sans diagnostic d’accès inutile — 30 novembre 2026
+
+- Une revue déjà préparée en attente ou une traduction existante déjà constatée peut être consultée en reprenant le workflow sans diagnostic bilingue. Les phases susceptibles de publier, de reprendre un checkpoint ou de convertir une revue française préservée conservent les vérifications existantes. Aucun reçu d’accès n’est fabriqué ni prolongé.

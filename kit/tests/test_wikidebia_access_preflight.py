@@ -210,3 +210,96 @@ def test_workflow_records_blocked_access_preflight(tmp_path: Path, monkeypatch):
     saved = workflow._load_workflow(project, "debat_test")
     assert saved["status"] == "blocked_access_preflight"
     assert saved["access_preflight"]["status"] == "blocked"
+
+
+@pytest.mark.parametrize("review_type,status", [
+    ("graph_review", "awaiting_review"),
+    ("graph_correction", "awaiting_review"),
+    ("fr_metadata_review", "awaiting_review"),
+    ("fr_content_review", "awaiting_review"),
+    ("en_translation_review", "awaiting_review"),
+    ("semantic_convergence_2", "blocked_access_preflight"),
+])
+def test_resume_waiting_review_is_local(tmp_path, monkeypatch, review_type, status):
+    project = _project(tmp_path)
+    state = _state()
+    work = None if review_type.startswith("graph_") else "EDIT-TEST-001"
+    state.update(phase=review_type, status=status, work_id=work,
+                 pending_review={"review_type": review_type, "work_id": work,
+                                 "package_path": "outgoing/existing.zip"})
+    if review_type in workflow._EN_PENDING_REVIEW_TYPES:
+        state.update(french_graph_publication={"receipt_sha256": "graph"},
+                     french_content_publication={"receipt_sha256": "content"})
+    if review_type == "fr_content_review":
+        monkeypatch.setattr(workflow, "_current_workspace_meta",
+                            lambda *a: (project, {"status": "fr_metadata_applied"}))
+    if status == "blocked_access_preflight":
+        state["access_preflight"] = {"status": "blocked", "error": "fixture"}
+    workflow._save_workflow(project, state)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Waiting review must not access the wiki or advance")
+
+    monkeypatch.setattr(workflow, "_ensure_access_preflight", forbidden)
+    monkeypatch.setattr(workflow, "_mechanical_advance", forbidden)
+    resumed = workflow.start_workflow(project, state["debate_title"], debate_id=state["debate_id"])
+    assert resumed["pending_review"] == state["pending_review"]
+    assert resumed["status"] == status
+    assert resumed.get("access_preflight") == state.get("access_preflight")
+
+
+@pytest.mark.parametrize("case", [
+    "missing_graph_checkpoint", "missing_content_checkpoint", "preserved_french_source",
+    "publication_boundary", "legacy_checkpoint", "mismatched_work", "pending_remote_execution",
+])
+def test_resume_that_can_advance_retains_access_preflight(tmp_path, monkeypatch, case):
+    project = _project(tmp_path)
+    state = _state()
+    work = "EDIT-TEST-001"
+    state.update(phase="en_translation_review", status="awaiting_review", work_id=work,
+                 pending_review={"review_type": "en_translation_review", "work_id": work},
+                 french_graph_publication={"receipt_sha256": "graph"},
+                 french_content_publication={"receipt_sha256": "content"})
+    if case == "missing_graph_checkpoint":
+        state.pop("french_graph_publication")
+    elif case == "missing_content_checkpoint":
+        state.pop("french_content_publication")
+    elif case == "preserved_french_source":
+        state["phase"] = state["pending_review"]["review_type"] = "fr_content_review"
+        monkeypatch.setattr(workflow, "_current_workspace_meta",
+                            lambda *a: (project, {"status": "fr_source_preserved"}))
+    elif case == "publication_boundary":
+        state.update(phase="publication_prepared", pending_review=None, status="publication_prepared")
+    elif case == "legacy_checkpoint":
+        state["french_publication"] = state.pop("french_content_publication")
+    elif case == "mismatched_work":
+        state["pending_review"]["work_id"] = "EDIT-OTHER-001"
+    else:
+        state["remote_publication_stage"] = "content"
+    workflow._save_workflow(project, state)
+    calls = []
+
+    def preflight(root, current):
+        calls.append("preflight")
+        raise workflow.WorkflowError("fixture_access_required")
+
+    monkeypatch.setattr(workflow, "_ensure_access_preflight", preflight)
+    with pytest.raises(workflow.WorkflowError, match="fixture_access_required"):
+        workflow.start_workflow(project, state["debate_title"], debate_id=state["debate_id"])
+    assert calls == ["preflight"]
+
+
+def test_resume_existing_translation_is_local(tmp_path, monkeypatch):
+    project = _project(tmp_path)
+    state = _state()
+    state.update(phase="already_translated", status="completed_existing_translation",
+                 pending_review=None)
+    workflow._save_workflow(project, state)
+
+    def forbidden(*a, **kw):
+        pytest.fail("Completed existing translation must not run access preflight or advance")
+
+    monkeypatch.setattr(workflow, "_ensure_access_preflight", forbidden)
+    monkeypatch.setattr(workflow, "_mechanical_advance", forbidden)
+    resumed = workflow.start_workflow(project, state["debate_title"], debate_id=state["debate_id"])
+    assert resumed["status"] == "completed_existing_translation"
