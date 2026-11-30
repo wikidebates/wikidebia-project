@@ -12,11 +12,14 @@ from typing import Any, Mapping
 
 from wikidebia_corpus_build import exclusive_lock, validate_debate_id, write_json
 from wikidebia_editorial_workspace import validate_work_id, workspace_receipt_hash
-from wikidebia_translation_relevance import RelevanceError, _digest, _read, preview
+from wikidebia_translation_relevance import RelevanceError, _digest, _read, prepare, preview
 
 SCOPE_PATH = "reviews/en/translation_scope_receipt.json"
 SCHEMA = "wikidebia-approved-translation-scope-1.0"
 SCOPE_MARKER = "translation_scope_receipt_sha256"
+REQUIRED_MARKER = "translation_scope_review_required"
+REVIEW_PATH = "reviews/en/relevance_review.json"
+CONTEXT_PATH = "audits/en_relevance_context.json"
 
 
 def _validated_inputs(project_root: Path, debate_id: str, work_id: str):
@@ -118,6 +121,8 @@ def seal_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
                 or (workspace / "translated-copy").exists()):
             raise RelevanceError("Existing English work must not be overwritten")
         receipt = build_receipt(inputs, normalization, work_id, review, confirm_preview_sha256)
+        if meta.get(REQUIRED_MARKER) not in (None, receipt["preview"]["source_sha256"]):
+            raise RelevanceError("Required relevance scope no longer matches the French source")
         path = _receipt_path(workspace)
         marker = meta.get(SCOPE_MARKER)
         if marker is not None and marker != receipt["receipt_sha256"]:
@@ -146,6 +151,8 @@ def verify_scope(project_root: Path, workspace: Path, meta: Mapping[str, Any],
     if not path.exists():
         if marker is not None:
             raise RelevanceError("Bound scope receipt disappeared; translation blocked")
+        if meta.get(REQUIRED_MARKER) is not None:
+            raise RelevanceError("Relevance review required; seal the reviewed scope before translation")
         return None  # Existing unselected Works retain their exact prior contract.
     if not isinstance(marker, str) or not marker:
         raise RelevanceError("Unbound scope receipt; replay explicit confirmation before translation")
@@ -162,6 +169,73 @@ def verify_scope(project_root: Path, workspace: Path, meta: Mapping[str, Any],
             or stored["receipt_sha256"] != marker):
         raise RelevanceError("Stale or altered translation scope receipt")
     return stored
+
+
+def prepare_scope_handoff(project_root: Path, debate_id: str, work_id: str) -> dict:
+    """Optional pre-translation boundary for the orchestrator and Codex.
+
+    The compact review is a local handoff, not a second French review, and
+    never touches the sealed French source. Reopening retains edited decisions.
+    """
+    project_root = project_root.expanduser().resolve()
+    debate_id = validate_debate_id(debate_id)
+    work_id = validate_work_id(work_id)
+    with exclusive_lock(project_root, debate_id, "prepare_relevance_handoff"):
+        workspace, meta, inputs, normalization = _validated_inputs(project_root, debate_id, work_id)
+        scope_path = _receipt_path(workspace)
+        if scope_path.exists() or meta.get(SCOPE_MARKER) is not None:
+            receipt = verify_scope(project_root, workspace, meta,
+                                   workspace / "content-reviewed-copy", normalization)
+            return {"status": "sealed", "scope": receipt["scope"],
+                    "receipt_sha256": receipt["receipt_sha256"],
+                    "counts": receipt["preview"]["counts"],
+                    "execution_plan": receipt["execution_plan"]}
+        if (meta.get("status") not in {"fr_content_applied", "fr_source_preserved"}
+                or (workspace / "reviews/en/translation_review.json").exists()
+                or (workspace / "translated-copy").exists()):
+            raise RelevanceError("Do not start relevance review over existing English work")
+        envelope = prepare(*inputs)
+        context_path, review_path = workspace / CONTEXT_PATH, workspace / REVIEW_PATH
+        for path in (context_path, review_path):
+            if any(p.is_symlink() for p in (path, path.parent, path.parent.parent)):
+                raise RelevanceError("Unsafe relevance handoff path")
+        if context_path.exists() and _read(context_path) != envelope["context"]:
+            raise RelevanceError("Existing relevance context no longer matches the French source")
+        if review_path.exists():
+            current = _read(review_path)
+            if (current.get("source_sha256") != envelope["review"]["source_sha256"]
+                    or current.get("debate_id") != debate_id):
+                raise RelevanceError("Existing relevance draft belongs to a different source")
+        marker = envelope["review"]["source_sha256"]
+        if meta.get(REQUIRED_MARKER) not in (None, marker):
+            raise RelevanceError("Required relevance scope no longer matches the French source")
+        # Install the blocking marker first so an interrupted handoff cannot
+        # cause an exhaustive fallback. Replaying reconstructs missing files.
+        if REQUIRED_MARKER not in meta:
+            meta[REQUIRED_MARKER] = marker
+            meta["workspace_sha256"] = workspace_receipt_hash(meta)
+            write_json(workspace / "workspace.json", meta)
+        if not context_path.exists():
+            write_json(context_path, envelope["context"])
+        if not review_path.exists():
+            write_json(review_path, envelope["review"])
+        review_relative = review_path.relative_to(project_root).as_posix()
+        command = f"./wikidebia corpus-workspace-translation-relevance {debate_id} --work-id {work_id}"
+        # Quote the local path in case the project/workspace path includes spaces.
+        import shlex
+        review_argument = shlex.quote(review_relative)
+        return {
+            "status": "review_required",
+            "source_sha256": marker,
+            "context_path": context_path.relative_to(project_root).as_posix(),
+            "review_path": review_relative,
+            "pages": len(envelope["context"]["pages"]),
+            "occurrences": len(envelope["context"]["occurrences"]),
+            "preview_command": command + " --review " + review_argument,
+            "seal_command_template": command + " --review " + review_argument +
+                                     " --confirm-preview-sha256 PREVIEW_SHA256",
+            "publication_authorized": False,
+        }
 
 
 def require_legacy_compatible_scope(project_root: Path, workspace: Path,
