@@ -32,8 +32,7 @@ Vérifiez toute la mémoire avec :
 ./wikidebia corpus-translation-memory verify
 ```
 
-Cette première commande construit et contrôle la mémoire. Sa réutilisation dans
-les paquets d’un autre débat reste explicitement auditée :
+La commande `verify` contrôle exhaustivement la mémoire, y compris les objets sans rapport avec le Work courant. Lors de la réutilisation, les deux index signés sont vérifiés et seuls les objets de page ou de champ correspondant aux clés exactes du Work sont chargés et vérifiés. Une altération d'un objet sélectionné bloque toujours l'opération ; une altération d'un objet non utilisé relève de l'audit intégral. La réutilisation dans les paquets d’un autre débat reste explicitement auditée :
 
 ```text
 ./wikidebia corpus-workspace-translation-packet <debate_id> \

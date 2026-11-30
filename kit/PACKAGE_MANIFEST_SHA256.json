@@ -5,7 +5,7 @@
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
   "declared_file_count": 583,
-  "declared_test_count": 2183,
+  "declared_test_count": 2186,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -218,8 +218,8 @@
     },
     {
       "path": "CHANGELOG.md",
-      "size_bytes": 54886,
-      "sha256": "5d3aa7962521e297cb7c571ed34e9144bc5ab988ec08c44d4212f2fee27a42c8"
+      "size_bytes": 55288,
+      "sha256": "3224e91bed6bc1a2abb9637a2d8c675bcb5f31dc5a63d2074df118d8855c6345"
     },
     {
       "path": "COMPATIBILITY.json",
@@ -398,8 +398,8 @@
     },
     {
       "path": "GUIDE_TRANSLATION_MEMORY.md",
-      "size_bytes": 3661,
-      "sha256": "d40e1c7348a7084c366007f5732e4dbe4ca7f912c95ba9c7286d82b535aca180"
+      "size_bytes": 4032,
+      "sha256": "c7971008ef924ba54d8f5e10d6d56ef2c5993af5ac9010ddbc63ae6b49b45fd4"
     },
     {
       "path": "GUIDE_TRANSLATION_NEXT.md",
@@ -1183,8 +1183,8 @@
     },
     {
       "path": "TEST_REPORT.txt",
-      "size_bytes": 4611,
-      "sha256": "ef87e4dff664da1166388a3f388b5f040c24dabcd301bfbe7d6e92aa6afd68e6"
+      "size_bytes": 4909,
+      "sha256": "e5d3a36863b1aa76658436e7b69f703690257083ec21d3b32d53929955a0d81e"
     },
     {
       "path": "VERSIONS.json",
@@ -2088,8 +2088,8 @@
     },
     {
       "path": "scripts/wikidebia_translation_memory.py",
-      "size_bytes": 41261,
-      "sha256": "edd2c0d3f7b8b349c55d62807b9d83bd130e53ce7950909f5d44db657b6c8b7c"
+      "size_bytes": 41448,
+      "sha256": "3e11251b3a7b38a4450f005793abb18b73fda2c897ef0fff69aef2a58a99feb5"
     },
     {
       "path": "scripts/wikidebia_translation_next.py",
@@ -2838,8 +2838,8 @@
     },
     {
       "path": "tests/test_wikidebia_translation_memory.py",
-      "size_bytes": 17037,
-      "sha256": "d3c1932e3ae6bf216445dd39055edf2ec47c13b2af50ce24ae8691c35bcf7fa5"
+      "size_bytes": 19823,
+      "sha256": "772325c06a64ee8ca5dd9c421e33c565f60ed1859c55a02b95e7859081c32815"
     },
     {
       "path": "tests/test_wikidebia_translation_next.py",
