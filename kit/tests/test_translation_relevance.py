@@ -204,3 +204,65 @@ def test_cli_read_only(tmp_path, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["omitted_page_ids"] == ["E"]
     assert before == {p: p.read_bytes() for p in folder.iterdir()}
+
+
+def test_workspace_entry_reuses_french_source_gates(tmp_path, monkeypatch):
+    import wikidebia_editorial_review as editorial
+    import wikidebia_translation_review as translation
+    from wikidebia_translation_relevance import workspace_inputs
+
+    registry, metadata, content = fixture()
+    metadata["work_id"] = content["work_id"] = "work-test"
+    calls = []
+    meta = {"status": "fr_content_applied"}
+    workspace = tmp_path / "workspace"
+    source = workspace / "content-reviewed-copy"
+
+    def load(root, debate_id, work_id):
+        calls.append("load")
+        assert root == tmp_path and debate_id == "test" and work_id == "work-test"
+        return workspace, meta
+
+    def unchanged(root, debate_id, value):
+        calls.append("source")
+        assert value is meta
+
+    def content_copy(path, value):
+        calls.append("copy")
+        assert path == workspace and value is meta
+        return source
+
+    def snapshot(path):
+        calls.append("snapshot")
+        assert path == source
+        return registry, metadata, content, {}
+
+    monkeypatch.setattr(editorial, "_load_workspace", load)
+    monkeypatch.setattr(editorial, "_assert_source_unchanged", unchanged)
+    monkeypatch.setattr(translation, "_assert_content_copy", content_copy)
+    monkeypatch.setattr(translation, "_source_snapshot", snapshot)
+    assert workspace_inputs(tmp_path, "test", "work-test") == (registry, metadata, content)
+    assert calls == ["load", "source", "copy", "snapshot"]
+    content["work_id"] = "wrong-work"
+    with pytest.raises(RelevanceError, match="requested Work"):
+        workspace_inputs(tmp_path, "test", "work-test")
+    meta["status"] = "graph_draft"
+    with pytest.raises(RelevanceError, match="French-locked"):
+        workspace_inputs(tmp_path, "test", "work-test")
+
+
+def test_management_cli_dispatches_preview(tmp_path, monkeypatch):
+    import wikidebia_manage as manage
+    calls = []
+
+    def dispatch(root, debate_id, **kwargs):
+        calls.append((root, debate_id, kwargs))
+        return 2
+
+    monkeypatch.setattr(manage, "corpus_workspace_translation_relevance", dispatch)
+    args = ["--root", str(tmp_path), "corpus-workspace-translation-relevance",
+            "test", "--work-id", "work-test"]
+    assert manage.main(args + ["--page-id", "C"]) == 2
+    assert calls[0] == (tmp_path, "test", {"work_id": "work-test", "page_id": "C", "review": None})
+    with pytest.raises(SystemExit):
+        manage.main(args + ["--page-id", "C", "--review", "review.json"])
