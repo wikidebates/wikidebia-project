@@ -279,3 +279,58 @@ def test_import_cache_does_not_bypass_bundle_validation(tmp_path, monkeypatch):
     monkeypatch.setattr(auto.runner, "_invoke", refuse)
     with pytest.raises(auto.bridge.QuoteBridgeError, match="pinned_refuses_changed_bundle"):
         auto.import_bundle(*args)
+
+
+@pytest.mark.parametrize("fault", [None, "missing", "changed", "scope", "competing", "extra_receipt"])
+def test_enriched_import_cache_requires_exact_documentary_registry(tmp_path, monkeypatch, fault):
+    import sqlite3
+    from wikidebia_quote_receipt_relay import BUNDLE_V2
+
+    args, rows, calls = _import_cache_fixture(tmp_path, monkeypatch)
+    project, resolver, state, bundle, _ = args
+    original_invoke = auto.runner._invoke
+    attestation = {"document": {"fixture": "english-document"}, "scope": {"kind": "edition"},
+                   "origin_receipt_sha256": rows[0]["entry_sha256"], "decision": {"fixture": True}}
+    att_key = auto.bridge.digest(attestation)
+    scope_key = auto.bridge.digest({"document": attestation["document"], "scope": attestation["scope"]})
+    att_raw = auto.bridge.canonical_json(attestation).decode("utf-8")
+    value = {"schema": BUNDLE_V2, "entries": rows,
+             "documentary_attestations": [{"attestation_sha256": att_key, "entry": attestation}],
+             "rights": "unreviewed", "auto_publish": False}
+    bundle.write_bytes(auto.bridge.canonical_json(value) + b"\n")
+    sha = auto.bridge.digest(value)
+    db_path = state / "works.sqlite3"
+
+    def import_fixture(*a):
+        result = original_invoke(*a)
+        with sqlite3.connect(db_path) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS documentary_attestations_v1 "
+                       "(attestation_sha256 TEXT PRIMARY KEY, scope_key TEXT, entry TEXT)")
+            db.execute("INSERT OR REPLACE INTO documentary_attestations_v1 VALUES (?,?,?)",
+                       (att_key, scope_key, att_raw))
+        return {**result, "bundle_sha256": sha, "attestations": 1,
+                "attestations_inserted": 1, "attestations_already_present": 0}
+
+    monkeypatch.setattr(auto.runner, "_invoke", import_fixture)
+    args = (project, resolver, state, bundle, sha)
+    assert auto.import_bundle(*args)["attestations"] == 1
+    with sqlite3.connect(db_path) as db:
+        if fault == "missing":
+            db.execute("DELETE FROM documentary_attestations_v1")
+        elif fault == "changed":
+            db.execute("UPDATE documentary_attestations_v1 SET entry='{}'")
+        elif fault == "scope":
+            db.execute("UPDATE documentary_attestations_v1 SET scope_key=?", ("f"*64,))
+        elif fault == "competing":
+            db.execute("INSERT INTO documentary_attestations_v1 VALUES (?,?,?)",
+                       ("f"*64, scope_key, "{}"))
+        elif fault == "extra_receipt":
+            db.execute("INSERT INTO prepared_citations_v1 VALUES (?,?,?)",
+                       ("f"*64, "e"*64, "{}"))
+    result = auto.import_bundle(*args)
+    assert result.get("import_skipped", False) == (fault is None)
+    assert len(calls) == (1 if fault is None else 2)
+    if fault is None:
+        assert result["attestations_already_present"] == 1
+        assert result["attestations_inserted"] == 0
+        assert result["auto_publish"] is False
