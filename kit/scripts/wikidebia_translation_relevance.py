@@ -297,10 +297,36 @@ def _read(path: Path) -> dict:
     return value
 
 
+def workspace_inputs(project_root: Path, debate_id: str, work_id: str) -> tuple:
+    """Use the same immutable French source gates as the real translation phase."""
+    from wikidebia_corpus_build import validate_debate_id
+    from wikidebia_editorial_workspace import validate_work_id
+    from wikidebia_editorial_review import _assert_source_unchanged, _load_workspace
+    from wikidebia_translation_review import _assert_content_copy, _source_snapshot
+
+    project_root = project_root.expanduser().resolve()
+    debate_id = validate_debate_id(debate_id)
+    work_id = validate_work_id(work_id)
+    workspace, meta = _load_workspace(project_root, debate_id, work_id)
+    if meta.get("status") not in {"fr_content_applied", "fr_source_preserved",
+                                  "en_translation_review_ready"}:
+        raise RelevanceError("Workspace is not at a French-locked translation review stage")
+    _assert_source_unchanged(project_root, debate_id, meta)
+    source = _assert_content_copy(workspace, meta)
+    registry, metadata, content, _vocabulary = _source_snapshot(source)
+    if (registry["debate"]["id"] != debate_id
+            or metadata.get("work_id") != work_id or content.get("work_id") != work_id):
+        raise RelevanceError("French source does not match the requested Work")
+    return registry, metadata, content
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, required=True,
-                        help="French content-reviewed-copy (read only)")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--source", type=Path, help="French content-reviewed-copy (offline experiment)")
+    mode.add_argument("--project-root", type=Path, help="Verified local workspace (read only)")
+    parser.add_argument("--debate-id")
+    parser.add_argument("--work-id")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("prepare")
     context = sub.add_parser("context")
@@ -309,8 +335,15 @@ def main(argv: list[str] | None = None) -> int:
     project.add_argument("review", type=Path)
     args = parser.parse_args(argv)
     try:
-        paths = ["registre_debat.json", "fr_page_metadata_lock.json", "fr_content_lock.json"]
-        inputs = [_read(args.source / "data" / name) for name in paths]
+        if args.project_root is not None:
+            if not args.debate_id or not args.work_id:
+                raise RelevanceError("Workspace mode requires debate-id and work-id")
+            inputs = workspace_inputs(args.project_root, args.debate_id, args.work_id)
+        else:
+            if args.debate_id or args.work_id:
+                raise RelevanceError("Workspace identifiers require project-root")
+            paths = ["registre_debat.json", "fr_page_metadata_lock.json", "fr_content_lock.json"]
+            inputs = [_read(args.source / "data" / name) for name in paths]
         if args.command == "prepare":
             result = prepare(*inputs)
         elif args.command == "context":
@@ -319,7 +352,7 @@ def main(argv: list[str] | None = None) -> int:
             result = preview(*inputs, _read(args.review))
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         return 2 if result.get("status") == "blocked" else 0
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError) as exc:
         parser.exit(2, f"Relevance preview refused: {exc}\n")
 
 
