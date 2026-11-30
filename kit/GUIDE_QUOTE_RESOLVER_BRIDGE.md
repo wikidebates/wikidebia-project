@@ -586,3 +586,24 @@ Le cache permet la réutilisation des fragments exacts dans le handoff ;
 il ne remplace pas la revalidation fraîche du document anglais ni la
 vérification du verrou français. Le pin et le timer actifs restent
 inchangés. Aucune donnée réelle n'est transférée par les tests.
+
+### Préparation groupée d'un Work (profil inactif)
+
+L'option interne `SHARED_WAVE_ACTIVE` raccorde l'automatisation au
+nouveau `prepare-wave` du résolveur. Le kit conserve les demandes de
+200 occurrences au maximum et leurs handoffs individuels. Une seule
+invocation partage l'auditeur frais et le chargeur des révisions épinglées
+pendant ce Work : toutes les consultations des reçus précèdent les
+recherches intégrées, réservées aux manques exacts. L'index de recherche
+n'est ouvert que s'il existe des manques dans le mode intégré. La
+matérialisation des modules et, en mode intégré, des données de recherche
+ne se fait qu'une fois ; même si tout est déjà disponible, les données
+de recherche sont extraites du pin mais l'index n'est pas ouvert.
+
+Le kit contrôle le résumé privé, les empreintes de tous les handoffs,
+les budgets cumulatifs, le sous-ensemble autorisé et le verrou français.
+Le délai maximal de cette invocation groupée est 1 800 secondes.
+Aucune conservation de fraîcheur entre invocations ou Works, aucune
+nouvelle recherche sur un reçu non revalidé, aucune attestation implicite.
+Le parcours de préparation historique reste disponible. Le nouveau
+profil reste désactivé jusqu'à la migration coordonnée du pin.
