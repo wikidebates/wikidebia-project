@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_versions_file_has_only_the_three_functional_versions():
     versions = json.loads((ROOT / "VERSIONS.json").read_text(encoding="utf-8"))
-    assert versions == {"norm": "1.2.94", "validator": "0.4.111", "kit": "2.16.53"}
+    assert versions == {"norm": "1.2.94", "validator": "0.4.112", "kit": "2.16.54"}
 
 
 def test_versions_file_matches_validator_metadata():

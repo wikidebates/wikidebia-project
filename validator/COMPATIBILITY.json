@@ -1,10 +1,10 @@
 {
   "package": "wikidebia-validator",
-  "validator_version": "0.4.111",
+  "validator_version": "0.4.112",
   "implemented_normative_revision": "1.2.94",
   "normative_revision": "1.2.94",
-  "kit_version": "2.16.53",
-  "recommended_kit_version": "2.16.53",
+  "kit_version": "2.16.54",
+  "recommended_kit_version": "2.16.54",
   "recommended_normative_archive": "wikidebia-normes.zip",
   "stable_archive_name": "wikidebia-validator.zip",
   "version_source": "VERSIONS.json",
