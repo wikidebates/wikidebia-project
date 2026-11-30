@@ -355,7 +355,13 @@ Une reprise de la même réponse déjà appliquée peut régénérer son plan
 depuis les reçus exacts, sans nouvelle lecture des documents. La CI
 inter-dépôts vérifie désormais la sortie du même écrivain de plan privé.
 Sans l'option explicite, les parcours historiques et Codex sont inchangés.
-Restent l'optimisation des accès documentaires mécaniques entre lots,
-sans assouplir les contrôles, et l'activation normative coordonnée.
+La mutualisation des accès entre lots et phases est implémentée sous
+profil inactif `SHARED_WAVE_ACTIVE`. Une invocation par Work partage
+l'auditeur frais et le chargeur des révisions ; les handoffs individuels
+et les budgets restent contrôlés indépendamment. Tous les reçus sont
+consultés avant l'ouverture de l'index intégré, limitée aux manques
+exacts. Aucune durée de fraîcheur entre Works ou invocations.
+La CI finale de ce lot reste requise. Restent l'harmonisation normative,
+la migration du pin et l'activation coordonnée.
 Aucune recherche rétrospective des anciens Works. Les tests actuels ne
 constituent pas une attestation juridique réelle.
