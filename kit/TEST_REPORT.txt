@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.52 — rapport de tests
 
-Tests pytest : 2229 réussis
+Tests pytest : 2231 réussis
 Norme : 1.2.93
 Validateur : 0.4.110
 
@@ -53,3 +53,5 @@ Reprise locale : quatorze nouveaux cas ciblant les revues en attente, les traduc
 Réutilisation locale des preuves complètes : huit nouveaux cas synthétiques (30 occurrences, faible ratio, preuve absente ou différente, retrait, brouillon édité, revues concurrentes, fichier corrompu) et exercice du parcours de finalisation existant. Compteur candidat 2225 à confirmer par CI complète ; aucune mesure de crédits ni validation du registre réel.
 
 Résumés de suppressions relationnelles : 4 nouveaux tests ciblent les quatre familles FR/EN, les renommages, le motif scellé et le pluriel. Compteur candidat 2229 à confirmer par la CI intégrale ; aucune publication réelle.
+
+Résumés de changement de titre : 2 tests supplémentaires couvrent les motifs scellés de renommage, les liens parents, les titres affichés FR/EN, les corrections de ligatures et les suppressions simultanées. Compteur candidat 2231 à confirmer par la CI intégrale ; aucune publication réelle.
