@@ -69,7 +69,7 @@ def test_merge_redirect_removes_parent_link_and_requires_target_in_summary(tmp_p
     }])
     parent = next(x for x in plan["mutations"] if x["page_type"] == "debate")
     child = next(x for x in plan["mutations"] if x.get("page_id") == nid)
-    assert "[[Argument B]]" in parent["edit_summary"]
+    assert parent["edit_summary"].startswith("Suppression de l\'argument pour (doublon avec [[Argument B]]")
     assert "Argument A" not in desired[parent["source_path"]]
     assert child["operation"] == "redirect"
     assert desired[child["source_path"]] == "#REDIRECTION [[Argument B]]\n"

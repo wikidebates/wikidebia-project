@@ -295,8 +295,10 @@ EDIT_SUMMARY_POLICIES = {
     "corpus_page_creation",
     "english_translation_creation",
     "content_diff_v1",
+    "content_diff_relations_v2",
     "french_interlanguage_addition",
     "canonical_title_move_v1",
+    "canonical_title_move_relations_v2",
     "merge_redirect_v1",
     "retirement_v1",
 }
@@ -547,6 +549,103 @@ def content_diff_edit_summary(old_text: str, new_text: str, language: str, page_
     if language == "fr":
         return "Mise à jour " + _join_summary_items(groups or ["du contenu de la page"], language)
     return "Update to " + _join_summary_items(groups or ["the page content"], language)
+
+
+
+_RELATION_FAMILIES = {
+    "arguments-pour": "pro", "arguments-contre": "con",
+    "pro-arguments": "pro", "con-arguments": "con",
+    "justifications": "justification", "objections": "objection",
+}
+_RELATION_REMOVAL_LABELS = {
+    "fr": {
+        "pro": ("de l'argument pour", "arguments pour"),
+        "con": ("de l'argument contre", "arguments contre"),
+        "justification": ("de la justification", "justifications"),
+        "objection": ("de l'objection", "objections"),
+    },
+    "en": {
+        "pro": ("of the pro argument", "pro arguments"),
+        "con": ("of the con argument", "con arguments"),
+        "justification": ("of the justification", "justifications"),
+        "objection": ("of the objection", "objections"),
+    },
+}
+
+
+def _relation_target_key(title: str) -> str:
+    # A MediaWiki space/underscore or exact ligature correction is not a removal.
+    return split_title_ligatures(" ".join(title.replace("_", " ").split()))
+
+
+def _relation_targets(text: str, language: str, page_type: str) -> dict[str, Counter]:
+    _, _, params = top_level_parameter_map(text, language, page_type)
+    normalized = {normalize_key(name): value for name, value in params.items()}
+    result = {}
+    for parameter, template, _displayed in RELATION_PARAMETER_LAYOUT[(language, page_type)]:
+        result[parameter] = Counter(
+            _relation_target_key(call.get("page"))
+            for call in iter_templates(normalized.get(normalize_key(parameter), ""))
+            if normalize_key(call.name) == normalize_key(template) and call.get("page").strip()
+        )
+    return result
+
+
+def _removed_relation_targets(old_text: str, new_text: str, language: str,
+                              page_type: str, renames: dict[str, str]) -> dict[str, Counter]:
+    before = _relation_targets(old_text, language, page_type)
+    after = _relation_targets(new_text, language, page_type)
+    removed = {}
+    for parameter, counts in before.items():
+        remaining = after[parameter].copy()
+        delta = Counter()
+        for title, count in sorted(counts.items()):
+            # Match by attested page identity, not by the displayed label or order.
+            target = renames.get(title, title)
+            retained = min(count, remaining[target])
+            remaining[target] -= retained
+            if count > retained:
+                delta[title] = count - retained
+        if delta:
+            removed[parameter] = delta
+    return removed
+
+
+def relation_removal_summary(language: str, family: str, count: int, reason: str) -> str:
+    singular, plural = _RELATION_REMOVAL_LABELS[language][family]
+    prefix = "Suppression " if language == "fr" else "Removal "
+    label = singular if count == 1 else ("de " if language == "fr" else "of ") + str(count) + " " + plural
+    reason = " ".join(str(reason or "").split())
+    if not reason:
+        reason = "motif non documenté" if language == "fr" else "reason not documented"
+    return f"{prefix}{label} ({reason})"
+
+
+def relation_diff_edit_summary(old_text: str, new_text: str, language: str, page_type: str,
+                               context: dict[str, Any], *, move: bool = False) -> str:
+    """Render a signed removal-aware diff; the executor recalculates the counts."""
+    removed = _removed_relation_targets(old_text, new_text, language, page_type, context["renames"])
+    if not removed:
+        raise UpdateError("Politique de suppression relationnelle sans suppression effective")
+    parts = []
+    for parameter, counts in removed.items():
+        grouped = Counter()
+        for title, count in sorted(counts.items()):
+            reason = context["reasons"].get(parameter, {}).get(title, "")
+            grouped[reason] += count
+        for reason, count in grouped.items():
+            parts.append(relation_removal_summary(language, _RELATION_FAMILIES[parameter], count, reason))
+    # Preserve unrelated edits without hiding a removal inside 'Mise à jour'.
+    changed = set(changed_top_level_parameters(old_text, new_text, language, page_type)) - set(removed)
+    groups = _summary_groups(language, page_type, changed)
+    if groups:
+        parts.append(("Mise à jour " if language == "fr" else "Update to ") + _join_summary_items(groups, language))
+    if move:
+        parts.insert(0, "Renommage du titre canonique" if language == "fr" else "Canonical-title rename")
+    summary = "; ".join(parts)
+    if len(summary) > 500:
+        raise UpdateError("Résumé des suppressions relationnelles trop long : préciser des motifs éditoriaux concis")
+    return summary
 
 
 def assert_summary_change_authorized(
@@ -1980,6 +2079,84 @@ class RemoteUpdatePlanner:
         title = self._english_title_for(page_id, page_type)
         return f"Ajout du lien interlangue vers la page anglaise : [[:en:{title}|{title}]]"
 
+
+    def _apply_relation_removal_summary(self, op: dict[str, Any], old_text: str,
+                                        new_text: str, *, move: bool = False) -> bool:
+        language = str(op["language"])
+        page_type = str(op["page_type"])
+        old_targets = _relation_targets(old_text, language, page_type)
+        titles = {title for counts in old_targets.values() for title in counts}
+        previous = {
+            _relation_target_key(page.title): (key, page)
+            for key, page in self.state.items()
+            if key[0] == language and page.page_type == "argument"
+            and _relation_target_key(page.title) in titles
+        }
+        renames = {
+            title: _relation_target_key(self.new_pages[key]["title"])
+            for title, (key, _page) in previous.items()
+            if key in self.new_pages
+            and _relation_target_key(self.new_pages[key]["title"]) != title
+        }
+        removed = _removed_relation_targets(old_text, new_text, language, page_type, renames)
+        if not removed:
+            return False
+        decisions_path = self.corpus_root / "reviews/graph_action_decisions.json"
+        decisions = []
+        if decisions_path.is_file() and language == "fr":
+            ledger = load_json(decisions_path)
+            if ledger.get("debate_id") != self.debate_id:
+                raise UpdateError("Décisions structurelles rattachées à un autre débat")
+            if ledger.get("decision_sha256"):
+                unsigned = {k: v for k, v in ledger.items() if k != "decision_sha256"}
+                encoded = json.dumps(unsigned, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                if hashlib.sha256(encoded).hexdigest() != ledger["decision_sha256"]:
+                    raise UpdateError("Empreinte des décisions structurelles divergente")
+            decisions = ledger.get("actions") or []
+
+        reasons: dict[str, dict[str, str]] = {}
+        for parameter, counts in removed.items():
+            family = _RELATION_FAMILIES[parameter]
+            reasons[parameter] = {}
+            for title in counts:
+                prior = previous.get(title)
+                if prior is None:
+                    continue
+                key, page = prior
+                migration = self._migration_for(language, page.page_id) or {}
+                reason = str(migration.get("reason") or "").strip()
+                # Legacy remove/merge actions have a unique occurrence. For a
+                # move/reclassification use only the exact original parent/family.
+                for action in reversed(decisions):
+                    if str(action.get("node_id") or "") != page.page_id:
+                        continue
+                    kind = action.get("action")
+                    if "source_relation_family" in action:
+                        if action["source_relation_family"] != family or action.get("source_parent_page_id") != (
+                            None if page_type == "debate" else str(op["page_id"])
+                        ):
+                            continue
+                    elif kind not in {"remove", "merge_redirect"}:
+                        continue
+                    reason = str(action.get("reason") or reason).strip()
+                    if kind == "merge_redirect":
+                        migration = {**migration, "kind": "merge", "target_page_id": action.get("target_node_id")}
+                    elif kind in {"move", "relation_change"}:
+                        label = "déplacement" if kind == "move" else "reclassement"
+                        reason = label + (f" : {reason}" if reason else "")
+                    break
+                if migration.get("kind") == "merge":
+                    target = self.new_pages.get(page_key(language, str(migration.get("target_page_id") or "")))
+                    if target:
+                        reason = ("doublon avec " if language == "fr" else "duplicate of ") + f"[[{target['title']}]]" + (f" ; {reason}" if reason else "")
+                if reason:
+                    reasons[parameter][title] = reason
+        context = {"renames": renames, "reasons": reasons}
+        op["edit_summary_policy"] = "canonical_title_move_relations_v2" if move else "content_diff_relations_v2"
+        op["relation_summary_context"] = context
+        op["edit_summary"] = relation_diff_edit_summary(old_text, new_text, language, page_type, context, move=move)
+        return True
+
     def _apply_update_summary_policy(
         self,
         op: dict[str, Any],
@@ -2001,6 +2178,8 @@ class RemoteUpdatePlanner:
                     op["edit_summary"] = self._interlanguage_edit_summary(page_id, page_type)
                     return
 
+        if self._apply_relation_removal_summary(op, remote_text, proposed_text):
+            return
         op["edit_summary_policy"] = "content_diff_v1"
         op["edit_summary"] = content_diff_edit_summary(remote_text, proposed_text, language, page_type)
 
@@ -2023,6 +2202,8 @@ class RemoteUpdatePlanner:
         op["edit_summary"] = corpus_creation_edit_summary(language, page_type)
 
     def _apply_move_summary_policy(self, op: dict[str, Any], old_text: str, new_text: str) -> None:
+        if self._apply_relation_removal_summary(op, old_text, new_text, move=True):
+            return
         op["edit_summary_policy"] = "canonical_title_move_v1"
         op["edit_summary"] = move_edit_summary(
             str(op.get("language") or ""),
@@ -3843,6 +4024,17 @@ class PlanExecutor:
             ) in {"ready", "published"}:
                 raise PlanConflict(f"Création anglaise sous politique générique interdite : {page_id}")
             expected = corpus_creation_edit_summary(language, page_type)
+        elif policy in {"content_diff_relations_v2", "canonical_title_move_relations_v2"}:
+            move = policy == "canonical_title_move_relations_v2"
+            if operation != ("move" if move else "update"):
+                raise PlanConflict(f"Politique relationnelle appliquée à une opération invalide : {page_id}")
+            context = row.get("relation_summary_context")
+            if not isinstance(context, dict) or not all(isinstance(context.get(k), dict) for k in ("renames", "reasons")):
+                raise PlanConflict(f"Contexte des suppressions relationnelles absent : {page_id}")
+            try:
+                expected = relation_diff_edit_summary(remote_text, self._source_text(row), language, page_type, context, move=move)
+            except (UpdateError, TypeError, AttributeError) as exc:
+                raise PlanConflict(str(exc)) from exc
         elif policy == "content_diff_v1":
             if operation != "update":
                 raise PlanConflict(f"Politique de diff appliquée à une opération invalide : {page_id}")

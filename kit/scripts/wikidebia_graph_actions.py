@@ -45,7 +45,7 @@ from wikidebia_graph_extract import (
     title_from_template,
 )
 from wikidebia_publish import PywikibotAdapter
-from wikidebia_update import UpdateAdapter, redirect_text, sha_text
+from wikidebia_update import UpdateAdapter, redirect_text, sha_text, relation_removal_summary
 
 ACTION_PLAN_SCHEMA = "wikidebia-graph-action-plan-1.0"
 ACTION_RECEIPT_SCHEMA = "wikidebia-graph-action-execution-receipt-1.0"
@@ -285,6 +285,8 @@ def _structured_action(entry: Mapping[str, Any]) -> dict[str, Any] | None:
             result[key] = raw.get(key)
     if raw.get("order") is not None:
         result["order"] = int(raw["order"])
+    if not str(result.get("reason") or "").strip() and str(entry.get("rationale") or "").strip():
+        result["reason"] = str(entry["rationale"]).strip()
     return result
 
 
@@ -588,19 +590,20 @@ def _summary_join(parts: Sequence[str]) -> str:
     return text
 
 
-def _parent_remove_summary(child_title: str, action: Mapping[str, Any], target_title: str | None) -> str:
+def _parent_remove_summary(child_title: str, action: Mapping[str, Any], target_title: str | None, family: str) -> str:
     explicit = str(action.get("edit_summary_parent") or "").strip()
-    if explicit:
-        if action.get("action") == "merge_redirect" and target_title and f"[[{target_title}]]" not in explicit:
-            raise GraphActionError("Le résumé parent d'un doublon doit contenir la cible sous forme [[Titre]]")
-        return explicit
+    reason = str(action.get("reason") or "").strip()
     if action.get("action") == "merge_redirect" and target_title:
+        if explicit and f"[[{target_title}]]" not in explicit:
+            raise GraphActionError("Le résumé parent d'un doublon doit contenir la cible sous forme [[Titre]]")
+        detail = f"doublon avec [[{target_title}]]" + (f" ; {reason}" if reason else "")
         if action.get("preserve_parent_relation"):
             return f"Remplacement du doublon [[{child_title}]] par [[{target_title}]] ; relation et titre affiché conservés"
-        return f"Retrait de l'argument doublon [[{child_title}]] ; argument conservé : [[{target_title}]]"
+        return relation_removal_summary("fr", family, 1, detail)
     if action.get("action") == "remove":
-        return f"Retrait de l'argument [[{child_title}]] du graphe du débat"
-    return f"Déplacement de l'argument [[{child_title}]] dans le graphe du débat"
+        return relation_removal_summary("fr", family, 1, reason)
+    label = "déplacement" if action.get("action") == "move" else "reclassement"
+    return relation_removal_summary("fr", family, 1, label + (f" : {reason}" if reason else ""))
 
 
 def _page_action_summary(child_title: str, action: Mapping[str, Any], target_title: str | None) -> str:
@@ -610,7 +613,8 @@ def _page_action_summary(child_title: str, action: Mapping[str, Any], target_tit
     if action.get("action") == "merge_redirect" and target_title:
         return f"Redirection de l'argument doublon vers [[{target_title}]]"
     if action.get("action") == "remove":
-        return f"Suppression de l'argument [[{child_title}]] retiré du graphe"
+        reason = " ".join(str(action.get("reason") or "").split()) or "motif non documenté"
+        return f"Suppression de l'argument [[{child_title}]] ({reason})"
     return f"Correction du placement de [[{child_title}]] dans le graphe"
 
 
@@ -881,6 +885,8 @@ def prepare_action_plan(build: Path, debate_id: str, actions: Sequence[Mapping[s
         child_title = _node_title(node_by_id, nid)
         old_page_type, old_owner = _page_owner_for_occurrence(occ, occ_by_id)
         old_family = _family_for_occurrence(occ, edge_by_id)[1]
+        action["source_parent_page_id"] = old_owner
+        action["source_relation_family"] = old_family
         old_rel, old_text, _ = load_mutable(old_page_type, old_owner)
         before_change = old_text
         old_text, raw_model = _remove_link(old_text, old_page_type, old_family, child_title)
@@ -897,7 +903,7 @@ def prepare_action_plan(build: Path, debate_id: str, actions: Sequence[Mapping[s
                     before_removal[:a] + _retarget_link_model(original_model, target_title) + before_removal[b:],
                     create_if_missing=False,
                 )
-        summary_parts[old_rel].append(_parent_remove_summary(child_title, action, target_title))
+        summary_parts[old_rel].append(_parent_remove_summary(child_title, action, target_title, old_family))
 
         if action["action"] in {"move", "relation_change"}:
             new_parent = action.get("new_parent_occurrence_id")

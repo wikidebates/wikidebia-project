@@ -1825,3 +1825,51 @@ def test_relation_rendering_guard_allows_only_exact_ligature_expansion():
         module.assert_relation_rendering_safe(old, old, 'fr', 'argument')
     with pytest.raises(module.UpdateError, match='Modification silencieuse'):
         module.assert_relation_rendering_safe(old, corrected.replace('OEuvre et effet', 'Autre libellé'), 'fr', 'argument')
+
+
+def test_relation_removal_summary_all_four_families_both_languages():
+    examples = [
+        ("fr", "argument", "Argument", "justifications", "Justification", "Suppression de la justification"),
+        ("fr", "argument", "Argument", "objections", "Objection", "Suppression de l'objection"),
+        ("fr", "debate", "Débat", "arguments-pour", "Argument pour", "Suppression de l'argument pour"),
+        ("fr", "debate", "Débat", "arguments-contre", "Argument contre", "Suppression de l'argument contre"),
+        ("en", "argument", "Argument", "justifications", "Justification", "Removal of the justification"),
+        ("en", "argument", "Argument", "objections", "Objection", "Removal of the objection"),
+        ("en", "debate", "Debate", "pro-arguments", "Pro argument", "Removal of the pro argument"),
+        ("en", "debate", "Debate", "con-arguments", "Con argument", "Removal of the con argument"),
+    ]
+    for lang, kind, model, parameter, template, expected in examples:
+        old = "{{" + model + "|" + parameter + "={{" + template + "|page=A}}}}"
+        new = "{{" + model + "}}"
+        reason = "redondance" if lang == "fr" else "redundancy"
+        context = {"renames": {}, "reasons": {parameter: {"A": reason}}}
+        assert module.relation_diff_edit_summary(old, new, lang, kind, context) == f"{expected} ({reason})"
+
+
+def test_relation_removal_does_not_confuse_rename_reorder_or_empty_parameter():
+    before = "{{Argument|objections={{Objection|page=A}}{{Objection|page=B}}|justifications=}}"
+    after = "{{Argument|objections={{Objection|page=B}}{{Objection|page=A renommé}}}}"
+    assert module._removed_relation_targets(before, after, "fr", "argument", {"A": "A renommé"}) == {}
+    new = "{{Argument|résumé=Texte}}"
+    context = {"renames": {}, "reasons": {"objections": {"A": "redondance", "B": "redondance"}}}
+    assert module.relation_diff_edit_summary(before, new, "fr", "argument", context, move=True) == (
+        "Renommage du titre canonique; Suppression de 2 objections (redondance); Mise à jour du résumé et des justifications"
+    )
+
+
+def test_relation_removal_planner_and_executor_keep_migration_reason(tmp_path):
+    old = argument("Texte").replace("}}", "|objections={{Objection|page=Enfant|titre-affiché=Enfant}}}}", 1)
+    new = argument("Texte")
+    child = argument("Texte enfant")
+    p, config, path, adapter = plan(
+        tmp_path, old_pages=[("fr", "A1", "Parent", old), ("fr", "A2", "Enfant", child)],
+        new_pages=[("fr", "A1", "Parent", new)],
+        migrations=[{"language": "fr", "old_page_id": "A2", "kind": "remove", "reason": "hors sujet"}],
+        remote_pages={("fr", "Parent"): (10, old), ("fr", "Enfant"): (20, child)},
+    )
+    row = p["operations"]["update"][0]
+    assert row["edit_summary_policy"] == "content_diff_relations_v2"
+    assert row["edit_summary"] == "Suppression de l'objection (hors sujet)"
+    executor = module.PlanExecutor(config, adapter, path)
+    receipt = executor.execute(p, p["plan_sha256"])
+    assert any(row.get("edit_summary") == "Suppression de l'objection (hors sujet)" for row in receipt["results"])

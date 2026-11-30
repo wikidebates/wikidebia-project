@@ -55,8 +55,8 @@ def validate_remote_plan(path: str | Path) -> Report:
     individualized_contract = str(plan.get("edit_summary_contract") or "")
     allowed_summary_policies = {
         "create": {"corpus_page_creation", "english_translation_creation"},
-        "update": {"content_diff_v1", "french_interlanguage_addition"},
-        "move": {"canonical_title_move_v1"},
+        "update": {"content_diff_v1", "content_diff_relations_v2", "french_interlanguage_addition"},
+        "move": {"canonical_title_move_v1", "canonical_title_move_relations_v2"},
         "redirect": {"merge_redirect_v1"},
         "delete": {"retirement_v1"},
     }
@@ -83,7 +83,15 @@ def validate_remote_plan(path: str | Path) -> Report:
                             or not summary.endswith("]]")
                         )
                     )
-                    if policy not in allowed_summary_policies.get(name, set()) or not summary or summary.casefold() == "corrections" or translation_invalid:
+                    relation_invalid = (
+                        policy in {"content_diff_relations_v2", "canonical_title_move_relations_v2"}
+                        and (
+                            not isinstance(row.get("relation_summary_context"), dict)
+                            or not all(isinstance(row["relation_summary_context"].get(k), dict) for k in ("renames", "reasons"))
+                            or ("Suppression " if row.get("language") == "fr" else "Removal ") not in summary
+                        )
+                    )
+                    if policy not in allowed_summary_policies.get(name, set()) or not summary or summary.casefold() == "corrections" or translation_invalid or relation_invalid:
                         report.error(
                             "WDV-RMT-008",
                             "Opération mutante sans résumé MediaWiki individualisé conforme au contrat page_specific_v1",
