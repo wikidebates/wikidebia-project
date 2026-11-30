@@ -1,0 +1,23 @@
+{{Argument
+|citations={{Citation
+|citation=Dans un autre pays avancé du capitalisme moderne, aux Etats-Unis de l'Amérique du Nord, la concentration de la production est encore plus intense. Ici, la statistique considère à part l'industrie au sens étroit du mot, et groupe les entreprises selon la valeur de la production annuelle. En 1904, il y avait 1 900 grosses entreprises (sur 216 180, soit 0,9%), produisant chacune pour un million de dollars et au-delà ! Ces entreprises employaient 1,4 million d'ouvriers (sur 5,5 millions, soit 25,6%) et avaient un chiffre de production de 5,6 milliards (sur 14,8 milliards, soit 38%). Cinq ans plus tard en 1909, les chiffres respectifs étaient : 3 060 entreprises (sur 268 491, soit 1,1%), employant 2 millions d'ouvriers (sur 6,6, soit 30,5%) et ayant un chiffre de production de 9 milliards (sur 20,7 milliards, soit 43,8%) .
+
+Près de la moitié de la production totale du pays est fournie par un centième de l'ensemble des entreprises ! Et ces trois mille entreprises géantes embrassent 258 branches d'industrie.
+|auteurs=Lénine
+|ouvrage=L'impérialisme, stade suprême du capitalisme
+|date=1916
+|lien=https://www.marxists.org/francais/lenin/works/1916/vlimperi/vlimp1.htm
+}}{{Citation
+|citation=Le monopole est né de la concentration de la production, parvenue à un très haut degré de développement. Ce sont les groupements monopolistes de capitalistes, les cartels, les syndicats patronaux, les trusts. Nous avons vu le rôle immense qu’ils jouent dans la vie économique de nos jours. Au début du XXe siècle, ils ont acquis une suprématie totale dans les pays avancés, et si les premiers pas dans la voie de la cartellisation ont d’abord été franchis par les pays ayant des tarifs protectionnistes très élevés (Allemagne, Amérique), ceux-ci n’ont devancé que de peu l’Angleterre qui, avec son système de liberté du commerce, a démontré le même fait fondamental, à savoir que les monopoles sont engendrés par la concentration de la production.
+|auteurs=Lénine
+|ouvrage=L'impérialisme, stade suprême du capitalisme
+|date=1916
+|lien=https://www.marxists.org/francais/lenin/works/1916/vlimperi/vlimp.htm
+}}
+|justifications={{Justification
+|page=Le développement capitaliste a conduit à la concentration de la production en des grandes entreprises
+|titre-affiché=Le développement capitaliste a conduit à la concentration de la production en des grandes entreprises
+}}
+|rubriques=Économie
+|mots-clés=Capitalisme, Monopoles, Concentration, Production économique, Grandes entreprises, Cartels, Syndicats patronaux, Trusts
+}}

@@ -1,0 +1,26 @@
+{
+  "schema": "wikidebia-fr-publication-request-1.2",
+  "site": "https://fr.wikidebates.org",
+  "language": "fr",
+  "request_id": "capitalisme-doublon-lenine-274822",
+  "authorization": "explicit_user_request",
+  "pages": [
+    {
+      "old_title": "Le développement capitaliste a conduit à la concentration de la production",
+      "new_title": "Le développement capitaliste a conduit à la concentration de la production",
+      "page_id": "citation-274822",
+      "source_revision_id": 274822,
+      "before_file": "before/citation-274822.wiki",
+      "after_file": "after/citation-274822.wiki",
+      "source_sha256": "cf90f0c1634689e40d50dc11458936ba4e44b3b03f32565275356eac8a32cbca",
+      "target_sha256": "4b033325964ac92ea334c3b13eaeb6f90642086236a8450c8e4af54bd41192c5",
+      "edit_summary": "Mise à jour des citations",
+      "citation_change_authorization": {
+        "decision": "explicit_user_request",
+        "action": "edit",
+        "instruction": "Tranche tout seul pour la solution la plus adaptée dans chacun des cas et continue le travail"
+      }
+    }
+  ],
+  "request_sha256": "89c855ec8b325c68a4c2aef8dd98eba46711ddefe7d7478f871f0ab4125fa71c"
+}
