@@ -1,9 +1,3 @@
-## 2.16.53 — 30 novembre 2026 — réutilisation documentaire des citations préparées
-
-- Norme 1.2.94, validateur 0.4.111. Résolveur fusionné et épinglé à 8cdad17e6510e8c2a608de25d8954b8abc6a7f34 ; préparation groupée active. Projection portable, contrôle indépendant et attente documentaire disponibles avec un registre enrichi. Les sections de développement ci-dessous décrivent leurs étapes antérieures, alors inactives.
-- Compatibilité du timer V1 avec son ancien objet vérifié uniquement pour l'export sans texte. V2/V3 sur émission explicite après migration des clients ; le timer conserve ensuite le format authentifié. Le serveur existant n'est pas modifié par cette PR.
-- Conserve les résumés MediaWiki explicites des PR #254 et #255, leurs motifs, contrôles et tests ; réconciliation de la norme § 12.1 et des manifestes.
-
 ## Transfert statique chiffré des reçus — 29 novembre 2026
 
 - Transport recommandé par fichier AES-GCM actualisé périodiquement, sans reverse proxy ni processus HTTP permanent ; vérification d'intégrité et d'âge avant import.
@@ -634,3 +628,9 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 
 - Sous le profil `SHARED_WAVE_ACTIVE=False`, une seule invocation du résolveur traite les lots du Work avec les caches frais déjà existants. Tous les reçus sont consultés avant les recherches intégrées, limitées aux manques exacts. Les budgets, formats de handoff, preuves, contrôles de couverture et de verrou sont conservés.
 - Les accès ne sont pas mutualisés entre Works ou invocations. Aucune durée supplémentaire de validité n'est introduite. Le kit vérifie indépendamment le sous-ensemble des recherches ; le profil historique et le pin actif restent inchangés.
+
+## 2.16.53 — 30 novembre 2026 — réutilisation documentaire des citations préparées
+
+- Norme 1.2.94, validateur 0.4.111. Résolveur fusionné et épinglé à 8cdad17e6510e8c2a608de25d8954b8abc6a7f34 ; préparation groupée active. Projection portable, contrôle indépendant et attente documentaire disponibles avec un registre enrichi. Les sections de développement ci-dessus décrivent leurs étapes antérieures, alors inactives.
+- Compatibilité du timer V1 avec son ancien objet vérifié uniquement pour l'export sans texte. V2/V3 sur émission explicite après migration des clients ; le timer conserve ensuite le format authentifié. Le serveur existant n'est pas modifié par cette PR.
+- Conserve les résumés MediaWiki explicites des PR #254 et #255, leurs motifs, contrôles et tests ; réconciliation de la norme § 12.1 et des manifestes.

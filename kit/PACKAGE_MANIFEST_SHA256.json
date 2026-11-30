@@ -218,8 +218,8 @@
     },
     {
       "path": "CHANGELOG.md",
-      "size_bytes": 62610,
-      "sha256": "e1c68f0f80a4e6233be0b778562a22c839981d2ae63869342a28906804646675"
+      "size_bytes": 62609,
+      "sha256": "454d6f8ebe2f2e89bf39865ec2d84e7ae4c244ea79c44e09ffce29eb5e380408"
     },
     {
       "path": "COMPATIBILITY.json",
