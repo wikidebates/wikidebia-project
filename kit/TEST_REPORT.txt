@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.52 — rapport de tests
 
-Tests pytest : 2239 réussis
+Tests pytest : 2245 réussis
 Norme : 1.2.93
 Validateur : 0.4.110
 
@@ -55,3 +55,5 @@ Réutilisation locale des preuves complètes : huit nouveaux cas synthétiques (
 Transport enrichi des attestations : quatorze nouveaux cas synthétiques (enveloppe, chiffrement, rétrogradation, égalité des deux tables et dérive locale). Exercice inter-dépôts du producteur v2 exact en CI, séparé du pin de production. Compteur candidat 2239 à confirmer par CI intégrale avant fusion ; aucun déploiement ni essai avec données privées réelles.
 
 Projection portable expérimentale : exercice inter-dépôts de deux passages distincts, consultation effective du registre via le producteur épinglé expérimental et contrôle indépendant par le validateur ; preuves manquantes laissées en attente. Aucun test supplémentaire collecté dans la suite pytest du kit ; le compteur candidat reste 2239. CI complète requise avant fusion.
+
+Raccordement portable sous profil inactif : six cas synthétiques supplémentaires, dont 30 citations distinctes présélectionnées sans nouvelle attestation, une seule consultation groupée, absence de fiche redondante et refus des preuves anciennes ou concurrentes. Compteur candidat 2245 à confirmer par CI ; aucune activation ni donnée réelle.
