@@ -5,8 +5,8 @@
   "release_source": "VERSIONS.json",
   "release": {
     "norm": "1.2.94",
-    "validator": "0.4.111",
-    "kit": "2.16.53"
+    "validator": "0.4.112",
+    "kit": "2.16.54"
   },
   "emits": {
     "publication_plan": [
@@ -217,7 +217,8 @@
     "portable_documentary_quote_reuse": "1.0",
     "shared_receipt_first_wave": "1.0",
     "deferred_documentary_translation": "1.0",
-    "encrypted_quote_registry_v3": "1.0"
+    "encrypted_quote_registry_v3": "1.0",
+    "encrypted_quote_registry_v4_prepared_correspondences": "1.0"
   },
   "features": [
     "page_specific_remote_update_edit_summary",

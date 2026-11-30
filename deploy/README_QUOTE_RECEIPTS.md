@@ -78,7 +78,7 @@ Ajouter au gestionnaire d'environnement :
 Pour le script d'installation de l'environnement Codex, depuis la racine du projet, créer une fois le checkout avec le pin du kit et ses dépendances (ne pas écraser un checkout existant) :
 
     git clone https://github.com/wikinuma/wikidebia-quote-resolver.git .state/quote-resolver-code
-    git -C .state/quote-resolver-code checkout --detach 8cdad17e6510e8c2a608de25d8954b8abc6a7f34
+    git -C .state/quote-resolver-code checkout --detach 516309f66bf83576bd1f74b6f3e182871f2eacf1
     python -m pip install -r .state/quote-resolver-code/requirements-navigation.txt
 
 Configurer alors WIKIDEBIA_QUOTE_RESOLVER_ROOT vers ce checkout (chemin absolu dans l'environnement si le répertoire de travail varie). Le pin doit rester celui de wikidebia_quote_index_collect.py lors de toute mise à jour. Le checkout du résolveur n'est pas téléchargé par le kit. Le cache local est créé si nécessaire; un nouvel environnement Cloud importe de nouveau les reçus depuis la base réelle. Un environnement persistant ajoute les reçus de façon idempotente. Le serveur exporte l'état actuel à chaque consultation, sans timer supplémentaire, sans déposer d'export dans Git et sans intervention à chaque nouveau reçu. Ce service doit être activé explicitement; le code seul ne prouve pas sa disponibilité.
@@ -93,11 +93,11 @@ Vérifier dans le bilan privé le nombre de reçus importés et les états des o
 
 Si le test réussit, le mode integrated (par défaut) ne lance la recherche que sur les absences explicites du premier passage. La sélection et la revue des droits restent séparées. Un service inaccessible ou une réponse altérée doit bloquer avant le lookup; ne pas réutiliser silencieusement un export périmé. La procédure ne nécessite aucun accès SSH depuis Codex, mais elle exige une configuration initiale du serveur et des secrets par son administrateur.
 
-## Migration coordonnée vers V2 ou V3
+## Migration coordonnée vers V2, V3 ou V4
 
-La nouvelle version du kit et du validateur lit V1, V2 et V3. Le nouveau
+La nouvelle version du kit et du validateur lit V1, V2, V3 et V4. Le nouveau
 pin de consultation et de validation est
-8cdad17e6510e8c2a608de25d8954b8abc6a7f34. Le timer V1 installé reste
+516309f66bf83576bd1f74b6f3e182871f2eacf1. Le timer V1 installé reste
 compatible : si son checkout ne possède pas encore ce commit, son seul
 export V1 sans texte peut utiliser l'ancien objet immuable vérifié
 488f05ac1d787a4abd9d9630b3b25eb75648eb53. Aucun autre parcours ni export
@@ -117,7 +117,7 @@ existant (sans modifier sa branche ni ses fichiers locaux) :
 
     git -C "$HOME/.local/share/wikidebia-mia/resolver" fetch --depth=1 --no-tags \
       https://github.com/wikinuma/wikidebia-quote-resolver.git \
-      8cdad17e6510e8c2a608de25d8954b8abc6a7f34
+      516309f66bf83576bd1f74b6f3e182871f2eacf1
 
 Une seule émission explicite V2 suffit ; utiliser le DocumentRoot existant
 confirmé lors de l'installation et la clé existante :
@@ -150,3 +150,22 @@ La révocation logique dans les registres ne garantit pas l'effacement
 des anciennes copies ou sauvegardes. Le transfert ne décide jamais de la
 publication des citations. Les tests synthétiques ne démontrent ni la
 disponibilité du vrai serveur ni l'existence de droits réels.
+
+### Intégration de la campagne préparée (V4)
+
+Après mise à jour du kit et du checkout du résolveur à 516309f66bf83576bd1f74b6f3e182871f2eacf1, utiliser le paquet privé vérifié de la campagne (PR #2 de wikidebia-mia-exchange, artefact 15384997030). Son fichier canonique `campaign-transfer-v4.json` contient 74 reçus et 206 correspondances ; empreinte canonique (sans le saut de ligne final) :
+
+`fefc5938c537636461e6b00e4fa4ac7706172e2974b4dda499b30a70f19ebed7`
+
+Ne pas committer cet export, ne pas remplacer le registre existant. Sauvegarder la base avec SQLite sous le verrou de campagne et arrêter les tâches de préparation concurrentes. Importer depuis un répertoire privé (0700, fichier 0600) avec le résolveur épinglé et les chemins réels de l'installation :
+
+```sh
+python registry_transfer.py --state /ETAT/PRIVE import \
+  --bundle /TRANSFERT/PRIVE/campaign-transfer-v4.json \
+  --sha256 fefc5938c537636461e6b00e4fa4ac7706172e2974b4dda499b30a70f19ebed7 \
+  --allow-retained-passages
+```
+
+Le transfert de campagne ne contient aucun fragment retenu ni attestation nouvelle. Contrôler les comptes d'import, les conflits et la conservation des entrées antérieures ; ne pas imposer un total de 722 si des entrées ont déjà été importées. Ne pas publier de nouveau snapshot si un conflit imprévu doit être examiné. Ensuite, reprendre la commande de publication du snapshot existant avec `--include-correspondences`, qui inclut les attestations et fragments transférables déjà présents, sans changer la clé ni l'URL. Le timer préserve V4 et refuse une rétrogradation. L'archive GitHub Actions expire le 28 février 2027 : conserver une copie privée vérifiée jusqu'à intégration.
+
+Dans Codex, `sync` doit rapporter les correspondances et les reçus importés. Le mode `prepared` doit continuer à donner zéro recherche de correspondance ; contrôler le bilan privé et conserver les dossiers incomplets réservés. Aucune publication wiki n'est autorisée par cette migration.
