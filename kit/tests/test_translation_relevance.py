@@ -263,7 +263,8 @@ def test_management_cli_dispatches_preview(tmp_path, monkeypatch):
     args = ["--root", str(tmp_path), "corpus-workspace-translation-relevance",
             "test", "--work-id", "WORK-TEST"]
     assert manage.main(args + ["--page-id", "C"]) == 2
-    assert calls[0] == (tmp_path, "test", {"work_id": "WORK-TEST", "page_id": "C", "review": None})
+    assert calls[0] == (tmp_path, "test", {"work_id": "WORK-TEST", "page_id": "C", "review": None,
+                                          "page_ids": None, "occurrence_id": None})
     with pytest.raises(SystemExit):
         manage.main(args + ["--page-id", "C", "--review", "review.json"])
 
@@ -384,3 +385,22 @@ def test_independent_validator_rejects_resealed_projection_tampering(monkeypatch
     assert validate_preview(*inputs, review, preview(*inputs, review))["selected_pages"] == 5
     review["debate"] = {"decision": "exclude", "reason": "Local controversy"}
     assert validate_preview(*inputs, review, preview(*inputs, review))["selected_pages"] == 0
+
+
+def test_group_and_occurrence_contexts_are_separate_and_nominative():
+    from wikidebia_translation_relevance import pages_context, occurrence_context
+    inputs = fixture()
+    group = pages_context(*inputs, ["C", "E"])
+    assert [row["page_id"] for row in group["pages"]] == ["C", "E"]
+    assert "Private summary B" not in json.dumps(group)
+    with pytest.raises(RelevanceError, match="distinct"):
+        pages_context(*inputs, ["C", "C"])
+    context = occurrence_context(*inputs, "O4")
+    assert context["argument"]["page_id"] == "C"
+    assert context["parent"]["page_id"] == "B"
+    assert context["occurrence"]["relation"] == "objection"
+    assert context["other_placements"][0]["occurrence_id"] == "O3"
+    assert context["other_placements"][0]["relation"] == "justification"
+    assert "Private summary E" not in json.dumps(context)
+    with pytest.raises(RelevanceError, match="Unknown"):
+        occurrence_context(*inputs, "O999")
