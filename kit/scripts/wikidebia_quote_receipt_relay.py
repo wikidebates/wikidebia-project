@@ -1,13 +1,16 @@
 """Read-only private receipt transport; TLS is provided by the reverse proxy.
 
 Only the existing registry export is transported. No code, wiki text, model
-calls, publication credentials, database files or editorial attestations.
+calls, publication credentials or database files. The static snapshot may
+opt in to separately scoped documentary attestations; the legacy HTTP relay
+continues to export only v1.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import hmac
+import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 from pathlib import Path
@@ -22,6 +25,9 @@ import wikidebia_quote_bridge as bridge
 import wikidebia_quote_prepare as runner
 
 MAX_BYTES = 64 * 1024 * 1024
+MAX_ENTRIES = 50000
+BUNDLE_V1 = "wikidebia-prepared-receipt-transfer-1"
+BUNDLE_V2 = "wikidebia-prepared-receipt-transfer-2"
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 ROUTE = "/receipts"
 
@@ -57,6 +63,39 @@ def verify_body(raw, sha):
             or not bridge.is_digest(sha) or not raw.endswith(b"\n")
             or hashlib.sha256(raw[:-1]).hexdigest() != sha):
         fail("invalid_private_receipt_relay_body")
+
+
+def bundle_counts(raw):
+    """Check only the canonical transport envelope, not editorial evidence.
+
+    The pinned resolver still independently validates every receipt and
+    attestation inside the transaction. No text or identities are logged.
+    """
+    try:
+        if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_BYTES:
+            fail("invalid_private_receipt_bundle_envelope")
+        value = json.loads(raw)
+        if not isinstance(value, dict):
+            fail("invalid_private_receipt_bundle_envelope")
+        schema = value.get("schema")
+        fields = {"schema", "entries", "rights", "auto_publish"}
+        if schema == BUNDLE_V2:
+            fields.add("documentary_attestations")
+        if (schema not in (BUNDLE_V1, BUNDLE_V2) or set(value) != fields
+                or value["rights"] != "unreviewed" or value["auto_publish"] is not False
+                or raw != bridge.canonical_json(value) + b"\n"
+                or not isinstance(value["entries"], list)):
+            fail("invalid_private_receipt_bundle_envelope")
+        counts = {"entries": len(value["entries"])}
+        if schema == BUNDLE_V2:
+            if not isinstance(value["documentary_attestations"], list):
+                fail("invalid_private_receipt_bundle_envelope")
+            counts["attestations"] = len(value["documentary_attestations"])
+        if sum(counts.values()) > MAX_ENTRIES:
+            fail("invalid_private_receipt_bundle_envelope")
+        return counts
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
+        fail("invalid_private_receipt_bundle_envelope")
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -108,20 +147,28 @@ def fetch(url, key, *, opener=None):
     return raw, sha
 
 
-def export(project, resolver, state):
+def export(project, resolver, state, *, include_attestations=False):
     """Run the pinned export under the resolver's own campaign lock."""
     state = runner._private_state(state, project, resolver, "prepared")
     with tempfile.TemporaryDirectory(prefix="wikidebia-receipt-export-") as name:
         temporary = Path(name)
         script = runner.pinned.materialize(resolver, temporary, entrypoint="registry_transfer.py")
         bundle = temporary / "receipts.json"
-        result = runner._invoke(script, temporary, ["--state", str(state), "export", "--out", str(bundle)], 90)
+        args = ["--state", str(state), "export", "--out", str(bundle)]
+        if include_attestations:
+            args.append("--include-attestations")
+        result = runner._invoke(script, temporary, args, 90)
         if (result.get("rights") != "unreviewed" or result.get("auto_publish") is not False
                 or bundle.is_symlink() or not bundle.is_file() or bundle.stat().st_mode & 0o077
                 or not 0 < bundle.stat().st_size <= MAX_BYTES):
             fail("invalid_private_receipt_relay_export")
         raw, sha = bundle.read_bytes(), result.get("sha256")
         verify_body(raw, sha)
+        counts = bundle_counts(raw)
+        if (("attestations" in counts) != include_attestations
+                or any(type(result.get(k)) is not int or result[k] != n
+                       for k, n in counts.items())):
+            fail("invalid_private_receipt_relay_export")
         return raw, sha
 
 
