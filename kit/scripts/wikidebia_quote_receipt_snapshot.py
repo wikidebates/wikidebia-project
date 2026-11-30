@@ -137,7 +137,9 @@ def publish(project, resolver, state, key_file, docroot, *, include_attestations
     if target.exists():
         # Do not overwrite an unrelated or tampered file (or an old key's file).
         with target.open("rb") as stream:
-            unseal(stream.read(MAX_CIPHERTEXT + 1), key, require_fresh=False)
+            previous, _ = unseal(stream.read(MAX_CIPHERTEXT + 1), key, require_fresh=False)
+        if "attestations" in counts(previous) and not include_attestations:
+            relay.fail("encrypted_receipt_downgrade_refused")
     raw, sha = relay.export(project, resolver, state, include_attestations=include_attestations)
     summary = counts(raw)
     if ("attestations" in summary) != include_attestations:
