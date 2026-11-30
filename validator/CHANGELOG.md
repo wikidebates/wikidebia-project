@@ -1,3 +1,8 @@
+## 0.4.111 — 30 novembre 2026 — validation des preuves documentaires portables
+
+- Norme 1.2.94, kit 2.16.53. Active la lecture et la vérification indépendante des preuves portables, sans altérer les verrous historiques, ni lever les contrôles de complétude, d'unicité ou de droits.
+- Vérifie la politique cible, les attestations originales, leur portée et leur validité courante ; aucun nouveau champ MediaWiki. Les étapes expérimentales historiques ci-dessous restent informatives.
+
 ## 0.4.109 — 30 novembre 2026 — lieu d’édition et preuve documentaire de Quote
 
 - Contrôle indépendant du même lieu d’édition, de la présence de la revue nouvelle et des changements hors lexique.
