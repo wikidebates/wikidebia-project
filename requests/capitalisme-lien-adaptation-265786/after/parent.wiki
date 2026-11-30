@@ -1,0 +1,21 @@
+{{Argument
+|objections={{Objection
+|page=Le capitalisme s'adapte, mais la toxicité demeure
+|titre-affiché=Le capitalisme s'adapte, mais la toxicité demeure
+}}{{Objection
+|page=De nombreuses critiques anticapitalistes du passé, même très anciennes, sont toujours d'actualité
+|titre-affiché=De nombreuses critiques anticapitalistes du passé, même très anciennes, sont toujours d'actualité
+}}{{Objection
+|page=La plupart des travers du capitalisme font partie de son ADN
+|titre-affiché=Aucune révolution ne fera disparaître la toxicité du capitalisme
+}}{{Objection
+|page=Le capitalisme fait l'autruche face aux preuves accablantes de ses méfaits
+|titre-affiché=Le capitalisme fait l'autruche face aux preuves accablantes de ses méfaits
+}}
+|justifications={{Justification
+|page=Le capitalisme a surmonté des crises économiques profondes
+|titre-affiché=Le capitalisme a surmonté des crises économiques profondes
+}}
+|rubriques=Économie, Politique
+|mots-clés=Capitalisme, Effondrement
+}}

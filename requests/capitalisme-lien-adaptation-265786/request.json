@@ -1,0 +1,21 @@
+{
+  "schema": "wikidebia-fr-publication-request-1.2",
+  "request_id": "capitalisme-lien-adaptation-265786",
+  "language": "fr",
+  "site": "https://fr.wikidebates.org",
+  "authorization": "explicit_user_request",
+  "pages": [
+    {
+      "page_id": "parent",
+      "old_title": "Le capitalisme est un système en révolution permanente",
+      "new_title": "Le capitalisme est un système en révolution permanente",
+      "source_revision_id": 265786,
+      "source_sha256": "09d8b252f8bee164f22e9e2ee58fc0721e83ca8b6a3dd4ab72c858b08436714c",
+      "target_sha256": "78ffde4e8c275c27a9509c6c3637257fa8fa923313cf3e9fc53e3a177380deb4",
+      "before_file": "before/parent.wiki",
+      "after_file": "after/parent.wiki",
+      "edit_summary": "Mise à jour des justifications"
+    }
+  ],
+  "request_sha256": "230fb9ac9aa07818568e97381ab2219eb7e9cb5c735dbd8c412d6d5a5f2b7c8e"
+}
