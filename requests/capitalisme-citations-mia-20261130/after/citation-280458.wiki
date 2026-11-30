@@ -1,0 +1,74 @@
+{{Argument
+|citations={{Citation
+|citation=Le capitalisme porte en lui la guerre comme la nuée porte l'orage.
+|auteurs=Jean Jaurès
+}}{{Citation
+|citation=Tant que, dans chaque nation, une classe restreinte d’hommes possédera les grands moyens de production et d’échange, tant qu’elle possédera ainsi et gouvernera les autres hommes, tant que cette classe pourra imposer aux sociétés qu’elle domine sa propre loi, qui est la concurrence illimitée, la lutte incessante pour la vie, le combat quotidien pour la fortune et pour le pouvoir ; tant que cette classe privilégiée, pour se préserver contre tous les sursauts possibles de la masse, s’appuiera ou sur les grandes dynasties militaires ou sur certaines armées de métier des républiques oligarchiques ; tant que le césarisme pourra profiter de cette rivalité profonde des classes pour les duper et les dominer l’une par l’autre, écrasant au moyen du peuple aigri les libertés parlementaires de la bourgeoisie, écrasant ensuite, au moyen de la bourgeoisie gorgée d’affaires, le réveil républicain du peuple ; tant que cela sera, toujours cette guerre politique, économique et sociale des classes entre elles, des individus entre eux, dans chaque nation, suscitera les guerres armées entre les peuples. C’est de la division profonde des classes et des intérêts dans chaque pays que sortent les conflits entre les nations.
+|auteurs=Jean Jaurès
+|article=Discours à la Chambre des députés
+|ouvrage=L'armée démocratique
+|date=1899
+|lien=https://fr.wikisource.org/wiki/Action_socialiste/L%E2%80%99arm%C3%A9e_d%C3%A9mocratique
+}}{{Citation
+|citation=Il y a cent ans, toute une génération a connu la boucherie de la Première Guerre mondiale. Puis la génération suivante s’est retrouvée sur les champs de bataille de la Deuxième Guerre mondiale. Ensuite, il y a eu les guerres coloniales, au Vietnam ou en Algérie. En réalité, les guerres ne se sont jamais arrêtées. Les désastres en Syrie, en Irak ou au Yémen sont là pour en témoigner. Le système capitaliste, fondé sur l’esclavage salarial, mène inévitablement à la guerre. La guerre fait partie du capitalisme.
+|auteurs=Nathalie Arthaud
+|article=Votez pour dénoncer les fauteurs et les profiteurs de guerre, et les gouvernements qui veulent nous embrigader !
+|ouvrage=Lutte ouvrière
+|numéro=2800
+|date=30/03/2022
+|lien=https://journal.lutte-ouvriere.org/2022/03/30/votez-pour-denoncer-les-fauteurs-et-les-profiteurs-de-guerre-et-les-gouvernements-qui-veulent-nous_246631.html
+}}{{Citation
+|citation=En Europe de l’Est, comme en Afrique ou en Asie, les grandes puissances interviennent pour défendre les intérêts de leurs capitalistes respectifs, en lutte pour se partager les marchés et accéder aux matières premières. Dans une économie en crise, cette concurrence est de plus en plus acharnée, et les dirigeants impérialistes se préparent à transformer la guerre économique en guerre tout court.
+|auteurs=Lutte ouvrière
+|article=Menace de guerre en Ukraine : ne nous laissons pas embrigader !
+|ouvrage=Lutte ouvrière
+|numéro=2794
+|date=16/02/2022
+|lien=https://journal.lutte-ouvriere.org/2022/02/16/menace-de-guerre-en-ukraine-ne-nous-laissons-pas-embrigader_209372.html
+}}{{Citation
+|citation=Les guerres entre États capitalistes sont en général les conséquences de leur concurrence sur le marché du monde, car chaque État ne tend pas seulement à s’assurer des débouchés, mais à en acquérir de nouveaux, principalement par l’asservissement des peuples étrangers et la confiscation de leurs terres. Ces guerres résultent de la concurrence incessante provoquée par les armements du militarisme, qui est l’un des instruments principaux de la domination de la bourgeoisie et de l’asservissement économique et politique de la classe ouvrière. Les guerres sont favorisées par les préjugés nationalistes que l’on cultive systématiquement dans l’intérêt des classes dominantes, afin de détourner la masse prolétarienne de ses devoirs de classe et de ses devoirs de solidarité internationale. Elles sont donc de l’essence du capitalisme et ne cesseront que par la suppression du système capitaliste, ou bien quand la grandeur des sacrifices en hommes et en argent exigée par le développement de la technique militaire et la révolte provoquée par les armements auront poussé les peuples à renoncer à ce système.
+|auteurs=Comité de rédaction du congrès international de l'Internationale socialiste
+|article=Résolution relative au militarisme et aux conflits internationaux
+|lieu=Stuttgart
+|date=16-24 août 1907
+|lien=https://www.marxists.org/francais/inter_soc/stuttgart_1907/19070800_inter_soc_stuttgart_e.htm
+}}
+|justifications={{Justification
+|page=Le capitalisme a conduit à deux guerres mondiales
+|titre-affiché=Le capitalisme a conduit à deux guerres mondiales
+}}{{Justification
+|page=Le capitalisme a conduit aux guerres coloniales
+|titre-affiché=Le capitalisme a conduit aux guerres coloniales
+}}{{Justification
+|page=Le capitalisme conduit à des "interventions" impérialistes
+|titre-affiché=Le capitalisme conduit à des "interventions" impérialistes
+}}{{Justification
+|page=Le capitalisme va nous conduire à une troisième guerre mondiale
+|titre-affiché=Le capitalisme va nous conduire à une troisième guerre mondiale
+}}{{Justification
+|page=Le capitalisme est la guerre de tous contre tous
+|titre-affiché=Le capitalisme est la guerre de tous contre tous
+}}{{Justification
+|page=Les interventions de l'OTAN sont motivées par les intérêts économiques des grandes firmes occidentales
+|titre-affiché=De nombreuses guerres sont créées et entretenues uniquement par intérêt économique
+}}
+|objections={{Objection
+|page=L'interdépendance économique empêche la guerre
+|titre-affiché=L'interdépendance économique empêche la guerre
+}}{{Objection
+|page=Le capitalisme pousse à la libre circulation des personnes et aux métissages qui unifient la planète
+|titre-affiché=Le capitalisme pousse à la libre circulation des personnes et aux métissages qui unifient la planète
+}}{{Objection
+|page=Le capitalisme favorise des technologies (Internet etc.) qui unifient l'humanité
+|titre-affiché=Le capitalisme favorise des technologies (Internet etc.) qui unifient l'humanité
+}}{{Objection
+|page=Depuis que le capitalisme s'est mondialisé, il y a de moins en moins de guerres
+|titre-affiché=Depuis que le capitalisme s'est mondialisé, il y a de moins en moins de guerres
+}}
+|rubriques=Économie, Géopolitique, Politique
+|mots-clés=capitalisme, guerre
+|interlangue={{Lien interlangue
+|langue=en
+|page=Capitalism is the cause of constant wars
+}}
+}}

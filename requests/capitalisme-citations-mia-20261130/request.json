@@ -1,0 +1,58 @@
+{
+  "schema": "wikidebia-fr-publication-request-1.2",
+  "site": "https://fr.wikidebates.org",
+  "language": "fr",
+  "request_id": "capitalisme-citations-mia-20261130",
+  "authorization": "explicit_user_request",
+  "pages": [
+    {
+      "old_title": "Des crises de surproduction naissent du fonctionnement même du capitalisme",
+      "new_title": "Des crises de surproduction naissent du fonctionnement même du capitalisme",
+      "page_id": "citation-254941",
+      "source_revision_id": 254941,
+      "before_file": "before/citation-254941.wiki",
+      "after_file": "after/citation-254941.wiki",
+      "source_sha256": "2f1e07df7688fe8fd25849a7d99c3d5cd648621cf2b749aacdc58d78db23a5d1",
+      "target_sha256": "17fc9d83aad2d5087e81a249d2b36fc961b4eb9d3d84e43384d8142a2b1842ad",
+      "edit_summary": "Mise à jour des citations",
+      "citation_change_authorization": {
+        "decision": "explicit_user_request",
+        "action": "edit",
+        "instruction": "Oui"
+      }
+    },
+    {
+      "old_title": "L'échec du communisme ne peut se mesurer à l'échelle de décennies",
+      "new_title": "L'échec du communisme ne peut se mesurer à l'échelle de décennies",
+      "page_id": "citation-277551",
+      "source_revision_id": 277551,
+      "before_file": "before/citation-277551.wiki",
+      "after_file": "after/citation-277551.wiki",
+      "source_sha256": "6f0558f4b8aeb518e33e09888def04016d4bbf7f39b7c4be65a68e40084cf510",
+      "target_sha256": "b1138fcacbbae5c9241b85c0c4b71dc92aa2668d093ba3afa50c6cf4deea877f",
+      "edit_summary": "Mise à jour des citations",
+      "citation_change_authorization": {
+        "decision": "explicit_user_request",
+        "action": "edit",
+        "instruction": "Oui"
+      }
+    },
+    {
+      "old_title": "Le capitalisme est la cause de guerres incessantes",
+      "new_title": "Le capitalisme est la cause de guerres incessantes",
+      "page_id": "citation-280458",
+      "source_revision_id": 280458,
+      "before_file": "before/citation-280458.wiki",
+      "after_file": "after/citation-280458.wiki",
+      "source_sha256": "d044ccfcff4095a557fe0ea017a4e3f31761ee75d6467f51dc9cc9349c3ce017",
+      "target_sha256": "0bc46768a8bcd5f18dcbf88cc08cbf94456351da5c3138818b05da073e88943e",
+      "edit_summary": "Mise à jour des citations",
+      "citation_change_authorization": {
+        "decision": "explicit_user_request",
+        "action": "edit",
+        "instruction": "Oui"
+      }
+    }
+  ],
+  "request_sha256": "4de1671735d3bcf8498d8675eea4e84d2d56af550410accb7b48f751430d3732"
+}

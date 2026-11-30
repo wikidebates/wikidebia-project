@@ -1,0 +1,17 @@
+{{Argument
+|initialisation=Justification@24056
+|citations={{Citation
+|citation=Les adversaires ricanent en faisant remarquer que le pays des soviets, quinze ans après l’insurrection, ne ressemble guère encore à un paradis de bien-être universel. Cette argumentation ne pourrait être dictée que par une excessive déférence devant la puissance magique des méthodes socialistes, si elle ne s’expliquait en réalité par l’aveuglement de la haine. Le capitalisme a eu besoin de siècles entiers pour parvenir, en élevant la science et la technique, à jeter l’humanité dans l’enfer de la guerre et des crises. Les adversaires n’accordent au socialisme qu’une quinzaine d’années pour édifier et installer le paradis sur la terre. Nous n’avons pas pris sur nous de tels engagements. Nous n’avons jamais assigné de pareils délais. Les processus des grandes transformations doivent être évalués à des mesures adéquates.
+|auteurs=Léon Trotsky
+|ouvrage=Histoire de la révolution russe
+|localisation=tome 2
+|date=1930
+|lien=https://www.marxists.org/francais/trotsky/livres/hrrusse/hrr49.htm
+}}
+|justifications={{Justification
+|page=Le capitalisme a eu besoin de plusieurs tentatives pour s'imposer
+|titre-affiché=Le capitalisme a eu besoin de siècles pour s'installer
+}}
+|rubriques=Histoire, Politique
+|mots-clés=échec, communisme, durée historique
+}}

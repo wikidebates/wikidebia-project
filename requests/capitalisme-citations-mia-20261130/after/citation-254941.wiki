@@ -1,0 +1,11 @@
+{{Argument
+|citations={{Citation
+|citation=Pendant que la production se développait d’une façon gigantesque, les besoins du marché trouvaient satisfaction. On n’en continuait pas moins à produire. On ne sait rien de son voisin. Si quelque capitaliste, dans un moment de lucidité, a quelque scrupule, il est emporté par la nécessité de profiter de la conjoncture et de ne pas se laisser dépasser dans la course de la concurrence. Ce sont les derniers que les chiens mordent. L’écoulement des marchandises surproduites devient de plus en plus difficile, de plus en plus lent. Les magasins se remplissent, mais l’ivresse ne tombe pas. Une maison de commerce est obligée de payer les marchandises prises à crédit à un fabricant, il y a plusieurs mois. Les marchandises restent invendues. Le commerçant les possède, mais n’a pas d’argent. Il ne peut remplir ses engagements, il fait faillite. Le fabricant, lui aussi, a des paiements à effectuer; son débiteur ne le payant pas, il est également perdu. Les banqueroutes se suivent. La consternation est universelle. La peur aveugle remplace la confiance aveugle. La panique est générale. Le krach est complet.
+|auteurs=Karl Kautsky
+|ouvrage=Le programme socialiste
+|date=1892
+|lien=https://www.marxists.org/francais/kautsky/works/1892/00/kautsky_18920000.htm
+}}
+|rubriques=Économie
+|mots-clés=Capitalisme, Crise économique, Surproduction
+}}
