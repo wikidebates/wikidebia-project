@@ -72,7 +72,7 @@ def _invoke(script, temporary, args, timeout):
 
 
 def _inspect_result(state, request, result, lock_sha, items, owners,
-                    audit_limit, retrieval_limit, mode):
+                    audit_limit, retrieval_limit, mode, *, include_handoff=False):
     sha = result.get("handoff_sha256")
     if not bridge.is_digest(sha):
         raise bridge.QuoteBridgeError("invalid_resolver_summary")
@@ -101,7 +101,7 @@ def _inspect_result(state, request, result, lock_sha, items, owners,
         if (packet.is_symlink() or not packet.is_file() or packet.stat().st_mode & 0o077):
             raise bridge.QuoteBridgeError("resolver_review_bundle_not_private")
         report["review_bundle_path"] = str(packet)
-    return report
+    return (report, handoff) if include_handoff else report
 
 
 def prepare(project, debate, work, *, resolver_root, state, mode, page_ids=(),
@@ -244,18 +244,17 @@ def prepare_receipt_first_wave(project, debate, work, *, resolver_root, state, m
                 nonlocal audit_left, retrieval_left
                 if not isinstance(summary, dict):
                     raise bridge.QuoteBridgeError("invalid_resolver_wave_summary")
-                row = _inspect_result(state, request, summary, lock_sha, items, owners,
-                                      audit_left, retrieval_left, phase_mode)
+                row, handoff = _inspect_result(state, request, summary, lock_sha, items, owners,
+                                               audit_left, retrieval_left, phase_mode, include_handoff=True)
                 audit_left -= row["fresh_audit_requests"]
                 retrieval_left -= row["retrieval_requests"]
                 row["request_path"] = str(bridge.write_private_request(workspace, request))
-                return row
+                return row, handoff
 
             lookup, followups, seen_pinned = [], [], set()
             for request, summary in zip(requests, wave["lookup"]):
-                row = inspect(request, summary, "prepared")
+                row, handoff = inspect(request, summary, "prepared")
                 lookup.append(row)
-                handoff = bridge.load_json(Path(row["handoff_path"]))
                 missing = set()
                 for occurrence in handoff["rows"]:
                     ref = occurrence.get("citation_ref")
@@ -273,7 +272,7 @@ def prepare_receipt_first_wave(project, debate, work, *, resolver_root, state, m
                         item for item in request["items"] if item["id"] in missing]})
             if len(followups) != len(wave["search"]):
                 raise bridge.QuoteBridgeError("resolver_wave_search_coverage_mismatch")
-            searched = [inspect(req, summary, "integrated")
+            searched = [inspect(req, summary, "integrated")[0]
                         for req, summary in zip(followups, wave["search"])]
         if bridge.snapshot(project, debate, work) != snapshot:
             raise bridge.QuoteBridgeError("resolver_source_changed_during_preparation")
