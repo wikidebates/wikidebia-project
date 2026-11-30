@@ -564,3 +564,9 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 - Localise le même lieu d’édition ; lexique indicatif des formes usuelles, revue obligatoire pour les nouveaux verrous et justification des modifications hors lexique.
 - Substitution de liens archive.is bornée à l’URL originale ; liens locaux remplacés par le même document après comparaison consignée. Contrôle indépendant du validateur.
 - Conserve les revues scellées, les citations publiées, les reçus chiffrés et les protections de publication.
+
+## 2.16.52 — 30 novembre 2026 — auteurs et voix des résumés
+
+- Contrôle des noms d’auteurs et des annotations de crédit ; pas de normalisation automatique ni de découpage des noms d’organismes.
+- Revue contextuelle des résumés directs ; préservation des attributions nécessaires et des textes verrouillés.
+- Tests ciblés, norme 1.2.93, validation de livraison requise avant fusion.

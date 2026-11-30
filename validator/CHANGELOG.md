@@ -320,3 +320,9 @@ Les changelogs complets des deux branches 0.4.64 sont conservés sous `branch_hi
 - valide les preuves de passage publié indépendamment du kit ;
 - contrôle les valeurs rendues et le reçu d'unicité lié aux verrous et à l'index ;
 - conserve les contrats historiques et les revues de complétude.
+
+## 0.4.110 — 30 novembre 2026 — auteurs et voix des résumés
+
+- Contrôle des noms d’auteurs et des annotations de crédit ; pas de normalisation automatique ni de découpage des noms d’organismes.
+- Revue contextuelle des résumés directs ; préservation des attributions nécessaires et des textes verrouillés.
+- Tests ciblés, norme 1.2.93, validation de livraison requise avant fusion.
