@@ -2231,6 +2231,26 @@ def corpus_workspace_status(
     return run(command, cwd=root, check=False).returncode
 
 
+def corpus_workspace_translation_relevance(
+    root: Path, debate_id: str, *, work_id: str,
+    page_id: str | None = None, review: Path | None = None,
+) -> int:
+    script = root / "kit" / "scripts" / "wikidebia_translation_relevance.py"
+    if not script.is_file():
+        raise ManagementError("Outil expérimental de pertinence absent du kit")
+    command = [
+        python_command(root), str(script), "--project-root", str(root),
+        "--debate-id", debate_id, "--work-id", work_id,
+    ]
+    if page_id is not None:
+        command.extend(["context", page_id])
+    elif review is not None:
+        command.extend(["preview", str(review.resolve())])
+    else:
+        command.append("prepare")
+    return run(command, cwd=root, check=False).returncode
+
+
 def corpus_workspace_translation_worklist(root: Path, debate_id: str, *, work_id: str) -> int:
     script = root / "kit" / "scripts" / "wikidebia_translation_worklist.py"
     if not script.is_file():
@@ -3153,6 +3173,16 @@ def build_parser() -> argparse.ArgumentParser:
     corpus_status_parser.add_argument("--work-id", required=True, help="Identifiant du workspace éditorial")
     corpus_status_parser.add_argument("--machine-readable", action="store_true")
 
+    relevance_parser = sub.add_parser(
+        "corpus-workspace-translation-relevance",
+        help="Simuler un périmètre de traduction sélective (expérimental, sans écriture)",
+    )
+    relevance_parser.add_argument("debate_id")
+    relevance_parser.add_argument("--work-id", required=True)
+    relevance_mode = relevance_parser.add_mutually_exclusive_group()
+    relevance_mode.add_argument("--page-id")
+    relevance_mode.add_argument("--review", type=Path)
+
     corpus_worklist_parser = sub.add_parser(
         "corpus-workspace-translation-worklist",
         help="Produire la liste différentielle des seules unités anglaises à reprendre",
@@ -3687,6 +3717,12 @@ def main(argv: list[str] | None = None) -> int:
         return corpus_workspace_status(
             root, args.debate_id, work_id=args.work_id,
             machine_readable=args.machine_readable,
+        )
+
+    if args.command == "corpus-workspace-translation-relevance":
+        return corpus_workspace_translation_relevance(
+            root, args.debate_id, work_id=args.work_id,
+            page_id=args.page_id, review=args.review,
         )
 
     if args.command == "corpus-workspace-translation-worklist":
