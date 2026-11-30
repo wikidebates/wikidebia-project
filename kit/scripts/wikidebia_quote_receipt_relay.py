@@ -65,7 +65,7 @@ def verify_body(raw, sha):
         fail("invalid_private_receipt_relay_body")
 
 
-def bundle_counts(raw):
+def bundle_envelope(raw):
     """Check only the canonical transport envelope, not editorial evidence.
 
     The pinned resolver still independently validates every receipt and
@@ -93,9 +93,13 @@ def bundle_counts(raw):
             counts["attestations"] = len(value["documentary_attestations"])
         if sum(counts.values()) > MAX_ENTRIES:
             fail("invalid_private_receipt_bundle_envelope")
-        return counts
+        return value, counts
     except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
         fail("invalid_private_receipt_bundle_envelope")
+
+
+def bundle_counts(raw):
+    return bundle_envelope(raw)[1]
 
 
 class NoRedirect(HTTPRedirectHandler):
