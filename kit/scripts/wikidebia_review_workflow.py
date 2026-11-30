@@ -1774,7 +1774,7 @@ def _park_documentary_return(state, base, manifest, plan):
                "review_type": manifest["review_type"],
                "review_file_sha256": _sha256_file(base / EN_REVIEW_PATH),
                "sources_file_sha256": _sha256_file(base / EN_SOURCES_PATH),
-               "context_paths": [r["target_path"] for r in manifest["context_files"] if r["target_path"] != QUOTE_DOCUMENTARY_PLAN],
+               "context_files": [dict(r) for r in manifest["context_files"] if r["target_path"] != QUOTE_DOCUMENTARY_PLAN],
                "counts": dict(manifest["counts"]), "publication_authorized": False}
     receipt["receipt_sha256"] = canonical_json_sha256(receipt)
     state["quote_documentary_deferred"] = receipt
@@ -1803,6 +1803,8 @@ def _resume_documentary_translation(project_root, state):
         raise WorkflowError("Reprise documentaire sans reçu local valide")
     debate, work = str(state["debate_id"]), str(state["work_id"])
     with exclusive_lock(project_root, debate, "resume_documentary_quotes"):
+        if _load_workflow(project_root, debate) != state:
+            raise WorkflowError("Workflow documentaire modifié hors reprise")
         workspace, meta = _current_workspace_meta(project_root, state)
         path = workspace / EN_REVIEW_PATH
         source_path = workspace / EN_SOURCES_PATH
@@ -1811,7 +1813,16 @@ def _resume_documentary_translation(project_root, state):
                 or receipt["review_file_sha256"] != _sha256_file(path)
                 or receipt["sources_file_sha256"] != _sha256_file(source_path)):
             raise WorkflowError("Le brouillon documentaire conservé a changé hors reprise")
-        draft = load_json(path, "brouillon documentaire conservé")
+        before = path.read_bytes()
+        if _sha256_bytes(before) != receipt["review_file_sha256"]:
+            raise WorkflowError("Le brouillon documentaire conservé a changé hors reprise")
+        draft = json.loads(before)
+        for row in receipt["context_files"]:
+            context_path = workspace / row["target_path"]
+            _assert_regular_file(context_path, "Contexte de reprise documentaire")
+            if (not context_path.resolve().is_relative_to(workspace.resolve())
+                    or _sha256_file(context_path) != row["sha256"]):
+                raise WorkflowError("Contexte documentaire conservé divergent")
         checked, lock, inputs = bridge._snapshot_inputs(project_root, debate, work)
         if checked != workspace or lock != plan["source_lock_sha256"]:
             raise WorkflowError("La source française de la reprise documentaire a changé")
@@ -1884,12 +1895,18 @@ def _resume_documentary_translation(project_root, state):
                     _assert_regular_file(original, "Sauvegarde de reprise documentaire")
                     shutil.copy2(original, backup)
                 saved.append((original, backup))
+            if (_load_workflow(project_root, debate) != state
+                    or _sha256_file(source_path) != receipt["sources_file_sha256"]):
+                raise WorkflowError("Le brouillon documentaire conservé a changé hors reprise")
+            # CAS outside the rollback handler: a failed compare must never
+            # restore a stale draft on top of an unrelated concurrent edit.
+            selection._write_draft(path, updated, before)
             try:
-                selection._write_draft(path, updated, path.read_bytes())
                 write_json(report, continuation)
                 create_review_package(project_root, resumed, review_type=receipt["review_type"], base=workspace,
                     editable_paths=[EN_REVIEW_PATH, EN_SOURCES_PATH],
-                    context_paths=[*receipt["context_paths"], QUOTE_DOCUMENTARY_RESUME],
+                    context_paths=[*[row["target_path"] for row in receipt["context_files"]
+                                     if row["target_path"] != QUOTE_DOCUMENTARY_RESUME], QUOTE_DOCUMENTARY_RESUME],
                     counts={**receipt["counts"], "quote_documentary_pending": 0,
                             "quote_documentary_resumed": len(hashes)})
             except Exception:
