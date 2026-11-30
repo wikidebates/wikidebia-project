@@ -559,3 +559,30 @@ revues explicitement requises ; ne pas recommencer la traduction. Sinon,
 le brouillon reste en attente. Le traitement des droits contextuels ou des
 refus ne devient pas une traduction IA implicite. L'activation coordonnée
 du profil reste nécessaire ; les anciens Works conservent leur parcours.
+
+### Fragments autorisés au transfert : V3 (expérimental)
+
+Le format V3 ajoute uniquement les fragments anglais sélectionnés dont
+une attestation de rétention en vigueur autorise explicitement la
+conservation durable et le transfert chiffré. Les droits de publication
+ne suffisent pas. V1 et V2 ne contiennent toujours pas ces textes.
+L'option producteur `publish --include-retained-passages` réutilise
+l'instantané AES-GCM, la clé, l'URL et la même base SQLite ; elle implique
+les attestations V2 et ne doit pas être activée avant la migration
+coordonnée. Le relais HTTPS historique ne sert pas V3.
+
+La synchronisation de l'instantané authentifié peut importer ces fragments
+via le producteur épinglé compatible. Une importation locale générique
+ne les accepte pas implicitement. Une décision de rétention contraire
+dans le registre de destination empêche de stocker le texte correspondant ;
+elle est conservée. Les compteurs de transfert ne comportent aucun texte.
+Le cache d'import exige l'égalité des reçus, attestations et fragments
+transférés avant de sauter une importation identique. Une nouvelle
+attestation contraire retire le passage de la table logique ; la
+suppression de toutes les anciennes copies et sauvegardes n'est pas
+garantie.
+
+Le cache permet la réutilisation des fragments exacts dans le handoff ;
+il ne remplace pas la revalidation fraîche du document anglais ni la
+vérification du verrou français. Le pin et le timer actifs restent
+inchangés. Aucune donnée réelle n'est transférée par les tests.
