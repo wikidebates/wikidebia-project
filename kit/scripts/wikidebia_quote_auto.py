@@ -41,6 +41,14 @@ def _import_cache_marker(state, sha, result):
         return
     marker = {"schema": IMPORT_CACHE_SCHEMA, "bundle_sha256": sha,
               "resolver_commit": runner.pinned.RESOLVER_COMMIT, "entries": count}
+    if "attestations" in result:
+        att = result["attestations"]
+        added, present = result.get("attestations_inserted"), result.get("attestations_already_present")
+        if (type(att) is not int or not 0 <= att <= MAX_TRANSFER_ENTRIES - count
+                or type(added) is not int or type(present) is not int
+                or min(added, present) < 0 or added + present != att):
+            return
+        marker["attestations"] = att
     marker["receipt_sha256"] = bridge.digest(marker)
     temporary = None
     try:
@@ -88,10 +96,23 @@ def _reuse_verified_import(state, raw, sha):
         if data != bridge.canonical_json(bundle) + b"\n":
             return None
         rows = bundle["entries"]
-        if (bundle.get("schema") != "wikidebia-prepared-receipt-transfer-1"
-                or bundle.get("rights") != "unreviewed" or bundle.get("auto_publish") is not False
-                or not isinstance(rows, list) or len(rows) != count):
+        from wikidebia_quote_receipt_relay import bundle_counts
+        counts = bundle_counts(data)
+        extended = "attestations" in counts
+        if counts["entries"] != count or extended != ("attestations" in marker):
             return None
+        expected_attestations = {}
+        if extended:
+            att = marker["attestations"]
+            if type(att) is not int or att != counts["attestations"]:
+                return None
+            for row in bundle["documentary_attestations"]:
+                key, entry = row["attestation_sha256"], row["entry"]
+                if (not bridge.is_digest(key) or bridge.digest(entry) != key
+                        or key in expected_attestations):
+                    return None
+                scope_key = bridge.digest({"document": entry["document"], "scope": entry["scope"]})
+                expected_attestations[key] = (scope_key, bridge.canonical_json(entry).decode("utf-8"))
         expected = {}
         sources = set()
         for row in rows:
@@ -122,10 +143,28 @@ def _reuse_verified_import(state, raw, sha):
                         seen.add(key)
                 if seen != set(expected):
                     return None
-        return {"bundle_sha256": sha, "entries": count, "inserted": 0,
+                if extended:
+                    # v2 is a complete snapshot, not a scoped transfer.
+                    # Check all rows, including additional local decisions,
+                    # rather than accidentally masking changed evidence.
+                    if db.execute("SELECT count(*) FROM prepared_citations_v1").fetchone()[0] != count:
+                        return None
+                    actual = {}
+                    for key, scope, entry in db.execute(
+                            "SELECT attestation_sha256,scope_key,entry FROM documentary_attestations_v1"):
+                        if key in actual or expected_attestations.get(key) != (scope, entry):
+                            return None
+                        actual[key] = (scope, entry)
+                    if actual != expected_attestations:
+                        return None
+        result = {"bundle_sha256": sha, "entries": count, "inserted": 0,
                 "already_present": count, "conflicting_sources": 0,
                 "rights": "unreviewed", "auto_publish": False,
                 "fresh_documentary_verification": False, "import_skipped": True}
+        if extended:
+            result.update(attestations=att, attestations_inserted=0,
+                          attestations_already_present=att)
+        return result
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, sqlite3.Error):
         return None
 
