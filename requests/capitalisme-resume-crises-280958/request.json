@@ -1,0 +1,26 @@
+{
+  "schema": "wikidebia-fr-publication-request-1.2",
+  "request_id": "capitalisme-resume-crises-280958",
+  "language": "fr",
+  "site": "https://fr.wikidebates.org",
+  "authorization": "explicit_user_request",
+  "pages": [
+    {
+      "page_id": "argument",
+      "old_title": "Le capitalisme a surmonté des crises économiques profondes",
+      "new_title": "Le capitalisme a surmonté des crises économiques profondes",
+      "source_revision_id": 280958,
+      "source_sha256": "a817d2409639751d9ae51834dceb8d4d746aee9f947d84e67cdbe52f42db7b3c",
+      "target_sha256": "43ec36244a9f9de2ddc3e8bffa1cfa3e040d624e6aac2bfadc3287cdcde1c08a",
+      "before_file": "before/argument.wiki",
+      "after_file": "after/argument.wiki",
+      "summary_change_authorization": {
+        "decision": "explicit_user_request",
+        "action": "edit",
+        "instruction": "Oui"
+      },
+      "edit_summary": "Mise à jour du résumé et des références"
+    }
+  ],
+  "request_sha256": "b4658879af67964efa999a97e4d0152df548622b05aba8c065cdc143b9bb36b6"
+}

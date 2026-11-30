@@ -1,0 +1,30 @@
+{{Argument
+|résumé=Une crise bancaire peut être assez grave pour imposer une refonte des règles du crédit. Pendant la Grande Dépression, les États-Unis instaurent en 1933 une assurance fédérale des dépôts et séparent les activités de banque de dépôt et de banque d’investissement. En 2008, les banques centrales fournissent des liquidités au secteur bancaire et plusieurs États apportent des capitaux aux établissements fragilisés. Ces deux épisodes illustrent comment des économies capitalistes ont traversé de fortes crises en réorganisant leurs institutions financières.
+|références-sitographiques={{Référence sitographique
+|page=Rapport d’enquête sur les mécanismes de spéculation affectant le fonctionnement des économies
+|auteurs=Jean-François Mancel
+|site=Assemblée nationale
+|date=14 décembre 2010
+|lien=https://www.assemblee-nationale.fr/13/rap-enq/r3034.asp
+}}{{Référence sitographique
+|page=Rapport annuel de la Banque de France 2008
+|auteurs=Banque de France
+|site=Banque de France
+|lien=https://publications.banque-france.fr/sites/default/files/medias/documents/rapport-annuel-de-la-banque-de-france_2008.pdf
+}}
+|objections={{Objection
+|page=Le capitalisme a surtout provoqué les crises économiques qu'il a surmontées
+|titre-affiché=Il en a surtout été la cause
+}}{{Objection
+|page=Imputer au capitalisme l'origine de la crise du Covid-19 est contestable
+|titre-affiché=Ça, ce n’est pas un point de vue objectif : va-t-on accuser le capitalisme d’être a l’origine de la crise Covid-19 ?
+}}{{Objection
+|page=Que le capitalisme ait survécu aux crises n'a pas empêché ces dernières d'avoir des effets cataclysmiques
+|titre-affiché=Que le capitalisme ait survécu aux crises n'a pas empêché ces dernières d'avoir des effets cataclysmiques
+}}{{Objection
+|page=L'humanité a payé très cher le prix de la pérénnité du capitalisme
+|titre-affiché=L'humanité a payé très cher le prix de la pérénnité du capitalisme
+}}
+|rubriques=Économie, Politique
+|mots-clés=Capitalisme
+}}
