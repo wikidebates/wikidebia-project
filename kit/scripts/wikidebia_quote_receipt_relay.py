@@ -2,8 +2,8 @@
 
 Only the existing registry export is transported. No code, wiki text, model
 calls, publication credentials or database files. The static snapshot may
-opt in to separately scoped documentary attestations; the legacy HTTP relay
-continues to export only v1.
+opt in to separately scoped documentary attestations and explicitly
+transferable fragments; the legacy HTTP relay continues to export only v1.
 """
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ MAX_BYTES = 64 * 1024 * 1024
 MAX_ENTRIES = 50000
 BUNDLE_V1 = "wikidebia-prepared-receipt-transfer-1"
 BUNDLE_V2 = "wikidebia-prepared-receipt-transfer-2"
+BUNDLE_V3 = "wikidebia-prepared-receipt-transfer-3"
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 ROUTE = "/receipts"
 
@@ -79,18 +80,24 @@ def bundle_envelope(raw):
             fail("invalid_private_receipt_bundle_envelope")
         schema = value.get("schema")
         fields = {"schema", "entries", "rights", "auto_publish"}
-        if schema == BUNDLE_V2:
+        if schema in (BUNDLE_V2, BUNDLE_V3):
             fields.add("documentary_attestations")
-        if (schema not in (BUNDLE_V1, BUNDLE_V2) or set(value) != fields
+        if schema == BUNDLE_V3:
+            fields.add("retained_passages")
+        if (schema not in (BUNDLE_V1, BUNDLE_V2, BUNDLE_V3) or set(value) != fields
                 or value["rights"] != "unreviewed" or value["auto_publish"] is not False
                 or raw != bridge.canonical_json(value) + b"\n"
                 or not isinstance(value["entries"], list)):
             fail("invalid_private_receipt_bundle_envelope")
         counts = {"entries": len(value["entries"])}
-        if schema == BUNDLE_V2:
+        if schema in (BUNDLE_V2, BUNDLE_V3):
             if not isinstance(value["documentary_attestations"], list):
                 fail("invalid_private_receipt_bundle_envelope")
             counts["attestations"] = len(value["documentary_attestations"])
+        if schema == BUNDLE_V3:
+            if not isinstance(value["retained_passages"], list):
+                fail("invalid_private_receipt_bundle_envelope")
+            counts["retained_passages"] = len(value["retained_passages"])
         if sum(counts.values()) > MAX_ENTRIES:
             fail("invalid_private_receipt_bundle_envelope")
         return value, counts
@@ -151,7 +158,7 @@ def fetch(url, key, *, opener=None):
     return raw, sha
 
 
-def export(project, resolver, state, *, include_attestations=False):
+def export(project, resolver, state, *, include_attestations=False, include_retained_passages=False):
     """Run the pinned export under the resolver's own campaign lock."""
     state = runner._private_state(state, project, resolver, "prepared")
     with tempfile.TemporaryDirectory(prefix="wikidebia-receipt-export-") as name:
@@ -161,6 +168,8 @@ def export(project, resolver, state, *, include_attestations=False):
         args = ["--state", str(state), "export", "--out", str(bundle)]
         if include_attestations:
             args.append("--include-attestations")
+        if include_retained_passages:
+            args.append("--include-retained-passages")
         result = runner._invoke(script, temporary, args, 90)
         if (result.get("rights") != "unreviewed" or result.get("auto_publish") is not False
                 or bundle.is_symlink() or not bundle.is_file() or bundle.stat().st_mode & 0o077
@@ -169,7 +178,8 @@ def export(project, resolver, state, *, include_attestations=False):
         raw, sha = bundle.read_bytes(), result.get("sha256")
         verify_body(raw, sha)
         counts = bundle_counts(raw)
-        if (("attestations" in counts) != include_attestations
+        if (("attestations" in counts) != (include_attestations or include_retained_passages)
+                or ("retained_passages" in counts) != include_retained_passages
                 or any(type(result.get(k)) is not int or result[k] != n
                        for k, n in counts.items())):
             fail("invalid_private_receipt_relay_export")
@@ -208,6 +218,10 @@ def handler(key, exporter):
             try:
                 raw, sha = exporter()
                 verify_body(raw, sha)
+                # Even a mistakenly replaced exporter must not serve V3
+                # through the historical non-snapshot endpoint.
+                if "retained_passages" in bundle_counts(raw):
+                    fail("retained_passages_require_encrypted_snapshot")
             except Exception:
                 # Campaign lock contention, missing registry and other failures
                 # must not masquerade as an empty successful registry.
