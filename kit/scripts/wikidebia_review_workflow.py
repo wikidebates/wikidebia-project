@@ -1665,9 +1665,13 @@ def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, c
                 from wikidebia_corpus_build import exclusive_lock
                 from wikidebia_published_quote_selection import select_workspace
                 with exclusive_lock(project_root, str(state["debate_id"]), "recover_attested_quotes"):
+                    portable = quote_preparation.get("portable_reuse")
+                    portable_args = ({"portable_hashes": portable["evidence_hashes"],
+                                      "registry_blocked": portable["blocked_local"]}
+                                     if portable is not None else {})
                     quote_preparation["attested_reuse"] = select_workspace(
                         project_root, str(state["debate_id"]), str(state["work_id"]), [],
-                        candidate_hashes=quote_preparation["candidate_hashes"])
+                        candidate_hashes=quote_preparation["candidate_hashes"], **portable_args)
         except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
             raise WorkflowError("Préparation privée des citations bloquée; vérifier la configuration et reprendre le même Work") from exc
     review = load_json(workspace / "reviews/en/translation_review.json", "revue anglaise")
