@@ -1,8 +1,8 @@
-Wikidéb’IA Validator 0.4.110 — rapport de tests
+Wikidéb’IA Validator 0.4.111 — rapport de tests
 
 Tests pytest : 1231 réussis
-Norme active : 1.2.93
-Kit recommandé : 2.16.52
+Norme active : 1.2.94
+Kit recommandé : 2.16.53
 
 Render preflight historical evidence : PASSED ; provenance historique et contenu nouveau restent distingués.
 Keyword multiword exception : PASSED ; une exception contrôlée autorise la locution longue sans désactiver l’atomicité.
@@ -26,3 +26,5 @@ Lieu d’édition et lien documentaire : 6 tests nouveaux depuis 0.4.108, dont 5
 Liste d’auteurs et voix directe des résumés : 3 nouveaux tests. Suite du validateur réussie (1215 tests, CI sur 1da2eaa9039689d10164ce8b9b59f77220f91246). Le contrôle de livraison intégrale est requis sur l’arbre final avant fusion.
 
 Contrat portable des attestations : 16 cas supplémentaires, projection indépendante, portée, crédit, droits, dates et conservation de la preuve. Le compteur 1231 est celui du lot candidat ; l'auto-audit et la CI intégrale restent requis avant fusion.
+
+Activation du contrat portable et norme 1.2.94 : compteur 1231 inchangé. Le lot précédent a passé la CI complète ; nouvelle validation requise pour la livraison coordonnée.
