@@ -2,6 +2,8 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import argparse
+from datetime import datetime, timezone
+from types import SimpleNamespace
 import json
 import subprocess
 import sys
@@ -18,6 +20,10 @@ def exercise(resolver, expected_sha):
     import wikidebia_quote_auto as auto
     import wikidebia_quote_receipt_relay as relay
     import wikidebia_quote_receipt_snapshot as snapshot
+    import wikidebia_published_quote_review as published
+    from wikidebia_validator import published_quote_contract as independent
+    from test_translation_handoff import locked, request
+    from translation_handoff import prepare_handoff
     from alignment_store import document_identity
     from citation_registry import CitationRegistry
     from documentary_attestations import COMMON_EDITION_FIELDS, DocumentaryAttestations, SCHEMA
@@ -34,12 +40,14 @@ def exercise(resolver, expected_sha):
             p.mkdir(mode=0o700)
         doc = document()
         identity = document_identity(doc)
+        raws = (RAW, RAW.replace(QUOTE, "Une autre citation de test."))
         with WorkLibrary(state / "works.sqlite3") as lib:
             reg = CitationRegistry(lib.db)
             receipts = []
-            for raw in (RAW, RAW.replace(QUOTE, "Une autre citation de test.")):
+            for raw, span in zip(raws, ([0, 20], [21, 43])):
                 rf, cand = ref(raw), candidate(doc)
-                receipts.append(reg.record(raw, rf, doc, cand, review(raw, rf, doc, cand))["entry_sha256"])
+                rv = review(raw, rf, doc, cand, "boundary_adjustment", [span])
+                receipts.append(reg.record(raw, rf, doc, cand, rv)["entry_sha256"])
             store = DocumentaryAttestations(reg)
             metadata = dict.fromkeys(COMMON_EDITION_FIELDS)
             metadata.update(authors="Synthetic author", work="Synthetic work", link=doc.url)
@@ -48,7 +56,7 @@ def exercise(resolver, expected_sha):
                       "review": {"reviewer": "test-editor", "reviewed_on": "2026-01-01",
                                  "valid_until": None, "evidence_urls": [doc.url],
                                  "note": "Synthetic fixture only."}}
-            store.record({**common, "scope": {"kind": "edition"},
+            edition_sha = store.record({**common, "scope": {"kind": "edition"},
                           "decision": {"metadata": metadata, "applies_to_all_passages": True,
                                        "missing_metadata_reviewed": True,
                                        "translation_credit_reviewed": True}})
@@ -59,6 +67,15 @@ def exercise(resolver, expected_sha):
                                        "conditions": "Synthetic conditions only.",
                                        "all_passages_covered": True,
                                        "all_conditions_representable": True}})
+            for receipt, page in zip(receipts, ("12", "28")):
+                store.record({**common, "origin_receipt_sha256": receipt,
+                              "scope": {"kind": "passage", "receipt_sha256": receipt},
+                              "decision": {"status": "confirmed",
+                                  "edition_attestation_sha256": edition_sha,
+                                  "page": page, "location": None,
+                                  "same_work_and_authorship_confirmed": True,
+                                  "full_meaning_and_boundaries_confirmed": True,
+                                  "passage_metadata_reviewed": True}})
         (state / "works.sqlite3").chmod(0o600)
         key_file = private / "key"
         key_file.write_text("a"*64)
@@ -66,19 +83,19 @@ def exercise(resolver, expected_sha):
         legacy = snapshot.publish(ROOT, resolver, state, key_file, web)
         assert legacy["entries"] == 2 and "attestations" not in legacy
         enriched = snapshot.publish(ROOT, resolver, state, key_file, web, include_attestations=True)
-        assert enriched["entries"] == enriched["attestations"] == 2
+        assert enriched["entries"] == 2 and enriched["attestations"] == 4
         cipher = (web / snapshot.FILENAME).read_bytes()
         raw, sha = snapshot.unseal(cipher, "a"*64)
         assert sha == enriched["bundle_sha256"]
-        assert relay.bundle_counts(raw) == {"entries": 2, "attestations": 2}
+        assert relay.bundle_counts(raw) == {"entries": 2, "attestations": 4}
         assert json.loads(raw)["schema"] == relay.BUNDLE_V2
         for text in (QUOTE, ENGLISH):
             assert text.encode() not in raw
         result = auto.import_received(ROOT, resolver, dest, raw, sha)
-        assert result["inserted"] == result["attestations_inserted"] == 2
+        assert result["inserted"] == 2 and result["attestations_inserted"] == 4
         again = auto.import_received(ROOT, resolver, dest, raw, sha)
         assert again["import_skipped"] is True
-        assert again["attestations_already_present"] == 2
+        assert again["attestations_already_present"] == 4
         with WorkLibrary(dest / "works.sqlite3") as lib:
             store = DocumentaryAttestations(CitationRegistry(lib.db))
             for receipt in receipts:
@@ -89,12 +106,45 @@ def exercise(resolver, expected_sha):
                 assert evidence["rights_document"]["status"] == "attestation_found"
                 assert evidence["rights_use"]["status"] == "missing"
                 assert evidence["auto_publish"] is False
+            items = [locked(text, cid=f"A{i:04d}-C001", title=f"Fixture {i}", revision=i+7)
+                     for i, text in enumerate(raws, 1)]
+            req = request(*items)
+            owners = {item["id"]: item["id"].split("-")[0] for item in items}
+            pages = {(item["wiki_title"], item["revision"]): text for item, text in zip(items, raws)}
+            def never_retrieve(case):
+                raise AssertionError("Prepared portable candidates must not search for a correspondence")
+            audit = SimpleNamespace(document=lambda *_: doc, publication={})
+            retrieval = SimpleNamespace(client=SimpleNamespace(events=[]), retrieve=never_retrieve)
+            handoff = prepare_handoff(req, CitationRegistry(lib.db), retrieval,
+                                      lambda title, rev: pages[title, rev], audit, search_missing=False)
+            candidates = published.prepare(req, handoff, published.bridge.digest(handoff),
+                                           req["source_lock_sha256"], items, owners)
+            assert len(candidates) == 2 and not handoff["packets"]
+        # The actual pinned subprocess returns compact evidence, which the kit
+        # projects and the separately packaged validator checks independently.
+        today = datetime.now(timezone.utc).date().isoformat()
+        outcome = published.query_portable_reviews(ROOT, resolver, dest, candidates,
+            target_policy_sha256="1"*64, as_of=today)
+        assert not outcome["pending"] and len(outcome["evidence"]) == 2
+        assert outcome["publication_authorized"] is False
+        for cand, page in zip(candidates, ("12", "28")):
+            proof = outcome["evidence"][cand["item"]["id"]]
+            params = independent.verify_portable_evidence(
+                proof, req["source_lock_sha256"], cand["item"], cand["page_id"],
+                target_policy_sha256="1"*64, as_of=today)["parameters"]
+            actual = {p["name"]: p["value"] for p in params}
+            assert actual["page"] == page and actual["quote"] == cand["plain_quote"]
+            assert actual["work"] == "Synthetic work"
+        with WorkLibrary(dest / "works.sqlite3") as lib:
             with lib.db:
                 lib.db.execute("DELETE FROM documentary_attestations_v1")
+        pending = published.query_portable_reviews(ROOT, resolver, dest, candidates,
+            target_policy_sha256="1"*64, as_of=today)
+        assert not pending["evidence"] and len(pending["pending"]) == 2
         restored = auto.import_received(ROOT, resolver, dest, raw, sha)
         assert not restored.get("import_skipped", False)
-        assert restored["attestations_inserted"] == 2
-    print("Enriched transport: v1/v2 pinned export, encrypted snapshot, atomic import, cache and evidence recovery passed; synthetic only")
+        assert restored["attestations_inserted"] == 4
+    print("Enriched transport and portable projection: pinned export/query, encrypted snapshot, atomic import, cache recovery and independent verification passed; synthetic only")
 
 
 if __name__ == "__main__":
