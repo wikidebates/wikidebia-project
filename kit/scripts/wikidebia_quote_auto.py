@@ -229,12 +229,13 @@ def potential_mia_link(item):
     return _MIA_LINK.fullmatch(link) is not None
 
 
-def _configured_registry(project, env, *, require_enriched_remote=False):
+def _configured_registry(project, env, *, require_enriched_remote=False, synchronize=True):
     """Resolve and synchronize using the existing transport and import cache.
 
     Call only after establishing that private access is needed. For a current
     portable decision, a configured remote must carry documentary evidence;
-    a legacy remote snapshot cannot establish its current scope.
+    a legacy remote snapshot cannot establish its current scope. Offline
+    review/application checks only consult the already imported local state.
     """
     root = env.get("WIKIDEBIA_QUOTE_RESOLVER_ROOT")
     state = env.get("WIKIDEBIA_QUOTE_RESOLVER_STATE")
@@ -246,7 +247,7 @@ def _configured_registry(project, env, *, require_enriched_remote=False):
         "private_https" if url and not url.endswith(".enc") else "encrypted_snapshot")
     remote = bool(url or key or env.get("WIKIDEBIA_QUOTE_RECEIPTS_TRANSPORT"))
     default = project / ".state/quote-resolver"
-    if remote and (not key or bundle or sha or
+    if synchronize and remote and (not key or bundle or sha or
                    transport not in {"encrypted_snapshot", "private_https"} or
                    (transport == "private_https" and not url)):
         raise bridge.QuoteBridgeError("incomplete_private_quote_relay_configuration")
@@ -264,7 +265,10 @@ def _configured_registry(project, env, *, require_enriched_remote=False):
     mode = env.get("WIKIDEBIA_QUOTE_RESOLVER_MODE", "integrated")
     if mode not in runner.MODES:
         raise bridge.QuoteBridgeError("invalid_automatic_quote_mode")
-    if remote:
+    if not synchronize:
+        runner._private_state(state, project, resolver, "prepared")
+        transfer = None
+    elif remote:
         if transport == "encrypted_snapshot":
             from wikidebia_quote_receipt_snapshot import fetch, DEFAULT_URL
             url = url or DEFAULT_URL
@@ -408,12 +412,13 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
 
 
 
-def check_portable_registry(project, arguments, lock_sha, *, environ=None):
+def check_portable_registry(project, arguments, lock_sha, *, environ=None, synchronize=False):
     """Compare selected portable evidence to one current registry query.
 
     No new correspondence search, source download, editorial decision or model
-    call. The registry can be refreshed by the configured private transport;
-    the only changes allowed here are its existing transactional import/cache.
+    call. Review/application checks are local; immediately before new
+    English writes, refresh through the configured private transport. The
+    only changes allowed here are the existing transactional import/cache.
     A successful result says the selected documentary reviews still match,
     not that their underlying legal or textual claims were newly researched.
     """
@@ -441,7 +446,7 @@ def check_portable_registry(project, arguments, lock_sha, *, environ=None):
         return None
     project = Path(project).resolve()
     settings = _configured_registry(project, os.environ if environ is None else environ,
-                                    require_enriched_remote=True)
+                                    require_enriched_remote=True, synchronize=synchronize)
     if settings is None:
         raise bridge.QuoteBridgeError("portable_registry_configuration_required")
     resolver, state, _, _, _ = settings
@@ -473,7 +478,7 @@ def check_portable_registry(project, arguments, lock_sha, *, environ=None):
             "fresh_documentary_verification": False}
 
 
-def check_portable_package(project, root):
+def check_portable_package(project, root, *, synchronize=False):
     """Check portable quotations in an existing sealed release, if any."""
     root = Path(root)
     path = root / "data/en_content_lock.json"
@@ -485,7 +490,7 @@ def check_portable_package(project, root):
                for a in arguments for q in a.get("citations") or []):
         return None
     lock_sha = hashlib.sha256((root / "data/fr_content_lock.json").read_bytes()).hexdigest()
-    return check_portable_registry(project, arguments, lock_sha)
+    return check_portable_registry(project, arguments, lock_sha, synchronize=synchronize)
 
 
 def main(argv=None):
