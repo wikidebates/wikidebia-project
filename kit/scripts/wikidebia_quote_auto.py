@@ -398,7 +398,8 @@ def _configured_registry(project, env, *, require_enriched_remote=False, synchro
 
 
 def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
-                       retrieval_budget=300):
+                       retrieval_budget=300, citation_ids=None, registry_settings=None,
+                       query_documentary=True):
     """Lookup eligible MIA receipts first; search only exact misses, never failures.
 
     An unconfigured installation retains the explicit manual workflow. No
@@ -411,16 +412,24 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
         "WIKIDEBIA_QUOTE_RESOLVER_STATE", "WIKIDEBIA_QUOTE_RECEIPTS_BUNDLE",
         "WIKIDEBIA_QUOTE_RECEIPTS_SHA256", "WIKIDEBIA_QUOTE_RECEIPTS_URL",
         "WIKIDEBIA_QUOTE_RECEIPTS_KEY", "WIKIDEBIA_QUOTE_RECEIPTS_TRANSPORT"))
-    if not configured and not (project / ".state/quote-resolver/works.sqlite3").is_file():
+    if registry_settings is None and not configured and not (project / ".state/quote-resolver/works.sqlite3").is_file():
         return None
     workspace, lock, items, owners = bridge.snapshot(project, debate, work)
     eligible = {item["id"] for item in items if potential_mia_link(item)}
+    if citation_ids is not None:
+        selected = set(citation_ids)
+        if not selected or not selected <= eligible:
+            raise bridge.QuoteBridgeError("invalid_prepared_correspondence_resume_selection")
+        eligible = selected
     if not eligible:
         return None
-    settings = _configured_registry(project, env)
+    settings = registry_settings if registry_settings is not None else _configured_registry(project, env)
     if settings is None:
         return None
     resolver, state, mode, transfer, transport = settings
+    if citation_ids is not None:
+        # Only a targeted continuation can use this option; never search again.
+        mode = "prepared"
     documentary_available = (published.contract.PORTABLE_ACTIVE and
                              _documentary_registry_available(project, resolver, state, transfer, transport))
     kwargs = dict(resolver_root=resolver, state=state, retrieval_budget=retrieval_budget)
@@ -437,7 +446,8 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     # Retain full occurrence accounting, but do not send unrelated citations
     # to the resolver. These go directly through the ordinary AI route.
     rows = {item["id"]: "ai_translation_required" for item in items
-            if item["id"] not in eligible}
+            if item["id"] not in eligible and citation_ids is None}
+    known_correspondences = {}
     candidates = []
     candidate_values = []
 
@@ -455,6 +465,11 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
                     raise bridge.QuoteBridgeError("automatic_quote_coverage_mismatch")
                 seen.add(cid)
                 rows[cid] = row["state"]
+                reason = (row.get("evidence") or {}).get("reason", "")
+                if row["state"] == "retry_documentary" and reason.startswith("prepared_correspondence_"):
+                    known_correspondences[cid] = {"sha256": bridge.digest(row), "reason": reason,
+                        "handoff_sha256": batch["handoff_sha256"],
+                        "handoff_path": str(batch["handoff_path"])}
                 if (row["state"] == "insufficient_evidence" and
                         (row.get("evidence") or {}).get("reason") ==
                         "prepared_receipt_not_found_search_not_run"):
@@ -487,7 +502,7 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     if bridge.snapshot(project, debate, work) != (workspace, lock, items, owners):
         raise bridge.QuoteBridgeError("automatic_quote_source_changed")
     portable_reuse = None
-    if documentary_available and candidate_values:
+    if documentary_available and candidate_values and query_documentary:
         contract = published.contract
         outcome = published.query_portable_reviews(project, resolver, state, candidate_values,
             target_policy_sha256=contract.documentary_policy_sha256(),
@@ -524,6 +539,8 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
               "lookup": lookup, "search": searched, "counters": counters,
               "candidates": candidates, "rights": "unreviewed",
               "publication_authorized": False, "translation_mutated": False}
+    if known_correspondences:
+        report["known_correspondences"] = known_correspondences
     if portable_reuse is not None:
         report["portable_reuse"] = portable_reuse
     path = published.write_private(workspace, report, "automatic-report")
@@ -533,6 +550,9 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
             "candidate_hashes": {candidate["id"]: candidate["candidate_sha256"] for candidate in candidates},
             **counters,
             "publication_authorized": False}
+    if known_correspondences:
+        result["known_correspondence_hashes"] = {cid: value["sha256"] for cid, value in known_correspondences.items()}
+        result["known_correspondence_reasons"] = dict(Counter(value["reason"] for value in known_correspondences.values()))
     if portable_reuse is not None:
         result["portable_reuse"] = portable_reuse
     return result

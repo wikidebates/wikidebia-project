@@ -781,7 +781,7 @@ def _instructions(review_type: str, debate_id: str, work_id: str | None, editabl
             "Pour un résumé historique, un ratio EN/FR hors 0,60–1,45 est un signal de revue et non un objectif de réécriture ; attestez l’équivalence et fournissez `summary_ratio_exception_rationale` lorsque le ratio reste hors plage.",
             "Avant de traduire les citations MIA, suivre GUIDE_QUOTE_RESOLVER_BRIDGE.md : mode anticipé ou intégré avec le même registre de reçus. Une preuve contestée doit être signalée; aucune panne ni absence de reçu ne prouve l'absence d'une traduction publiée.",
             "Si la préparation automatique des citations est configurée, consultez d’abord le bilan privé quote_preparation du Work. Les preuves complètes exactement réutilisées sont déjà intégrées avant le ZIP : ne recherchez ni retraduisez ni refaites leurs revues d’édition, d’attribution, de droits ou de complétude. Pour les autres, distinguez correspondance manquante, revalidation échouée et attestation documentaire réellement absente; ne transformez pas un problème de droits en recherche de correspondance. Conservez les cas non résolus en attente et poursuivez les autres champs; n’étendez pas spontanément le mandat Codex à de nouvelles recherches de droits. La finalisation reste soumise aux preuves requises. Toute nouvelle sélection dans un ZIP déjà préparé utilise le remplacement contrôlé du guide.",
-            "Dans le contexte reports/en_quote_documentary_pending.json, les identifiants déclarés correspondent à des passages déjà retrouvés mais non sélectionnés. Laissez exactement leurs lignes de citation vierges, sans traduction IA ni nouvelle recherche. Complétez les autres champs, conservez la revue au statut draft et ne déclarez pas les attestations globales acquises si elles ne le sont pas. Le kit conservera ce brouillon en attente, sans finalisation. Si reports/en_quote_documentary_resume.json est présent, les citations indiquées ont été intégrées mécaniquement dans le brouillon conservé : ne refaites aucun champ déjà traité; complétez uniquement les attestations encore manquantes, dont les secondes revues explicitement indiquées.",
+            "Dans le contexte reports/en_quote_documentary_pending.json, les identifiants de candidate_hashes et known_correspondence_hashes correspondent à des passages déjà retrouvés ou des dossiers réservés, mais non sélectionnés. Laissez exactement leurs lignes de citation vierges, sans traduction IA ni nouvelle recherche. Complétez les autres champs, conservez la revue au statut draft et ne déclarez pas les attestations globales acquises si elles ne le sont pas. Le kit conservera ce brouillon en attente, sans finalisation. Si reports/en_quote_documentary_resume.json est présent, les citations indiquées ont été intégrées mécaniquement dans le brouillon conservé : ne refaites aucun champ déjà traité; complétez uniquement les attestations encore manquantes, dont les secondes revues explicitement indiquées.",
             "Conservez exactement published_quote_contract, quote_uniqueness_policy, quote_public_index_sha256 et published_quote_withdrawals ainsi que translation_origin, published_quote_evidence et les valeurs traduites de chaque citation publiée présélectionnée. Ne refaites pas les attestations explicites déjà reprises; complétez uniquement celles réellement manquantes (dont la seconde revue motivée si ratio lexical faible), et signalez une preuve contestée au lieu de la supprimer ou de la remplacer dans le ZIP. Toute nouvelle sélection se fait localement.",
             "Dans tous les titres anglais, utilisez exclusivement l’apostrophe droite ASCII `'` pour les possessifs et contractions. Les apostrophes typographiques `’`, `‘`, `ʼ` ou `＇` sont non conformes, y compris dans la traduction d’un titre historique.",
             "Pour toute nouvelle source ajoutée dans `data/sources_en_working.json`, renseignez `verification.verified_at`, `verification.primary_source` (booléen explicite) et `verification.notes` en plus des attestations de langue/auteur. Les anciennes clés `checked_at`, `method` et `note` ne doivent plus être émises par un nouveau paquet ; elles restent lisibles uniquement pour compatibilité avec une revue déjà préparée.",
@@ -1680,22 +1680,32 @@ def _documentary_plan(workspace, state, review, preparation):
     """Make the exact occurrence allowlist visible without including source dossiers."""
     from wikidebia_published_quote_contract import PORTABLE_ACTIVE
     from wikidebia_translation_review import _blank_citation
-    if not PORTABLE_ACTIVE or not preparation or "portable_reuse" not in preparation:
+    if not PORTABLE_ACTIVE or not preparation:
+        return None
+    known = preparation.get("known_correspondence_hashes") or {}
+    if "portable_reuse" not in preparation and not known:
         return None
     _, rows = _documentary_draft_rows(review)
     withdrawn = {r.get("citation_id") for r in review.get("published_quote_withdrawals") or []}
     candidates = {}
-    for cid, sha in preparation["candidate_hashes"].items():
+    reservations = {}
+    prepared = preparation["candidate_hashes"] if "portable_reuse" in preparation else {}
+    if set(prepared) & set(known):
+        raise WorkflowError("Correspondance préparée et reçu contradictoires")
+    for cid, sha in {**prepared, **known}.items():
         if cid not in rows:
             raise WorkflowError("Occurrence documentaire absente du brouillon")
         row = rows[cid][1]
         if cid not in withdrawn and isinstance(row.get("source"), dict) and row == _blank_citation(row["source"]):
-            candidates[cid] = sha
-    if not candidates:
+            (reservations if cid in known else candidates)[cid] = sha
+    if not candidates and not reservations:
         return None
-    return {"schema": "wikidebia-quote-documentary-plan-1", "work_id": state["work_id"],
+    result = {"schema": "wikidebia-quote-documentary-plan-1", "work_id": state["work_id"],
             "source_lock_sha256": _sha256_file(workspace / "content-reviewed-copy/data/fr_content_lock.json"),
             "candidate_hashes": candidates, "publication_authorized": False}
+    if reservations:
+        result["known_correspondence_hashes"] = reservations
+    return result
 
 
 def _deferred_documentary_return(state, base, manifest, files):
@@ -1711,13 +1721,19 @@ def _deferred_documentary_return(state, base, manifest, files):
         return None
     plan = load_json(base / QUOTE_DOCUMENTARY_PLAN, "plan documentaire local")
     expected = plan.get("candidate_hashes")
-    prepared = (state.get("quote_preparation") or {}).get("candidate_hashes") or {}
-    if (set(plan) != {"schema", "work_id", "source_lock_sha256", "candidate_hashes", "publication_authorized"}
+    known = plan.get("known_correspondence_hashes", {})
+    preparation = state.get("quote_preparation") or {}
+    prepared = preparation.get("candidate_hashes") or {}
+    known_prepared = preparation.get("known_correspondence_hashes") or {}
+    fields = {"schema", "work_id", "source_lock_sha256", "candidate_hashes", "publication_authorized"}
+    if (set(plan) not in (fields, fields | {"known_correspondence_hashes"})
             or plan["schema"] != "wikidebia-quote-documentary-plan-1"
             or plan["work_id"] != state["work_id"] or plan["publication_authorized"] is not False
             or plan["source_lock_sha256"] != _sha256_file(base / "content-reviewed-copy/data/fr_content_lock.json")
-            or not isinstance(expected, dict) or not expected
-            or any(not is_digest(sha) or prepared.get(cid) != sha for cid, sha in expected.items())):
+            or not isinstance(expected, dict) or not isinstance(known, dict)
+            or not (expected or known) or set(expected) & set(known)
+            or any(not is_digest(sha) or prepared.get(cid) != sha for cid, sha in expected.items())
+            or any(not is_digest(sha) or known_prepared.get(cid) != sha for cid, sha in known.items())):
         raise WorkflowError("Plan documentaire local divergent")
     editable = _review_editable_row(manifest, EN_REVIEW_PATH)
     if editable is None or _review_editable_row(manifest, EN_SOURCES_PATH) is None:
@@ -1746,25 +1762,31 @@ def _deferred_documentary_return(state, base, manifest, files):
         if new[cid][0] != page or new[cid][1].get("source") != row.get("source"):
             raise WorkflowError("Source de citation du brouillon documentaire modifiée : " + cid)
     pending = {}
-    for cid, sha in expected.items():
+    reservations = {}
+    for cid, sha in {**expected, **known}.items():
         if cid not in old:
             raise WorkflowError("Occurrence documentaire absente : " + cid)
         row = old[cid][1]
         # A separately authorized local selection may have replaced the
         # outgoing package, but never a substitution made in the returned ZIP.
         evidence = row.get("published_quote_evidence") or {}
-        if row.get("translation_origin") == "published_translation" and evidence.get("candidate_sha256") == sha:
+        if cid in expected and row.get("translation_origin") == "published_translation" and evidence.get("candidate_sha256") == sha:
             continue
         if (not isinstance(row.get("source"), dict) or row != _blank_citation(row["source"])
                 or new[cid][1] != row):
             raise WorkflowError("Citation documentaire en attente modifiée dans le ZIP : " + cid)
-        pending[cid] = sha
+        (reservations if cid in known else pending)[cid] = sha
     # Ensure the second editable file is at least a readable JSON object.
     # No partial draft is declared semantically or bibliographically valid.
     sources = json.loads(files[_review_editable_row(manifest, EN_SOURCES_PATH)["package_path"]])
     if not isinstance(sources, dict):
         raise WorkflowError("Registre anglais du brouillon documentaire invalide")
-    return {**plan, "candidate_hashes": pending} if pending else None
+    if not pending and not reservations:
+        return None
+    result = {**plan, "candidate_hashes": pending}
+    if "known_correspondence_hashes" in plan:
+        result["known_correspondence_hashes"] = reservations
+    return result
 
 
 def _park_documentary_return(state, base, manifest, plan):
@@ -1828,9 +1850,27 @@ def _resume_documentary_translation(project_root, state):
             raise WorkflowError("La source française de la reprise documentaire a changé")
         items, owners = bridge.locked_items(*inputs)
         indexed = bridge.unique_rows(items, "id")
-        hashes = plan["candidate_hashes"]
-        if not hashes:
+        hashes = dict(plan["candidate_hashes"])
+        known = plan.get("known_correspondence_hashes", {})
+        if not hashes and not known:
             raise WorkflowError("Reprise documentaire vide")
+        settings = None
+        if known:
+            settings = _configured_registry(project_root, os.environ, require_enriched_remote=True)
+            if settings is None:
+                raise WorkflowError("Registre privé requis pour la reprise documentaire")
+            if set(known) & set(hashes) or not set(known) <= set(indexed):
+                raise WorkflowError("Réservation documentaire divergente")
+            # Only the previously reserved occurrences are reconsulted, and
+            # only in prepared mode. Their new receipts must establish the
+            # actual candidate identity; the old metadata hash is not proof.
+            from wikidebia_quote_auto import prepare_configured
+            resolved = prepare_configured(project_root, debate, work, citation_ids=set(known),
+                registry_settings=settings, query_documentary=False)
+            ready = (resolved or {}).get("candidate_hashes", {})
+            if set(ready) != set(known):
+                return state
+            hashes.update(ready)
         candidates = []
         directory = workspace / "audits/quote-resolver/published-quotes/candidate"
         for cid, sha in sorted(hashes.items()):
@@ -1845,7 +1885,8 @@ def _resume_documentary_translation(project_root, state):
                     or candidate["page_id"] != owners[cid] or candidate["source_lock_sha256"] != lock):
                 raise WorkflowError("Candidat documentaire conservé divergent")
             candidates.append(candidate)
-        settings = _configured_registry(project_root, os.environ, require_enriched_remote=True)
+        if settings is None:
+            settings = _configured_registry(project_root, os.environ, require_enriched_remote=True)
         if settings is None:
             raise WorkflowError("Registre privé requis pour la reprise documentaire")
         resolver, registry_state, _, _, _ = settings
@@ -1961,7 +2002,7 @@ def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, c
         if plan is not None:
             write_json(workspace / QUOTE_DOCUMENTARY_PLAN, plan)
             context.append(QUOTE_DOCUMENTARY_PLAN)
-            counts["quote_documentary_pending"] = len(plan["candidate_hashes"])
+            counts["quote_documentary_pending"] = len(plan["candidate_hashes"]) + len(plan.get("known_correspondence_hashes", {}))
     return create_review_package(
         project_root, state,
         review_type="en_translation_correction" if correction else "en_translation_review",
