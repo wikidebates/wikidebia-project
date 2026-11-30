@@ -27,7 +27,8 @@ def exercise(resolver, expected_sha):
     from alignment_store import document_identity
     from citation_registry import CitationRegistry, fingerprint
     from documentary_attestations import COMMON_EDITION_FIELDS, DocumentaryAttestations, SCHEMA
-    from documentary_preparation import REPLY, plan_reviews, record_planned_reply, request_for, summarize
+    from documentary_preparation import (REPLY, plan_reviews, record_planned_reply, summarize,
+                                          write_receipt_plan)
     from test_citation_registry import RAW, QUOTE, ENGLISH, candidate, document, ref, review
     from work_library import WorkLibrary
 
@@ -65,10 +66,16 @@ def exercise(resolver, expected_sha):
             today = datetime.now(timezone.utc).date().isoformat()
             rights_scope = {"kind": "rights_document", "target_origin": "https://en.wikidebates.org",
                             "target_policy_sha256": policy}
-            plan_request = request_for(receipts, target_origin=rights_scope["target_origin"],
-                                       target_policy_sha256=policy)
-            plan = plan_reviews(reg, plan_request, as_of=today)
-            assert summarize(plan)["missing_by_kind"] == {"edition": 1, "rights_document": 1, "passage": 2}
+            options = {"target_origin": rights_scope["target_origin"],
+                       "target_policy_sha256": policy, "include_retention": False}
+            summary = write_receipt_plan(reg, receipts, state / "outgoing", options)
+            plan_path = Path(summary["plan_path"])
+            plan = json.loads(plan_path.read_text())
+            plan_request = plan["request"]
+            assert fingerprint(plan) == summary["plan_sha256"]
+            assert plan_path.stat().st_mode & 0o077 == 0
+            assert summary["missing_by_kind"] == {"edition": 1, "rights_document": 1, "passage": 2}
+            assert write_receipt_plan(reg, receipts, state / "outgoing", options) == summary
             pages = dict(zip(receipts, ("12", "28")))
             reviews = []
             for task_sha, task in plan["tasks"].items():
