@@ -326,3 +326,7 @@ Les changelogs complets des deux branches 0.4.64 sont conservés sous `branch_hi
 - Contrôle des noms d’auteurs et des annotations de crédit ; pas de normalisation automatique ni de découpage des noms d’organismes.
 - Revue contextuelle des résumés directs ; préservation des attributions nécessaires et des textes verrouillés.
 - Tests ciblés, norme 1.2.93, validation de livraison requise avant fusion.
+
+## Projection documentaire portable expérimentale — 30 novembre 2026
+
+- Contrat de vérification indépendant, identique au kit, recalculant les valeurs bibliographiques et les revues à partir des attestations portables et des reçus d'origine. L'enveloppe historique active est inchangée ; aucune activation du nouveau profil.
