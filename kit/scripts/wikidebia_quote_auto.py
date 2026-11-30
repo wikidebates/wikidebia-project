@@ -229,15 +229,13 @@ def potential_mia_link(item):
     return _MIA_LINK.fullmatch(link) is not None
 
 
-def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
-                       retrieval_budget=300):
-    """Lookup eligible MIA receipts first; search only exact misses, never failures.
+def _configured_registry(project, env, *, require_enriched_remote=False):
+    """Resolve and synchronize using the existing transport and import cache.
 
-    An unconfigured installation retains the explicit manual workflow. No
-    candidate becomes a translation or a rights attestation automatically.
+    Call only after establishing that private access is needed. For a current
+    portable decision, a configured remote must carry documentary evidence;
+    a legacy remote snapshot cannot establish its current scope.
     """
-    env = os.environ if environ is None else environ
-    project = Path(project).resolve()
     root = env.get("WIKIDEBIA_QUOTE_RESOLVER_ROOT")
     state = env.get("WIKIDEBIA_QUOTE_RESOLVER_STATE")
     bundle = env.get("WIKIDEBIA_QUOTE_RECEIPTS_BUNDLE")
@@ -248,15 +246,6 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
         "private_https" if url and not url.endswith(".enc") else "encrypted_snapshot")
     remote = bool(url or key or env.get("WIKIDEBIA_QUOTE_RECEIPTS_TRANSPORT"))
     default = project / ".state/quote-resolver"
-    # An unconfigured workflow keeps its previous fast path. With any private
-    # configuration, inspect the locked citations before validating credentials,
-    # opening private state, downloading/importing receipts or running the resolver.
-    if not any((state, bundle, sha, remote)) and not (default / "works.sqlite3").is_file():
-        return None
-    workspace, lock, items, owners = bridge.snapshot(project, debate, work)
-    eligible = {item["id"] for item in items if potential_mia_link(item)}
-    if not eligible:
-        return None
     if remote and (not key or bundle or sha or
                    transport not in {"encrypted_snapshot", "private_https"} or
                    (transport == "private_https" and not url)):
@@ -282,9 +271,40 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
         else:
             from wikidebia_quote_receipt_relay import fetch
         raw, remote_sha = fetch(url, key)
+        if require_enriched_remote:
+            from wikidebia_quote_receipt_relay import bundle_counts
+            if "attestations" not in bundle_counts(raw):
+                raise bridge.QuoteBridgeError("portable_registry_requires_enriched_snapshot")
         transfer = import_received(project, resolver, state, raw, remote_sha)
     else:
         transfer = import_bundle(project, resolver, state, bundle, sha) if bundle else None
+    return resolver, state, mode, transfer, transport if remote else "local"
+
+
+def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
+                       retrieval_budget=300):
+    """Lookup eligible MIA receipts first; search only exact misses, never failures.
+
+    An unconfigured installation retains the explicit manual workflow. No
+    candidate becomes a translation or a rights attestation automatically.
+    """
+    env = os.environ if environ is None else environ
+    project = Path(project).resolve()
+    # Do not open private state or validate credentials for non-MIA Works.
+    configured = any(env.get(name) for name in (
+        "WIKIDEBIA_QUOTE_RESOLVER_STATE", "WIKIDEBIA_QUOTE_RECEIPTS_BUNDLE",
+        "WIKIDEBIA_QUOTE_RECEIPTS_SHA256", "WIKIDEBIA_QUOTE_RECEIPTS_URL",
+        "WIKIDEBIA_QUOTE_RECEIPTS_KEY", "WIKIDEBIA_QUOTE_RECEIPTS_TRANSPORT"))
+    if not configured and not (project / ".state/quote-resolver/works.sqlite3").is_file():
+        return None
+    workspace, lock, items, owners = bridge.snapshot(project, debate, work)
+    eligible = {item["id"] for item in items if potential_mia_link(item)}
+    if not eligible:
+        return None
+    settings = _configured_registry(project, env)
+    if settings is None:
+        return None
+    resolver, state, mode, transfer, transport = settings
     kwargs = dict(resolver_root=resolver, state=state, retrieval_budget=retrieval_budget)
     lookup = runner.prepare(project, debate, work, mode="prepared",
                             audit_budget=audit_budget, citation_ids=eligible, **kwargs)
@@ -370,7 +390,7 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     report = {"schema": "wikidebia-automatic-quote-preparation-1", "source_lock_sha256": lock,
               "mode": mode, "states": dict(Counter(rows.values())),
               "occurrence_states": rows,
-              "receipt_import": transfer, "receipt_transport": transport if remote else "local",
+              "receipt_import": transfer, "receipt_transport": transport,
               "lookup": lookup, "search": searched, "counters": counters,
               "candidates": candidates, "rights": "unreviewed",
               "publication_authorized": False, "translation_mutated": False}
@@ -385,6 +405,87 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     if portable_reuse is not None:
         result["portable_reuse"] = portable_reuse
     return result
+
+
+
+def check_portable_registry(project, arguments, lock_sha, *, environ=None):
+    """Compare selected portable evidence to one current registry query.
+
+    No new correspondence search, source download, editorial decision or model
+    call. The registry can be refreshed by the configured private transport;
+    the only changes allowed here are its existing transactional import/cache.
+    A successful result says the selected documentary reviews still match,
+    not that their underlying legal or textual claims were newly researched.
+    """
+    contract = published.contract
+    selected, candidates = {}, []
+    for argument in arguments:
+        for row in argument.get("citations") or []:
+            proof = row.get("published_quote_evidence")
+            if not isinstance(proof, dict) or "documentary_proof" not in proof:
+                continue
+            cid = row.get("id")
+            if (not isinstance(cid, str) or cid in selected
+                    or row.get("translation_origin") != "published_translation"):
+                raise bridge.QuoteBridgeError("portable_registry_occurrence_mismatch")
+            candidate = proof.get("candidate") or {}
+            item = candidate.get("item")
+            if not isinstance(item, dict) or item.get("id") != cid:
+                raise bridge.QuoteBridgeError("portable_registry_occurrence_mismatch")
+            # At finalization and publication the existing independent contract
+            # also verifies the actual French import and the rendered fields.
+            contract.verify_evidence(proof, lock_sha, item, argument["id"])
+            selected[cid] = proof
+            candidates.append(candidate)
+    if not selected:
+        return None
+    project = Path(project).resolve()
+    settings = _configured_registry(project, os.environ if environ is None else environ,
+                                    require_enriched_remote=True)
+    if settings is None:
+        raise bridge.QuoteBridgeError("portable_registry_configuration_required")
+    resolver, state, _, _, _ = settings
+    outcome = published.query_portable_reviews(
+        project, resolver, state, candidates,
+        target_policy_sha256=contract.documentary_policy_sha256(),
+        as_of=contract.documentary_today())
+    refused = set(selected) - set(outcome["evidence"])
+    for cid, wrapper in outcome["evidence"].items():
+        if cid not in selected:
+            raise bridge.QuoteBridgeError("portable_registry_occurrence_mismatch")
+        fresh = contract.lockable_portable_evidence(wrapper)
+        previous = selected[cid]
+        # A later consultation day changes only this date and the outer
+        # digest. Compare every other field, including the original evidence
+        # and all scope references. Never rewrite the signed review or lock.
+        def comparable(value):
+            import copy
+            result = copy.deepcopy(value)
+            del result["evidence_sha256"]
+            del result["documentary_proof"]["applicability"]["as_of"]
+            return result
+        if comparable(fresh) != comparable(previous):
+            refused.add(cid)
+    if refused:
+        raise bridge.QuoteBridgeError(
+            "portable_registry_review_required: " + ", ".join(sorted(refused)))
+    return {"checked": len(selected), "publication_authorized": False,
+            "fresh_documentary_verification": False}
+
+
+def check_portable_package(project, root):
+    """Check portable quotations in an existing sealed release, if any."""
+    root = Path(root)
+    path = root / "data/en_content_lock.json"
+    if not path.is_file():
+        return None
+    arguments = bridge.load_json(path).get("arguments") or []
+    if not any(isinstance(q.get("published_quote_evidence"), dict)
+               and "documentary_proof" in q["published_quote_evidence"]
+               for a in arguments for q in a.get("citations") or []):
+        return None
+    lock_sha = hashlib.sha256((root / "data/fr_content_lock.json").read_bytes()).hexdigest()
+    return check_portable_registry(project, arguments, lock_sha)
 
 
 def main(argv=None):
