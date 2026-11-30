@@ -2,11 +2,12 @@
 
 This is a fail-closed bridge while selective rendering/publication is being
 implemented. A sealed exhaustive scope can use the existing translation path.
-A partial or deferred scope is retained but cannot fall back to exhaustive
-translation, retrieval, generation or publication.
+Selective scopes can prepare local English drafts and documentary work only.
+Finalization, rendering and publication remain fail-closed for partial scopes.
 """
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -250,4 +251,109 @@ def require_legacy_compatible_scope(project_root: Path, workspace: Path,
             " scellé : exécution sélective pas encore activée. "
             "Ne pas lancer une traduction intégrale ni une recherche documentaire hors périmètre."
         )
+    return receipt
+
+
+def require_draft_scope(project_root: Path, workspace: Path, meta: Mapping[str, Any],
+                        source: Path, normalization: Mapping[str, Any] | None = None) -> dict | None:
+    receipt = verify_scope(project_root, workspace, meta, source, normalization)
+    if receipt is not None and receipt["scope"] == "deferred":
+        raise RelevanceError("Périmètre anglais différé : aucun brouillon ni travail documentaire autorisé")
+    return receipt if receipt is not None and receipt["scope"] == "selective" else None
+
+
+def _usage_selected(usage: Mapping[str, Any], receipt: Mapping[str, Any]) -> bool:
+    selected = receipt["execution_plan"]["argument_translation_ids"]
+    identity = usage.get("entity_id") or usage.get("page_id")
+    return (usage.get("entity_type") == "debate" or identity in {"debate", receipt["debate_id"]}
+            or identity in selected)
+
+
+def scoped_vocabulary(vocabulary: Mapping[str, Any], receipt: Mapping[str, Any]) -> dict:
+    """Only terms used by the debate or argument pages actually being translated."""
+    entries = []
+    for row in vocabulary.get("entries") or []:
+        usages = [copy.deepcopy(u) for u in row.get("usages") or [] if _usage_selected(u, receipt)]
+        if usages:
+            entries.append({**copy.deepcopy(row), "usages": usages,
+                            "usage_count_in_debate": sum(u.get("entity_type") == "argument"
+                                                         for u in usages)})
+    return {**vocabulary, "entries": entries}
+
+
+def target_label_identities(receipt: Mapping[str, Any]) -> dict:
+    graph = receipt["preview"]["target_graph"]
+    result = {
+        "root:" + row["id"]: ("debate", row["node_id"], row["branch"])
+        for row in graph["occurrences"] if row["parent_occurrence_id"] is None
+    }
+    result.update({
+        "edge:" + row["id"]: (row["parent_node_id"], row["child_node_id"], row["relation"])
+        for row in graph["relations"]
+    })
+    return result
+
+
+def scoped_relation_labels(source: Path, registry: Mapping[str, Any],
+                           receipt: Mapping[str, Any]) -> list[dict]:
+    from wikidebia_translation_source import relation_labels_from_source
+    original = {row["id"]: row for row in relation_labels_from_source(source)}
+    nodes = {row["id"]: row for row in registry["graph"]["nodes"]}
+    rows = []
+    for identity, (parent, child, relation) in target_label_identities(receipt).items():
+        previous = original.get(identity)
+        if previous is not None:
+            if (previous["source_page_id"], previous["target_node_id"], previous["relation"]) != (
+                    parent, child, relation):
+                raise RelevanceError("Source relation label identity changed")
+            source_text = previous["source_text"]
+        else:
+            # A genuinely new target relation has no historical contextual label.
+            # Use the reviewed French proposition as the starting point, not the
+            # old parent's label. The new placement still needs editorial review.
+            source_text = nodes[child]["fr"].get("displayed_title")
+            if not isinstance(source_text, str) or not source_text.strip():
+                raise RelevanceError("Missing French proposition for new target relation")
+        rows.append({"id": identity, "source_page_id": parent, "target_node_id": child,
+                     "relation": relation, "source_text": source_text,
+                     "translated_text": "", "equivalent_to_french": False, "review_note": ""})
+    return rows
+
+
+def assert_draft_coverage(review: Mapping[str, Any], receipt: Mapping[str, Any] | None) -> None:
+    """Reject missing, foreign, or duplicate page/unit/label identities before work."""
+    binding = review.get("translation_scope_receipt_sha256")
+    if receipt is None:
+        if binding is not None:
+            raise RelevanceError("Selective draft without verified scope")
+        return
+    if binding != receipt["receipt_sha256"]:
+        raise RelevanceError("English draft belongs to another selected scope")
+    wanted = set(receipt["execution_plan"]["argument_translation_ids"])
+    ids = [row["id"] for row in review.get("arguments") or []]
+    if set(ids) != wanted or len(ids) != len(wanted):
+        raise RelevanceError("English draft arguments differ from selected scope")
+    units = review.get("review_units") or []
+    unit_ids = [row["id"] for row in units]
+    covered = [nid for row in units for nid in row["page_ids"]]
+    if len(set(unit_ids)) != len(unit_ids) or set(covered) != wanted or len(covered) != len(wanted):
+        raise RelevanceError("English translation units differ from selected scope")
+    expected = target_label_identities(receipt)
+    labels = review.get("relation_labels") or []
+    actual = {row["id"]: (row["source_page_id"], row["target_node_id"], row["relation"])
+              for row in labels}
+    if actual != expected or len(labels) != len(expected):
+        raise RelevanceError("English relation labels differ from selected scope")
+    vocabulary = review.get("vocabulary") or []
+    concepts = [row["concept_id"] for row in vocabulary]
+    if len(set(concepts)) != len(concepts) or any(
+            not row.get("usages") or any(not _usage_selected(u, receipt) for u in row["usages"])
+            for row in vocabulary):
+        raise RelevanceError("English vocabulary includes usages outside selected scope")
+
+
+def verify_draft_scope(project_root: Path, workspace: Path, meta: Mapping[str, Any],
+                       source: Path, review: Mapping[str, Any]) -> dict | None:
+    receipt = require_draft_scope(project_root, workspace, meta, source)
+    assert_draft_coverage(review, receipt)
     return receipt
