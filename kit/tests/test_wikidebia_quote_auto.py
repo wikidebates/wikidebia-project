@@ -383,3 +383,101 @@ def test_portable_preparation_queries_once_and_omits_redundant_review_template(t
     assert proof["evidence_sha256"] == entry["documentary_evidence_sha256"]
     assert not result["publication_authorized"]
 
+@pytest.mark.parametrize("case", ["unchanged", "later_day", "missing", "conflict", "changed", "missing_config"])
+def test_final_portable_registry_check_reuses_only_current_identical_attestations(tmp_path, monkeypatch, case):
+    from copy import deepcopy
+    from test_wikidebia_published_quote_review import prepare, portable_fixture
+
+    contract = auto.published.contract
+    monkeypatch.setattr(contract, "PORTABLE_ACTIVE", True)
+    monkeypatch.setattr(contract, "documentary_today", lambda: "2026-11-30")
+    src, row = fixture()
+    candidate, = prepare(src, row)
+    cid = src["id"]
+    wrapper = portable_fixture(candidate)
+    proof = contract.lockable_portable_evidence(wrapper)
+    arguments = [{"id": "A0001", "citations": [{
+        "id": cid, "translation_origin": "published_translation",
+        "published_quote_evidence": proof,
+    }]}]
+    saved = deepcopy(arguments)
+    calls = []
+
+    def forbidden(*a, **kw):
+        pytest.fail("No correspondence search or fresh handoff at final check")
+
+    monkeypatch.setattr(auto.runner, "prepare", forbidden)
+    def settings(*a, **kw):
+        calls.append("settings")
+        assert kw["require_enriched_remote"] is True
+        return None if case == "missing_config" else (tmp_path, tmp_path, "prepared", None, "local")
+
+    def lookup(*a, **kw):
+        calls.append("query")
+        assert a[3] == [candidate]
+        assert kw["target_policy_sha256"] == contract.documentary_policy_sha256()
+        result = {"evidence": {}, "pending": {}, "blocked_local": [],
+                  "publication_authorized": False}
+        if case in ("missing", "conflict"):
+            result["pending"][cid] = ["passage:missing" if case == "missing"
+                                      else "rights_document:competing_attestations"]
+            if case == "conflict":
+                result["blocked_local"] = [cid]
+        else:
+            current = deepcopy(wrapper["documentary_proof"])
+            current["applicability"]["as_of"] = contract.documentary_today()
+            if case == "changed":
+                scope = current["applicability"]["scopes"]["passage"]
+                old = scope["attestation_sha256s"][0]
+                attestation = current["attestations"].pop(old)
+                attestation["decision"]["page"] = "28"
+                new = contract.digest(attestation)
+                current["attestations"][new] = attestation
+                scope["attestation_sha256s"] = [new]
+                current["applicability"]["projected_metadata"]["page"] = "28"
+            result["evidence"][cid] = contract.make_portable_evidence(
+                candidate, contract.digest(candidate), current,
+                target_policy_sha256=kw["target_policy_sha256"], as_of=kw["as_of"])
+        return result
+
+    monkeypatch.setattr(auto, "_configured_registry", settings)
+    monkeypatch.setattr(auto.published, "query_portable_reviews", lookup)
+    if case == "later_day":
+        monkeypatch.setattr(contract, "documentary_today", lambda: "2026-12-01")
+    if case in ("unchanged", "later_day"):
+        result = auto.check_portable_registry(tmp_path, arguments, LOCK, environ={})
+        assert result == {"checked": 1, "publication_authorized": False,
+                          "fresh_documentary_verification": False}
+    else:
+        with pytest.raises(auto.bridge.QuoteBridgeError, match=(
+                "configuration_required" if case == "missing_config" else "review_required")):
+            auto.check_portable_registry(tmp_path, arguments, LOCK, environ={})
+    assert arguments == saved
+    assert calls == (["settings"] if case == "missing_config" else ["settings", "query"])
+
+
+def test_final_portable_check_skips_private_registry_for_legacy_works(tmp_path, monkeypatch):
+    def forbidden(*a, **kw):
+        pytest.fail("Legacy or non-MIA quotations must not access the private registry")
+    monkeypatch.setattr(auto, "_configured_registry", forbidden)
+    monkeypatch.setattr(auto.published, "query_portable_reviews", forbidden)
+    assert auto.check_portable_registry(tmp_path, [
+        {"id": "A0001", "citations": [{"id": "A0001-C001", "translation_origin": "ai_translation"},
+                                    {"id": "A0001-C002", "published_quote_evidence": {"schema": "legacy"}}]}
+    ], LOCK, environ={}) is None
+    assert auto.check_portable_package(tmp_path, tmp_path) is None
+
+
+def test_portable_registry_requires_enriched_remote_snapshot(tmp_path, monkeypatch):
+    import wikidebia_quote_receipt_snapshot as snapshot
+    from wikidebia_quote_receipt_relay import BUNDLE_V1
+    bundle = {"schema": BUNDLE_V1, "entries": [], "rights": "unreviewed", "auto_publish": False}
+    raw = auto.bridge.canonical_json(bundle) + b"\n"
+    monkeypatch.setattr(snapshot, "fetch", lambda *a: (raw, auto.bridge.digest(bundle)))
+    def forbidden(*a, **kw):
+        pytest.fail("A legacy remote snapshot is insufficient for a portable final check")
+    monkeypatch.setattr(auto, "import_received", forbidden)
+    with pytest.raises(auto.bridge.QuoteBridgeError, match="requires_enriched_snapshot"):
+        auto._configured_registry(tmp_path, {"WIKIDEBIA_QUOTE_RECEIPTS_KEY": "a"*64},
+                                  require_enriched_remote=True)
+
