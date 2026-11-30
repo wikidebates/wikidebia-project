@@ -599,3 +599,9 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 ## Réutilisation des preuves complètes de citations avant le ZIP anglais — 30 novembre 2026
 
 - Une preuve locale complète, exactement liée à un candidat fraîchement revalidé, est projetée dans une citation encore vierge avant le premier ZIP. Reprend les attestations existantes sans nouvelle recherche, réécriture ni attestation inventée ; garde la seconde revue des faibles ratios, les retraits et les autres travaux intacts. Le registre de correspondances non revues pour les droits n'est pas assimilé à ces preuves.
+
+## Préparation du transport enrichi des attestations documentaires — 30 novembre 2026
+
+- Le même instantané statique AES-GCM accepte les bundles v1 et v2 ; émission v2 explicitement optionnelle, pas de rétrogradation accidentelle de l'instantané, validation de l'enveloppe canonique et de ses compteurs.
+- La réutilisation d'un import v2 exige l'égalité de toutes les lignes de reçus et d'attestations ; au moindre écart, l'import épinglé et transactionnel est réexécuté.
+- Le pin de production et le timer existant restent inchangés ; la CI exerce séparément le producteur expérimental. Aucun texte de citation supplémentaire, aucune sélection éditoriale ni autorisation de publication.
