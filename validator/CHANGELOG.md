@@ -329,4 +329,4 @@ Les changelogs complets des deux branches 0.4.64 sont conservés sous `branch_hi
 
 ## Projection documentaire portable expérimentale — 30 novembre 2026
 
-- Contrat de vérification indépendant, identique au kit, recalculant les valeurs bibliographiques et les revues à partir des attestations portables et des reçus d'origine. L'enveloppe historique active est inchangée ; aucune activation du nouveau profil.
+- Contrat de vérification indépendant, identique au kit, recalculant les valeurs bibliographiques et les revues à partir des attestations portables et des reçus d'origine. L'enveloppe historique active est inchangée. Le nouveau dossier portable conservé dans la preuve de verrou est vérifié indépendamment sous profil inactif, avec contrôle de la politique cible, de la date et des valeurs reconstruites ; aucune activation du nouveau profil.
