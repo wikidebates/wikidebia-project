@@ -1,9 +1,10 @@
 # Revue de pertinence FR→EN — aperçu expérimental (#257)
 
-Ce module constitue le premier incrément technique du chantier. Il ne fait
-aucune traduction, recherche documentaire, connexion réseau ou écriture wiki.
-Il ne change pas le comportement du workflow normal. La norme, les contrôles
-bilingues et le plan de publication restent inchangés à ce stade.
+Le moteur de pertinence ne fait aucune traduction, recherche documentaire ou
+écriture wiki. Un raccordement expérimental au workflow prépare et scelle le
+périmètre avant les travaux anglais. Sans activation, les anciens Works
+conservent le comportement normal. La norme, les contrôles bilingues et le
+plan de publication restent inchangés à ce stade.
 
 ## Critères éditoriaux
 
@@ -37,7 +38,7 @@ pages demandées. Le mode occurrence présente le raisonnement, son parent,
 la relation, les arguments voisins et les autres placements de cette même
 page. Il ne confond pas l'intérêt autonome et la pertinence locale.
 
-Elle n'ouvre pas une phase de workflow, ne produit pas de reçu de publication
+Sans confirmation, elle ne produit ni reçu de périmètre ni reçu de publication
 et ne déclenche pas de recherche de citations. L'essai hors workspace suivant
 est réservé au développement et ne bénéficie pas des gardes d'intégrité du Work.
 
@@ -105,6 +106,46 @@ débat entier peut différer toutes ses occurrences sans impliquer leur retrait
 du wiki. Les suppressions de relations d'un parent réutilisé sont signalées.
 Aucune opération distante n'est produite, même pour une page déjà traduite.
 
+## Point d'arrêt expérimental dans le workflow
+
+```sh
+./wikidebia workflow "Titre du débat" --review-relevance
+```
+
+Cette option est conservée à la reprise du même Work. Elle doit être demandée
+avant le démarrage des travaux anglais ; elle ne remplace ni ne régénère une
+revue anglaise déjà ouverte. Elle ne modifie pas les deux checkpoints français
+ni le consentement final de publication.
+
+Après les deux checkpoints et la vérification de normalisation française
+existante, le workflow produit un contexte compact en lecture seule et un
+fichier de décisions local. Il affiche leurs chemins, la commande de
+prévisualisation et la commande de confirmation. Le relecteur examine
+l'inventaire, développe uniquement les cas ambigus, complète les décisions
+et remet une revue globale (reviewed_all=true). L'approbation du périmètre
+est distincte de cette attestation du relecteur. Confirmer l'empreinte exacte
+du résultat après examen :
+
+```sh
+./wikidebia corpus-workspace-translation-relevance DEBAT --work-id WORK --review REVIEW.json --confirm-preview-sha256 EMPREINTE
+```
+
+Le reçu local `reviews/en/translation_scope_receipt.json` contient le graphe
+cible, les décisions, la preuve de normalisation, l'identité de la source
+française et un plan des pages à traduire, réutiliser ou exclure de la
+recherche documentaire. Il est lié à workspace.json. Un reçu altéré ou
+disparu, ou une revue obligatoire non scellée, bloquent la préparation,
+la finalisation et l'application de la traduction existante. Les reprises
+du handoff conservent les décisions déjà saisies.
+
+Dans cet incrément, un périmètre intégral confirmé continue par le chemin
+anglais ordinaire. Les périmètres partiels et différés s'arrêtent
+explicitement avant création de la revue anglaise et avant toute récupération
+de citations. Leur plan n'est pas encore exécutable. Ne pas utiliser cette
+option sur un chantier de production exigeant une traduction sélective
+complète, ni supprimer manuellement un reçu pour contourner ce verrou.
+L'option n'est pas activée par défaut.
+
 ## Vérification indépendante
 
 Le validateur dispose d'une commande expérimentale distincte :
@@ -122,15 +163,16 @@ aucun consentement propriétaire et n'active pas la validation bilingue partiell
 
 ## Raccordements restant à réaliser avant activation
 
-- Le chemin CLI expérimental réutilise déjà les vérifications existantes du
+- Le chemin CLI expérimental réutilise les vérifications existantes du
   workspace (`_assert_source_unchanged`, `_assert_content_copy`, `_source_snapshot`).
-  Avant activation, lier aussi la décision aux reçus de normalisation et des
-  checkpoints français.
-- Introduire le paquet de revue de pertinence à la frontière précédant
-  `prepare_review` et les recherches de citations. Lier l'autorisation
-  propriétaire au Work et au périmètre exact ; ne pas assimiler reviewed_all
-  à un consentement. Les déplacements et re-sélections primaires sont déjà
-  représentés et vérifiés dans la projection expérimentale.
+  Le reçu scellé réutilise la preuve de normalisation et sa liaison aux
+  révisions françaises publiées (ou à leur préservation historique).
+- Le handoff local optionnel et son reçu de confirmation précèdent
+  `prepare_review` et les recherches de citations. Raccorder le plan
+  sélectif au chemin de préparation effectif et aux autres modes de revue ;
+  conserver une possibilité de révision explicite du périmètre avant exécution.
+  Les déplacements et re-sélections primaires sont déjà représentés et
+  vérifiés dans la projection expérimentale.
 - Revoir le contrat des relations de page réutilisée et la protection des
   pages déjà publiées. Prévoir la traduction autonome d'une ou plusieurs pages
   et l'insertion indépendante d'une relation dans une page anglaise existante.
