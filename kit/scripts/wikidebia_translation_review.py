@@ -1270,6 +1270,15 @@ def prepare_french_normalization(
     return prepare_normalization(project_root, workspace, source, meta, overwrite=overwrite)
 
 
+def _assert_selected_scope(project_root: Path, workspace: Path, meta: Mapping[str, Any],
+                           source: Path, normalization: Mapping[str, Any] | None = None) -> None:
+    from wikidebia_translation_scope import require_legacy_compatible_scope, RelevanceError
+    try:
+        require_legacy_compatible_scope(project_root, workspace, meta, source, normalization)
+    except (RelevanceError, OSError, KeyError, TypeError) as exc:
+        raise TranslationReviewError(str(exc)) from exc
+
+
 def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrite: bool = False) -> dict[str, Any]:
     workspace, meta = _load_workspace(project_root, debate_id, work_id)
     if meta.get("status") not in {"fr_content_applied", "fr_source_preserved", "en_translation_review_ready"}:
@@ -1282,6 +1291,7 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
     review_path = workspace / "reviews/en/translation_review.json"
     sources_path = workspace / "data/sources_en_working.json"
     normalization = verify_normalization(project_root, workspace, source, meta)
+    _assert_selected_scope(project_root, workspace, meta, source, normalization)
     verify_live_pages(normalization["pages"], receipt_path=workspace / LIVE_PAGES_RECEIPT_PATH)
     normalization_sha = normalization["receipt_sha256"]
     if review_path.exists() and not overwrite:
@@ -2695,6 +2705,7 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
         raise TranslationReviewError(f"Statut incompatible avec la finalisation anglaise : {meta.get('status')}")
     _assert_source_unchanged(project_root, debate_id, meta)
     source = _assert_content_copy(workspace, meta)
+    _assert_selected_scope(project_root, workspace, meta, source)
     review_path = workspace / "reviews/en/translation_review.json"
     review = load_json(review_path, "revue anglaise")
     if review.get("status") == "approved" and review.get("review_sha256"):
@@ -3204,6 +3215,7 @@ def apply_review(project_root: Path, debate_id: str, work_id: str, confirm_revie
         raise TranslationReviewError(f"Statut incompatible avec l’application anglaise : {meta.get('status')}")
     _assert_source_unchanged(project_root, debate_id, meta)
     source = _assert_content_copy(workspace, meta)
+    _assert_selected_scope(project_root, workspace, meta, source)
     review = load_json(workspace / "reviews/en/translation_review.json", "revue anglaise")
     if review.get("status") != "approved" or review.get("review_sha256") != translation_review_sha256(review):
         raise TranslationReviewError("La revue anglaise n’est pas finalisée ou son empreinte est invalide")
