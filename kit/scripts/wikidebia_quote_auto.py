@@ -49,6 +49,16 @@ def _import_cache_marker(state, sha, result):
                 or min(added, present) < 0 or added + present != att):
             return
         marker["attestations"] = att
+    if "retained_passages" in result:
+        retained = result["retained_passages"]
+        added, present, skipped = (result.get(k) for k in
+                                   ("retained_inserted", "retained_already_present", "retained_skipped"))
+        if ("attestations" not in marker or type(retained) is not int
+                or not 0 <= retained <= MAX_TRANSFER_ENTRIES - count - marker["attestations"]
+                or any(type(n) is not int or n < 0 for n in (added, present, skipped))
+                or skipped or added + present != retained):
+            return
+        marker["retained_passages"] = retained
     marker["receipt_sha256"] = bridge.digest(marker)
     temporary = None
     try:
@@ -67,7 +77,7 @@ def _import_cache_marker(state, sha, result):
             temporary.unlink(missing_ok=True)
 
 
-def _reuse_verified_import(state, raw, sha):
+def _reuse_verified_import(state, raw, sha, *, allow_retained_passages=False):
     """Read-only equality check, never an independent receipt validator."""
     marker_path = state / IMPORT_CACHE
     db_path = state / "works.sqlite3"
@@ -98,6 +108,21 @@ def _reuse_verified_import(state, raw, sha):
         extended = "attestations" in counts
         if counts["entries"] != count or extended != ("attestations" in marker):
             return None
+        with_text = "retained_passages" in counts
+        if (with_text != ("retained_passages" in marker)
+                or (with_text and not allow_retained_passages)):
+            return None
+        expected_retained = {}
+        if with_text:
+            retained = marker["retained_passages"]
+            if type(retained) is not int or retained != counts["retained_passages"]:
+                return None
+            for row in bundle["retained_passages"]:
+                key, permission, fragments = row["receipt_sha256"], row["retention_sha256"], row["fragments"]
+                if not bridge.is_digest(key) or not bridge.is_digest(permission) or key in expected_retained:
+                    return None
+                expected_retained[key] = (permission, bridge.digest(fragments),
+                                          bridge.canonical_json(fragments).decode("utf-8"))
         expected_attestations = {}
         if extended:
             att = marker["attestations"]
@@ -154,6 +179,15 @@ def _reuse_verified_import(state, raw, sha):
                         actual[key] = (scope, entry)
                     if actual != expected_attestations:
                         return None
+                if with_text:
+                    # Locally authorised, non-transferable fragments may also
+                    # exist. Compare every received row, not unrelated caches.
+                    for key, expected_row in expected_retained.items():
+                        row = db.execute(
+                            "SELECT retention_sha256,fragments_sha256,fragments "
+                            "FROM retained_passages_v1 WHERE receipt_sha256=?", (key,)).fetchone()
+                        if row is None or tuple(row) != expected_row:
+                            return None
         result = {"bundle_sha256": sha, "entries": count, "inserted": 0,
                 "already_present": count, "conflicting_sources": 0,
                 "rights": "unreviewed", "auto_publish": False,
@@ -161,12 +195,15 @@ def _reuse_verified_import(state, raw, sha):
         if extended:
             result.update(attestations=att, attestations_inserted=0,
                           attestations_already_present=att)
+        if with_text:
+            result.update(retained_passages=retained, retained_inserted=0,
+                          retained_already_present=retained, retained_skipped=0)
         return result
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, sqlite3.Error):
         return None
 
 
-def import_bundle(project, resolver, state, bundle, sha):
+def import_bundle(project, resolver, state, bundle, sha, *, allow_retained_passages=False):
     """Import through the pinned transfer, or reuse an exactly verified prior import."""
     state = runner._private_state(state, project, resolver, "integrated")
     raw = Path(bundle).absolute()
@@ -177,23 +214,27 @@ def import_bundle(project, resolver, state, bundle, sha):
                             (Path(resolver).resolve(), (".cache",))):
         if raw.is_relative_to(parent) and not any(raw.is_relative_to(parent / name) for name in allowed):
             raise bridge.QuoteBridgeError("receipt_bundle_overlaps_repository")
-    reused = _reuse_verified_import(state, raw, sha)
+    reused = _reuse_verified_import(state, raw, sha, allow_retained_passages=allow_retained_passages)
     if reused is not None:
         return reused
     with tempfile.TemporaryDirectory(prefix="wikidebia-receipts-") as directory:
         temporary = Path(directory)
         script = runner.pinned.materialize(resolver, temporary, entrypoint="registry_transfer.py")
-        result = runner._invoke(script, temporary, ["--state", str(state), "import",
-                                "--bundle", str(raw), "--sha256", sha], 600)
+        args = ["--state", str(state), "import", "--bundle", str(raw), "--sha256", sha]
+        if allow_retained_passages:
+            args.append("--allow-retained-passages")
+        result = runner._invoke(script, temporary, args, 600)
     if (result.get("bundle_sha256") != sha or result.get("rights") != "unreviewed"
             or result.get("auto_publish") is not False
             or result.get("fresh_documentary_verification") is not False):
         raise bridge.QuoteBridgeError("invalid_receipt_import_summary")
+    if "retained_passages" in result and not allow_retained_passages:
+        raise bridge.QuoteBridgeError("retained_passages_require_encrypted_snapshot")
     _import_cache_marker(state, sha, result)
     return result
 
 
-def import_received(project, resolver, state, raw, sha):
+def import_received(project, resolver, state, raw, sha, *, allow_retained_passages=False):
     """Import verified remote bytes through the existing private pinned path."""
     default = project / ".state/quote-resolver"
     if state.absolute() == default and not state.exists():
@@ -205,7 +246,8 @@ def import_received(project, resolver, state, raw, sha):
         path = Path(name) / "receipts.json"
         path.write_bytes(raw)
         path.chmod(0o600)
-        return import_bundle(project, resolver, state, path, sha)
+        options = {"allow_retained_passages": True} if allow_retained_passages else {}
+        return import_bundle(project, resolver, state, path, sha, **options)
 
 
 # Cheap, offline, conservative gate. The pinned resolver remains authoritative
@@ -279,7 +321,12 @@ def _configured_registry(project, env, *, require_enriched_remote=False, synchro
             from wikidebia_quote_receipt_relay import bundle_counts
             if "attestations" not in bundle_counts(raw):
                 raise bridge.QuoteBridgeError("portable_registry_requires_enriched_snapshot")
-        transfer = import_received(project, resolver, state, raw, remote_sha)
+        options = {}
+        if transport == "encrypted_snapshot":
+            from wikidebia_quote_receipt_relay import bundle_counts
+            if "retained_passages" in bundle_counts(raw):
+                options["allow_retained_passages"] = True
+        transfer = import_received(project, resolver, state, raw, remote_sha, **options)
     else:
         transfer = import_bundle(project, resolver, state, bundle, sha) if bundle else None
     return resolver, state, mode, transfer, transport if remote else "local"
