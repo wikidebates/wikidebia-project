@@ -71,7 +71,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: wikinuma/wikidebia-quote-resolver
-          ref: 15784a0ae7d653e238b0247ad5098f31e8c1f323
+          ref: ced235e57328d8374784e0a478a4991cacbe9b26
           path: _resolver_v2
           persist-credentials: false
-      - run: python tools/test_enriched_quote_transport.py --resolver-root _resolver_v2 --expected-sha 15784a0ae7d653e238b0247ad5098f31e8c1f323
+      - run: python tools/test_enriched_quote_transport.py --resolver-root _resolver_v2 --expected-sha ced235e57328d8374784e0a478a4991cacbe9b26
