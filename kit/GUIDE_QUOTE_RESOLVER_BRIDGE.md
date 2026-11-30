@@ -534,3 +534,28 @@ preuves signées n'est déclenchée. Un refus doit être traité hors Codex. Le 
 mais uniquement des attestations fictives. Le pin et le timer de
 production restent inchangés. Aucune décision réelle de droits ni
 autorisation de publication n'en résulte.
+
+### Brouillon anglais en attente documentaire (profil portable inactif)
+
+Lorsque des correspondances ont été revalidées mais ne peuvent pas encore
+être sélectionnées, le contexte en lecture seule
+`reports/en_quote_documentary_pending.json` indique les identifiants et
+empreintes de ces candidats. Codex traduit les autres champs sans toucher
+aux lignes de citations déclarées. Le réimport conserve les deux fichiers
+éditables en brouillon, avec le statut `quote_documentary_required` ; il
+ne finalise pas la revue et n'avance pas les écritures. La couverture des
+citations, les sources françaises et les preuves déjà sélectionnées restent
+contrôlées. Il ne faut pas déclarer prématurément les attestations globales.
+
+Après enregistrement des preuves manquantes hors Codex, la reprise du même
+workflow vérifie le reçu local, les empreintes du brouillon et des sources,
+le contexte et le verrou français. Elle consulte uniquement les candidats
+conservés et n'effectue pas une nouvelle recherche de correspondance.
+Si tous les dossiers portables sont admissibles et non concurrents, les
+citations sont sélectionnées mécaniquement dans le brouillon conservé et
+un nouveau ZIP est produit avec `reports/en_quote_documentary_resume.json`.
+Ne compléter que les attestations encore manquantes, notamment les secondes
+revues explicitement requises ; ne pas recommencer la traduction. Sinon,
+le brouillon reste en attente. Le traitement des droits contextuels ou des
+refus ne devient pas une traduction IA implicite. L'activation coordonnée
+du profil reste nécessaire ; les anciens Works conservent leur parcours.
