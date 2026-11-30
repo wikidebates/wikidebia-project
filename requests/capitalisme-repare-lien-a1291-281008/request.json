@@ -1,0 +1,23 @@
+{
+  "schema": "wikidebia-fr-publication-request-1.2",
+  "site": "https://fr.wikidebates.org",
+  "language": "fr",
+  "request_id": "capitalisme-repare-lien-a1291-281008",
+  "authorization": "explicit_user_request",
+  "pages": [
+    {
+      "page_id": "lien-a1291",
+      "old_title": "Une forte immigration jettera toujours l'électorat dans les bras du populisme",
+      "new_title": "Une forte immigration jettera toujours l'électorat dans les bras du populisme",
+      "source_revision_id": 281008,
+      "before_file": "before/lien-a1291.wiki",
+      "after_file": "after/lien-a1291.wiki",
+      "source_sha256": "6dbea90861fd620fc31921406f91ebc637685921dfdf8cb8b603be89bec93661",
+      "target_sha256": "b5f4d359ed7587a4ca8a923a6b02ceb168610859311543a5939cae1e5226406e",
+      "reason": "Remplacer une cible inexistante par l’argument publié qui présente les personnes immigrées comme des boucs émissaires de problèmes sans lien avec elles.",
+      "edit_summary": "Mise à jour des justifications",
+      "editorial_summary_for_review": "Répare le lien de justification sur les migrants pris comme boucs émissaires. Le libellé et la position sont conservés."
+    }
+  ],
+  "request_sha256": "7936ac48953f7355cec9a0120a63523e77bd431d1e75b34dc2be08cfd4c4c073"
+}

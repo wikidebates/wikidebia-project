@@ -1,0 +1,11 @@
+{{Argument
+|initialisation=Objection@6000
+|justifications={{Justification
+|page=Les immigrés servent de boucs émissaires à des frustrations qui n'ont rien à voir avec eux
+|titre-affiché=Les migrants constituent une source inépuisable de boucs émissaires
+}}
+|interlangue={{Lien interlangue
+|langue=en
+|page=High levels of immigration will always drive voters into the arms of populists
+}}
+}}
