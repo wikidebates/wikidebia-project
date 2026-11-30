@@ -2713,8 +2713,8 @@
     },
     {
       "path": "tests/test_wikidebia_published_quote_selection.py",
-      "size_bytes": 26178,
-      "sha256": "703830ef581755023c4aa049caaa30afa9f9f0b45d5ff1fd18a5e3ac312620bd"
+      "size_bytes": 26854,
+      "sha256": "fe73d2a085875aa6ad080526d765184ae51a697a54bdf0f646c7f73a8d49e5d3"
     },
     {
       "path": "tests/test_wikidebia_quote_auto.py",

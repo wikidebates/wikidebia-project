@@ -163,6 +163,21 @@ def test_mixed_origin_work_from_import_to_canonical_render_fixture(tmp_path,monk
     assert "A0004" not in set(owners.values())
     src,= [item for item in items if owners[item["id"]]=="A0002"]
     src,row=fixture(source_item=src)
+    # Use a full-length equivalent in this integration test; the dedicated
+    # low-ratio test exercises the mandatory second-review exception.
+    from test_wikidebia_published_quote_review import seal_row
+    passage = row["published_passage"]
+    fragment = passage["fragments"][0]
+    text = "A sufficient cause is not necessarily a constraint."
+    fragment.update(text=text, char_end=fragment["char_start"]+len(text),
+                    text_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
+    receipt = passage["receipt"]
+    receipt["fragments"] = [{k: v for k, v in fragment.items() if k != "text"}]
+    target = receipt["target"]
+    target.update(char_end=fragment["char_end"], text_sha256=fragment["text_sha256"])
+    target.pop("candidate_key")
+    target["candidate_key"] = bridge.digest(target)
+    seal_row(row)
     req={"schema":bridge.REQUEST,"source_lock_sha256":lock_sha,"items":[src]}
     from test_wikidebia_quote_bridge import envelope
     handoff=envelope(req,[row])
@@ -190,17 +205,17 @@ def test_mixed_origin_work_from_import_to_canonical_render_fixture(tmp_path,monk
     draft_path=workspace/"reviews/en/translation_review.json"
     draft=common.load_json(draft_path)
     draft_row=next(a["translation"]["citations"][0] for a in draft["arguments"] if a["id"]=="A0002")
-    # The fixture has a short source; its prior complete review is reusable.
+    # The full-length equivalent uses its already recorded complete review.
     assert draft_row["status"]=="approved"
     assert draft_row["translated_citation"]==candidate["plain_quote"]
-    # The standard helper supplies the rest of the synthetic review; its
-    # legacy-only quote entries are replaced by the explicit published choice.
+    # Supply the rest of the synthetic review, but retain the automatically
+    # reused citation verbatim: finalization must not require fresh attestations.
+    automatic_row = deepcopy(draft_row)
     complete_translation_review(workspace, stage_quote_index=False)
     draft=common.load_json(draft_path)
     draft_row=next(a["translation"]["citations"][0] for a in draft["arguments"] if a["id"]=="A0002")
-    draft_row.update(translated_citation=candidate["plain_quote"],translated_date="",
-                     preserved_parameters_unchanged=False,translation_warning_appended=False,
-                     note="Synthetic published edition and full quotation reviewed.")
+    draft_row.clear()
+    draft_row.update(automatic_row)
     common.write_json(draft_path,draft)
     with pytest.raises(translation.TranslationReviewError,match="Doublons exacts"):
         translation.finalize_review(project,"debat_test",work_id)
