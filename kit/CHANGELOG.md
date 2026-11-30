@@ -587,3 +587,7 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 ## Contrôle différentiel des révisions françaises — 30 novembre 2026
 
 - Reçu local des textes publics précédemment vérifiés, requête fraîche d'identité et d'empreinte du slot principal ; relecture complète en cas de doute ou d'API incompatible. Préserve le refus des révisions modifiées et tous les contrôles de publication.
+
+## Import conditionnel du registre privé — 30 novembre 2026
+
+- Évite de rejouer un import épinglé sans conflit lorsque le bundle canonique et toutes les lignes locales concernées sont strictement identiques ; contrôle sous le verrou de campagne, repli vers l'import normal au moindre doute. Authentification, fraîcheur du transport, revalidation documentaire et droits inchangés.

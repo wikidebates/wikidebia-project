@@ -5,7 +5,7 @@
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
   "declared_file_count": 583,
-  "declared_test_count": 2195,
+  "declared_test_count": 2203,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -218,8 +218,8 @@
     },
     {
       "path": "CHANGELOG.md",
-      "size_bytes": 56021,
-      "sha256": "6f13497a6e5c86964cd54c8644a9a23320486839f24a7f36d82c2ba5316a7bf8"
+      "size_bytes": 56412,
+      "sha256": "3276f3e7c94c3dc5614472ae6a0b1b45d7fae74cc5c9d3a230655999dde430fc"
     },
     {
       "path": "COMPATIBILITY.json",
@@ -353,8 +353,8 @@
     },
     {
       "path": "GUIDE_QUOTE_RESOLVER_BRIDGE.md",
-      "size_bytes": 30800,
-      "sha256": "5b9550e3f451de09117dc220dcfc3802a6061e0aaaf2be8604308f996d5ee88a"
+      "size_bytes": 31654,
+      "sha256": "43fcb7e3f23a6a0b97772bc5b439c1f4710424d71012f7b737dc40f145be14ff"
     },
     {
       "path": "GUIDE_REMOTE_COMPARISON.md",
@@ -1183,8 +1183,8 @@
     },
     {
       "path": "TEST_REPORT.txt",
-      "size_bytes": 5503,
-      "sha256": "18e8e4b41a4b47706fa39a91b162f0663868d006f5b5f6bd66b40d81de1d8251"
+      "size_bytes": 5822,
+      "sha256": "761608a2d900f73d1e17556f0fff4f3c348c40a48acefadd1ed4039cb589e60d"
     },
     {
       "path": "VERSIONS.json",
@@ -1953,8 +1953,8 @@
     },
     {
       "path": "scripts/wikidebia_quote_auto.py",
-      "size_bytes": 11177,
-      "sha256": "6125dfcf7dfb847c32fa091d5ff94c89854f539aa2383640e913e81a5b698438"
+      "size_bytes": 17041,
+      "sha256": "7aa1eb888f35b5e0b62d0332a79951f3fc7ff8a7e19d1841d8f6f828fe5627b8"
     },
     {
       "path": "scripts/wikidebia_quote_bridge.py",
@@ -2718,8 +2718,8 @@
     },
     {
       "path": "tests/test_wikidebia_quote_auto.py",
-      "size_bytes": 9620,
-      "sha256": "b5a06d2e3ab615c5c41f72b50f2d02f638623a2e8ce548bf5d639e39d6a8fa6e"
+      "size_bytes": 14248,
+      "sha256": "4b08fae09ae7be1c9fc2340be123791450d1ae261c06803ecfbbfb67f23c40ba"
     },
     {
       "path": "tests/test_wikidebia_quote_bridge.py",
