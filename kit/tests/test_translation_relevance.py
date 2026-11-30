@@ -212,7 +212,7 @@ def test_workspace_entry_reuses_french_source_gates(tmp_path, monkeypatch):
     from wikidebia_translation_relevance import workspace_inputs
 
     registry, metadata, content = fixture()
-    metadata["work_id"] = content["work_id"] = "work-test"
+    metadata["work_id"] = content["work_id"] = "WORK-TEST"
     calls = []
     meta = {"status": "fr_content_applied"}
     workspace = tmp_path / "workspace"
@@ -220,7 +220,7 @@ def test_workspace_entry_reuses_french_source_gates(tmp_path, monkeypatch):
 
     def load(root, debate_id, work_id):
         calls.append("load")
-        assert root == tmp_path and debate_id == "test" and work_id == "work-test"
+        assert root == tmp_path and debate_id == "test" and work_id == "WORK-TEST"
         return workspace, meta
 
     def unchanged(root, debate_id, value):
@@ -241,14 +241,14 @@ def test_workspace_entry_reuses_french_source_gates(tmp_path, monkeypatch):
     monkeypatch.setattr(editorial, "_assert_source_unchanged", unchanged)
     monkeypatch.setattr(translation, "_assert_content_copy", content_copy)
     monkeypatch.setattr(translation, "_source_snapshot", snapshot)
-    assert workspace_inputs(tmp_path, "test", "work-test") == (registry, metadata, content)
+    assert workspace_inputs(tmp_path, "test", "WORK-TEST") == (registry, metadata, content)
     assert calls == ["load", "source", "copy", "snapshot"]
-    content["work_id"] = "wrong-work"
+    content["work_id"] = "WRONG-WORK"
     with pytest.raises(RelevanceError, match="requested Work"):
-        workspace_inputs(tmp_path, "test", "work-test")
+        workspace_inputs(tmp_path, "test", "WORK-TEST")
     meta["status"] = "graph_draft"
     with pytest.raises(RelevanceError, match="French-locked"):
-        workspace_inputs(tmp_path, "test", "work-test")
+        workspace_inputs(tmp_path, "test", "WORK-TEST")
 
 
 def test_management_cli_dispatches_preview(tmp_path, monkeypatch):
@@ -261,8 +261,8 @@ def test_management_cli_dispatches_preview(tmp_path, monkeypatch):
 
     monkeypatch.setattr(manage, "corpus_workspace_translation_relevance", dispatch)
     args = ["--root", str(tmp_path), "corpus-workspace-translation-relevance",
-            "test", "--work-id", "work-test"]
+            "test", "--work-id", "WORK-TEST"]
     assert manage.main(args + ["--page-id", "C"]) == 2
-    assert calls[0] == (tmp_path, "test", {"work_id": "work-test", "page_id": "C", "review": None})
+    assert calls[0] == (tmp_path, "test", {"work_id": "WORK-TEST", "page_id": "C", "review": None})
     with pytest.raises(SystemExit):
         manage.main(args + ["--page-id", "C", "--review", "review.json"])
