@@ -1,6 +1,6 @@
-Wikidéb’IA Normes 1.2.91 — rapport de cohérence
-Norme active unique : 1.2.91 ; norme 1.2.90 archivée à l’identique (SHA-256 cadf4b4fa1d5393218fa66b3997787e62a64cf5580bf1b64a5310f9ce4169bda).
+Wikidéb’IA Normes 1.2.92 — rapport de cohérence
+Norme active unique : 1.2.92 ; norme 1.2.91 publiée archivée à l’identique (SHA-256 a88fb48db92b697fa0022476ef8c5946f43cea5488a157b41d8a09b65dcb432c).
 Catalogue : 544 exigences, identifiants et chemins de provenance à contrôler par l'auto-audit.
-Correction RND-003 : le modèle Citation utilise avertissements ; le modèle Quote conserve warnings. L'ancien alias est réservé à la lecture des imports ; les preuves et archives scellées sont inchangées.
-Les règles antérieures, notamment les ligatures dans les titres français, les citations publiées, l'unicité et l'omission canonique restent actives.
+RND-003 : localisation attestée du lieu d’édition et substitution de liens limitée au même document vérifié. Le canonique Citation.avertissements et la provenance publiée restent inchangés.
+Les deux copies normatives portent le même contrat ; les verrous et archives scellés sont préservés.
 La validation intégrale des composants et de leurs inventaires est requise avant la fusion.

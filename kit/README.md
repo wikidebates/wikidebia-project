@@ -1,4 +1,6 @@
-# Wikidéb’IA Kit 2.16.50
+# Wikidéb’IA Kit 2.16.51
+
+Localisation du même lieu d’édition et preuves de remplacement documentaire dans le parcours IA ; revues scellées et éditions anglaises attestées préservées. Norme 1.2.92 / validateur 0.4.109 / kit 2.16.51.
 
 Correction canonique : `Citation.avertissements` ; `Quote.warnings` reste inchangé. Norme 1.2.91 / validateur 0.4.108 / kit 2.16.50.
 

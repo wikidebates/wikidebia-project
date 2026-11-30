@@ -1,7 +1,3 @@
-## Localisation du lieu d’édition dans les citations anglaises
-
-- Le parcours IA localise `Quote.place` en conservant le lieu d’édition de la source. Le parcours de traduction publiée conserve les valeurs de son édition attestée.
-
 ## Transfert statique chiffré des reçus — 29 novembre 2026
 
 - Transport recommandé par fichier AES-GCM actualisé périodiquement, sans reverse proxy ni processus HTTP permanent ; vérification d'intégrité et d'âge avant import.
@@ -562,3 +558,9 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 - Identifiant HTTP descriptif `Wikidebia-Quote-Receipts/1.0` pour le client de récupération du fichier chiffré, conformément à la documentation Cloudflare sur l'erreur 1010 ; aucune imitation d'un navigateur ni désactivation des protections.
 - Conserve TLS, refus des redirections, limites de taille, contrôle de fraîcheur et authentification AES-GCM. Le test de téléchargement vérifie aussi le nom de l'application et la méthode GET.
 - La recette réseau réelle reste distincte des tests automatisés.
+
+## 2.16.51 — 30 novembre 2026 — lieu d’édition et preuves documentaires
+
+- Localise le même lieu d’édition ; lexique indicatif des formes usuelles, revue obligatoire pour les nouveaux verrous et justification des modifications hors lexique.
+- Substitution de liens archive.is bornée à l’URL originale ; liens locaux remplacés par le même document après comparaison consignée. Contrôle indépendant du validateur.
+- Conserve les revues scellées, les citations publiées, les reçus chiffrés et les protections de publication.
