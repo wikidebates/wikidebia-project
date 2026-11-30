@@ -7,7 +7,7 @@ binding and structural integrity, not the truth of editorial attestations.
 from __future__ import annotations
 
 import copy
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import PurePosixPath
 import hashlib
 import json
@@ -452,14 +452,20 @@ def item_from_source(page_id, source, imported):
             "source_parameters":copy.deepcopy(params)}
 
 
-def verify_evidence(value,lock_sha,item,page_id):
+def verify_evidence(value,lock_sha,item,page_id,*, historical_portable=False):
     """The caller MUST supply the current FR lock hash and imported occurrence.
 
     A self-consistent proof from another Work or occurrence is insufficient.
     The expected request and handoff hashes recorded by the trusted resolver
     still require the ordinary provenance and review workflow.
     """
-    keys(value,{"schema","candidate_sha256","candidate","review","proposal","evidence_sha256"})
+    expected = {"schema","candidate_sha256","candidate","review","proposal","evidence_sha256"}
+    portable = isinstance(value, dict) and "documentary_proof" in value
+    if portable:
+        if not PORTABLE_ACTIVE:
+            fail("portable_evidence_profile_inactive")
+        expected.add("documentary_proof")
+    keys(value, expected)
     if (value["schema"]!=EVIDENCE or not is_digest(lock_sha)
             or not is_digest(value["evidence_sha256"])
             or digest({k:v for k,v in value.items() if k!="evidence_sha256"})!=value["evidence_sha256"]):
@@ -471,6 +477,23 @@ def verify_evidence(value,lock_sha,item,page_id):
     derived=proposal(candidate,value["candidate_sha256"],value["review"])
     if value["proposal"]!=derived:
         fail("published_quote_projection_mismatch")
+    if portable:
+        proof = value["documentary_proof"]
+        today = documentary_today()
+        as_of = today
+        if historical_portable:
+            # Explicit withdrawal may audit an expired proof; it cannot
+            # approve or republish that citation. Never accept a future date.
+            if not isinstance(proof, dict) or not isinstance(proof.get("applicability"), dict):
+                fail("portable_invalid_proof_tables")
+            as_of = proof["applicability"].get("as_of")
+            review_date(as_of)
+            if as_of > today:
+                fail("portable_applicability_mismatch")
+        review = _project_documentary_review(candidate, proof,
+            target_policy_sha256=documentary_policy_sha256(), as_of=as_of)
+        if value["review"] != review:
+            fail("portable_review_projection_mismatch")
     return derived
 
 
@@ -515,12 +538,38 @@ def verify_locked_citation(locked,source,imported,raw,lock_sha,page_id):
         fail("published_quote_locked_projection_mismatch")
     return derived
 
-# Experimental portable evidence. It is deliberately NOT accepted by the
-# active v1 selector yet. The caller must independently supply the target
-# policy fingerprint and date; the evidence cannot choose its own policy.
+# Portable evidence remains gated until the resolver pin, workflow and
+# normative release are coordinated. The historical v1 format is unchanged.
+# The policy fingerprint is derived from this versioned scope, not from
+# the incoming evidence or a model-provided setting.
 PORTABLE_EVIDENCE = "wikidebia-published-quote-portable-evidence-1"
 DOCUMENTARY_ORIGIN = "https://en.wikidebates.org"
 DOCUMENTARY_SCOPES = ("edition", "passage", "rights_document", "rights_use")
+PORTABLE_ACTIVE = False
+
+
+def documentary_policy():
+    """Stable review scope, based on Wikidebates' public copyright policy.
+
+    This identifies the target policy to which an explicit rights review
+    applies. It is not a source licence decision or a grant of rights.
+    Update the version deliberately if the target policy changes.
+    """
+    return {"schema": "wikidebia-target-copyright-policy-1",
+            "origin": DOCUMENTARY_ORIGIN,
+            "license": "CC-BY-SA-4.0",
+            "policy_url": DOCUMENTARY_ORIGIN + "/wiki/Wikidebates:Copyrights",
+            "compatible_source_license_required": True,
+            "attribution_and_conditions_required": True,
+            "contextual_exceptions_auto_projected": False}
+
+
+def documentary_policy_sha256():
+    return digest(documentary_policy())
+
+
+def documentary_today():
+    return datetime.now(timezone.utc).date().isoformat()
 
 
 def documentary_use_sha256(candidate):
@@ -758,4 +807,30 @@ def verify_portable_evidence(value, lock_sha, item, page_id, *, target_policy_sh
     if evidence["review"] != review:
         fail("portable_review_projection_mismatch")
     return derived
+
+
+def lockable_portable_evidence(value):
+    """Convert a fresh, checked portable proof to the existing lock shape.
+
+    Preserve every original attestation. This conversion does not query the
+    registry or authorize selection; automatic selection must also bind
+    the exact evidence hash returned by the current registry consultation.
+    """
+    if not PORTABLE_ACTIVE:
+        fail("portable_evidence_profile_inactive")
+    if not isinstance(value, dict) or not isinstance(value.get("evidence"), dict):
+        fail("portable_evidence_integrity_mismatch")
+    evidence = value["evidence"]
+    candidate = evidence["candidate"]
+    today = documentary_today()
+    verify_portable_evidence(value, candidate["source_lock_sha256"],
+        candidate["item"], candidate["page_id"],
+        target_policy_sha256=documentary_policy_sha256(), as_of=today)
+    if value["documentary_proof"]["applicability"]["as_of"] != today:
+        fail("portable_registry_lookup_not_current")
+    result = copy.deepcopy(evidence)
+    del result["evidence_sha256"]
+    result["documentary_proof"] = copy.deepcopy(value["documentary_proof"])
+    result["evidence_sha256"] = digest(result)
+    return result
 
