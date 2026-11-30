@@ -25,8 +25,9 @@ def exercise(resolver, expected_sha):
     from test_translation_handoff import locked, request
     from translation_handoff import prepare_handoff
     from alignment_store import document_identity
-    from citation_registry import CitationRegistry
+    from citation_registry import CitationRegistry, fingerprint
     from documentary_attestations import COMMON_EDITION_FIELDS, DocumentaryAttestations, SCHEMA
+    from documentary_preparation import REPLY, plan_reviews, record_planned_reply, request_for, summarize
     from test_citation_registry import RAW, QUOTE, ENGLISH, candidate, document, ref, review
     from work_library import WorkLibrary
 
@@ -59,26 +60,38 @@ def exercise(resolver, expected_sha):
                       "review": {"reviewer": "test-editor", "reviewed_on": "2026-01-01",
                                  "valid_until": None, "evidence_urls": [doc.url],
                                  "note": "Synthetic fixture only."}}
-            edition_sha = store.record({**common, "scope": {"kind": "edition"},
-                          "decision": {"metadata": metadata, "applies_to_all_passages": True,
-                                       "missing_metadata_reviewed": True,
-                                       "translation_credit_reviewed": True}})
+            # Feed the same explicit new-batch plan used outside Codex,
+            # rather than seeding the portable registry by a test-only route.
+            today = datetime.now(timezone.utc).date().isoformat()
             rights_scope = {"kind": "rights_document", "target_origin": "https://en.wikidebates.org",
                             "target_policy_sha256": policy}
-            store.record({**common, "scope": rights_scope,
-                          "decision": {"status": "reuse_reviewed", "basis": "compatible_license",
-                                       "conditions": "Synthetic conditions only.",
-                                       "all_passages_covered": True,
-                                       "all_conditions_representable": True}})
-            for receipt, page in zip(receipts, ("12", "28")):
-                store.record({**common, "origin_receipt_sha256": receipt,
-                              "scope": {"kind": "passage", "receipt_sha256": receipt},
-                              "decision": {"status": "confirmed",
-                                  "edition_attestation_sha256": edition_sha,
-                                  "page": page, "location": None,
-                                  "same_work_and_authorship_confirmed": True,
-                                  "full_meaning_and_boundaries_confirmed": True,
-                                  "passage_metadata_reviewed": True}})
+            plan_request = request_for(receipts, target_origin=rights_scope["target_origin"],
+                                       target_policy_sha256=policy)
+            plan = plan_reviews(reg, plan_request, as_of=today)
+            assert summarize(plan)["missing_by_kind"] == {"edition": 1, "rights_document": 1, "passage": 2}
+            pages = dict(zip(receipts, ("12", "28")))
+            reviews = []
+            for task_sha, task in plan["tasks"].items():
+                scope = task["scope"]
+                if scope["kind"] == "edition":
+                    decision = {"metadata": metadata, "applies_to_all_passages": True,
+                                "missing_metadata_reviewed": True, "translation_credit_reviewed": True}
+                elif scope["kind"] == "rights_document":
+                    decision = {"status": "reuse_reviewed", "basis": "compatible_license",
+                                "conditions": "Synthetic conditions only.",
+                                "all_passages_covered": True, "all_conditions_representable": True}
+                else:
+                    assert scope["kind"] == "passage"
+                    decision = {"status": "confirmed", "page": pages[scope["receipt_sha256"]],
+                                "location": None, "same_work_and_authorship_confirmed": True,
+                                "full_meaning_and_boundaries_confirmed": True,
+                                "passage_metadata_reviewed": True}
+                reviews.append({"task_sha256": task_sha, "review": common["review"], "decision": decision})
+            reply = {"schema": REPLY, "plan_sha256": fingerprint(plan), "reviews": reviews}
+            recorded = record_planned_reply(reg, plan, fingerprint(plan), reply, fingerprint(reply),
+                                            as_of=today)
+            assert recorded["inserted"] == 4 and recorded["remaining_missing_by_kind"] == {}
+            assert summarize(plan_reviews(reg, plan_request, as_of=today))["missing_by_kind"] == {}
         (state / "works.sqlite3").chmod(0o600)
         key_file = private / "key"
         key_file.write_text("a"*64)
@@ -182,7 +195,6 @@ def exercise(resolver, expected_sha):
         # V3 remains a separate, explicit opt-in on the same encrypted
         # static transport. V2 still carries no quote text.
         from retained_passages import RetainedPassages, BATCH
-        from citation_registry import fingerprint
         from unittest.mock import patch
         from io import BytesIO
         dest_v3 = base / "dest-v3"
