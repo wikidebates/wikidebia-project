@@ -322,12 +322,16 @@ et la reprise consulte seulement ces candidats. Quand tous les dossiers
 sont admissibles, un ZIP de continuation conserve le travail effectué et
 ne demande que les attestations encore manquantes. Les cas non admissibles
 restent bloqués. La conservation locale autorisée des seuls fragments retenus est
-implémentée dans la PR résolveur #53 et en attente de validation :
+validée dans la PR résolveur #53 :
 autorisation explicite de rétention distincte de celle de publication,
 cache dans la même base, empreintes et révocation logique contrôlées.
 La revalidation du document courant reste obligatoire. Les exports v1/v2
-restent sans texte. Restent le raccordement du transfert chiffré des
-fragments explicitement autorisés, la collecte des nouveaux dossiers
-documentaires hors Codex et l'activation normative coordonnée.
+restent sans texte. Le format V3 optionnel est implémenté dans les deux
+PR : même transport chiffré, transfert limité aux fragments explicitement
+autorisés, import transactionnel et comparaison des trois tables. La CI
+inter-dépôts du nouveau contrat est requise ; aucune activation.
+Restent l'alimentation des nouveaux dossiers documentaires hors Codex,
+les optimisations de récupération mécanique et l'activation normative
+coordonnée.
 Aucune recherche rétrospective des anciens Works. Les tests actuels ne
 constituent pas une attestation juridique réelle.
