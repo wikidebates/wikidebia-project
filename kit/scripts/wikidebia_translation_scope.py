@@ -11,11 +11,12 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from wikidebia_corpus_build import exclusive_lock, validate_debate_id, write_json
-from wikidebia_editorial_workspace import validate_work_id
+from wikidebia_editorial_workspace import validate_work_id, workspace_receipt_hash
 from wikidebia_translation_relevance import RelevanceError, _digest, _read, preview
 
 SCOPE_PATH = "reviews/en/translation_scope_receipt.json"
 SCHEMA = "wikidebia-approved-translation-scope-1.0"
+SCOPE_MARKER = "translation_scope_receipt_sha256"
 
 
 def _validated_inputs(project_root: Path, debate_id: str, work_id: str):
@@ -81,6 +82,8 @@ def build_receipt(inputs: tuple, normalization: Mapping[str, Any], work_id: str,
             or not normalization.get("receipt_sha256")
             or not normalization.get("french_source_tree_sha256")):
         raise RelevanceError("Invalid French normalization binding")
+    if any(lock.get("work_id") != work_id for lock in inputs[1:]):
+        raise RelevanceError("French locks belong to a different Work")
     receipt = {
         "schema": SCHEMA, "debate_id": candidate["debate_id"], "work_id": work_id,
         "scope": scope, "review": review, "preview": candidate,
@@ -116,11 +119,22 @@ def seal_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
             raise RelevanceError("Existing English work must not be overwritten")
         receipt = build_receipt(inputs, normalization, work_id, review, confirm_preview_sha256)
         path = _receipt_path(workspace)
+        marker = meta.get(SCOPE_MARKER)
+        if marker is not None and marker != receipt["receipt_sha256"]:
+            raise RelevanceError("A different scope is bound to this Work; do not overwrite it")
         if path.exists():
             if _read(path) != receipt:
                 raise RelevanceError("A different scope is already sealed; do not overwrite it")
-            return receipt
-        write_json(path, receipt)
+        else:
+            if marker is not None:
+                raise RelevanceError("Bound scope receipt disappeared; restore the original receipt")
+            write_json(path, receipt)
+        # A crash between the two atomic writes leaves a detectable orphan
+        # receipt. Only explicit replay of the exact seal can finish binding it.
+        if marker is None:
+            meta[SCOPE_MARKER] = receipt["receipt_sha256"]
+            meta["workspace_sha256"] = workspace_receipt_hash(meta)
+            write_json(workspace / "workspace.json", meta)
         return receipt
 
 
@@ -128,8 +142,13 @@ def verify_scope(project_root: Path, workspace: Path, meta: Mapping[str, Any],
                  source: Path, normalization: Mapping[str, Any] | None = None) -> dict | None:
     """Rebuild the receipt, never trust an edited scope or preview flag."""
     path = _receipt_path(workspace)
+    marker = meta.get(SCOPE_MARKER)
     if not path.exists():
+        if marker is not None:
+            raise RelevanceError("Bound scope receipt disappeared; translation blocked")
         return None  # Existing unselected Works retain their exact prior contract.
+    if not isinstance(marker, str) or not marker:
+        raise RelevanceError("Unbound scope receipt; replay explicit confirmation before translation")
     from wikidebia_translation_review import _source_snapshot
     from wikidebia_french_normalization import verify_normalization
 
@@ -139,7 +158,8 @@ def verify_scope(project_root: Path, workspace: Path, meta: Mapping[str, Any],
     registry, metadata, content, _ = _source_snapshot(source)
     rebuilt = build_receipt((registry, metadata, content), normalization, meta["work_id"],
                             stored["review"], stored["confirmed_preview_sha256"])
-    if rebuilt != stored or stored["debate_id"] != meta["debate_id"]:
+    if (rebuilt != stored or stored["debate_id"] != meta["debate_id"]
+            or stored["receipt_sha256"] != marker):
         raise RelevanceError("Stale or altered translation scope receipt")
     return stored
 
