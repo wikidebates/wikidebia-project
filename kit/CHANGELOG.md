@@ -623,3 +623,8 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 - Instantané V3 explicitement optionnel sur la même URL et avec le même chiffrement et la même clé. V1/V2 demeurent sans texte ; refus de la rétrogradation accidentelle. Le relais HTTPS historique ne transmet pas les fragments V3.
 - Le résolveur vérifie la permission de conservation et de transfert, les coordonnées et empreintes exactes, puis fusionne reçus, attestations et fragments dans la même transaction. Une décision locale contraire empêche la conservation du texte, sans écarter les nouvelles preuves négatives.
 - L'import V3 identique n'est évité qu'après comparaison des reçus, attestations et fragments reçus. Pas de modification du pin, du timer, de l'autorisation de publication ou de la revalidation fraîche du document.
+
+## Mutualisation des lectures lors d'un Work — 30 novembre 2026
+
+- Sous le profil `SHARED_WAVE_ACTIVE=False`, une seule invocation du résolveur traite les lots du Work avec les caches frais déjà existants. Tous les reçus sont consultés avant les recherches intégrées, limitées aux manques exacts. Les budgets, formats de handoff, preuves, contrôles de couverture et de verrou sont conservés.
+- Les accès ne sont pas mutualisés entre Works ou invocations. Aucune durée supplémentaire de validité n'est introduite. Le kit vérifie indépendamment le sous-ensemble des recherches ; le profil historique et le pin actif restent inchangés.
