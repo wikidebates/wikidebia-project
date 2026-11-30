@@ -545,7 +545,7 @@ def verify_locked_citation(locked,source,imported,raw,lock_sha,page_id):
 PORTABLE_EVIDENCE = "wikidebia-published-quote-portable-evidence-1"
 DOCUMENTARY_ORIGIN = "https://en.wikidebates.org"
 DOCUMENTARY_SCOPES = ("edition", "passage", "rights_document", "rights_use")
-PORTABLE_ACTIVE = False
+PORTABLE_ACTIVE = True
 
 
 def documentary_policy():
