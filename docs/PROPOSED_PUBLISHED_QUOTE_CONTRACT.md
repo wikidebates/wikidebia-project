@@ -289,3 +289,24 @@ Pendant la campagne, choisir explicitement prepared ; integrated reste un parcou
 Ordre de livraison : lot 1 dans le kit, puis conception et migration coordonnées du registre et du contrat de preuve, validation croisée des deux dépôts, puis pin/activation du kit et de la norme/du validateur, enfin vérification fonctionnelle en conditions réelles, sans mesure directe ni estimation des crédits Codex. Aucun accès serveur, transport de données privées réelles, changement de droits ni publication nécessaire pour les tests synthétiques. Les attestations non disponibles ne peuvent pas être déclarées réalisées.
 
 Précision issue de l'inspection du résolveur épinglé : `Auditor.docs` et `grouped_review.pinned_loader` mutualisent déjà les documents et révisions à l'intérieur d'un processus de handoff. Le kit limite les lots à 200 occurrences ; chaque lot et le passage lookup-only → integrated recréent le processus et ses caches de revalidation. Réutiliser ces mécanismes plutôt que créer un troisième cache. Mesurer d'abord les documents distincts et les redondances entre lots/Works ; la revalidation fraîche et ses budgets ne doivent jamais être assimilés à une nouvelle recherche sémantique. `publication_metadata` extrait déjà des champs bibliographiques et signaux de licence : les exploiter comme données mécaniques à vérifier, jamais comme droits établis.
+
+### Avancement du contrat portable
+
+Le registre et le transport v2 font l'objet des PR résolveur #53 et kit
+#253, sans activation du pin ni du timer. Les preuves de passage sont
+distinctes des preuves d'édition et de droits. La consultation groupée
+déduplique les attestations ; le consommateur dispose désormais d'un
+contrat expérimental de projection et de vérification indépendante.
+La preuve doit rester liée à l'occurrence revalidée et conserver les
+attestations originales et leurs reçus d'origine. La première projection
+est volontairement limitée aux droits documentaires explicitement
+applicables à tous les passages ; les droits contextuels ne sont pas
+généralisés à partir du seul verrou français.
+
+Restent à établir dans le parcours actif l'identité autoritative de la
+politique cible, l'acceptation et la préservation de l'enveloppe portable
+dans les verrous et la revue, les contrôles de validité/fraîcheur et de
+conflits au moment de la sélection/finalisation, puis la collecte des
+nouveaux dossiers documentaires hors Codex et le traitement explicite
+des absences. Aucune recherche rétrospective des anciens Works. Les tests
+actuels ne constituent pas une attestation juridique réelle.
