@@ -835,3 +835,9 @@ Toutes les exigences 1.1.6 restent actives sauf contradiction explicite ci-dessu
 - Précise que `auteurs=` / `authors=` est une liste de noms individuels vérifiés, sans mentions de rôle ou coordination de personnes distinctes ; le rendu sépare les noms par une virgule et une espace.
 - Exige des résumés directs et impersonnels, exposant le raisonnement plutôt que l’opinion attribuée d’un auteur, sauf nécessité sémantique ou documentaire.
 - Distingue contrôle de forme et signal de revue contextuelle, sans réécriture automatique, sans nouvelle étape de revue ni changement des textes ou citations historiques verrouillés.
+
+## 1.2.94 — 30 novembre 2026 — réutilisation documentaire des citations préparées
+
+- Attestations portables d'édition, de droits et de passage ; présélection et contrôle courant avant finalisation et nouvelles écritures ; attente documentaire et reprise ciblée du brouillon.
+- Transport privé enrichi et conservation de fragments uniquement sur permissions distinctes ; compatibilité V1 préservée. Mutualisation des lectures fraîches au sein d'un Work, sans affaiblissement des contrôles.
+- Validateur 0.4.111, kit 2.16.53.
