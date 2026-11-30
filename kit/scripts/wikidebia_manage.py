@@ -2234,6 +2234,7 @@ def corpus_workspace_status(
 def corpus_workspace_translation_relevance(
     root: Path, debate_id: str, *, work_id: str,
     page_id: str | None = None, review: Path | None = None,
+    page_ids: list[str] | None = None, occurrence_id: str | None = None,
 ) -> int:
     script = root / "kit" / "scripts" / "wikidebia_translation_relevance.py"
     if not script.is_file():
@@ -2244,6 +2245,10 @@ def corpus_workspace_translation_relevance(
     ]
     if page_id is not None:
         command.extend(["context", page_id])
+    elif page_ids is not None:
+        command.extend(["pages-context", *page_ids])
+    elif occurrence_id is not None:
+        command.extend(["occurrence-context", occurrence_id])
     elif review is not None:
         command.extend(["preview", str(review.resolve())])
     else:
@@ -3181,6 +3186,8 @@ def build_parser() -> argparse.ArgumentParser:
     relevance_parser.add_argument("--work-id", required=True)
     relevance_mode = relevance_parser.add_mutually_exclusive_group()
     relevance_mode.add_argument("--page-id")
+    relevance_mode.add_argument("--page-ids", nargs="+")
+    relevance_mode.add_argument("--occurrence-id")
     relevance_mode.add_argument("--review", type=Path)
 
     corpus_worklist_parser = sub.add_parser(
@@ -3723,6 +3730,7 @@ def main(argv: list[str] | None = None) -> int:
         return corpus_workspace_translation_relevance(
             root, args.debate_id, work_id=args.work_id,
             page_id=args.page_id, review=args.review,
+            page_ids=args.page_ids, occurrence_id=args.occurrence_id,
         )
 
     if args.command == "corpus-workspace-translation-worklist":
