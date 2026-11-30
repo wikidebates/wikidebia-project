@@ -1,6 +1,7 @@
-## Localisation du lieu d’édition dans les citations anglaises
+## 0.4.109 — 30 novembre 2026 — lieu d’édition et preuve documentaire de Quote
 
-- Le parcours IA localise `Quote.place` en conservant le lieu d’édition de la source. Le parcours de traduction publiée conserve les valeurs de son édition attestée.
+- Contrôle indépendant du même lieu d’édition, de la présence de la revue nouvelle et des changements hors lexique.
+- Recalcul des substitutions de liens permises : URL originale exacte ou même document avec preuve consignée. Les verrous scellés historiques restent compatibles.
 
 ## 0.4.108 — 29 novembre 2026 — correction du paramètre d'avertissement de Citation
 
