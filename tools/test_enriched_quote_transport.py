@@ -43,6 +43,40 @@ def exercise(resolver, expected_sha):
         state, web, dest, private = [base / name for name in ("state", "web", "dest", "private")]
         for p in (state, web, dest, private):
             p.mkdir(mode=0o700)
+        # Exercise the actual pinned new command without touching the network.
+        # Non-MIA items must remain outside even the shared receipt-first audit.
+        wave_state = base / "wave-state"
+        wave_state.mkdir(mode=0o700)
+        wave_items = [locked(RAW.replace("https://www.marxists.org/francais/test/a.htm",
+                                         "https://example.org/text"),
+                             cid="A0001-C001"),
+                      locked(RAW.replace("https://www.marxists.org/francais/test/a.htm",
+                                         "https://example.org/other"),
+                             cid="A0002-C001")]
+        wave_requests = [request(item) for item in wave_items]
+        with TemporaryDirectory(prefix="pinned-wave-") as tmp_wave:
+            temporary = Path(tmp_wave)
+            script = auto.runner.pinned.materialize(resolver, temporary,
+                                                     entrypoint="translation_handoff.py")
+            output = temporary / "wave.json"
+            args = ["--state", str(wave_state), "--audit-budget", "10", "prepare-wave",
+                    "--out", str(output), "--budget", "10", "--lookup-only"]
+            for i, req in enumerate(wave_requests):
+                path = temporary / ("request-" + str(i) + ".json")
+                path.write_bytes(published.bridge.canonical_json(req) + b"\n")
+                path.chmod(0o600)
+                args.extend(["--request", str(path)])
+            summary = auto.runner._invoke(script, temporary, args, 60)
+            wave = json.loads(output.read_text())
+            assert summary["wave_sha256"] == published.bridge.digest(wave)
+            assert len(wave["lookup"]) == 2 and not wave["search"]
+            for req, result in zip(wave_requests, wave["lookup"]):
+                inspected = auto.runner._inspect_result(wave_state, req, result,
+                    req["source_lock_sha256"], wave_items,
+                    {item["id"]: item["id"].split("-C")[0] for item in wave_items},
+                    10, 10, "prepared")
+                assert inspected["states"] == {"ai_translation_required": 1}
+                assert inspected["fresh_audit_requests"] == inspected["retrieval_requests"] == 0
         doc = document()
         identity = document_identity(doc)
         raws = (RAW, RAW.replace(QUOTE, "Une autre citation de test."))
