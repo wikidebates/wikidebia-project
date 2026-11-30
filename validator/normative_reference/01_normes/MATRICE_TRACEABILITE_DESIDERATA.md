@@ -1,6 +1,6 @@
 # Matrice de traçabilité des desiderata d'origine
 
-- **Révision :** 1.2.93
+- **Révision :** 1.2.94
 - **Objet :** montrer où chaque grande section des prompts d'origine est consolidée, modifiée ou remplacée.
 
 Les décisions ultérieures qui corrigent les prompts sont consignées dans `00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md`.
@@ -514,3 +514,5 @@ RND-003 : localisation attestée de `Quote.place` dans le parcours IA, contrôle
 ## Décision du 30 novembre 2026 — auteurs et résumés directs
 
 `REF-031`, `REF-032`, `ARG-027`, `ARG-028` : §§ 5.1 et 7.7 de la norme active ; revue documentaire et revue de style existantes ; WDV-DOC-007 et WDV-EDT-013.
+
+RND-006 et RND-011 : la consultation des reçus précède la recherche ; les attestations communes applicables sont réutilisées avant la mémoire et le ZIP. Les preuves liées aux passages, les décisions contraires, les secondes revues, l'attente documentaire et les autorisations distinctes de conservation/transfert restent contrôlées (§ 7.4).
