@@ -1,9 +1,9 @@
-Wikidéb’IA Validator 0.4.108 — auto-audit
+Wikidéb’IA Validator 0.4.109 — auto-audit
 
 Statut : PASSED
-Norme active unique : 1.2.91
-Tests : 1206 réussis
-Kit associé : 2.16.50
+Norme active unique : 1.2.92
+Tests : 1212 réussis
+Kit associé : 2.16.51
 
 Les contrôles historiques sont différentiels et bornés par les verrous autoritatifs.
 Les contrôles de création restent actifs pour les contenus nouveaux.
@@ -16,3 +16,5 @@ Liens sans schéma dans les citations historiques : PASSED ; conservation exacte
 Contrat actif des citations publiées et de l’unicité : 1202 tests du validateur réussis sur 5d426e514982436143d961002bcecd5f34b89ff6 ; compatibilité historique et vérification indépendante des preuves conservées. Aucun accès de publication réel dans ces tests.
 
 Correction Citation.avertissements : 2 nouveaux tests de validation de forme ; le compteur 1206 doit être confirmé par la CI avant fusion.
+
+Lieu d’édition et lien documentaire : 6 tests nouveaux depuis 0.4.108, dont 5 de consolidation ; 1212 attendus, CI intégrale requise avant fusion. Contrôle de cohérence hors ligne sur données synthétiques, aucune consultation documentaire réelle attestée par ces tests.

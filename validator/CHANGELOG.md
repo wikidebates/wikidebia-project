@@ -1,3 +1,8 @@
+## 0.4.109 — 30 novembre 2026 — lieu d’édition et preuve documentaire de Quote
+
+- Contrôle indépendant du même lieu d’édition, de la présence de la revue nouvelle et des changements hors lexique.
+- Recalcul des substitutions de liens permises : URL originale exacte ou même document avec preuve consignée. Les verrous scellés historiques restent compatibles.
+
 ## 0.4.108 — 29 novembre 2026 — correction du paramètre d'avertissement de Citation
 
 - Canonique : `Citation.avertissements` ; `Quote.warnings` inchangé. Correction de l'alias historique sans altération de la valeur, du texte ou de la source.

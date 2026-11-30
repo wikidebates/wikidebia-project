@@ -4,9 +4,9 @@
   "component": "norms",
   "release_source": "VERSIONS.json",
   "release": {
-    "norm": "1.2.91",
-    "validator": "0.4.108",
-    "kit": "2.16.50"
+    "norm": "1.2.92",
+    "validator": "0.4.109",
+    "kit": "2.16.51"
   },
   "emits": {
     "active_normative_policy": [

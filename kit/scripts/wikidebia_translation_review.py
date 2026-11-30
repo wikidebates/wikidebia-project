@@ -11,6 +11,9 @@ Read-only French wiki checks bind the English work to the published source.
 from __future__ import annotations
 
 from wikidebia_citation_passages import blank_translations, validate_translations
+from wikidebia_citation_documentary import (
+    FR_PLACES_EXPECTED_EN, PLACE_POLICY, expected_place, validate_place, validate_link_override,
+)
 
 from wikidebia_release_info import KIT_VERSION
 from wikidebia_french_normalization import (
@@ -572,20 +575,34 @@ def _citation_source_text(source: Mapping[str, Any]) -> str:
     return str(source.get("citation") or "")
 
 
+def _citation_source_parameter(source: Mapping[str, Any], expected_name: str) -> str:
+    for parameter in source.get("source_parameters") or []:
+        if not isinstance(parameter, Mapping):
+            continue
+        name = re.sub(r"[ _-]+", " ", str(parameter.get("name") or "").strip().casefold())
+        if name == expected_name:
+            return str(parameter.get("value") or "").strip()
+    return ""
+
+
 def _lexical_word_count(value: str) -> int:
     return len(re.findall(r"[A-Za-zÀ-ÿ0-9]+(?:['’\-][A-Za-zÀ-ÿ0-9]+)*", _plain(value or "")))
 
 
 def _blank_citation(source: Mapping[str, Any]) -> dict[str, Any]:
     source_date = str(source.get("date") or "").strip()
+    source_place = _citation_source_parameter(source, "lieu")
     return {
         "id": source.get("id"),
         "source": copy.deepcopy(source),
         "status": "pending",
         "translated_citation": "",
         "translated_date": source_date if re.fullmatch(r"\d{4}", source_date) else "",
+        "translated_place": expected_place(source_place) or source_place,
+        "place_review_note": "",
         "citation_translated": False,
         "date_translated_or_language_neutral": False,
+        "place_translated_or_language_neutral": False,
         "preserved_parameters_unchanged": False,
         "documentary_parameter_overrides": [],
         "translation_warning_appended": False,
@@ -601,8 +618,8 @@ def _blank_citation(source: Mapping[str, Any]) -> dict[str, Any]:
 
 def _citation_documentary_overrides(
     row: Mapping[str, Any], source: Mapping[str, Any], citation_id: str,
-) -> dict[str, dict[str, str]]:
-    """Validate a target-wiki-safe replacement of an archive.is wrapper."""
+) -> dict[str, dict[str, Any]]:
+    """Validate a target-wiki-safe replacement of a non-publishable source link."""
     raw = row.get("documentary_parameter_overrides") or []
     if not isinstance(raw, list):
         raise TranslationReviewError(f"Surcharges documentaires invalides pour {citation_id}")
@@ -610,28 +627,14 @@ def _citation_documentary_overrides(
         re.sub(r"[ _-]+", " ", str(item.get("name") or "").strip().casefold()): str(item.get("value") or "")
         for item in source.get("source_parameters") or [] if isinstance(item, Mapping)
     }
-    result: dict[str, dict[str, str]] = {}
+    result: dict[str, dict[str, Any]] = {}
     for item in raw:
-        if not isinstance(item, Mapping):
-            raise TranslationReviewError(f"Surcharge documentaire invalide pour {citation_id}")
-        source_name = re.sub(r"[ _-]+", " ", str(item.get("source_name") or "").strip().casefold())
-        output_name = str(item.get("output_name") or "").strip()
-        source_value = str(item.get("source_value") or "").strip()
-        translated_value = str(item.get("translated_value") or "").strip()
-        reason = str(item.get("reason") or "").strip()
-        if source_name != "lien" or output_name != "link" or source_name in result:
-            raise TranslationReviewError(f"Seul un remplacement lien→link unique est autorisé pour {citation_id}")
-        if source_values.get(source_name) != source_value or len(reason) < 20:
-            raise TranslationReviewError(f"Provenance ou justification de surcharge invalide pour {citation_id}")
-        match = re.fullmatch(r"https?://archive\.is/[^/]+/(https?://.+)", source_value, re.I)
-        if not match or translated_value != match.group(1):
-            raise TranslationReviewError(
-                f"La surcharge de {citation_id} doit reprendre exactement l’URL originale incluse dans archive.is"
-            )
-        result[source_name] = {
-            "source_name": "lien", "output_name": "link", "source_value": source_value,
-            "translated_value": translated_value, "reason": reason,
-        }
+        if not isinstance(item, Mapping) or "lien" in result:
+            raise TranslationReviewError(f"Surcharge documentaire invalide ou dupliquée pour {citation_id}")
+        try:
+            result["lien"] = validate_link_override(item, source_values.get("lien"))
+        except ValueError as exc:
+            raise TranslationReviewError(f"{exc} pour {citation_id}") from exc
     return result
 
 
@@ -755,6 +758,8 @@ def _validate_citations(
         translated = _text(row.get("translated_citation"), f"citation traduite {citation_id}", 2)
         source_date = str(source.get("date") or "").strip()
         translated_date = str(row.get("translated_date") or "").strip()
+        source_place = _citation_source_parameter(source, "lieu")
+        translated_place = str(row.get("translated_place") or "").strip()
         if not source_date and translated_date:
             raise TranslationReviewError(f"Une date a été inventée pour la citation {citation_id}")
         if source_date:
@@ -787,6 +792,15 @@ def _validate_citations(
                     raise TranslationReviewError(
                         f"Format britannique D Month YYYY requis pour la date de citation {citation_id} : {expected_date}"
                     )
+        # Only newly finalized drafts reach this code. Already sealed reviews
+        # are returned/applied with their original bytes and hashes.
+        place_note = str(row.get("place_review_note") or "").strip()
+        if source_place and row.get("place_translated_or_language_neutral") is not True:
+            raise TranslationReviewError(f"Traduction du lieu d’édition non attestée pour {citation_id}")
+        try:
+            validate_place(source_place, translated_place, place_note)
+        except ValueError as exc:
+            raise TranslationReviewError(f"{exc} pour {citation_id}") from exc
         for field in ("citation_translated", "date_translated_or_language_neutral", "preserved_parameters_unchanged", "translation_warning_appended", "quote_completeness_reviewed"):
             if row.get(field) is not True:
                 raise TranslationReviewError(f"Attestation de citation manquante pour {citation_id} : {field}")
@@ -829,6 +843,8 @@ def _validate_citations(
                 output_value = translated
             elif output_name == "date":
                 output_value = translated_date
+            elif output_name == "place":
+                output_value = translated_place
             elif output_name == "warnings":
                 if warning_inserted:
                     continue
@@ -854,6 +870,8 @@ def _validate_citations(
             "output_template": "Quote",
             "quote": translated,
             "date": translated_date,
+            **({"place": translated_place, "place_translated_or_language_neutral": True,
+                "place_review_note": place_note} if source_place else {}),
             "warnings": warning,
             "parameter_name_mapping": copy.deepcopy(CITATION_PARAMETER_MAP),
             "preserved_parameters": copy.deepcopy(source.get("preserved_parameters") or []),
@@ -2839,6 +2857,7 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
     finalized = copy.deepcopy(review)
     finalized.update({
         "kit_version": KIT_VERSION, "status": "approved", "finalized_at": now_iso(),
+        "citation_place_policy": PLACE_POLICY,
         "source_registry_sha256": sha256_bytes(canonical_json({"source_registry_version": "1.0", "debate_id": debate_id, "sources": english_rows})),
         "final_values": {"debate": final_debate, "arguments": final_arguments, "vocabulary": vocabulary, "sources": english_rows},
         "summary": {"arguments": len(final_arguments), "vocabulary_entries": len(vocabulary), "sources": len(english_rows), "debate_documentary_references": sum(len(v) for v in final_debate["documentation"].values()), "argument_documentary_references": sum(len(v) for arg in final_arguments for v in arg["sources"].values()), "citations": sum(len(arg.get("citations") or []) for arg in final_arguments)},
@@ -3036,6 +3055,14 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
             "warning_separator": ", ",
         },
     }
+    if "citation_place_policy" in review:
+        if review["citation_place_policy"] != PLACE_POLICY:
+            raise TranslationReviewError("Contrat de localisation du lieu d’édition inconnu")
+        content_lock["citation_place_policy"] = PLACE_POLICY
+        policy = translation_lock["citation_translation_policy"]
+        policy["place_policy"] = PLACE_POLICY
+        policy["translated_value_fields"].append("lieu->place")
+        policy["preserved_values"] = "all_values_except_quote_date_and_place_subject_to_reviewed_documentary_exceptions"
     if review.get("published_quote_contract") is not None:
         from wikidebia_published_quote_contract import EVIDENCE
         if review["published_quote_contract"] != EVIDENCE:

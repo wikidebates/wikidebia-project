@@ -427,3 +427,7 @@ Les ligatures, notamment œ et Œ, sont dissociées dans les noms de pages et le
 ## Décision du propriétaire — 29 novembre 2026
 
 Dans le modèle français `{{Citation}}`, le paramètre canonique facultatif d'avertissement est `avertissements` (équivalent anglais `{{Quote}}.warnings`). Le nom erroné `avertissements-citation` est accepté uniquement comme alias historique en entrée. Le rendu et le checkpoint de contenu corrigent ce nom sans changer sa valeur ni les autres paramètres ; les imports, verrous et preuves scellés restent intacts. Ne pas introduire cet alias dans une nouvelle sortie ; un checkpoint déjà publié et attesté est préservé lors d'un simple ajout interlangue. La coexistence ambiguë des deux noms est bloquée. Les avertissements vides restent omis et les règles des autres sous-modèles sont inchangées.
+
+## Décision propriétaire — 13 novembre 2026 — localisation du lieu d’édition dans `Quote`
+
+- Dans le parcours de traduction IA, employer la forme anglaise établie du lieu d’édition, par exemple `Genève` → `Geneva`, ou conserver sa forme linguistiquement neutre, par exemple `Paris`.

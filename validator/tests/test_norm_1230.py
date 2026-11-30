@@ -19,7 +19,7 @@ def _expected() -> dict:
         {"name": "page", "value": "11-25"},
         {"name": "localisation", "value": "chapitre 2"},
         {"name": "édition", "value": "Original Publisher"},
-        {"name": "lieu", "value": "Paris"},
+        {"name": "lieu", "value": "Genève"},
         {"name": "date", "value": "25 juin 2012"},
         {"name": "lien", "value": "https://example.org"},
         {"name": "avertissements", "value": "Texte abrégé"},
@@ -34,7 +34,7 @@ def _expected() -> dict:
         {"name": "page", "value": "11-25"},
         {"name": "location", "value": "chapitre 2"},
         {"name": "publisher", "value": "Original Publisher"},
-        {"name": "place", "value": "Paris"},
+        {"name": "place", "value": "Geneva"},
         {"name": "date", "value": "25 June 2012"},
         {"name": "link", "value": "https://example.org"},
         {"name": "warnings", "value": "Texte abrégé, AI-translated quote"},
@@ -42,6 +42,9 @@ def _expected() -> dict:
     return {
         "id": "A0001-C001",
         "parameters": parameters,
+        "place": "Geneva",
+        "place_translated_or_language_neutral": True,
+        "place_review_note": "",
         "warnings": "Texte abrégé, AI-translated quote",
         "source": {"source_parameters": source_parameters},
     }
@@ -85,7 +88,7 @@ def test_english_quote_uses_only_english_template_parameters(tmp_path: Path):
 |page=11-25
 |location=chapitre 2
 |publisher=Original Publisher
-|place=Paris
+|place=Geneva
 |date=25 June 2012
 |link=https://example.org
 |warnings=Texte abrégé, AI-translated quote
@@ -108,7 +111,7 @@ def test_english_quote_rejects_french_parameter_names(tmp_path: Path):
 |page=11-25
 |localisation=chapitre 2
 |édition=Original Publisher
-|lieu=Paris
+|lieu=Geneva
 |date=25 June 2012
 |lien=https://example.org
 |avertissements-citation=Texte abrégé, AI-translated quote
@@ -130,7 +133,7 @@ def test_english_quote_preserves_documentary_values_after_parameter_mapping(tmp_
 |page=11-25
 |location=chapitre 2
 |publisher=Original Publisher
-|place=Paris
+|place=Geneva
 |date=25 June 2012
 |link=https://example.org
 |warnings=Texte abrégé, AI-translated quote
@@ -139,6 +142,29 @@ def test_english_quote_preserves_documentary_values_after_parameter_mapping(tmp_
     tmpl = parse_template(_argument(raw))
     _validate_citations_against_locks(ctx, tmpl, "output/en/arguments/A0001.wiki", "en", "A0001")
     assert any(item.code == "WDV-MWK-021" and "valeur" in item.message for item in ctx.report.findings)
+
+
+def test_english_quote_rejects_untranslated_publication_place(tmp_path: Path):
+    raw = """{{Quote
+|quote=Translated text.
+|authors=Auteur inchangé
+|article=Original Article
+|work=Original Work
+|volume=2
+|issue=3
+|page=11-25
+|location=chapitre 2
+|publisher=Original Publisher
+|place=Genève
+|date=25 June 2012
+|link=https://example.org
+|warnings=Texte abrégé, AI-translated quote
+}}"""
+    ctx = _context(tmp_path)
+    tmpl = parse_template(_argument(raw))
+    validate_template_shape(ctx, tmpl, "en", "argument", "output/en/arguments/A0001.wiki")
+    _validate_citations_against_locks(ctx, tmpl, "output/en/arguments/A0001.wiki", "en", "A0001")
+    assert any(item.code == "WDV-MWK-021" for item in ctx.report.findings)
 
 
 def test_french_quote_lock_accepts_the_retired_warning_alias(tmp_path: Path):
@@ -268,6 +294,8 @@ def test_english_argument_rejects_french_relation_parameters(tmp_path: Path):
 
 def test_quote_lock_may_retain_historically_empty_optional_parameters_while_render_omits_them(tmp_path: Path):
     expected = _expected()
+    for key in ("place", "place_translated_or_language_neutral", "place_review_note"):
+        expected.pop(key)
     empty_fr_to_en = {
         "ouvrage": "work",
         "numéro": "issue",
@@ -329,3 +357,82 @@ def test_warning_remains_forbidden_in_unrelated_generated_submodel(tmp_path: Pat
     raw = "{{Argument|résumé=Un raisonnement.|justifications={{Justification|page=Page|titre-affiché=Texte|avertissements=Autre}}|rubriques=Philosophie|mots-clés=raison}}"
     validate_template_shape(ctx, parse_template(raw), "fr", "argument", "output/fr/arguments/A0001.wiki")
     assert any(item.code == "WDV-MWK-003" and "Justification.avertissements" in item.message for item in ctx.report.findings)
+
+
+
+def test_place_lock_cannot_authorize_another_city(tmp_path):
+    ctx = _context(tmp_path)
+    expected = _expected()
+    expected["place"] = "London"
+    next(row for row in expected["parameters"] if row["name"] == "place")["value"] = "London"
+    lock = {"arguments": [{"id": "A0001", "citations": [expected]}]}
+    (tmp_path / "data/en_content_lock.json").write_text(json.dumps(lock), encoding="utf-8")
+    raw = "{{Quote|" + "|".join(row["name"] + "=" + row["value"] for row in expected["parameters"]) + "}}"
+    _validate_citations_against_locks(ctx, parse_template(_argument(raw)), "output/en/arguments/A0001.wiki", "en", "A0001")
+    assert any(item.code == "WDV-MWK-021" and "Geneva" in item.message for item in ctx.report.findings)
+
+
+def test_historical_place_lock_without_localization_remains_readable(tmp_path):
+    ctx = _context(tmp_path)
+    expected = _expected()
+    for key in ("place", "place_translated_or_language_neutral", "place_review_note"):
+        expected.pop(key)
+    next(row for row in expected["parameters"] if row["name"] == "place")["value"] = "Genève"
+    (tmp_path / "data/en_content_lock.json").write_text(json.dumps({"arguments": [{"id": "A0001", "citations": [expected]}]}), encoding="utf-8")
+    raw = "{{Quote|" + "|".join(row["name"] + "=" + row["value"] for row in expected["parameters"]) + "}}"
+    _validate_citations_against_locks(ctx, parse_template(_argument(raw)), "output/en/arguments/A0001.wiki", "en", "A0001")
+    assert not any(item.code == "WDV-MWK-021" for item in ctx.report.findings)
+
+
+def test_link_override_cannot_authorize_different_documentary_parameter(tmp_path):
+    ctx = _context(tmp_path)
+    expected = _expected()
+    expected["documentary_parameter_overrides"] = [{"source_name": "auteurs", "output_name": "authors",
+        "source_value": "Auteur inchangé", "translated_value": "Other author", "reason": "A fabricated documentary replacement."}]
+    next(row for row in expected["parameters"] if row["name"] == "authors")["value"] = "Other author"
+    (tmp_path / "data/en_content_lock.json").write_text(json.dumps({"arguments": [{"id": "A0001", "citations": [expected]}]}), encoding="utf-8")
+    raw = "{{Quote|" + "|".join(row["name"] + "=" + row["value"] for row in expected["parameters"]) + "}}"
+    _validate_citations_against_locks(ctx, parse_template(_argument(raw)), "output/en/arguments/A0001.wiki", "en", "A0001")
+    assert any(item.code == "WDV-MWK-021" for item in ctx.report.findings)
+
+
+
+def test_new_place_policy_does_not_accept_missing_localization(tmp_path):
+    from wikidebia_validator.citation_documentary import PLACE_POLICY
+    ctx = _context(tmp_path)
+    expected = _expected()
+    for key in ("place", "place_translated_or_language_neutral", "place_review_note"):
+        expected.pop(key)
+    next(row for row in expected["parameters"] if row["name"] == "place")["value"] = "Genève"
+    lock = {"citation_place_policy": PLACE_POLICY, "arguments": [{"id": "A0001", "citations": [expected]}]}
+    (tmp_path / "data/en_content_lock.json").write_text(json.dumps(lock), encoding="utf-8")
+    raw = "{{Quote|" + "|".join(row["name"] + "=" + row["value"] for row in expected["parameters"]) + "}}"
+    _validate_citations_against_locks(ctx, parse_template(_argument(raw)), "output/en/arguments/A0001.wiki", "en", "A0001")
+    assert any(item.code == "WDV-MWK-021" and "Attestation" in item.message for item in ctx.report.findings)
+
+
+def test_verified_file_replacement_is_checked_by_validator(tmp_path):
+    ctx = _context(tmp_path)
+    expected = _expected()
+    local, public = "file:///test/document.pdf", "https://example.org/document.pdf"
+    next(row for row in expected["source"]["source_parameters"] if row["name"] == "lien")["value"] = local
+    next(row for row in expected["parameters"] if row["name"] == "link")["value"] = public
+    override = {"source_name": "lien", "output_name": "link", "source_value": local,
+                "translated_value": public, "reason": "Replace a non-publishable local path.",
+                "policy": "verified_local_file_replacement", "verification_url": public,
+                "same_resource_verified": True, "verification_method": "identical_file_sha256",
+                "verification_note": "Synthetic fixture: both complete files have matching SHA-256 digests.",
+                "source_file_sha256": "a" * 64, "target_file_sha256": "a" * 64}
+    expected["documentary_parameter_overrides"] = [override]
+    path = tmp_path / "data/en_content_lock.json"
+    lock = {"arguments": [{"id": "A0001", "citations": [expected]}]}
+    path.write_text(json.dumps(lock), encoding="utf-8")
+    raw = "{{Quote|" + "|".join(row["name"] + "=" + row["value"] for row in expected["parameters"]) + "}}"
+    tmpl = parse_template(_argument(raw))
+    _validate_citations_against_locks(ctx, tmpl, "output/en/arguments/A0001.wiki", "en", "A0001")
+    assert not any(item.code == "WDV-MWK-021" for item in ctx.report.findings)
+    override["target_file_sha256"] = "b" * 64
+    path.write_text(json.dumps(lock), encoding="utf-8")
+    ctx = PackageContext(root=tmp_path, report=Report("test", tmp_path.name, ["wikicode"]))
+    _validate_citations_against_locks(ctx, tmpl, "output/en/arguments/A0001.wiki", "en", "A0001")
+    assert any(item.code == "WDV-MWK-021" and "empreintes" in item.message for item in ctx.report.findings)

@@ -1,4 +1,6 @@
-# Wikidéb’IA Validator 0.4.108
+# Wikidéb’IA Validator 0.4.109
+
+Contrôles indépendants du lieu d’édition et des substitutions documentaires de Quote ; revues historiques scellées et éditions anglaises attestées préservées. Norme 1.2.92 / validateur 0.4.109 / kit 2.16.51.
 
 Correction canonique : `Citation.avertissements` ; `Quote.warnings` reste inchangé. Norme 1.2.91 / validateur 0.4.108 / kit 2.16.50.
 
