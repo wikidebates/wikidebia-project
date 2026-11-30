@@ -276,8 +276,8 @@ def _has_documentary_registry(project, resolver, state):
     path = state / "works.sqlite3"
     if not path.exists() and not path.is_symlink():
         return False
-    runner._private_state(state, project, resolver, "prepared")
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+    state = runner._private_state(state, project, resolver, "prepared")
+    with closing(sqlite3.connect((state / "works.sqlite3").as_uri() + "?mode=ro", uri=True)) as db:
         return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
                           "AND name='documentary_attestations_v1'").fetchone() is not None
 
