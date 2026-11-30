@@ -9,6 +9,7 @@ import re
 import unicodedata
 from typing import Any
 from .package import PackageContext
+from .author_format import summary_attribution_signals
 from .historical_summary import (
     protected_historical_summary_keys as _shared_protected_historical_summary_keys,
     historically_absent_summary_keys as _shared_historically_absent_summary_keys,
@@ -1963,6 +1964,10 @@ def _validate_summary_style(ctx: PackageContext, nodes: list[dict[str, Any]], ma
         if isinstance(node_id, str):
             summaries[node_id, lang] = summary
         is_protected_historical = (node_id, lang) in protected_historical
+        if not is_protected_historical:
+            attribution_signals = summary_attribution_signals(_plain_text(summary), lang)
+            if attribution_signals:
+                ctx.report.info('WDV-EDT-013', 'Attribution possiblement dispensable dans le résumé : exposer directement le raisonnement, sauf attribution nécessaire au sens ; revue sémantique requise', path=page.get('file_path'), details={'node_id': node_id, 'language': lang, 'signals': attribution_signals})
         decision = _summary_review_decision(ctx, str(node_id), lang)
         manual_style_ok = isinstance(decision, dict) and decision.get('status') in {'approved','revised'} and decision.get('general_public_style') is True and decision.get('sentence_rhythm_reviewed') is True
         if not is_protected_historical and cfg.get('enabled') is True:

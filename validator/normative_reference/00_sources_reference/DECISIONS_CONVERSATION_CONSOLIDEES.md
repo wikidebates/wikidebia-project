@@ -431,3 +431,9 @@ Dans le modèle français `{{Citation}}`, le paramètre canonique facultatif d'a
 ## Décision propriétaire — 13 novembre 2026 — localisation du lieu d’édition dans `Quote`
 
 - Dans le parcours de traduction IA, employer la forme anglaise établie du lieu d’édition, par exemple `Genève` → `Geneva`, ou conserver sa forme linguistiquement neutre, par exemple `Paris`.
+
+## 1.2.93 — 30 novembre 2026 — liste des auteurs et voix des résumés
+
+- Précise que `auteurs=` / `authors=` est une liste de noms individuels vérifiés, sans mentions de rôle ou coordination de personnes distinctes ; le rendu sépare les noms par une virgule et une espace.
+- Exige des résumés directs et impersonnels, exposant le raisonnement plutôt que l’opinion attribuée d’un auteur, sauf nécessité sémantique ou documentaire.
+- Distingue contrôle de forme et signal de revue contextuelle, sans réécriture automatique, sans nouvelle étape de revue ni changement des textes ou citations historiques verrouillés.

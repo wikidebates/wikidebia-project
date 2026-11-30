@@ -829,3 +829,9 @@ Toutes les exigences 1.1.6 restent actives sauf contradiction explicite ci-dessu
 - Localisation du même lieu d’édition dans le parcours IA, sans inventer ni remplacer un lieu ; contrôle des formes usuelles et revue documentée des autres modifications.
 - Contrôle des URL publiques et de l’identité des documents pour les substitutions de liens ; verrous historiques et provenance publiée inchangés.
 - Validateur 0.4.109, kit 2.16.51.
+
+## 1.2.93 — 30 novembre 2026 — liste des auteurs et voix des résumés
+
+- Précise que `auteurs=` / `authors=` est une liste de noms individuels vérifiés, sans mentions de rôle ou coordination de personnes distinctes ; le rendu sépare les noms par une virgule et une espace.
+- Exige des résumés directs et impersonnels, exposant le raisonnement plutôt que l’opinion attribuée d’un auteur, sauf nécessité sémantique ou documentaire.
+- Distingue contrôle de forme et signal de revue contextuelle, sans réécriture automatique, sans nouvelle étape de revue ni changement des textes ou citations historiques verrouillés.

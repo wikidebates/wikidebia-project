@@ -1,3 +1,7 @@
+# Wikidéb’IA Normes 1.2.93
+
+Liste canonique des auteurs et voix directe des résumés ; revue contextuelle des attributions, contenus historiques protégés. Norme 1.2.93 / validateur 0.4.110 / kit 2.16.52.
+
 # Wikidéb’IA Normes 1.2.92
 
 Localisation du même lieu d’édition et preuves de remplacement documentaire dans le parcours IA ; revues scellées et éditions anglaises attestées préservées. Norme 1.2.92 / validateur 0.4.109 / kit 2.16.51.

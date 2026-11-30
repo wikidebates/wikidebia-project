@@ -17,6 +17,7 @@ from __future__ import annotations
 from wikidebia_citation_passages import inventory_passages
 
 from wikidebia_release_info import KIT_VERSION
+from wikidebia_author_format import author_entry_issues
 
 import argparse
 import copy
@@ -1012,6 +1013,8 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
         f"- Résumés de moins de 80 caractères : {audit['arguments']['summaries_under_80_chars']}",
         f"- Citations importées : {audit['arguments']['citations']}",
         "", "L’introduction historique et les résumés historiques sont protégés : la revue ordinaire ne peut ni les réécrire ni créer un résumé historiquement absent.",
+        "", "Pour chaque résumé effectivement créé ou réécrit, exposer directement le mécanisme et la conclusion, sans rapporter les opinions d’un auteur sauf attribution nécessaire au sens. Motiver toute attribution conservée dans summary_rationale. Ne pas modifier les résumés historiques sans consentement.",
+        "Pour toute notice revue, metadata.authors contient un nom vérifié par élément, sans mention de rôle ni coordination de personnes distinctes ; le rendu utilise une virgule suivie d’une espace. Vérifier les crédits sans promouvoir un collaborateur en auteur.",
         "", "Aucune correction automatique n’a été appliquée.", "",
     ]
     (workspace / "audits/fr_content_inventory.md").write_text("\n".join(markdown), encoding="utf-8", newline="\n")
@@ -1105,6 +1108,10 @@ def _validate_source_registry(data: Mapping[str, Any], debate_id: str) -> tuple[
         authors = metadata.get("authors")
         if not isinstance(authors, list) or any(not isinstance(a, str) or not a.strip() for a in authors):
             raise ContentReviewError(f"Liste d’auteurs invalide pour {source_id}")
+        for author in authors:
+            issues = author_entry_issues(author)
+            if issues:
+                raise ContentReviewError(f"Auteur non canonique pour {source_id} : {author!r} ({', '.join(issues)}). Vérifier les crédits et fournir un nom par élément, sans mention de rôle.")
         if source_type == "bibliography" and (not authors or not (metadata.get("article") or metadata.get("work"))):
             raise ContentReviewError(f"Référence bibliographique incomplète : {source_id}")
         if source_type in {"webliography", "videography"} and not HTTP_URL.match(str(metadata.get("link") or "")):

@@ -15,6 +15,7 @@ from .historical_summary import (
     owner_removed_summary_keys as _shared_owner_removed_summary_keys,
 )
 from .translation import english_translation_deferred
+from .author_format import author_entry_issues, possible_joined_author_names
 from .citation_documentary import PLACE_POLICY, validate_place, validate_link_override
 
 @dataclass
@@ -1175,6 +1176,18 @@ def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page
                     malformed_separator = ';' in candidate or '，' in candidate or bool(re.search('\\s+,|,(?! )|, {2,}|,$', candidate))
                     if malformed_separator:
                         ctx.report.error('WDV-DOC-007', 'Plusieurs auteurs doivent être séparés exactement par une virgule suivie d’une espace', path=rel, details={'template': sub.name, 'parameter': skey, 'actual': sval, 'expected_separator': ', '})
+                    # Existing Citation/Quote values can be locked historical data.
+                    # A new reference is not a historical quotation and must be canonical.
+                    historical_quote_possible = sub.name in {'Citation', 'Quote'} and not (
+                        lang == 'fr' and (page_manifest or {}).get('page_origin') == 'new'
+                    )
+                    for entry in candidate.split(', '):
+                        issues = author_entry_issues(entry)
+                        if issues and not malformed_separator:
+                            report = ctx.report.info if historical_quote_possible else ctx.report.error
+                            report('WDV-DOC-007', 'Le champ auteur doit contenir uniquement des noms, sans mention de rôle ni liste imbriquée ; vérifier les crédits', path=rel, details={'template': sub.name, 'parameter': skey, 'actual': entry, 'issues': issues})
+                        if possible_joined_author_names(entry):
+                            ctx.report.info('WDV-DOC-007', 'Plusieurs personnes semblent réunies dans un seul élément auteur ; vérifier les crédits sans scinder un nom d’organisme', path=rel, details={'template': sub.name, 'parameter': skey, 'actual': entry})
                 if skey in {'numéro', 'issue'} and (not sval.isdigit()):
                     ctx.report.error('WDV-MWK-012', f'{sub.name}.{skey} doit contenir uniquement des chiffres', path=rel)
                 if skey in {'lien', 'link'} and (not re.match('^https?://', sval)):

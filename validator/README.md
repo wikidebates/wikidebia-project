@@ -1,3 +1,7 @@
+# Wikidéb’IA Validator 0.4.110
+
+Liste canonique des auteurs et voix directe des résumés ; revue contextuelle des attributions, contenus historiques protégés. Norme 1.2.93 / validateur 0.4.110 / kit 2.16.52.
+
 # Wikidéb’IA Validator 0.4.109
 
 Contrôles indépendants du lieu d’édition et des substitutions documentaires de Quote ; revues historiques scellées et éditions anglaises attestées préservées. Norme 1.2.92 / validateur 0.4.109 / kit 2.16.51.

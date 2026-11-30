@@ -1,8 +1,8 @@
 {
   "package": "wikidebia-kit",
-  "kit_version": "2.16.51",
-  "normative_revision": "1.2.92",
-  "validator_version": "0.4.109",
+  "kit_version": "2.16.52",
+  "normative_revision": "1.2.93",
+  "validator_version": "0.4.110",
   "version_source": "VERSIONS.json",
   "capability_source": "CAPABILITIES.json",
   "compatibility_scope": "schema_capability_workflows",

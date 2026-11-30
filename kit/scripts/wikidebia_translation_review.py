@@ -16,6 +16,7 @@ from wikidebia_citation_documentary import (
 )
 
 from wikidebia_release_info import KIT_VERSION
+from wikidebia_author_format import author_entry_issues
 from wikidebia_french_normalization import (
     RECEIPT_PATH as FRENCH_NORMALIZATION_RECEIPT,
     prepare_normalization,
@@ -1807,6 +1808,10 @@ def _validate_sources(data: Mapping[str, Any], debate_id: str, french_ids: set[s
         authors = metadata.get("authors")
         if not isinstance(authors, list) or any(not isinstance(a, str) or not a.strip() for a in authors):
             raise TranslationReviewError(f"Auteurs invalides pour {sid}")
+        for author in authors:
+            issues = author_entry_issues(author)
+            if issues:
+                raise TranslationReviewError(f"Auteur non canonique pour {sid} : {author!r} ({', '.join(issues)}). Vérifier les crédits et fournir un nom par élément, sans mention de rôle.")
         if stype == "bibliography" and (not authors or not (metadata.get("article") or metadata.get("work"))):
             raise TranslationReviewError(f"Référence bibliographique anglaise incomplète : {sid}")
         if stype in {"webliography", "videography"} and not HTTP_URL.match(str(metadata.get("link") or "")):
