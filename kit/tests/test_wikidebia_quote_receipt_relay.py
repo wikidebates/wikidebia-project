@@ -106,11 +106,12 @@ def test_remote_config_imports_before_lookup_and_blocks_on_failure(tmp_path, mon
         return {"entries": 1}
     def prepare(*a, **kw):
         calls.append("lookup")
-        assert kw["mode"] == "prepared"
+        assert kw["mode"] == "integrated"
         raise auto.bridge.QuoteBridgeError("test_stop_after_transfer")
     monkeypatch.setattr(relay, "fetch", fetch)
     monkeypatch.setattr(auto, "import_bundle", import_bundle)
-    monkeypatch.setattr(auto.runner, "prepare", prepare)
+    monkeypatch.setattr(auto.runner, "SHARED_WAVE_ACTIVE", True)
+    monkeypatch.setattr(auto.runner, "prepare_receipt_first_wave", prepare)
     with pytest.raises(auto.bridge.QuoteBridgeError, match="test_stop_after_transfer"):
         auto.prepare_configured(project, "debate", "work", environ=env)
     assert state.is_dir() and state.stat().st_mode & 0o077 == 0
