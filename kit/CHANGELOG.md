@@ -610,4 +610,4 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 
 - Consultation groupée du registre par le producteur épinglé expérimental, vérification du lot et reconstitution des métadonnées et de la revue à partir des attestations originales.
 - Contrat pur identique dans le kit et le validateur ; restriction initiale aux droits de document complets et explicites, refus des droits contextuels, preuves expirées, conflits et conditions non représentables.
-- Enveloppe expérimentale non acceptée par le sélecteur actif ; politique cible autoritative et raccordement au verrou restent à réaliser. Aucun changement du pin d'exécution ni du transport en production.
+- Raccordement préparé avant le premier ZIP sous profil inactif : preuve originale conservée dans le verrou, politique cible CC BY-SA 4.0 épinglée par son périmètre, consultation groupée et sélection limitée aux preuves courantes ; refus des conflits, expirations et dossiers périmés. Les dossiers complets n'ont plus de fiche de revue supplémentaire. Le contrôle des nouvelles décisions avant finalisation et reprise, le pin et l'activation normative restent à coordonner.
