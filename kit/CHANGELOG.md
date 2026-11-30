@@ -617,3 +617,9 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 - Sous le profil portable inactif, le premier ZIP liste uniquement les citations revalidées mais non sélectionnées. Ces lignes restent vierges et le travail effectué sur les autres champs est réimporté comme brouillon, sans finalisation.
 - La reprise du même Work consulte seulement les candidats déjà conservés. Quand toutes les preuves requises sont disponibles, le kit intègre les passages et réémet le ZIP à partir du brouillon existant. Les attestations globales encore manquantes et les secondes revues de faible ratio restent explicites. Les empreintes des fichiers et du contexte sont contrôlées ; en cas d'échec de la réémission, retour au brouillon conservé.
 - Le parcours historique et les contrôles normaux de finalisation et de publication ne sont pas modifiés. Aucune preuve n'est inventée ni aucune recherche de correspondance déclenchée.
+
+## Transfert chiffré des fragments autorisés — 30 novembre 2026
+
+- Instantané V3 explicitement optionnel sur la même URL et avec le même chiffrement et la même clé. V1/V2 demeurent sans texte ; refus de la rétrogradation accidentelle. Le relais HTTPS historique ne transmet pas les fragments V3.
+- Le résolveur vérifie la permission de conservation et de transfert, les coordonnées et empreintes exactes, puis fusionne reçus, attestations et fragments dans la même transaction. Une décision locale contraire empêche la conservation du texte, sans écarter les nouvelles preuves négatives.
+- L'import V3 identique n'est évité qu'après comparaison des reçus, attestations et fragments reçus. Pas de modification du pin, du timer, de l'autorisation de publication ou de la revalidation fraîche du document.
