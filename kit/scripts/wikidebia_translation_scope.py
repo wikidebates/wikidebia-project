@@ -166,7 +166,8 @@ def verify_scope(project_root: Path, workspace: Path, meta: Mapping[str, Any],
     rebuilt = build_receipt((registry, metadata, content), normalization, meta["work_id"],
                             stored["review"], stored["confirmed_preview_sha256"])
     if (rebuilt != stored or stored["debate_id"] != meta["debate_id"]
-            or stored["receipt_sha256"] != marker):
+            or stored["receipt_sha256"] != marker
+            or meta.get(REQUIRED_MARKER) not in (None, stored["preview"]["source_sha256"])):
         raise RelevanceError("Stale or altered translation scope receipt")
     return stored
 
@@ -189,7 +190,8 @@ def prepare_scope_handoff(project_root: Path, debate_id: str, work_id: str) -> d
             return {"status": "sealed", "scope": receipt["scope"],
                     "receipt_sha256": receipt["receipt_sha256"],
                     "counts": receipt["preview"]["counts"],
-                    "execution_plan": receipt["execution_plan"]}
+                    "receipt_path": scope_path.relative_to(project_root).as_posix(),
+                    "publication_authorized": False}
         if (meta.get("status") not in {"fr_content_applied", "fr_source_preserved"}
                 or (workspace / "reviews/en/translation_review.json").exists()
                 or (workspace / "translated-copy").exists()):
