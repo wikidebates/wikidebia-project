@@ -380,8 +380,8 @@ def test_portable_preparation_queries_once_and_omits_redundant_review_template(t
         return {"evidence": {src["id"]: portable_fixture(candidates[0])}, "pending": {},
                 "blocked_local": [], "publication_authorized": False}
 
-    state = tmp_path / "state"
-    state.mkdir(mode=0o700)
+    state = tmp_path / ".state" / "quote-resolver"
+    state.mkdir(mode=0o700, parents=True)
     import sqlite3
     db = sqlite3.connect(state / "works.sqlite3")
     with db:
@@ -393,7 +393,7 @@ def test_portable_preparation_queries_once_and_omits_redundant_review_template(t
                         lambda *a, **kw: (lookup(*a, **kw), None))
     monkeypatch.setattr(auto.published, "query_portable_reviews", documentary)
     env = {"WIKIDEBIA_QUOTE_RESOLVER_ROOT": str(tmp_path / "resolver"),
-           "WIKIDEBIA_QUOTE_RESOLVER_STATE": str(tmp_path / "state"),
+           "WIKIDEBIA_QUOTE_RESOLVER_STATE": str(state),
            "WIKIDEBIA_QUOTE_RESOLVER_MODE": "prepared"}
     result = auto.prepare_configured(tmp_path, "debate", "work", environ=env)
     assert calls == ["lookup", "documentary"] and result["retrieval_requests"] == 0
