@@ -505,10 +505,25 @@ attestations et leurs reçus d'origine ; ne pas extraire la seule revue v1
 pour contourner cette conservation. Une preuve absente, concurrente,
 expirée, incompatible ou non représentable reste en attente.
 
-Le sélecteur actif ne reconnaît pas encore cette enveloppe expérimentale.
-La définition et le raccordement de la politique cible autoritative,
-la vérification de la fraîcheur et de l'état du registre avant sélection,
-la conservation de la preuve jusqu'au verrou et son contrôle lors de la
-finalisation restent des préconditions d'activation. Le test inter-dépôts
-emploie une empreinte de politique fictive ; aucune décision réelle de
-droits ni autorisation de publication n'en résulte.
+Le raccordement au premier ZIP est préparé derrière `PORTABLE_ACTIVE`
+(inactif en production). L'empreinte de politique est calculée à partir
+du périmètre versionné du site anglais (CC BY-SA 4.0, page publique
+https://en.wikidebates.org/wiki/Wikidebates:Copyrights ; compatibilité,
+attribution et conditions requises), et non choisie par la preuve.
+Un dossier portable complet évite la création d'une fiche de revue
+supplémentaire ; il conserve `documentary_proof` dans la preuve de citation
+existante. Le sélecteur exige l'empreinte issue de la consultation courante
+et ne réutilise pas un ancien dossier portable à la place de celle-ci.
+Une décision contraire, expirée ou concurrente du registre bloque aussi
+la récupération automatique d'une preuve locale ; l'absence seule ne
+l'invalide pas. Les travaux existants, retraits et secondes revues de
+faible ratio restent intacts.
+
+Le validateur recalcule la projection depuis les attestations conservées,
+leur portée et la politique épinglée ; la validité temporelle est
+contrôlée à la date UTC courante. Le contrôle des conflits apparus après
+la consultation initiale, avant finalisation et reprise des écritures,
+reste à raccorder. Le test inter-dépôts utilise la politique épinglée
+mais uniquement des attestations fictives. Le pin et le timer de
+production restent inchangés. Aucune décision réelle de droits ni
+autorisation de publication n'en résulte.
