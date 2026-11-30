@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.52 — rapport de tests
 
-Tests pytest : 2217 réussis
+Tests pytest : 2225 réussis
 Norme : 1.2.93
 Validateur : 0.4.110
 
@@ -49,3 +49,5 @@ Révisions françaises différentielles : 43 tests ciblés de normalisation et d
 Import conditionnel du registre privé : huit nouveaux cas synthétiques (réutilisation, lignes manquantes ou altérées, concurrence de reçus, cache ou commit divergent, base restaurée, bundle modifié). Compteur candidat 2203 à confirmer par CI intégrale avant fusion ; aucun test sur le registre privé réel.
 
 Reprise locale : quatorze nouveaux cas ciblant les revues en attente, les traductions existantes et le maintien du diagnostic pour les transitions ou checkpoints nécessaires. Compteur candidat 2217 tests, à confirmer par la CI complète avant fusion.
+
+Réutilisation locale des preuves complètes : huit nouveaux cas synthétiques (30 occurrences, faible ratio, preuve absente ou différente, retrait, brouillon édité, revues concurrentes, fichier corrompu) et exercice du parcours de finalisation existant. Compteur candidat 2225 à confirmer par CI complète ; aucune mesure de crédits ni validation du registre réel.

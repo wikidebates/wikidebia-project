@@ -181,12 +181,17 @@ def test_mixed_origin_work_from_import_to_canonical_render_fixture(tmp_path,monk
         return sha
     # The global gate must check the AI route as well as the published route.
     bad_sha=stage_at([(1,"External page",201,"Freedom consists in wanting what one wants.")],5)
-    picked=selection.select_workspace(project,"debat_test",work_id,[evidence_path],bad_sha)
-    assert picked["selected"]==[src["id"]]
+    picked=selection.select_workspace(project,"debat_test",work_id,[],
+        candidate_hashes={src["id"]:evidence["candidate_sha256"]})
+    assert picked["selected"]==[src["id"]] and picked["attested_complete"]==[src["id"]]
+    assert picked["new_documentary_attestations"]==0
+    # Index selection remains independent and must still reject duplicates.
+    selection.select_workspace(project,"debat_test",work_id,[evidence_path],bad_sha)
     draft_path=workspace/"reviews/en/translation_review.json"
     draft=common.load_json(draft_path)
     draft_row=next(a["translation"]["citations"][0] for a in draft["arguments"] if a["id"]=="A0002")
-    assert draft_row["status"]=="pending"
+    # The fixture has a short source; its prior complete review is reusable.
+    assert draft_row["status"]=="approved"
     assert draft_row["translated_citation"]==candidate["plain_quote"]
     # The standard helper supplies the rest of the synthetic review; its
     # legacy-only quote entries are replaced by the explicit published choice.
@@ -380,3 +385,105 @@ def test_active_default_rejects_local_duplicate_ai_quotes_with_fresh_index(tmp_p
     assert report["status"] == "blocked_exact_duplicates"
     assert report["published_occurrences"] == 0
     assert report["local_exact"]
+
+
+def test_thirty_exact_local_attestations_reused_without_new_review(tmp_path):
+    from test_wikidebia_quote_bridge import item
+
+    draft, _, content, _ = draft_fixture()
+    content["citations"] = []
+    items, hashes, evidence = [], {}, []
+    for i in range(1, 31):
+        src = item(f"A0001-C{i:03}")
+        src["source_parameters"][0]["value"] = f"Citation synthétique {i}."
+        src, row = fixture(source_item=src)
+        candidate, = prepare(src, row)
+        proof = review.make_evidence(candidate, bridge.digest(candidate), completed(candidate))
+        review.write_private(tmp_path, proof, "evidence")
+        items.append(src)
+        hashes[src["id"]] = proof["candidate_sha256"]
+        evidence.append(proof)
+        content["citations"].append({"id": src["id"], "source_template": src["source_template"],
+            "source_parameters": deepcopy(src["source_parameters"]),
+            "citation": src["source_parameters"][0]["value"]})
+    owners = {src["id"]: "A0001" for src in items}
+    trans = draft["arguments"][0]["translation"]
+    trans["french"]["content"] = deepcopy(content)
+    trans["citations"] = [_blank_citation(source) for source in content["citations"]]
+    before = deepcopy(draft)
+    recovered, states, errors = selection.matching_attested_evidence(
+        tmp_path, draft, LOCK, items, owners, hashes)
+    assert errors == 0 and len(recovered) == 30
+    assert set(states.values()) == {"exact_review_recovered"}
+    updated, summary = selection.select_draft(
+        draft, LOCK, items, owners, [content], recovered, reuse_attestations=True)
+    assert len(summary["attested_complete"]) == 30
+    assert not summary["second_review_required"]
+    assert updated["status"] == "draft" and updated["arguments"][0]["translation"]["status"] == "pending"
+    for row, proof in zip(updated["arguments"][0]["translation"]["citations"], evidence):
+        comp = proof["review"]["completeness_review"]
+        assert row["status"] == "approved"
+        assert row["published_quote_evidence"] == proof
+        assert row["translated_citation"] == proof["candidate"]["plain_quote"]
+        assert row["quote_completeness_reviewed"] is True
+        assert row["reviewer"] == comp["reviewer"] and row["reviewed_at"] == comp["reviewed_on"]
+        assert row["quote_completeness_note"] == comp["note"]
+        assert row["translation_warning_appended"] is False
+    assert draft == before
+
+
+def test_recovery_preserves_low_ratio_second_review():
+    from test_wikidebia_quote_bridge import item
+
+    draft, _, content, _ = draft_fixture()
+    src = item()
+    src["source_parameters"][0]["value"] = "Une citation française très longue dont plusieurs mots demeurent réellement essentiels."
+    src, row = fixture(source_item=src)
+    candidate, = prepare(src, row)
+    evidence = review.make_evidence(candidate, bridge.digest(candidate), completed(candidate))
+    source = content["citations"][0]
+    source["source_parameters"] = deepcopy(src["source_parameters"])
+    source["citation"] = src["source_parameters"][0]["value"]
+    trans = draft["arguments"][0]["translation"]
+    trans["french"]["content"] = deepcopy(content)
+    trans["citations"] = [_blank_citation(source)]
+    updated, summary = selection.select_draft(draft, LOCK, [src], {src["id"]: "A0001"},
+                                              [content], [evidence], reuse_attestations=True)
+    row = updated["arguments"][0]["translation"]["citations"][0]
+    assert summary["second_review_required"] == [src["id"]] and not summary["attested_complete"]
+    assert row["status"] == "pending" and row["quote_completeness_reviewed"]
+    assert not row["quote_low_ratio_reviewed"] and not row["quote_low_ratio_note"]
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("missing", "documentary_review_required"),
+    ("changed_candidate", "documentary_review_required"),
+    ("withdrawn", "withdrawal_preserved"),
+    ("edited", "existing_editorial_work_preserved"),
+    ("competing", "competing_local_reviews"),
+    ("corrupt", "local_evidence_audit_required"),
+])
+def test_recovery_does_not_infer_missing_or_ambiguous_attestation(tmp_path, case, expected):
+    draft, src, content, evidence = draft_fixture()
+    hashes = {src["id"]: evidence["candidate_sha256"]}
+    if case != "missing":
+        path = review.write_private(tmp_path, evidence, "evidence")
+    if case == "changed_candidate":
+        hashes[src["id"]] = "f" * 64
+    elif case == "withdrawn":
+        draft["published_quote_withdrawals"] = [{"citation_id": src["id"]}]
+    elif case == "edited":
+        draft["arguments"][0]["translation"]["citations"][0]["translated_citation"] = "Existing editorial work."
+    elif case == "competing":
+        candidate = evidence["candidate"]
+        other = completed(candidate)
+        other["rights_review"]["note"] += " Another explicit assessment."
+        review.write_private(tmp_path, review.make_evidence(candidate, bridge.digest(candidate), other), "evidence")
+    elif case == "corrupt":
+        path.write_text("{}", encoding="utf-8")
+    before = deepcopy(draft)
+    recovered, states, unreadable = selection.matching_attested_evidence(
+        tmp_path, draft, LOCK, [src], {src["id"]: "A0001"}, hashes)
+    assert recovered == [] and states[src["id"]] == expected
+    assert unreadable == int(case == "corrupt")
+    assert draft == before

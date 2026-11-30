@@ -308,7 +308,9 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
               "publication_authorized": False, "translation_mutated": False}
     path = published.write_private(workspace, report, "automatic-report")
     return {"report_path": str(path), "states": report["states"],
-            "candidates": len(candidates), "fresh_audit_requests": lookup["fresh_audit_requests"] +
+            "candidates": len(candidates),
+            "candidate_hashes": {candidate["id"]: candidate["candidate_sha256"] for candidate in candidates},
+            "fresh_audit_requests": lookup["fresh_audit_requests"] +
             (searched or {}).get("fresh_audit_requests", 0),
             "retrieval_requests": (searched or {}).get("retrieval_requests", 0),
             "publication_authorized": False}

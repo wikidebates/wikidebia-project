@@ -595,3 +595,7 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 ## Reprise locale sans diagnostic d’accès inutile — 30 novembre 2026
 
 - Une revue déjà préparée en attente ou une traduction existante déjà constatée peut être consultée en reprenant le workflow sans diagnostic bilingue. Les phases susceptibles de publier, de reprendre un checkpoint ou de convertir une revue française préservée conservent les vérifications existantes. Aucun reçu d’accès n’est fabriqué ni prolongé.
+
+## Réutilisation des preuves complètes de citations avant le ZIP anglais — 30 novembre 2026
+
+- Une preuve locale complète, exactement liée à un candidat fraîchement revalidé, est projetée dans une citation encore vierge avant le premier ZIP. Reprend les attestations existantes sans nouvelle recherche, réécriture ni attestation inventée ; garde la seconde revue des faibles ratios, les retraits et les autres travaux intacts. Le registre de correspondances non revues pour les droits n'est pas assimilé à ces preuves.
