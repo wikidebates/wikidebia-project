@@ -1,6 +1,5 @@
-Wikidéb’IA Normes 1.2.93 — rapport de cohérence
-Norme active unique : 1.2.93 ; norme 1.2.92 publiée archivée à l’identique (SHA-256 fabdb27f0dc5ac2254423279908bce5ce569c5e567d0e435cbd48209729b67c5).
-Catalogue : 544 exigences ; REF-031, REF-032, ARG-027 et ARG-028 précisés sans nouvelle étape de revue.
-Contrôle des listes d’auteurs et revue contextuelle de la voix des résumés ; textes historiques verrouillés préservés.
-Concordance des deux copies normatives et suite du validateur vérifiées par la CI sur 1da2eaa9039689d10164ce8b9b59f77220f91246.
-La validation intégrale des composants et de leurs inventaires est requise avant la fusion.
+Wikidéb’IA Normes 1.2.94 — rapport de cohérence
+Norme active unique : 1.2.94 ; norme 1.2.93 publiée archivée à l’identique (SHA-256 a4d25a364f6cf37add25b91d3d1ddd58d120c887e519e250c21890f03deb5226).
+Catalogue : 544 exigences ; RND-006 et RND-011 alignées sur la réutilisation documentaire et la reprise des brouillons.
+Contrôles historiques, complétude, secondes revues et unicité préservés ; conservation/transfert distincts des droits de publication.
+Concordance des deux copies normatives et validation intégrale du lot candidat requises avant fusion.
