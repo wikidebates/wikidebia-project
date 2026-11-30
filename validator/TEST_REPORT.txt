@@ -1,6 +1,6 @@
 Wikidéb’IA Validator 0.4.110 — rapport de tests
 
-Tests pytest : 1215 réussis
+Tests pytest : 1229 réussis
 Norme active : 1.2.93
 Kit recommandé : 2.16.52
 
@@ -22,3 +22,5 @@ Correction Citation.avertissements : 2 nouveaux tests de validation de forme ; l
 Lieu d’édition et lien documentaire : 6 tests nouveaux depuis 0.4.108, dont 5 de consolidation ; 1212 attendus, CI intégrale requise avant fusion. Contrôle de cohérence hors ligne sur données synthétiques, aucune consultation documentaire réelle attestée par ces tests.
 
 Liste d’auteurs et voix directe des résumés : 3 nouveaux tests. Suite du validateur réussie (1215 tests, CI sur 1da2eaa9039689d10164ce8b9b59f77220f91246). Le contrôle de livraison intégrale est requis sur l’arbre final avant fusion.
+
+Projection documentaire portable expérimentale : 14 nouveaux cas synthétiques de projection, contrôle indépendant et rejet des portées, crédits, conditions, dates ou dossiers incompatibles, même après recalcul des empreintes. Compteur candidat 1229 à confirmer par CI ; aucune preuve documentaire ou juridique réelle.
