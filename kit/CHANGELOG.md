@@ -605,3 +605,9 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 - Le même instantané statique AES-GCM accepte les bundles v1 et v2 ; émission v2 explicitement optionnelle, pas de rétrogradation accidentelle de l'instantané, validation de l'enveloppe canonique et de ses compteurs.
 - La réutilisation d'un import v2 exige l'égalité de toutes les lignes de reçus et d'attestations ; au moindre écart, l'import épinglé et transactionnel est réexécuté.
 - Le pin de production et le timer existant restent inchangés ; la CI exerce séparément le producteur expérimental. Aucun texte de citation supplémentaire, aucune sélection éditoriale ni autorisation de publication.
+
+## Projection documentaire portable (expérimentale) — 30 novembre 2026
+
+- Consultation groupée du registre par le producteur épinglé expérimental, vérification du lot et reconstitution des métadonnées et de la revue à partir des attestations originales.
+- Contrat pur identique dans le kit et le validateur ; restriction initiale aux droits de document complets et explicites, refus des droits contextuels, preuves expirées, conflits et conditions non représentables.
+- Enveloppe expérimentale non acceptée par le sélecteur actif ; politique cible autoritative et raccordement au verrou restent à réaliser. Aucun changement du pin d'exécution ni du transport en production.
