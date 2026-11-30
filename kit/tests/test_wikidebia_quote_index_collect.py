@@ -220,3 +220,38 @@ def test_shared_index_does_not_bypass_required_refresh(tmp_path, monkeypatch, pe
     assert len(calls) == 1 and pending_refresh(work) == NOW
     with pytest.raises(q.QuoteIndexError, match="refresh_pending"):
         latest_selected_sha(work)
+
+
+def test_only_text_free_registry_export_can_use_reviewed_legacy_commit(tmp_path, monkeypatch):
+    root = tmp_path / "resolver"
+    root.mkdir()
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
+    git("init", "-q")
+    git("config", "user.email", "fixture@example.invalid")
+    git("config", "user.name", "Fixture")
+    (root / "registry_transfer.py").write_text("VERSION = 'legacy'\n")
+    (root / "translation_handoff.py").write_text("VERSION = 'legacy'\n")
+    git("add", ".")
+    git("commit", "-qm", "legacy")
+    monkeypatch.setattr(collect, "LEGACY_V1_EXPORT_COMMIT", git("rev-parse", "HEAD"))
+    monkeypatch.setattr(collect, "RESOLVER_COMMIT", "f"*40)
+    legacy = tmp_path / "legacy"
+    legacy.mkdir()
+    script = collect.materialize(root, legacy, entrypoint="registry_transfer.py",
+                                 legacy_v1_export=True)
+    assert script.read_text() == "VERSION = 'legacy'\n"
+    for entrypoint, allow in (("registry_transfer.py", False), ("translation_handoff.py", True),
+                              ("public_quote_index.py", False)):
+        with pytest.raises(q.QuoteIndexError):
+            collect.materialize(root, legacy, entrypoint=entrypoint, legacy_v1_export=allow)
+    (root / "registry_transfer.py").write_text("VERSION = 'new'\n")
+    git("add", ".")
+    git("commit", "-qm", "new")
+    monkeypatch.setattr(collect, "RESOLVER_COMMIT", git("rev-parse", "HEAD"))
+    current = tmp_path / "current"
+    current.mkdir()
+    script = collect.materialize(root, current, entrypoint="registry_transfer.py",
+                                 legacy_v1_export=True)
+    assert script.read_text() == "VERSION = 'new'\n"
+
