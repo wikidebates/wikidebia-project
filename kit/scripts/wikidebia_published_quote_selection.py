@@ -45,7 +45,8 @@ def read_evidence(workspace, path):
     return value
 
 
-def select_draft(review, lock_sha, items, owners, french_arguments, evidence_rows):
+def select_draft(review, lock_sha, items, owners, french_arguments, evidence_rows, *,
+                 portable_hashes=None):
     """Return a new draft after ALL selections validate; never modify input.
 
     Idempotent for an already selected identical proposal. Never overwrite a
@@ -86,6 +87,9 @@ def select_draft(review, lock_sha, items, owners, french_arguments, evidence_row
         row = bridge.unique_rows(translation.get("citations") or [],"id").get(cid)
         if row is None or row.get("source") != source:
             fail("published_quote_selection_draft_source_changed")
+        if ("documentary_proof" in evidence
+                and (portable_hashes or {}).get(cid) != evidence["evidence_sha256"]):
+            fail("portable_selection_requires_current_registry_result")
         projection = contract.verify_evidence(evidence,lock_sha,source_items[cid],page)
         if any(entry.get("citation_id") == cid and entry.get("evidence_sha256") == evidence["evidence_sha256"]
                for entry in result.get("published_quote_withdrawals") or []):
@@ -158,7 +162,8 @@ def withdraw_draft(review, lock_sha, items, owners, french_arguments, citation_i
     evidence = row.get("published_quote_evidence")
     if not isinstance(evidence, dict) or evidence.get("evidence_sha256") != expected_evidence_sha:
         fail("published_quote_withdrawal_evidence_changed")
-    projection = contract.verify_evidence(evidence, lock_sha, source_items[citation_id], page)
+    projection = contract.verify_evidence(evidence, lock_sha, source_items[citation_id], page,
+                                          historical_portable=True)
     params = {p["name"]: p["value"] for p in projection["parameters"]}
     if (row.get("translated_citation") != params["quote"]
             or row.get("translated_date", "") != params.get("date", "")):
@@ -286,17 +291,28 @@ def _commit_selection(project, debate_id, work_id, workspace, path, before, upda
 
 
 
-def matching_attested_evidence(workspace, draft, lock_sha, items, owners, candidate_hashes):
+def matching_attested_evidence(workspace, draft, lock_sha, items, owners, candidate_hashes, *,
+                               portable_hashes=None, registry_blocked=None):
     """Recover exact, fully reviewed local proofs after a fresh resolver run.
 
-    No cross-Work remapping, rights inference or selection between competing
-    reviews. Only untouched citation rows can be filled automatically.
+    No remapping of local proofs, rights inference or selection between
+    competing reviews. A portable proof is eligible only if returned by
+    the current registry consultation. Only untouched rows are filled.
     """
     source_items = bridge.unique_rows(items, "id")
     if (not isinstance(candidate_hashes, dict)
             or any(cid not in source_items or not bridge.is_digest(sha)
                    for cid, sha in candidate_hashes.items())):
         fail("published_quote_recovery_invalid_candidates")
+    portable_hashes = {} if portable_hashes is None else portable_hashes
+    registry_blocked = [] if registry_blocked is None else registry_blocked
+    if (not isinstance(portable_hashes, dict) or not isinstance(registry_blocked, list)
+            or any(cid not in candidate_hashes or not bridge.is_digest(sha)
+                   for cid, sha in portable_hashes.items())
+            or any(not isinstance(cid, str) or cid not in candidate_hashes
+                   for cid in registry_blocked)
+            or set(portable_hashes) & set(registry_blocked)):
+        fail("portable_recovery_invalid_registry_result")
     outcomes = {cid: "documentary_review_required" for cid in candidate_hashes}
     withdrawn = {entry.get("citation_id") for entry in draft.get("published_quote_withdrawals") or []}
     rows = {}
@@ -316,7 +332,12 @@ def matching_attested_evidence(workspace, draft, lock_sha, items, owners, candid
         trans, row = rows.get(cid, ({}, {}))
         if (trans.get("status") == "pending" and row.get("source") is not None
                 and row == _blank_citation(row["source"])):
-            eligible.add(cid)
+            if cid in registry_blocked:
+                outcomes[cid] = "registry_documentary_review_required"
+            else:
+                eligible.add(cid)
+                if cid in portable_hashes:
+                    outcomes[cid] = "current_portable_evidence_required"
         else:
             outcomes[cid] = "existing_editorial_work_preserved"
     directory = workspace / "audits/quote-resolver/published-quotes/evidence"
@@ -332,6 +353,10 @@ def matching_attested_evidence(workspace, draft, lock_sha, items, owners, candid
             candidate = value["candidate"]
             cid = candidate["item"]["id"]
             if cid not in eligible or value["candidate_sha256"] != candidate_hashes[cid]:
+                continue
+            if ("documentary_proof" in value
+                    and value["evidence_sha256"] != portable_hashes.get(cid)):
+                # Cached portable proofs never stand in for the current lookup.
                 continue
             contract.verify_evidence(value, lock_sha, source_items[cid], owners[cid])
             found.setdefault(cid, []).append(value)
@@ -349,12 +374,17 @@ def matching_attested_evidence(workspace, draft, lock_sha, items, owners, candid
         if len(values) > 1:
             outcomes[cid] = "competing_local_reviews"
         elif len(values) == 1:
-            outcomes[cid] = "exact_review_recovered"
-            evidence.append(values[0])
+            value = values[0]
+            if cid in portable_hashes and value["evidence_sha256"] != portable_hashes[cid]:
+                # A missing current proof cannot be masked by an older review.
+                continue
+            outcomes[cid] = ("portable_review_recovered" if "documentary_proof" in value
+                             else "exact_review_recovered")
+            evidence.append(value)
     return evidence, outcomes, unreadable
 
 
-def select_workspace(project, debate_id, work_id, evidence_paths, index_sha=None, *, replace_pending_package=False, withdrawal=None, candidate_hashes=None):
+def select_workspace(project, debate_id, work_id, evidence_paths, index_sha=None, *, replace_pending_package=False, withdrawal=None, candidate_hashes=None, portable_hashes=None, registry_blocked=None):
     from wikidebia_corpus_build import full_tree_sha256
     from wikidebia_editorial_review import _load_workspace
     workspace,meta = _load_workspace(project,debate_id,work_id)
@@ -373,15 +403,18 @@ def select_workspace(project, debate_id, work_id, evidence_paths, index_sha=None
     if (current.get("debate_id")!=debate_id or current.get("work_id")!=work_id
             or current.get("prepared_content_reviewed_copy_sha256")!=full_tree_sha256(source)):
         fail("published_quote_selection_draft_identity_mismatch")
+    if candidate_hashes is None and (portable_hashes is not None or registry_blocked is not None):
+        fail("portable_recovery_requires_current_candidates")
     if candidate_hashes is not None:
         if evidence_paths or withdrawal is not None or replace_pending_package or index_sha is not None:
             fail("published_quote_recovery_requires_unissued_draft")
         evidence, outcomes, unreadable = matching_attested_evidence(
-            workspace, current, lock_sha, items, owners, candidate_hashes)
+            workspace, current, lock_sha, items, owners, candidate_hashes,
+            portable_hashes=portable_hashes, registry_blocked=registry_blocked)
         summary = {"selected": [], "already_selected": [], "attested_complete": [], "second_review_required": []}
         if evidence:
             updated, summary = select_draft(current, lock_sha, items, owners,
-                content.get("arguments") or [], evidence)
+                content.get("arguments") or [], evidence, portable_hashes=portable_hashes)
             # This is only draft population, never selection or validation of
             # a public index. The mandatory fresh-index gates remain later.
             _commit_selection(project, debate_id, work_id, workspace, path, before, updated)
