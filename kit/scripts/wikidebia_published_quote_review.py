@@ -113,7 +113,7 @@ def project_documentary_query(candidates, request, result, expected_sha, *,
     indexed = bridge.unique_rows(result["rows"], "id")
     if set(indexed) != {c["item"]["id"] for c in candidates}:
         fail("portable_query_occurrence_coverage_mismatch")
-    output, pending = {}, {}
+    output, pending, blocked_local = {}, {}, set()
     used_attestations, used_origins = set(), set()
     for c, item in zip(candidates, request["items"]):
         cid = item["id"]
@@ -146,7 +146,18 @@ def project_documentary_query(candidates, request, result, expected_sha, *,
         used_attestations.update(entries)
         used_origins.update(origins)
         if a.get("status") == "documentary_review_required":
-            pending[cid] = "documentary_review_required"
+            reasons = a.get("reasons")
+            if not isinstance(reasons, list) or not reasons or any(
+                    not isinstance(reason, str) for reason in reasons):
+                fail("portable_query_invalid_pending_reasons")
+            pending[cid] = reasons
+            # Absence of an attestation does not invalidate a complete,
+            # explicitly reviewed local v1 proof. A contrary, expired,
+            # competing or incompatible registry review must not be ignored.
+            missing_only = {"edition:missing", "passage:missing",
+                            "applicable_rights_missing"}
+            if not set(reasons) <= missing_only:
+                blocked_local.add(cid)
             continue
         if a.get("status") != "reviews_available":
             fail("portable_query_unknown_status")
@@ -157,23 +168,25 @@ def project_documentary_query(candidates, request, result, expected_sha, *,
         except contract.PublishedQuoteError as exc:
             # The document-wide projection intentionally abstains for
             # contextual rights, unsupported rendering or incomplete proof.
-            pending[cid] = str(exc)
+            pending[cid] = [str(exc)]
+            blocked_local.add(cid)
     if used_attestations != set(result["attestations"]) or used_origins != set(result["origin_receipts"]):
         fail("portable_query_unreferenced_evidence")
-    return {"evidence": output, "pending": pending, "publication_authorized": False}
+    return {"evidence": output, "pending": pending,
+            "blocked_local": sorted(blocked_local), "publication_authorized": False}
 
 
 def query_portable_reviews(project, resolver, state, candidates, *,
                            target_policy_sha256, as_of):
     """Experimental one-process lookup in the existing private registry.
 
-    This function is not yet called by the active translation workflow.
+    The coordinated release gates its use in the translation workflow.
     Only the pinned producer runs, without network or model calls.
     """
     import wikidebia_quote_prepare as runner
     request = documentary_query(candidates, target_policy_sha256)
     if not request["items"]:
-        return {"evidence": {}, "pending": {}, "publication_authorized": False}
+        return {"evidence": {}, "pending": {}, "blocked_local": [], "publication_authorized": False}
     state = runner._private_state(state, project, resolver, "prepared")
     with tempfile.TemporaryDirectory(prefix="wikidebia-documentary-query-") as name:
         temporary = Path(name)
