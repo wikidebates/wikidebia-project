@@ -575,3 +575,7 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 
 - Filtre hors ligne des liens littéraux des citations verrouillées avant validation de la configuration, téléchargement, import ou consultation du registre privé. Les débats sans candidat MIA passent directement à la traduction ordinaire ; les débats mixtes transmettent uniquement les candidats MIA.
 - Conserve les règles du résolveur épinglé, le contrôle d'unicité public, les erreurs de transfert pour les citations éligibles et les verrous éditoriaux.
+
+## Chargement sélectif de la mémoire de traduction — 30 novembre 2026
+
+- Réutilisation : index signés contrôlés, objets exacts chargés et vérifiés à la demande, sans deuxième lecture des objets ni lecture des traductions étrangères au Work. L'audit explicite `verify` demeure exhaustif ; les preuves non portables, les conflits et les révisions obsolètes conservent leurs contrôles.

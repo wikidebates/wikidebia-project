@@ -350,3 +350,55 @@ def test_unknown_or_conflicting_quote_origin_is_nonportable(marker):
         memory._portable_translation(translation)
     assert memory._apply_field_candidate(translation, "citation", "Texte cité", "Replacement") is None
     assert citation["translated_citation"] == "Quoted text"
+
+
+
+def test_reuse_reads_only_matching_memory_objects(tmp_path, monkeypatch):
+    project, _workspace, review_path, metadata, content = _fixture(tmp_path, monkeypatch)
+    memory_root = project / "translation-memory"
+    memory.export_review(project, "debat_test", "EDIT-TEST-001", memory_root)
+    page_index = json.loads((memory_root / "index.json").read_text())
+    field_index = json.loads((memory_root / "fields/index.json").read_text())
+    wanted = {memory_root / row["object_path"] for row in page_index["entries"] + field_index["entries"]
+              if row["canonical_title"] == "Argument partagé"}
+    unused = {memory_root / row["object_path"] for row in page_index["entries"] + field_index["entries"]} - wanted
+    assert wanted and unused
+    for path in unused:
+        path.write_text("{}", encoding="utf-8")
+    review = json.loads(review_path.read_text())
+    review.update(status="draft", review_sha256=None)
+    review["arguments"] = review["arguments"][:1]
+    metadata["arguments"] = metadata["arguments"][:1]
+    content["arguments"] = content["arguments"][:1]
+    review_path.write_text(json.dumps(review), encoding="utf-8")
+    loaded = []
+    original = memory.load_json
+
+    def tracked(path, *args, **kwargs):
+        if path.parent.name == "objects" and path.is_relative_to(memory_root):
+            loaded.append(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(memory, "load_json", tracked)
+    assert memory.reuse_review(project, "debat_test", "EDIT-TEST-001", memory_root)["matched"] == 1
+    assert set(loaded) == wanted
+    assert len(loaded) == len(wanted)
+    with pytest.raises(memory.TranslationMemoryError, match="invalide"):
+        memory.verify_memory(project, memory_root)
+
+
+@pytest.mark.parametrize("index_name", ["index.json", "fields/index.json"])
+def test_reuse_rejects_selected_tampered_memory_object(tmp_path, monkeypatch, index_name):
+    project, _workspace, review_path, _metadata, _content = _fixture(tmp_path, monkeypatch)
+    memory_root = project / "translation-memory"
+    memory.export_review(project, "debat_test", "EDIT-TEST-001", memory_root)
+    index = json.loads((memory_root / index_name).read_text())
+    selected = next(row for row in index["entries"] if row["canonical_title"] == "Argument partagé")
+    (memory_root / selected["object_path"]).write_text("{}", encoding="utf-8")
+    review = json.loads(review_path.read_text())
+    review.update(status="draft", review_sha256=None)
+    review_path.write_text(json.dumps(review), encoding="utf-8")
+    before = review_path.read_bytes()
+    with pytest.raises(memory.TranslationMemoryError, match="invalide"):
+        memory.reuse_review(project, "debat_test", "EDIT-TEST-001", memory_root)
+    assert review_path.read_bytes() == before

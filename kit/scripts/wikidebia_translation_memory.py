@@ -290,51 +290,61 @@ def _object_path(memory_root: Path, entry_sha256: str) -> Path:
     return memory_root / "objects" / f"{entry_sha256}.json"
 
 
+def _verified_page_object(memory_root: Path, row: Mapping[str, Any]) -> dict[str, Any]:
+    entry_sha256 = str(row.get("entry_sha256") or "")
+    path = _object_path(memory_root, entry_sha256)
+    expected_relative = f"objects/{entry_sha256}.json"
+    if row.get("object_path") != expected_relative or not path.is_file():
+        raise TranslationMemoryError(f"Objet de traduction absent : {expected_relative}")
+    entry = load_json(path, "objet de mémoire de traduction")
+    if entry.get("schema") != ENTRY_SCHEMA or not _signed(entry, "entry_sha256"):
+        raise TranslationMemoryError(f"Objet de traduction invalide : {expected_relative}")
+    if entry.get("entry_sha256") != entry_sha256 or entry.get("memory_key") != row.get("memory_key"):
+        raise TranslationMemoryError(f"Objet et index divergents : {expected_relative}")
+    if entry.get("translation_sha256") != sha_object(entry.get("translation") or {}):
+        raise TranslationMemoryError(f"Traduction altérée : {expected_relative}")
+    if _contains_nonportable_citations(entry.get("translation") or {}):
+        raise TranslationMemoryError("Citation à preuve d’occurrence non portable dans la mémoire")
+    for field in NON_PORTABLE_TRANSLATION_FIELDS:
+        if field in (entry.get("translation") or {}):
+            raise TranslationMemoryError(f"Champ non portable dans la mémoire : {field}")
+    return entry
+
+
+def _verified_field_object(memory_root: Path, row: Mapping[str, Any]) -> dict[str, Any]:
+    entry_sha256 = str(row.get("entry_sha256") or "")
+    path = _field_object_path(memory_root, entry_sha256)
+    expected_relative = f"fields/objects/{entry_sha256}.json"
+    if row.get("object_path") != expected_relative or not path.is_file():
+        raise TranslationMemoryError(f"Objet de champ absent : {expected_relative}")
+    entry = load_json(path, "objet de mémoire de champ")
+    if entry.get("schema") != FIELD_ENTRY_SCHEMA or not _signed(entry, "entry_sha256"):
+        raise TranslationMemoryError(f"Objet de champ invalide : {expected_relative}")
+    if entry.get("entry_sha256") != entry_sha256 or entry.get("memory_key") != row.get("memory_key"):
+        raise TranslationMemoryError(f"Objet de champ et index divergents : {expected_relative}")
+    if entry.get("source_value_sha256") != sha_object(entry.get("source_value")):
+        raise TranslationMemoryError(f"Source de champ altérée : {expected_relative}")
+    if entry.get("target_value_sha256") != sha_object(entry.get("target_value")):
+        raise TranslationMemoryError(f"Traduction de champ altérée : {expected_relative}")
+    expected_key = _field_memory_key(
+        str(entry.get("field_kind")), entry.get("source_value"),
+        str((entry.get("source_identity") or {}).get("canonical_title") or ""),
+    )
+    if entry.get("memory_key") != expected_key:
+        raise TranslationMemoryError(f"Clé de champ invalide : {expected_relative}")
+    return entry
+
+
 def verify_memory(project_root: Path, memory_root: Path) -> dict[str, Any]:
     project_root = project_root.expanduser().resolve()
     memory_root = memory_root if memory_root.is_absolute() else project_root / memory_root
     memory_root = memory_root.resolve()
     index = _load_index(memory_root)
     for row in index["entries"]:
-        entry_sha256 = str(row.get("entry_sha256") or "")
-        path = _object_path(memory_root, entry_sha256)
-        expected_relative = f"objects/{entry_sha256}.json"
-        if row.get("object_path") != expected_relative or not path.is_file():
-            raise TranslationMemoryError(f"Objet de traduction absent : {expected_relative}")
-        entry = load_json(path, "objet de mémoire de traduction")
-        if entry.get("schema") != ENTRY_SCHEMA or not _signed(entry, "entry_sha256"):
-            raise TranslationMemoryError(f"Objet de traduction invalide : {expected_relative}")
-        if entry.get("entry_sha256") != entry_sha256 or entry.get("memory_key") != row.get("memory_key"):
-            raise TranslationMemoryError(f"Objet et index divergents : {expected_relative}")
-        if entry.get("translation_sha256") != sha_object(entry.get("translation") or {}):
-            raise TranslationMemoryError(f"Traduction altérée : {expected_relative}")
-        if _contains_nonportable_citations(entry.get("translation") or {}):
-            raise TranslationMemoryError("Citation à preuve d’occurrence non portable dans la mémoire")
-        for field in NON_PORTABLE_TRANSLATION_FIELDS:
-            if field in (entry.get("translation") or {}):
-                raise TranslationMemoryError(f"Champ non portable dans la mémoire : {field}")
+        _verified_page_object(memory_root, row)
     field_index = _load_field_index(memory_root)
     for row in field_index["entries"]:
-        entry_sha256 = str(row.get("entry_sha256") or "")
-        path = _field_object_path(memory_root, entry_sha256)
-        expected_relative = f"fields/objects/{entry_sha256}.json"
-        if row.get("object_path") != expected_relative or not path.is_file():
-            raise TranslationMemoryError(f"Objet de champ absent : {expected_relative}")
-        entry = load_json(path, "objet de mémoire de champ")
-        if entry.get("schema") != FIELD_ENTRY_SCHEMA or not _signed(entry, "entry_sha256"):
-            raise TranslationMemoryError(f"Objet de champ invalide : {expected_relative}")
-        if entry.get("entry_sha256") != entry_sha256 or entry.get("memory_key") != row.get("memory_key"):
-            raise TranslationMemoryError(f"Objet de champ et index divergents : {expected_relative}")
-        if entry.get("source_value_sha256") != sha_object(entry.get("source_value")):
-            raise TranslationMemoryError(f"Source de champ altérée : {expected_relative}")
-        if entry.get("target_value_sha256") != sha_object(entry.get("target_value")):
-            raise TranslationMemoryError(f"Traduction de champ altérée : {expected_relative}")
-        expected_key = _field_memory_key(
-            str(entry.get("field_kind")), entry.get("source_value"),
-            str((entry.get("source_identity") or {}).get("canonical_title") or ""),
-        )
-        if entry.get("memory_key") != expected_key:
-            raise TranslationMemoryError(f"Clé de champ invalide : {expected_relative}")
+        _verified_field_object(memory_root, row)
     return {
         "status": "valid",
         "memory_root": relative_to_project(memory_root, project_root),
@@ -347,16 +357,9 @@ def verify_memory(project_root: Path, memory_root: Path) -> dict[str, Any]:
     }
 
 
-def _field_memory_objects(memory_root: Path) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+def _field_memory_rows(memory_root: Path) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     index = _load_field_index(memory_root)
-    entries = {
-        str(row["memory_key"]): load_json(
-            _field_object_path(memory_root, str(row["entry_sha256"])),
-            "objet de mémoire de champ",
-        )
-        for row in index["entries"]
-    }
-    return index, entries
+    return index, {str(row["memory_key"]): row for row in index["entries"]}
 
 
 def _reuse_fields(
@@ -368,7 +371,8 @@ def _reuse_fields(
     content_by_id: Mapping[str, Mapping[str, Any]],
     memory_root: Path,
 ) -> dict[str, Any]:
-    index, entries = _field_memory_objects(memory_root)
+    index, entries = _field_memory_rows(memory_root)
+    loaded: dict[str, dict[str, Any]] = {}
     before_sha256 = sha256_bytes(canonical_json(review))
     reused: list[dict[str, Any]] = []
     changed = 0
@@ -401,9 +405,12 @@ def _reuse_fields(
             if key in seen_keys:
                 continue
             seen_keys.add(key)
-            entry = entries.get(key)
-            if entry is None:
+            indexed = entries.get(key)
+            if indexed is None:
                 continue
+            if key not in loaded:
+                loaded[key] = _verified_field_object(memory_root, indexed)
+            entry = loaded[key]
             applied = _apply_field_candidate(
                 translation, field_kind, source_value, entry.get("target_value"),
             )
@@ -530,16 +537,12 @@ def _export_fields(
     return {"field_entries_added": added, "field_entries_reused": reused}
 
 
-def _memory_objects(memory_root: Path) -> tuple[dict[str, Any], dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]]]:
+def _memory_rows(memory_root: Path) -> tuple[dict[str, Any], dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]]]:
     index = _load_index(memory_root)
     by_key: dict[str, dict[str, Any]] = {}
     by_title: dict[str, list[dict[str, Any]]] = {}
     for row in index["entries"]:
-        entry = load_json(
-            _object_path(memory_root, str(row["entry_sha256"])),
-            "objet de mémoire de traduction",
-        )
-        by_key[str(row["memory_key"])] = entry
+        by_key[str(row["memory_key"])] = row
         by_title.setdefault(str(row["canonical_title"]), []).append(row)
     return index, by_key, by_title
 
@@ -629,8 +632,6 @@ def reuse_review(
     work_id = validate_work_id(work_id)
     memory_root = memory_root if memory_root.is_absolute() else project_root / memory_root
     memory_root = memory_root.resolve()
-    verify_memory(project_root, memory_root)
-    index, entries_by_key, entries_by_title = _memory_objects(memory_root)
     workspace, meta = _load_workspace(project_root, debate_id, work_id)
     source = _assert_content_copy(workspace, meta)
     review_path = workspace / "reviews/en/translation_review.json"
@@ -652,6 +653,9 @@ def reuse_review(
         str(row.get("id")): row
         for row in content_lock.get("arguments") or [] if isinstance(row, Mapping)
     }
+    # The signed indexes are the lookup surface; verify only selected objects.
+    # The explicit verify command retains its exhaustive integrity audit.
+    index, entries_by_key, entries_by_title = _memory_rows(memory_root)
     before_sha256 = sha256_bytes(canonical_json(review))
     reused: list[dict[str, Any]] = []
     stale_rejected: list[dict[str, Any]] = []
@@ -668,8 +672,8 @@ def reuse_review(
         title = _normal_title(metadata.get("canonical_title") or content.get("canonical_title"))
         _revision_kind, revision_sha256 = _source_revision(metadata, content)
         key = _memory_key(title, revision_sha256)
-        entry = entries_by_key.get(key)
-        if entry is None:
+        indexed = entries_by_key.get(key)
+        if indexed is None:
             stale = entries_by_title.get(title) or []
             if stale:
                 stale_rejected.append({
@@ -687,6 +691,7 @@ def reuse_review(
             # Other portable fields can still be reused below.
             protected_pages += 1
             continue
+        entry = _verified_page_object(memory_root, indexed)
         origin_page_id = str((entry.get("origin") or {}).get("page_id") or "")
         reusable = _remap_page_ids(
             _reusable_translation(entry.get("translation") or {}), origin_page_id, page_id,
