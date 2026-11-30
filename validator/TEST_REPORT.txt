@@ -1,8 +1,8 @@
-Wikidéb’IA Validator 0.4.110 — rapport de tests
+Wikidéb’IA Validator 0.4.111 — rapport de tests
 
 Tests pytest : 1231 réussis
-Norme active : 1.2.93
-Kit recommandé : 2.16.52
+Norme active : 1.2.94
+Kit recommandé : 2.16.53
 
 Render preflight historical evidence : PASSED ; provenance historique et contenu nouveau restent distingués.
 Keyword multiword exception : PASSED ; une exception contrôlée autorise la locution longue sans désactiver l’atomicité.
@@ -26,3 +26,5 @@ Liste d’auteurs et voix directe des résumés : 3 nouveaux tests. Suite du val
 Projection documentaire portable expérimentale : 14 nouveaux cas synthétiques de projection, contrôle indépendant et rejet des portées, crédits, conditions, dates ou dossiers incompatibles, même après recalcul des empreintes. Compteur candidat 1229 à confirmer par CI ; aucune preuve documentaire ou juridique réelle.
 
 Conservation portable dans le verrou : deux nouveaux cas synthétiques (politique épinglée, refus de modification, expiration et audit explicite de retrait). Compteur candidat 1231 à confirmer par CI complète.
+
+Activation du contrat portable et norme 1.2.94 : compteur 1231 inchangé. Le lot précédent a passé la CI complète ; nouvelle validation requise pour la livraison coordonnée.
