@@ -8,12 +8,15 @@ normal translation/rendering gates remain offline.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+import fcntl
 from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tarfile
@@ -137,8 +140,46 @@ def _run(script,temporary,args,timeout):
         raise contract.QuoteIndexError("public_quote_collection_interrupted") from exc
 
 
+@contextmanager
+def _shared_cache(project_root):
+    """One local, private cache per pinned public index producer."""
+    if project_root is None:
+        yield None
+        return
+    root = Path(project_root).resolve()
+    from wikidebia_corpus_build import assert_control_directory
+    state = root / ".state"
+    assert_control_directory(state, root, create=True)
+    base = state / "public-quote-index-cache"
+    base.mkdir(mode=0o700, exist_ok=True)
+    cache = base / RESOLVER_COMMIT
+    for directory in (base, cache):
+        if directory.is_symlink():
+            raise contract.QuoteIndexError("unsafe_shared_public_quote_index_cache")
+        directory.mkdir(mode=0o700, exist_ok=True)
+        if (not directory.is_dir() or directory.resolve() != directory
+                or directory.stat().st_mode & 0o077):
+            raise contract.QuoteIndexError("unsafe_shared_public_quote_index_cache")
+    fd = os.open(cache / "collect.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+            raise contract.QuoteIndexError("unsafe_shared_public_quote_index_lock")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield cache
+    finally:
+        os.close(fd)
+
+
 def collect(workspace,resolver_root,*,previous_sha=None,budget=1200,batch_size=30,
-            timeout=RUN_TIMEOUT_SECONDS,force=False,now=None):
+            timeout=RUN_TIMEOUT_SECONDS,force=False,now=None,project_root=None):
+    with _shared_cache(project_root) as shared:
+        return _collect(workspace,resolver_root,previous_sha=previous_sha,budget=budget,
+                        batch_size=batch_size,timeout=timeout,force=force,now=now,shared=shared)
+
+
+def _collect(workspace,resolver_root,*,previous_sha=None,budget=1200,batch_size=30,
+             timeout=RUN_TIMEOUT_SECONDS,force=False,now=None,shared=None):
     """Return a safe aggregate and select the verified index for this Work.
 
     Reuse a fresh already selected index unless forced or an attempt is
@@ -167,6 +208,39 @@ def collect(workspace,resolver_root,*,previous_sha=None,budget=1200,batch_size=3
                     "wiki_requests":0,"pages_fetched_content":0,
                     "hosted_model_calls":0,"publication_authorized":False,
                     "translation_mutated":False,"resolver_commit":RESOLVER_COMMIT}
+    shared_sha = None
+    shared_status = "disabled"
+    if shared is not None:
+        shared_status = "empty"
+        try:
+            shared_sha = latest_selected_sha(shared)
+            if shared_sha is not None:
+                cached = stored_index(shared, shared_sha)
+                cached_coverage = contract.validate(cached, shared_sha, "en", allow_partial=True, now=current)
+                if cached["status"] != contract.COMPLETE:
+                    raise contract.QuoteIndexError("public_index_incomplete")
+                shared_status = "available"
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            # The cache is optional, never a substitute for Work evidence.
+            shared = None
+            shared_sha = None
+            shared_status = "invalid_ignored"
+        if shared_sha is not None:
+            newer = (old is None or datetime.fromisoformat(cached["finished_utc"])
+                     > datetime.fromisoformat(old["finished_utc"]))
+            if newer:
+                if (cached_coverage["complete_fresh_literal_scope"] and not force
+                        and pending_refresh(workspace) is None):
+                    artifact = (shared / "audits/quote-resolver/published-quotes/public-index" /
+                                (shared_sha + ".json"))
+                    select_refresh(workspace, artifact, shared_sha, now=current)
+                    return {"status":"reused_shared_index","quote_public_index_sha256":shared_sha,
+                            "wiki_requests":0,"pages_fetched_content":0,"hosted_model_calls":0,
+                            "publication_authorized":False,"translation_mutated":False,
+                            "resolver_commit":RESOLVER_COMMIT,"shared_cache_status":"reused"}
+                # Stale snapshots or forced/pending refreshes are only inputs
+                # to a new census; never clear a Work's pending marker here.
+                old, old_sha = cached, shared_sha
     with tempfile.TemporaryDirectory(prefix="wikidebia-index-") as directory:
         temporary = Path(directory)
         script = materialize(resolver_root,temporary)
@@ -206,8 +280,17 @@ def collect(workspace,resolver_root,*,previous_sha=None,budget=1200,batch_size=3
                 or counts["citations"]!=sum(len(p["quotes"]) for p in value["pages"])):
             raise contract.QuoteIndexError("public_quote_collection_summary_mismatch")
         select_refresh(workspace,out,sha,now=now)
+        if shared is not None:
+            try:
+                select_refresh(shared,out,sha,now=now)
+                shared_status = "updated"
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                # The verified Work snapshot is already staged; a cache write
+                # failure cannot invalidate it or relax any Work gate.
+                shared_status = "update_failed"
     return {"status":"refreshed","quote_public_index_sha256":sha,
             "resolver_commit":RESOLVER_COMMIT,"previous_sha256":old_sha,**counts,
+            "shared_cache_status":shared_status,
             "hosted_model_calls":0,"publication_authorized":False,"translation_mutated":False}
 
 
@@ -232,7 +315,8 @@ def main(argv=None):
         with exclusive_lock(project,debate,"quote_index_collect"):
             workspace,_=_load_workspace(project,debate,work)
             result=collect(workspace,a.resolver_root,previous_sha=a.previous_sha256,
-                           budget=a.budget,batch_size=a.batch_size,timeout=a.timeout,force=a.force)
+                           budget=a.budget,batch_size=a.batch_size,timeout=a.timeout,force=a.force,
+                           project_root=project)
     except (ValueError,RuntimeError,OSError,KeyError,TypeError,AttributeError,tarfile.TarError) as exc:
         reason=str(exc) if isinstance(exc,contract.QuoteIndexError) else type(exc).__name__
         print(json.dumps({"status":"blocked","reason":reason,"publication_authorized":False}))

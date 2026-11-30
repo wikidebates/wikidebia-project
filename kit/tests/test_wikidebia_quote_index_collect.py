@@ -155,3 +155,68 @@ def test_fresh_staged_index_is_selected_without_network(tmp_path,monkeypatch):
     result=collect.collect(tmp_path,tmp_path,previous_sha=sha,now=NOW)
     assert result["status"]=="reused_fresh_index"
     assert latest_selected_sha(tmp_path)==sha
+
+
+
+def test_shared_index_reused_across_works_then_refreshed_incrementally(tmp_path, monkeypatch):
+    first, second, third = (tmp_path / name for name in ("work1", "work2", "work3"))
+    for work in (first, second, third):
+        work.mkdir()
+    monkeypatch.setattr(collect, "materialize", lambda *args: Path("fake.py"))
+    calls = []
+    clock = [NOW]
+
+    def producer(script, temp, args, timeout):
+        at = clock[0]
+        calls.append(args)
+        value = fresh(at + timedelta(minutes=2), [(1, "Existing", 10, "A quote.")])
+        sha = write_snapshot(Path(args[args.index("--out") + 1]), value)
+        reused = int("--previous" in args)
+        summary = {"snapshot_sha256": sha, "language": "en", "status": q.COMPLETE,
+                   "hosted_model_calls": 0, "cited_url_requests": 0, "publication_authorized": False,
+                   "wiki_requests": 2, "decoded_bytes": 500, "pages_reused_same_revision": reused,
+                   "pages_fetched_content": 1-reused, "pages_checked_revision_only": reused,
+                   "pages_inspected": 1, "citations": 1}
+        Path(args[args.index("--summary") + 1]).write_text(json.dumps(summary))
+        return 0
+
+    monkeypatch.setattr(collect, "_run", producer)
+    a = collect.collect(first, tmp_path, project_root=tmp_path, now=NOW)
+    b = collect.collect(second, tmp_path, project_root=tmp_path, now=NOW)
+    assert a["shared_cache_status"] == "updated"
+    assert b["status"] == "reused_shared_index" and b["wiki_requests"] == 0
+    assert latest_selected_sha(first) == latest_selected_sha(second) == a["quote_public_index_sha256"]
+    assert stored_index(second, a["quote_public_index_sha256"]) == stored_index(first, a["quote_public_index_sha256"])
+    assert len(calls) == 1
+    clock[0] = NOW + timedelta(days=2)
+    c = collect.collect(third, tmp_path, project_root=tmp_path, now=clock[0])
+    assert c["status"] == "refreshed" and c["pages_reused_same_revision"] == 1
+    assert len(calls) == 2
+    assert calls[1][calls[1].index("--previous-sha256") + 1] == a["quote_public_index_sha256"]
+    assert latest_selected_sha(third) == c["quote_public_index_sha256"]
+
+
+@pytest.mark.parametrize("pending,force", [(True, False), (False, True)])
+def test_shared_index_does_not_bypass_required_refresh(tmp_path, monkeypatch, pending, force):
+    work = tmp_path / "work"
+    work.mkdir()
+    value = fresh(NOW)
+    path = tmp_path / "snapshot.json"
+    sha = write_snapshot(path, value)
+    with collect._shared_cache(tmp_path) as cache:
+        select_refresh(cache, path, sha, now=NOW)
+    if pending:
+        begin_refresh(work, now=NOW)
+    monkeypatch.setattr(collect, "materialize", lambda *args: Path("fake.py"))
+    calls = []
+
+    def failing(*args):
+        calls.append(args)
+        return 1
+
+    monkeypatch.setattr(collect, "_run", failing)
+    with pytest.raises(q.QuoteIndexError, match="failed_or_incomplete"):
+        collect.collect(work, tmp_path, project_root=tmp_path, now=NOW, force=force)
+    assert len(calls) == 1 and pending_refresh(work) == NOW
+    with pytest.raises(q.QuoteIndexError, match="refresh_pending"):
+        latest_selected_sha(work)
