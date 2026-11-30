@@ -1,0 +1,13 @@
+{{Argument
+|initialisation=Justification@31073
+|objections={{Objection
+|page=Le score électoral de l'extrême droite est la preuve chiffrée que c'est son idéologie qui domine les médias
+|titre-affiché=Le score électoral de l'extrême droite est la preuve chiffrée que c'est son idéologie qui domine les médias
+}}{{Objection
+|page=Le soi-disant politiquement incorrect est une imposture
+|titre-affiché=Dans l'ensemble, ce sont les médias conservateurs qui dominent
+}}{{Objection
+|page=Si les journaux de gauche faisait réellement un fort audimat, c'est eux que Bolloré aurait rachetés
+|titre-affiché=Si les journaux de gauche faisait réellement un fort audimat, Bolloré les aurait tous rachetés
+}}
+}}

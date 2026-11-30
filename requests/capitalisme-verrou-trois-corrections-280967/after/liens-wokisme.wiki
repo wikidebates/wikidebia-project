@@ -1,0 +1,43 @@
+{{Argument
+|initialisation=Objection@28425
+|résumé=Le wokisme n'est pas une vague idéologie désincarnée, mais se répand par les Studies, des financements en faveur de campagnes de rééucation sur le "surprémacisme blanc" et le "racisme systémique" aux USA, sans parler de l'entrisme à l'école, des films de Disney qui complaisent à cette idéologie comme le font beaucoup de capitalistes américains, etc.
+|références-vidéographiques={{Référence vidéographique
+|titre=Minorités, genres, racialisme : la nouvelle révolution américaine
+|auteurs=Enquête exclusive sur M6
+|lien=https://www.facebook.com/enquete.exclusive/videos/507345057302662/?_rdr
+}}
+|objections={{Objection
+|page=Le politiquement correct diminue
+|titre-affiché=Même en limitant le "wokisme" à une plus forte représentation des minorités, cela ne correspond pas du tout à la réalité
+}}{{Objection
+|page=Le terme "wokisme" sert à qualifier tout et n'importe quoi
+|titre-affiché=L'imprécision du terme "wokisme" est justement ce qui le rend intéressant pour les conservateurs
+}}{{Objection
+|page=Il n'y a aucun exemple de concept de gauche qui n'aie pas été qualifié de "woke"
+|titre-affiché=Le terme" wokisme" met dans le même panier des dérives réelles et des revendications légitimes
+}}{{Objection
+|page=La droite elle-même est incapable de définir clairement ce qu'est le wokisme
+|titre-affiché=Beaucoup d'idéologues anti-woke se sont eux-mêmes révélés incapables de définir ce qu'est censé être le wokisme
+}}{{Objection
+|page=Les conservateurs ne sont pas d'accord entre eux sur les parties de l'idéologie progressiste à inclure dans le wokisme
+|titre-affiché=Les conservateurs ne sont pas d'accord entre eux sur les parties de l'idéologie progressiste à inclure dans le wokisme
+}}{{Objection
+|page=L'écrasante majorité des concepts assimilés au wokisme ne correspondent en rien à ses tentatives de définition
+|titre-affiché=La plupart des concept qualifiés de "woke" sortent des tentatives de définition du terme "wokisme"
+}}{{Objection
+|page=Ceux qui accusent Star Wars d'être devenu "woke" sont passés à côté du message de la saga
+|titre-affiché=Ceux qui accusent Star Wars d'être devenu "woke" sont passés à côté du message de la saga
+}}{{Objection
+|page=Il faut discuter à partir du réel, et pas de ce qu'en disent les médias sensationnalistes
+|titre-affiché=Il faut discuter à partir du réel, et pas de ce qu'en disent les médias sensationnalistes
+}}{{Objection
+|page=Disney a grassement financé le parti républicain, il peut donc difficilement être "woke"
+|titre-affiché=Disney a grassement financé le parti républicain, il peut donc difficilement être "woke"
+}}{{Objection
+|page=Le suprémacisme blanc est une réalité sociologique avérée depuis longtemps
+|titre-affiché=Le suprémacisme blanc est une réalité sociologique avérée depuis longtemps
+}}{{Objection
+|page=Les débats sur la couleur de peau de personnages Disney sont des polémiques racistes de bas étage
+|titre-affiché=Les débats sur la couleur de peau de personnages Disney sont des polémiques racistes de bas étage
+}}
+}}

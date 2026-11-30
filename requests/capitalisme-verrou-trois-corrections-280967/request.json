@@ -1,0 +1,43 @@
+{
+  "schema": "wikidebia-fr-publication-request-1.2",
+  "site": "https://fr.wikidebates.org",
+  "language": "fr",
+  "request_id": "capitalisme-verrou-trois-corrections-280967",
+  "authorization": "explicit_user_request",
+  "pages": [
+    {
+      "page_id": "titre-cnews",
+      "old_title": "CNews est loin derrière les chaînes publiques, le JDD derrière Le Monde ou Libé, Europe1 derrière France Inter etc.",
+      "new_title": "CNews est loin derrière les chaînes publiques, le JDD derrière Le Monde ou Libé, Europe1 derrière France Inter etc",
+      "source_revision_id": 252806,
+      "before_file": "before/titre-cnews.wiki",
+      "after_file": "after/titre-cnews.wiki",
+      "source_sha256": "96cfb9a9e70844f900598fce17888362dad7719c9a0281921fea56fc02fde138",
+      "target_sha256": "96cfb9a9e70844f900598fce17888362dad7719c9a0281921fea56fc02fde138",
+      "edit_summary": "Mise à jour du contenu de la page"
+    },
+    {
+      "page_id": "liens-wokisme",
+      "old_title": "Les Studies sont une réalité précise, tout comme les stages de rééducation et les financements pro-wokisme (Disney etc.)",
+      "new_title": "Les Studies sont une réalité précise, tout comme les stages de rééducation et les financements pro-wokisme (Disney etc.)",
+      "source_revision_id": 275781,
+      "before_file": "before/liens-wokisme.wiki",
+      "after_file": "after/liens-wokisme.wiki",
+      "source_sha256": "7ab4091ead55fded06322652c8e706f129d2c1f7d2a2c44a4ff5464cabdcab9f",
+      "target_sha256": "ca9faed6676cb34d89d7085052a59292a07b8b4318affe3fd459207914e1abaf",
+      "edit_summary": "Mise à jour des objections"
+    },
+    {
+      "page_id": "liens-henin",
+      "old_title": "Des politiciens du Rassemblement national se sont rendus coupables de politiques liberticides",
+      "new_title": "Des politiciens du Rassemblement national se sont rendus coupables de politiques liberticides",
+      "source_revision_id": 280322,
+      "before_file": "before/liens-henin.wiki",
+      "after_file": "after/liens-henin.wiki",
+      "source_sha256": "4d5157f4ca39311f52c88ad563e0b5d1a64bd426d578a0393122751374dfaa29",
+      "target_sha256": "899278f5619dd6dcc04fa243b9acfec71afb83ea913acc3085d16de7fc936b65",
+      "edit_summary": "Mise à jour des justifications"
+    }
+  ],
+  "request_sha256": "12e1ac27b4be7e6cce58a579e48aa8f1316145986f2f4e64929ac37c85fa3e52"
+}
