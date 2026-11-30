@@ -5,7 +5,7 @@
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
   "declared_file_count": 583,
-  "declared_test_count": 2203,
+  "declared_test_count": 2217,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -218,8 +218,8 @@
     },
     {
       "path": "CHANGELOG.md",
-      "size_bytes": 56412,
-      "sha256": "3276f3e7c94c3dc5614472ae6a0b1b45d7fae74cc5c9d3a230655999dde430fc"
+      "size_bytes": 56857,
+      "sha256": "e7a03a1ec8f9588881e2a2c3593eac5a0d6a47a57e1f9110c628ae3425b8df1b"
     },
     {
       "path": "COMPATIBILITY.json",
@@ -308,8 +308,8 @@
     },
     {
       "path": "GUIDE_EDITORIAL_ORCHESTRATION.md",
-      "size_bytes": 16448,
-      "sha256": "252347628c733d2acab5b95b21a73989f80a2aec7e088a107c1a8b279d64f1fe"
+      "size_bytes": 17143,
+      "sha256": "c31646adc53964547ce8529089c85e9cae035afaaea9a08a3a64ba40b1af0978"
     },
     {
       "path": "GUIDE_EDITORIAL_REVIEW.md",
@@ -1183,8 +1183,8 @@
     },
     {
       "path": "TEST_REPORT.txt",
-      "size_bytes": 5822,
-      "sha256": "761608a2d900f73d1e17556f0fff4f3c348c40a48acefadd1ed4039cb589e60d"
+      "size_bytes": 6076,
+      "sha256": "a57e9f3291b6782b37e8d637d0b4fb0e9874c8969d25fdaaef9d4af150d99bc4"
     },
     {
       "path": "VERSIONS.json",
@@ -2043,8 +2043,8 @@
     },
     {
       "path": "scripts/wikidebia_review_workflow.py",
-      "size_bytes": 166265,
-      "sha256": "931d23c89f2d8047a75ecda767efc625353db54592802350d3ef527936c87daa"
+      "size_bytes": 168476,
+      "sha256": "0565b4bea83e9149b05c943e1f9717f2d801bbd30a529d8f27e8ff263c9c50a0"
     },
     {
       "path": "scripts/wikidebia_semantic_convergence.py",
@@ -2543,8 +2543,8 @@
     },
     {
       "path": "tests/test_wikidebia_access_preflight.py",
-      "size_bytes": 7512,
-      "sha256": "bd8f9d1b5f942dfe064ef8d9e45957c8768127042375f5e89e65560ffed72d19"
+      "size_bytes": 12194,
+      "sha256": "b72f7dc7fd2c930adb94acb4df96505126033d77063b8083b08ec3e732927baf"
     },
     {
       "path": "tests/test_wikidebia_approved_preflight.py",
