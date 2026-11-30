@@ -266,3 +266,75 @@ def test_management_cli_dispatches_preview(tmp_path, monkeypatch):
     assert calls[0] == (tmp_path, "test", {"work_id": "WORK-TEST", "page_id": "C", "review": None})
     with pytest.raises(SystemExit):
         manage.main(args + ["--page-id", "C", "--review", "review.json"])
+
+
+def test_retained_descendant_can_be_explicitly_relocated():
+    inputs = fixture()
+    before = deepcopy(inputs)
+    review = review_for(inputs)
+    omit(review, "O3", "O4")
+    review["relocations"]["O5"] = {
+        "parent_occurrence_id": "O1", "reason": "D independently supports A",
+    }
+    result = preview(*inputs, review)
+    assert result["status"] == "candidate"
+    assert result["omitted_page_ids"] == ["C"]
+    graph = result["target_graph"]
+    row = next(o for o in graph["occurrences"] if o["id"] == "O5")
+    assert row["parent_occurrence_id"] == "O1"
+    assert row["depth"] == 2 and row["branch"] == "pro"
+    assert row["source_edge_id"] == "E3"
+    assert row["edge_id"].startswith("EN-")
+    assert next(e for e in graph["relations"] if e["id"] == row["edge_id"]) == {
+        "id": row["edge_id"], "parent_node_id": "A", "child_node_id": "D",
+        "relation": "justification", "source_edge_ids": ["E3"],
+    }
+    assert inputs == before
+
+
+def test_reselect_primary_and_move_children_to_same_shared_page():
+    inputs = fixture()
+    review = review_for(inputs)
+    omit(review, "O3")
+    review["primary_overrides"]["C"] = {
+        "occurrence_id": "O4", "reason": "Keep the shared argument under B",
+    }
+    review["relocations"]["O5"] = {
+        "parent_occurrence_id": "O4", "reason": "Preserve the same justification of C",
+    }
+    result = preview(*inputs, review)
+    assert result["status"] == "candidate"
+    rows = {r["id"]: r for r in result["target_graph"]["occurrences"]}
+    assert rows["O4"]["occurrence_role"] == "primary"
+    assert rows["O4"]["render_children"]
+    assert rows["O5"]["branch"] == "con"
+    assert rows["O5"]["edge_id"] == "E3"
+    assert rows["O5"]["relation"] == "justification"
+
+
+def test_relocation_cannot_create_cycles_or_duplicate_placements():
+    inputs = fixture()
+    review = review_for(inputs)
+    review["relocations"]["O3"] = {
+        "parent_occurrence_id": "O5", "reason": "Invalid cyclic relocation",
+    }
+    result = preview(*inputs, review)
+    assert result["status"] == "blocked"
+    assert {"target_page_graph_cycle", "unreachable_target_occurrences"} <= codes(result)
+    review = review_for(inputs)
+    review["relocations"]["O5"] = {
+        "parent_occurrence_id": "O3", "reason": "No actual move",
+    }
+    with pytest.raises(RelevanceError, match="different retained parent"):
+        preview(*inputs, review)
+
+
+def test_relocation_requires_explicit_nonempty_reason_and_known_parent():
+    inputs = fixture()
+    review = review_for(inputs)
+    review["relocations"]["O5"] = {"parent_occurrence_id": "O2", "reason": ""}
+    with pytest.raises(RelevanceError, match="reason required"):
+        preview(*inputs, review)
+    review["relocations"]["O5"] = {"parent_occurrence_id": "O999", "reason": "Invalid"}
+    with pytest.raises(RelevanceError, match="retained parent"):
+        preview(*inputs, review)
