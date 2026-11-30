@@ -517,3 +517,85 @@ def test_partial_scope_blocks_real_translation_before_live_or_documentary_work(t
     assert not (workspace / "reviews/en/translation_review.json").exists()
     assert not (workspace / "data/sources_en_working.json").exists()
     assert not (workspace / "translated-copy").exists()
+
+
+def test_scope_handoff_preserves_edited_review_and_requires_seal(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    import wikidebia_translation_scope as scope
+    import wikidebia_translation_review as translation
+    from wikidebia_corpus_build import load_json, write_json
+
+    inputs, normalization, _ = _scope_fixture()
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    meta = {"status": "fr_content_applied", "debate_id": "test", "work_id": "WORK-TEST"}
+    monkeypatch.setattr(scope, "_validated_inputs",
+                        lambda *args: (workspace, meta, inputs, normalization))
+    monkeypatch.setattr(scope, "exclusive_lock", lambda *args: nullcontext())
+    monkeypatch.setattr(translation, "_source_snapshot", lambda source: (*inputs, {}))
+    handoff = scope.prepare_scope_handoff(tmp_path, "test", "WORK-TEST")
+    assert handoff["status"] == "review_required"
+    assert handoff["pages"] == 5
+    assert "Private summary" not in (workspace / scope.CONTEXT_PATH).read_text()
+    with pytest.raises(RelevanceError, match="Relevance review required"):
+        scope.verify_scope(tmp_path, workspace, meta, workspace, normalization)
+    review_path = workspace / scope.REVIEW_PATH
+    review = load_json(review_path)
+    review["reviewed_all"] = True
+    omit(review, "O6")
+    write_json(review_path, review)
+    assert scope.prepare_scope_handoff(tmp_path, "test", "WORK-TEST") == handoff
+    assert load_json(review_path) == review
+    receipt = scope.seal_scope(tmp_path, "test", "WORK-TEST", review,
+                               preview(*inputs, review)["preview_sha256"])
+    sealed = scope.prepare_scope_handoff(tmp_path, "test", "WORK-TEST")
+    assert sealed["status"] == "sealed" and sealed["scope"] == "selective"
+    assert sealed["receipt_sha256"] == receipt["receipt_sha256"]
+    assert not (workspace / "reviews/en/translation_review.json").exists()
+
+
+@pytest.mark.parametrize("handoff,proceed", [
+    ({"status": "review_required"}, False),
+    ({"status": "sealed", "scope": "selective"}, False),
+    ({"status": "sealed", "scope": "deferred"}, False),
+    ({"status": "sealed", "scope": "exhaustive"}, True),
+])
+def test_workflow_relevance_boundary_precedes_english_package(tmp_path, monkeypatch, handoff, proceed):
+    import wikidebia_review_workflow as workflow
+    import wikidebia_translation_scope as scope
+    calls = []
+    state = {"debate_id": "test", "work_id": "WORK-TEST",
+             "phase": "en_translation_review", "status": "running",
+             "pending_review": None, "translation_relevance_requested": True}
+
+    def checkpoint(root, debate_id, work_id, stage):
+        calls.append(stage)
+        return {"stage": stage}
+
+    def relevance(root, debate_id, work_id):
+        calls.append("relevance")
+        return handoff
+
+    monkeypatch.setattr(workflow, "publish_checkpoint", checkpoint)
+    monkeypatch.setattr(workflow, "_save_workflow", lambda *args: None)
+    monkeypatch.setattr(scope, "prepare_scope_handoff", relevance)
+    monkeypatch.setattr(workflow, "_prepare_translation_package", lambda *args: calls.append("english"))
+    result = workflow._mechanical_advance(tmp_path, state)
+    assert calls == ["graph", "content", "relevance"] + (["english"] if proceed else [])
+    assert result["translation_relevance"] == handoff
+    assert result["status"] == ("running" if proceed else "blocked")
+
+
+def test_workflow_without_relevance_option_preserves_legacy_path(tmp_path, monkeypatch):
+    import wikidebia_review_workflow as workflow
+    import wikidebia_translation_scope as scope
+    state = {"debate_id": "test", "work_id": "WORK-TEST",
+             "phase": "en_translation_review", "status": "running", "pending_review": None,
+             "french_graph_publication": {"stage": "graph"},
+             "french_content_publication": {"stage": "content"}}
+    calls = []
+    monkeypatch.setattr(scope, "prepare_scope_handoff",
+                        lambda *args: pytest.fail("Legacy Work must not acquire an extra gate"))
+    monkeypatch.setattr(workflow, "_prepare_translation_package", lambda *args: calls.append("english"))
+    assert workflow._mechanical_advance(tmp_path, state) == state
+    assert calls == ["english"]
