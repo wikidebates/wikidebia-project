@@ -163,7 +163,8 @@ def export(project, resolver, state, *, include_attestations=False, include_reta
     state = runner._private_state(state, project, resolver, "prepared")
     with tempfile.TemporaryDirectory(prefix="wikidebia-receipt-export-") as name:
         temporary = Path(name)
-        script = runner.pinned.materialize(resolver, temporary, entrypoint="registry_transfer.py")
+        script = runner.pinned.materialize(resolver, temporary, entrypoint="registry_transfer.py",
+            legacy_v1_export=not (include_attestations or include_retained_passages))
         bundle = temporary / "receipts.json"
         args = ["--state", str(state), "export", "--out", str(bundle)]
         if include_attestations:
