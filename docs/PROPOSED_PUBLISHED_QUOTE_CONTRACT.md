@@ -365,3 +365,9 @@ La CI finale de ce lot reste requise. Restent l'harmonisation normative,
 la migration du pin et l'activation coordonnée.
 Aucune recherche rétrospective des anciens Works. Les tests actuels ne
 constituent pas une attestation juridique réelle.
+
+### Livraison coordonnée 1.2.94 / 0.4.111 / 2.16.53
+
+Le lot de mutualisation mécanique a passé les sept workflows. La PR résolveur #53 est fusionnée dans experiment/pilot-v04 au commit 8cdad17e6510e8c2a608de25d8954b8abc6a7f34, sans différence de fichiers par rapport à sa tête testée. Le candidat kit et validateur active la vérification portable et la préparation groupée au nouveau pin. La préparation portable est conditionnée par la disponibilité d'un registre enrichi ; un transport distant V1 ne peut pas remplacer un registre déjà enrichi. Le timer V1 installé peut continuer son seul export text-free depuis l'ancien objet épinglé si le nouveau manque. Après une émission V2/V3 explicitement autorisée, le timer préserve le format authentifié sans réinstallation. La norme, les instructions et les guides sont alignés ; les versions précédentes et les preuves historiques restent préservées.
+
+Restent la CI du candidat final et, seulement après livraison des clients, la migration explicite de la distribution privée selon deploy/README_QUOTE_RECEIPTS.md. Aucun accès serveur, import réel, attestation de droits réelle ni publication n'a été effectué. La campagne historique des correspondances n'est pas réinventoriée.
