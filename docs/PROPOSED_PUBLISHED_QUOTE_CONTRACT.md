@@ -328,10 +328,27 @@ cache dans la même base, empreintes et révocation logique contrôlées.
 La revalidation du document courant reste obligatoire. Les exports v1/v2
 restent sans texte. Le format V3 optionnel est implémenté dans les deux
 PR : même transport chiffré, transfert limité aux fragments explicitement
-autorisés, import transactionnel et comparaison des trois tables. La CI
-inter-dépôts du nouveau contrat est requise ; aucune activation.
-Restent l'alimentation des nouveaux dossiers documentaires hors Codex,
-les optimisations de récupération mécanique et l'activation normative
-coordonnée.
+autorisés, import transactionnel et comparaison des trois tables. Les
+trois workflows du kit et les quatre workflows du résolveur ont réussi
+sur le lot V3 (kit 848146fa1f7f229678bee1e919cea7fbb0efe2cc ;
+résolveur 44b5f987b90d70339fa7783fc01dea7aa4a6216a).
+
+L'alimentation des nouveaux dossiers hors Codex est raccordée au résultat
+des revues linguistiques : `plan-attestations` ne prend que les reçus
+explicitement sélectionnés, mutualise les tâches d'édition et de droits
+par identité documentaire exacte et conserve les tâches de passage
+distinctes. Seules les attestations manquantes sont à préparer ; une
+preuve contraire, expirée ou concurrente n'est pas une invitation à
+la réexaminer automatiquement. Une réponse compacte fournit les
+décisions explicites ; Python dérive les identités et empreintes depuis
+le plan, contrôle la concurrence et enregistre dans les tables
+existantes. Aucun nouveau dossier n'est déduit d'un reçu linguistique.
+Le test inter-dépôts utilise cette alimentation avant le transfert
+chiffré et la projection indépendante, avec la politique cible du kit.
+La CI du lot reste requise.
+
+Restent le raccordement optionnel du plan aux sorties des parcours de
+préparation, l'optimisation des accès documentaires mécaniques sans
+assouplir les contrôles, et l'activation normative coordonnée.
 Aucune recherche rétrospective des anciens Works. Les tests actuels ne
 constituent pas une attestation juridique réelle.
