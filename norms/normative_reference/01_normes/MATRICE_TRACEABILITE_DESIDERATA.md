@@ -1,6 +1,6 @@
 # Matrice de traçabilité des desiderata d'origine
 
-- **Révision :** 1.2.91
+- **Révision :** 1.2.92
 - **Objet :** montrer où chaque grande section des prompts d'origine est consolidée, modifiée ou remplacée.
 
 Les décisions ultérieures qui corrigent les prompts sont consignées dans `00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md`.
@@ -508,3 +508,5 @@ RND-003, RND-004 et RND-006 distinguent la provenance IA de la provenance publi�
 - TTL-020 : accessibilité des titres français au clavier, y compris libellés historiques et relations rendues (norme § 4.2, WDV-GRA-016).
 
 RND-003 : la correction 1.2.91 impose `Citation.avertissements` et conserve `Quote.warnings` ; alias historique en lecture seulement, tests de rendu, de protection de source et WDV-MWK-012.
+
+RND-003 : localisation attestée de `Quote.place` dans le parcours IA, contrôle indépendant des mêmes valeurs documentaires, remplacement de liens historiques borné par une preuve de même document. Revues scellées et provenance publiée préservées (norme § 7.4, WDV-MWK-021).

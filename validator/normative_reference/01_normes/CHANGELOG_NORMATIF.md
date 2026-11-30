@@ -1,7 +1,3 @@
-## Localisation du lieu d’édition dans les citations anglaises
-
-- Le parcours IA localise `Quote.place` en conservant le lieu d’édition de la source. Le parcours de traduction publiée conserve les valeurs de son édition attestée.
-
 ## 24 novembre 2026 — retrait des paramètres de date de création de page
 
 - `date-création` et `creation-date` ne font plus partie des quatre modèles ni des nouveaux artefacts de production ; les archives signées restent intactes.
@@ -827,3 +823,9 @@ Toutes les exigences 1.1.6 restent actives sauf contradiction explicite ci-dessu
 - `Citation.avertissements` est le seul nom canonique ; `avertissements-citation` n'est plus émis.
 - `Quote.warnings` demeure inchangé. Alias historique lu et corrigé au rendu sans changement de valeur ; verrous et archives préservés.
 - Validateur 0.4.108, kit 2.16.50.
+
+## 1.2.92 — 30 novembre 2026 — localisation et provenance documentaire des citations
+
+- Localisation du même lieu d’édition dans le parcours IA, sans inventer ni remplacer un lieu ; contrôle des formes usuelles et revue documentée des autres modifications.
+- Contrôle des URL publiques et de l’identité des documents pour les substitutions de liens ; verrous historiques et provenance publiée inchangés.
+- Validateur 0.4.109, kit 2.16.51.
