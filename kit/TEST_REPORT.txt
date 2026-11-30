@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.52 — rapport de tests
 
-Tests pytest : 2253 réussis
+Tests pytest : 2264 réussis
 Norme : 1.2.93
 Validateur : 0.4.110
 
@@ -59,3 +59,5 @@ Projection portable expérimentale : exercice inter-dépôts de deux passages di
 Raccordement portable sous profil inactif : six cas synthétiques supplémentaires, dont 30 citations distinctes présélectionnées sans nouvelle attestation, une seule consultation groupée, absence de fiche redondante et refus des preuves anciennes ou concurrentes. Compteur candidat 2245 à confirmer par CI ; aucune activation ni donnée réelle.
 
 Contrôle final des attestations portables : huit cas supplémentaires, dont stabilité à une date ultérieure, absence ou conflit documentaire, modification de la projection, registre indisponible et refus d'un transport distant v1 au moment de synchroniser. Les 2 253 tests du kit ont réussi sur ddba8e6fbcb38f88d55accd0d63eb32cbc4d0275 ; contrat inter-dépôts réussi. Le contrôle de livraison était bloqué uniquement par les métadonnées obsolètes.
+
+Attente documentaire séparée : onze cas synthétiques supplémentaires. Conservation du ZIP rendu comme brouillon non finalisé ; refus de modifier ou supprimer une citation réservée, contrôle du contexte et du verrou, reprise ciblée des candidats conservés, remplacement du paquet et rollback. Compteur candidat 2264 à confirmer par CI complète.
