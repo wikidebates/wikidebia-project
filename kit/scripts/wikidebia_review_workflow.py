@@ -2256,6 +2256,19 @@ def _mechanical_advance(
                 state["french_publication"] = copy.deepcopy(publication)  # legacy alias
                 state["updated_at"] = now_iso(); _save_workflow(project_root, state)
             try:
+                if state.get("translation_relevance_requested"):
+                    from wikidebia_translation_scope import prepare_scope_handoff
+                    relevance = prepare_scope_handoff(project_root, debate_id, str(state["work_id"]))
+                    state["translation_relevance"] = relevance
+                    state["updated_at"] = now_iso()
+                    if relevance.get("status") != "sealed" or relevance.get("scope") != "exhaustive":
+                        # Do not let a selective/deferred scope silently enter the
+                        # old bilingual workflow. No English review or quotes yet.
+                        state["status"] = "blocked"
+                        _save_workflow(project_root, state)
+                        return state
+                    state["status"] = "running"
+                    _save_workflow(project_root, state)
                 _prepare_translation_package(project_root, state)
             except FrenchNormalizationError as exc:
                 if isinstance(exc, FrenchNormalizationMissing):
@@ -2700,6 +2713,7 @@ def start_workflow(
     short_code: str | None = None,
     snapshot: Path | None = None,
     force_refresh: bool = False,
+    review_relevance: bool = False,
 ) -> dict[str, Any]:
     selected_id = validate_debate_id(debate_id or canonical_debate_id(debate_title))
     try:
@@ -2712,6 +2726,21 @@ def start_workflow(
         state = _load_workflow(project_root, selected_id)
         if state.get("debate_title") != debate_title:
             raise WorkflowError("Le debate_id demandé appartient déjà à un autre titre")
+        if review_relevance and not state.get("translation_relevance_requested"):
+            if state.get("phase") not in {"initialize_graph", "initial_validation_blocked",
+                    "graph_review", "graph_correction", "promote_and_workspace",
+                    "graph_publication_resume", "fr_metadata_review", "fr_content_review",
+                    "en_translation_review"}:
+                raise WorkflowError("La revue de pertinence doit précéder les travaux anglais")
+            if state.get("phase") == "en_translation_review":
+                workspace, meta = _current_workspace_meta(project_root, state)
+                if (state.get("pending_review") or meta.get("status") not in
+                        {"fr_content_applied", "fr_source_preserved"} or
+                        (workspace / "reviews/en/translation_review.json").exists()):
+                    raise WorkflowError("Une revue anglaise existe déjà ; ne pas changer son périmètre")
+            state["translation_relevance_requested"] = True
+            state["updated_at"] = now_iso()
+            _save_workflow(project_root, state)
         existing_short_code = str(state.get("short_code") or "").strip()
         try:
             existing_valid = validate_short_code(existing_short_code) if existing_short_code else None
@@ -2777,6 +2806,8 @@ def start_workflow(
         "created_at": now_iso(),
         "updated_at": now_iso(),
     }
+    if review_relevance:
+        state["translation_relevance_requested"] = True
     _save_workflow(project_root, state)
     state = _ensure_access_preflight(project_root, state)
     state["snapshot_path"] = _stage_snapshot_input(project_root, selected_id, snapshot)
@@ -3225,6 +3256,18 @@ def status_summary(project_root: Path, debate_id: str) -> dict[str, Any]:
 
 
 def _print_user_result(state: Mapping[str, Any]) -> None:
+    relevance = state.get("translation_relevance") or {}
+    if state.get("status") == "blocked" and state.get("phase") == "en_translation_review" and relevance:
+        if relevance.get("status") == "review_required":
+            print("Revue de pertinence anglaise préparée ; aucune recherche documentaire anglaise lancée.")
+            print(f"Contexte : {relevance['context_path']}")
+            print(f"Décisions : {relevance['review_path']}")
+            print(f"Prévisualiser : {relevance['preview_command']}")
+            print(f"Confirmer : {relevance['seal_command_template']}")
+        else:
+            print(f"Périmètre anglais {relevance.get('scope')} scellé ; exécution sélective non activée.")
+            print("Le français et les décisions sont conservés ; aucune traduction intégrale de substitution.")
+        return
     if state.get("status") == QUOTE_DOCUMENTARY_STATUS:
         receipt = state["quote_documentary_deferred"]
         print("Brouillon anglais conservé ; attestations documentaires requises hors Codex.")
@@ -3360,6 +3403,8 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--short-code")
     start.add_argument("--snapshot", type=Path)
     start.add_argument("--force-refresh", action="store_true")
+    start.add_argument("--review-relevance", action="store_true",
+                       help="Activer le point d’arrêt expérimental de sélection FR→EN")
     imp = sub.add_parser("review-import")
     imp.add_argument("debate_id")
     imp.add_argument("archive", type=Path)
@@ -3388,7 +3433,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             snapshot = args.snapshot
             if snapshot is not None and not snapshot.is_absolute():
                 snapshot = (root / snapshot).resolve()
-            state = start_workflow(root, args.debate_title, debate_id=args.debate_id, short_code=args.short_code, snapshot=snapshot, force_refresh=args.force_refresh)
+            options = {"review_relevance": True} if args.review_relevance else {}
+            state = start_workflow(root, args.debate_title, debate_id=args.debate_id, short_code=args.short_code, snapshot=snapshot, force_refresh=args.force_refresh, **options)
         elif args.command == "review-import":
             archive = args.archive if args.archive.is_absolute() else (root / args.archive)
             state = import_review(
