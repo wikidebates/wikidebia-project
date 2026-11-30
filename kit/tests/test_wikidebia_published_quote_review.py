@@ -260,3 +260,47 @@ def test_new_published_passage_cannot_duplicate_another_local_page():
         _check_published_quote_duplicates([a,b])
     _check_published_quote_duplicates([a])
     _check_published_quote_duplicates([a,{**b,"citations":[{"id":"A0002-C001","quote":"A different passage."}]}])
+
+def portable_fixture(candidate):
+    """Synthetic explicit documentary reviews, not inferred from a receipt."""
+    c = review.contract
+    policy, today = c.documentary_policy_sha256(), c.documentary_today()
+    receipt = candidate["row"]["published_passage"]["receipt"]
+    key = receipt["entry_sha256"]
+    doc = receipt["target"]["document"]
+    origin = {k: deepcopy(v) for k, v in receipt.items() if k != "entry_sha256"}
+    metadata = dict.fromkeys((set(c.EDITION_FIELDS) - {"page", "location"}) | {"translation_credit"})
+    metadata.update(authors="Synthetic author", work="Synthetic edition", link=doc["url"])
+    common = {"schema": "wikidebia-documentary-attestation-1", "document": doc,
+              "origin_receipt_sha256": key, "auto_publish": False,
+              "review": {"reviewer": "Synthetic documentary editor", "reviewed_on": today,
+                         "valid_until": None, "evidence_urls": [doc["url"]],
+                         "note": "Synthetic explicit review; no real rights determination."}}
+    edition = {**common, "scope": {"kind": "edition"},
+               "decision": {"metadata": metadata, "applies_to_all_passages": True,
+                            "missing_metadata_reviewed": True, "translation_credit_reviewed": True}}
+    passage = {**common, "scope": {"kind": "passage", "receipt_sha256": key},
+               "decision": {"status": "confirmed", "edition_attestation_sha256": c.digest(edition),
+                            "page": "12", "location": None, "same_work_and_authorship_confirmed": True,
+                            "full_meaning_and_boundaries_confirmed": True, "passage_metadata_reviewed": True}}
+    rights = {**common, "scope": {"kind": "rights_document", "target_origin": c.DOCUMENTARY_ORIGIN,
+                                 "target_policy_sha256": policy},
+              "decision": {"status": "reuse_reviewed", "basis": "public_domain",
+                           "conditions": "Synthetic attribution requirements satisfied.",
+                           "all_passages_covered": True, "all_conditions_representable": True}}
+    entries = {c.digest(e): e for e in (edition, passage, rights)}
+    scopes = {e["scope"]["kind"]: {"status": "attestation_found", "attestation_sha256s": [sha]}
+              for sha, e in entries.items()}
+    scopes["rights_use"] = {"status": "missing", "attestation_sha256s": []}
+    projected = {k:v for k,v in metadata.items() if k != "translation_credit"}
+    projected.update(page="12", location=None)
+    proof = {"applicability": {"schema": "wikidebia-documentary-applicability-1",
+                "receipt_sha256": key, "document": doc, "target_origin": c.DOCUMENTARY_ORIGIN,
+                "target_policy_sha256": policy, "use_sha256": c.documentary_use_sha256(candidate),
+                "as_of": today, "status": "reviews_available", "reasons": [], "scopes": scopes,
+                "projected_metadata": projected, "auto_publish": False,
+                "fresh_documentary_verification": False},
+             "attestations": entries, "origin_receipts": {key: origin}}
+    return c.make_portable_evidence(candidate, c.digest(candidate), proof,
+                                     target_policy_sha256=policy, as_of=today)
+
