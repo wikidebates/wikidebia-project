@@ -781,6 +781,7 @@ def _instructions(review_type: str, debate_id: str, work_id: str | None, editabl
             "Pour un résumé historique, un ratio EN/FR hors 0,60–1,45 est un signal de revue et non un objectif de réécriture ; attestez l’équivalence et fournissez `summary_ratio_exception_rationale` lorsque le ratio reste hors plage.",
             "Avant de traduire les citations MIA, suivre GUIDE_QUOTE_RESOLVER_BRIDGE.md : mode anticipé ou intégré avec le même registre de reçus. Une preuve contestée doit être signalée; aucune panne ni absence de reçu ne prouve l'absence d'une traduction publiée.",
             "Si la préparation automatique des citations est configurée, consultez d’abord le bilan privé quote_preparation du Work. Les preuves complètes exactement réutilisées sont déjà intégrées avant le ZIP : ne recherchez ni retraduisez ni refaites leurs revues d’édition, d’attribution, de droits ou de complétude. Pour les autres, distinguez correspondance manquante, revalidation échouée et attestation documentaire réellement absente; ne transformez pas un problème de droits en recherche de correspondance. Conservez les cas non résolus en attente et poursuivez les autres champs; n’étendez pas spontanément le mandat Codex à de nouvelles recherches de droits. La finalisation reste soumise aux preuves requises. Toute nouvelle sélection dans un ZIP déjà préparé utilise le remplacement contrôlé du guide.",
+            "Dans le contexte reports/en_quote_documentary_pending.json, les identifiants déclarés correspondent à des passages déjà retrouvés mais non sélectionnés. Laissez exactement leurs lignes de citation vierges, sans traduction IA ni nouvelle recherche. Complétez les autres champs, conservez la revue au statut draft et ne déclarez pas les attestations globales acquises si elles ne le sont pas. Le kit conservera ce brouillon en attente, sans finalisation. Si reports/en_quote_documentary_resume.json est présent, les citations indiquées ont été intégrées mécaniquement dans le brouillon conservé : ne refaites aucun champ déjà traité; complétez uniquement les attestations encore manquantes, dont les secondes revues explicitement indiquées.",
             "Conservez exactement published_quote_contract, quote_uniqueness_policy, quote_public_index_sha256 et published_quote_withdrawals ainsi que translation_origin, published_quote_evidence et les valeurs traduites de chaque citation publiée présélectionnée. Ne refaites pas les attestations explicites déjà reprises; complétez uniquement celles réellement manquantes (dont la seconde revue motivée si ratio lexical faible), et signalez une preuve contestée au lieu de la supprimer ou de la remplacer dans le ZIP. Toute nouvelle sélection se fait localement.",
             "Dans tous les titres anglais, utilisez exclusivement l’apostrophe droite ASCII `'` pour les possessifs et contractions. Les apostrophes typographiques `’`, `‘`, `ʼ` ou `＇` sont non conformes, y compris dans la traduction d’un titre historique.",
             "Pour toute nouvelle source ajoutée dans `data/sources_en_working.json`, renseignez `verification.verified_at`, `verification.primary_source` (booléen explicite) et `verification.notes` en plus des attestations de langue/auteur. Les anciennes clés `checked_at`, `method` et `note` ne doivent plus être émises par un nouveau paquet ; elles restent lisibles uniquement pour compatibilité avec une revue déjà préparée.",
@@ -1653,6 +1654,254 @@ def _ensure_active_quote_index(project_root: Path, state: Mapping[str, Any], wor
         raise QuoteIndexPreparationError("Collecte de l'index des citations bloquée : " + reason) from exc
 
 
+
+QUOTE_DOCUMENTARY_PLAN = "reports/en_quote_documentary_pending.json"
+QUOTE_DOCUMENTARY_RESUME = "reports/en_quote_documentary_resume.json"
+QUOTE_DOCUMENTARY_PHASE = "quote_documentary_deferred"
+QUOTE_DOCUMENTARY_STATUS = "quote_documentary_required"
+EN_REVIEW_PATH = "reviews/en/translation_review.json"
+EN_SOURCES_PATH = "data/sources_en_working.json"
+
+
+def _documentary_draft_rows(review):
+    """Index only draft rows; no translation or review decision is inferred."""
+    from wikidebia_quote_bridge import unique_rows
+    arguments = unique_rows(review.get("arguments") or [], "id")
+    citations = {}
+    for page, argument in arguments.items():
+        for cid, row in unique_rows((argument.get("translation") or {}).get("citations") or [], "id").items():
+            if cid in citations:
+                raise WorkflowError("Citation dupliquée dans le brouillon anglais")
+            citations[cid] = (page, row)
+    return arguments, citations
+
+
+def _documentary_plan(workspace, state, review, preparation):
+    """Make the exact occurrence allowlist visible without including source dossiers."""
+    from wikidebia_published_quote_contract import PORTABLE_ACTIVE
+    from wikidebia_translation_review import _blank_citation
+    if not PORTABLE_ACTIVE or not preparation or "portable_reuse" not in preparation:
+        return None
+    _, rows = _documentary_draft_rows(review)
+    withdrawn = {r.get("citation_id") for r in review.get("published_quote_withdrawals") or []}
+    candidates = {}
+    for cid, sha in preparation["candidate_hashes"].items():
+        if cid not in rows:
+            raise WorkflowError("Occurrence documentaire absente du brouillon")
+        row = rows[cid][1]
+        if cid not in withdrawn and isinstance(row.get("source"), dict) and row == _blank_citation(row["source"]):
+            candidates[cid] = sha
+    if not candidates:
+        return None
+    return {"schema": "wikidebia-quote-documentary-plan-1", "work_id": state["work_id"],
+            "source_lock_sha256": _sha256_file(workspace / "content-reviewed-copy/data/fr_content_lock.json"),
+            "candidate_hashes": candidates, "publication_authorized": False}
+
+
+def _deferred_documentary_return(state, base, manifest, files):
+    """Return the locally declared unresolved set, or reject its alteration.
+
+    This is a draft-only checkpoint, never an alternate finalization path.
+    The plan must belong to the original, read-only package context.
+    """
+    from wikidebia_translation_review import TRANSLATION_REVIEW_SCHEMA, _blank_citation
+    from wikidebia_quote_bridge import is_digest
+    plan_row = next((r for r in manifest["context_files"] if r["target_path"] == QUOTE_DOCUMENTARY_PLAN), None)
+    if plan_row is None:
+        return None
+    plan = load_json(base / QUOTE_DOCUMENTARY_PLAN, "plan documentaire local")
+    expected = plan.get("candidate_hashes")
+    prepared = (state.get("quote_preparation") or {}).get("candidate_hashes") or {}
+    if (set(plan) != {"schema", "work_id", "source_lock_sha256", "candidate_hashes", "publication_authorized"}
+            or plan["schema"] != "wikidebia-quote-documentary-plan-1"
+            or plan["work_id"] != state["work_id"] or plan["publication_authorized"] is not False
+            or plan["source_lock_sha256"] != _sha256_file(base / "content-reviewed-copy/data/fr_content_lock.json")
+            or not isinstance(expected, dict) or not expected
+            or any(not is_digest(sha) or prepared.get(cid) != sha for cid, sha in expected.items())):
+        raise WorkflowError("Plan documentaire local divergent")
+    editable = _review_editable_row(manifest, EN_REVIEW_PATH)
+    if editable is None or _review_editable_row(manifest, EN_SOURCES_PATH) is None:
+        raise WorkflowError("Paquet documentaire sans les deux fichiers de traduction")
+    before = load_json(base / EN_REVIEW_PATH, "brouillon anglais local")
+    after = json.loads(files[editable["package_path"]])
+    if (not isinstance(after, dict) or after.get("schema") != TRANSLATION_REVIEW_SCHEMA
+            or after.get("status") != "draft" or after.get("review_sha256") is not None
+            or any(k in after for k in ("final_values", "semantic_content_sha256", "quote_duplicate_audit"))):
+        raise WorkflowError("Une traduction documentaire incomplète doit rester un brouillon")
+    for key in ("schema", "debate_id", "work_id", "prepared_content_reviewed_copy_sha256",
+                "french_normalization_receipt_sha256"):
+        if after.get(key) != before.get(key):
+            raise WorkflowError("Identité du brouillon documentaire modifiée : " + key)
+    _assert_quote_review_provenance(before, after)
+    old_pages, old = _documentary_draft_rows(before)
+    new_pages, new = _documentary_draft_rows(after)
+    if set(old_pages) != set(new_pages) or set(old) != set(new):
+        raise WorkflowError("Couverture du brouillon documentaire modifiée")
+    for page in old_pages:
+        if (old_pages[page].get("translation") or {}).get("french") != (new_pages[page].get("translation") or {}).get("french"):
+            raise WorkflowError("Source française du brouillon documentaire modifiée")
+    if (before.get("debate") or {}).get("french") != (after.get("debate") or {}).get("french"):
+        raise WorkflowError("Source française de Debate modifiée")
+    for cid, (page, row) in old.items():
+        if new[cid][0] != page or new[cid][1].get("source") != row.get("source"):
+            raise WorkflowError("Source de citation du brouillon documentaire modifiée : " + cid)
+    pending = {}
+    for cid, sha in expected.items():
+        if cid not in old:
+            raise WorkflowError("Occurrence documentaire absente : " + cid)
+        row = old[cid][1]
+        # A separately authorized local selection may have replaced the
+        # outgoing package, but never a substitution made in the returned ZIP.
+        evidence = row.get("published_quote_evidence") or {}
+        if row.get("translation_origin") == "published_translation" and evidence.get("candidate_sha256") == sha:
+            continue
+        if (not isinstance(row.get("source"), dict) or row != _blank_citation(row["source"])
+                or new[cid][1] != row):
+            raise WorkflowError("Citation documentaire en attente modifiée dans le ZIP : " + cid)
+        pending[cid] = sha
+    # Ensure the second editable file is at least a readable JSON object.
+    # No partial draft is declared semantically or bibliographically valid.
+    sources = json.loads(files[_review_editable_row(manifest, EN_SOURCES_PATH)["package_path"]])
+    if not isinstance(sources, dict):
+        raise WorkflowError("Registre anglais du brouillon documentaire invalide")
+    return {**plan, "candidate_hashes": pending} if pending else None
+
+
+def _park_documentary_return(state, base, manifest, plan):
+    """Called inside the existing review-import rollback transaction."""
+    receipt = {"schema": "wikidebia-quote-documentary-deferred-1",
+               "plan": plan, "package_id": manifest["package_id"],
+               "review_type": manifest["review_type"],
+               "review_file_sha256": _sha256_file(base / EN_REVIEW_PATH),
+               "sources_file_sha256": _sha256_file(base / EN_SOURCES_PATH),
+               "context_paths": [r["target_path"] for r in manifest["context_files"] if r["target_path"] != QUOTE_DOCUMENTARY_PLAN],
+               "counts": dict(manifest["counts"]), "publication_authorized": False}
+    receipt["receipt_sha256"] = canonical_json_sha256(receipt)
+    state["quote_documentary_deferred"] = receipt
+    state["phase"] = QUOTE_DOCUMENTARY_PHASE
+
+
+def _resume_documentary_translation(project_root, state):
+    """Resume only the deferred occurrences, preserving the imported draft.
+
+    All candidates are already revalidated and content-addressed. Consult the
+    current registry, not the source corpus, and issue a continuation ZIP only
+    once all deferred passages can be selected with complete portable proof.
+    """
+    from wikidebia_corpus_build import exclusive_lock
+    import wikidebia_quote_bridge as bridge
+    import wikidebia_published_quote_contract as contract
+    import wikidebia_published_quote_review as published
+    import wikidebia_published_quote_selection as selection
+    from wikidebia_quote_auto import _configured_registry
+
+    receipt = state.get("quote_documentary_deferred") or {}
+    if (not contract.PORTABLE_ACTIVE or state.get("pending_review")
+            or receipt.get("schema") != "wikidebia-quote-documentary-deferred-1"
+            or receipt.get("publication_authorized") is not False
+            or receipt.get("receipt_sha256") != canonical_json_sha256({k:v for k,v in receipt.items() if k != "receipt_sha256"})):
+        raise WorkflowError("Reprise documentaire sans reçu local valide")
+    debate, work = str(state["debate_id"]), str(state["work_id"])
+    with exclusive_lock(project_root, debate, "resume_documentary_quotes"):
+        workspace, meta = _current_workspace_meta(project_root, state)
+        path = workspace / EN_REVIEW_PATH
+        source_path = workspace / EN_SOURCES_PATH
+        plan = receipt["plan"]
+        if (meta.get("status") != "en_translation_review_ready" or plan["work_id"] != work
+                or receipt["review_file_sha256"] != _sha256_file(path)
+                or receipt["sources_file_sha256"] != _sha256_file(source_path)):
+            raise WorkflowError("Le brouillon documentaire conservé a changé hors reprise")
+        draft = load_json(path, "brouillon documentaire conservé")
+        checked, lock, inputs = bridge._snapshot_inputs(project_root, debate, work)
+        if checked != workspace or lock != plan["source_lock_sha256"]:
+            raise WorkflowError("La source française de la reprise documentaire a changé")
+        items, owners = bridge.locked_items(*inputs)
+        indexed = bridge.unique_rows(items, "id")
+        hashes = plan["candidate_hashes"]
+        if not hashes:
+            raise WorkflowError("Reprise documentaire vide")
+        candidates = []
+        directory = workspace / "audits/quote-resolver/published-quotes/candidate"
+        for cid, sha in sorted(hashes.items()):
+            artifact = directory / (sha + ".json")
+            if (not bridge.is_digest(sha) or cid not in indexed
+                    or directory.resolve() != directory.absolute()
+                    or not directory.resolve().is_relative_to(workspace.resolve())
+                    or artifact.is_symlink() or not artifact.is_file() or artifact.stat().st_mode & 0o077):
+                raise WorkflowError("Candidat documentaire conservé invalide")
+            candidate = bridge.load_json(artifact)
+            if (bridge.digest(candidate) != sha or candidate["item"] != indexed[cid]
+                    or candidate["page_id"] != owners[cid] or candidate["source_lock_sha256"] != lock):
+                raise WorkflowError("Candidat documentaire conservé divergent")
+            candidates.append(candidate)
+        settings = _configured_registry(project_root, os.environ, require_enriched_remote=True)
+        if settings is None:
+            raise WorkflowError("Registre privé requis pour la reprise documentaire")
+        resolver, registry_state, _, _, _ = settings
+        outcome = published.query_portable_reviews(project_root, resolver, registry_state, candidates,
+            target_policy_sha256=contract.documentary_policy_sha256(), as_of=contract.documentary_today())
+        if set(outcome["evidence"]) != set(hashes) or outcome["pending"] or outcome["blocked_local"]:
+            # Leave the original draft, its sources and receipt byte-identical.
+            return state
+        portable_hashes = {}
+        for cid, wrapper in outcome["evidence"].items():
+            proof = contract.lockable_portable_evidence(wrapper)
+            if proof["candidate_sha256"] != hashes[cid] or proof["candidate"]["item"]["id"] != cid:
+                raise WorkflowError("Preuve documentaire de reprise divergente")
+            published.write_private(workspace, proof, "evidence")
+            portable_hashes[cid] = proof["evidence_sha256"]
+        evidence, outcomes, errors = selection.matching_attested_evidence(
+            workspace, draft, lock, items, owners, hashes, portable_hashes=portable_hashes,
+            registry_blocked=[], deferred_candidates=hashes)
+        if errors or len(evidence) != len(hashes):
+            return state
+        updated, summary = selection.select_draft(draft, lock, items, owners,
+            inputs[3].get("arguments") or [], evidence, portable_hashes=portable_hashes,
+            deferred_candidates=hashes)
+        if set(summary["selected"]) != set(hashes):
+            raise WorkflowError("La reprise documentaire ne couvre pas exactement les citations en attente")
+        # Reissue the original review type with the existing editorial work.
+        # Global attestation and exceptional low-ratio reviews must still be
+        # completed explicitly; never fabricate them to avoid a second ZIP.
+        resumed = copy.deepcopy(state)
+        resumed.pop("quote_documentary_deferred")
+        resumed["phase"] = receipt["review_type"]
+        resumed["status"] = "running"
+        resumed["quote_documentary_completed"] = {
+            "receipt_sha256": receipt["receipt_sha256"],
+            "selected": summary["selected"], "second_review_required": summary["second_review_required"]}
+        continuation = {"schema": "wikidebia-quote-documentary-resume-1",
+                        "selected": summary["selected"], "second_review_required": summary["second_review_required"],
+                        "publication_authorized": False}
+        old_archive = project_root / "outgoing" / (debate + "_" + receipt["review_type"] + ".zip")
+        report = workspace / QUOTE_DOCUMENTARY_RESUME
+        originals = (path, report, old_archive, _workflow_path(project_root, debate))
+        with tempfile.TemporaryDirectory(prefix=".documentary-resume-", dir=workspace.parent) as name:
+            saved = []
+            for i, original in enumerate(originals):
+                backup = Path(name) / str(i)
+                if original.exists():
+                    _assert_regular_file(original, "Sauvegarde de reprise documentaire")
+                    shutil.copy2(original, backup)
+                saved.append((original, backup))
+            try:
+                selection._write_draft(path, updated, path.read_bytes())
+                write_json(report, continuation)
+                create_review_package(project_root, resumed, review_type=receipt["review_type"], base=workspace,
+                    editable_paths=[EN_REVIEW_PATH, EN_SOURCES_PATH],
+                    context_paths=[*receipt["context_paths"], QUOTE_DOCUMENTARY_RESUME],
+                    counts={**receipt["counts"], "quote_documentary_pending": 0,
+                            "quote_documentary_resumed": len(hashes)})
+            except Exception:
+                for original, backup in saved:
+                    if backup.exists():
+                        os.replace(backup, original)
+                    else:
+                        original.unlink(missing_ok=True)
+                raise
+        return resumed
+
+
 def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, correction: bool = False) -> dict[str, Any]:
     workspace, meta = _current_workspace_meta(project_root, state)
     quote_preparation = None
@@ -1691,6 +1940,11 @@ def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, c
         state["quote_preparation"] = quote_preparation
         counts["quote_candidates"] = quote_preparation["candidates"]
         counts["quote_attested_reused"] = len((quote_preparation.get("attested_reuse") or {}).get("attested_complete", []))
+        plan = _documentary_plan(workspace, state, review, quote_preparation)
+        if plan is not None:
+            write_json(workspace / QUOTE_DOCUMENTARY_PLAN, plan)
+            context.append(QUOTE_DOCUMENTARY_PLAN)
+            counts["quote_documentary_pending"] = len(plan["candidate_hashes"])
     return create_review_package(
         project_root, state,
         review_type="en_translation_correction" if correction else "en_translation_review",
@@ -1811,6 +2065,10 @@ def _mechanical_advance(
             return state
         if phase == "already_translated":
             return state
+        if phase == QUOTE_DOCUMENTARY_PHASE:
+            if not state.get("french_graph_publication") or not state.get("french_content_publication"):
+                raise WorkflowError("Reprise documentaire sans checkpoints français")
+            return _resume_documentary_translation(project_root, state)
         if phase == "checkpoint_recovery":
             if not state.get("work_id") or not state.get("workflow_adoption"):
                 raise WorkflowError("Reprise des checkpoints sans adoption de Work signée")
@@ -2658,9 +2916,12 @@ def import_review(
 
     # A failed documentary refresh must survive the editable-file rollback;
     # do it before the transaction, against the verified local review.
+    deferred = None
     if manifest["review_type"] in {"en_translation_review", "en_translation_correction", "en_documentation_correction"}:
-        local_review = load_json(base / "reviews/en/translation_review.json", "revue anglaise locale")
-        _ensure_active_quote_index(project_root, state, base, local_review)
+        deferred = _deferred_documentary_return(state, base, manifest, files)
+        if deferred is None:
+            local_review = load_json(base / "reviews/en/translation_review.json", "revue anglaise locale")
+            _ensure_active_quote_index(project_root, state, base, local_review)
 
     transaction = _capture_import_transaction(
         project_root, debate_id, work_id=str(state.get("work_id") or "") or None,
@@ -2764,8 +3025,11 @@ def import_review(
                     and not any(row.get("target_path") == FRENCH_NORMALIZATION_RECEIPT
                                 for row in manifest.get("context_files") or [])):
                 prepare_translation_review(project_root, debate_id, str(state["work_id"]), overwrite=False)
-            result = finalize_translation_review(project_root, debate_id, str(state["work_id"]))
-            state["phase"] = "semantic_convergence_1"
+            if deferred is not None:
+                _park_documentary_return(state, base, manifest, deferred)
+            else:
+                result = finalize_translation_review(project_root, debate_id, str(state["work_id"]))
+                state["phase"] = "semantic_convergence_1"
         elif review_type in {"semantic_convergence_1", "semantic_convergence_2"}:
             response = load_json(base / "reviews/en/semantic_review_response.json", "réponse de convergence")
             if response.get("schema") != SEMANTIC_RESPONSE_SCHEMA:
@@ -2813,10 +3077,10 @@ def import_review(
         # safely be retried.  Remote graph actions are the explicit exception:
         # once written, their post-action state is retained for deterministic resume.
         state["pending_review"] = None
-        state["status"] = "running"
+        state["status"] = QUOTE_DOCUMENTARY_STATUS if deferred is not None else "running"
         state["updated_at"] = now_iso()
         _save_workflow(project_root, state)
-        advanced = _mechanical_advance(project_root, state)
+        advanced = state if deferred is not None else _mechanical_advance(project_root, state)
     except Exception as exc:
         # A French checkpoint can now be crossed by the mechanical continuation
         # of the combined graph/title review. Detect that irreversible boundary
@@ -2903,6 +3167,12 @@ def status_summary(project_root: Path, debate_id: str) -> dict[str, Any]:
 
 
 def _print_user_result(state: Mapping[str, Any]) -> None:
+    if state.get("status") == QUOTE_DOCUMENTARY_STATUS:
+        receipt = state["quote_documentary_deferred"]
+        print("Brouillon anglais conservé ; attestations documentaires requises hors Codex.")
+        print(f"{len(receipt['plan']['candidate_hashes'])} citations en attente ; aucune finalisation ni publication.")
+        print("Après enregistrement des preuves dans le registre privé, reprenez le même workflow.")
+        return
     if state.get("status") == "quote_index_required":
         print("Index public des citations anglaises à renouveler; la revue sémantique reste acquise.")
         print(state.get("quote_index_blocker"))
