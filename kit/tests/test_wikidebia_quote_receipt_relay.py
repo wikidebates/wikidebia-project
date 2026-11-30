@@ -9,6 +9,7 @@ from http.server import HTTPServer
 import pytest
 
 import wikidebia_quote_auto as auto
+from test_wikidebia_quote_bridge import item
 import wikidebia_quote_receipt_relay as relay
 
 KEY = "a" * 64
@@ -93,7 +94,7 @@ def test_remote_config_imports_before_lookup_and_blocks_on_failure(tmp_path, mon
     state = project / ".state/quote-resolver"
     env = {"WIKIDEBIA_QUOTE_RESOLVER_ROOT": str(resolver), "WIKIDEBIA_QUOTE_RECEIPTS_URL": "https://example.org/private/receipts",
            "WIKIDEBIA_QUOTE_RECEIPTS_KEY": KEY}
-    monkeypatch.setattr(auto.bridge, "snapshot", lambda *a: (workspace, "e" * 64, [{"id": "C1"}], {"C1": "A1"}))
+    monkeypatch.setattr(auto.bridge, "snapshot", lambda *a: (workspace, "e" * 64, [item("A0001-C001")], {"A0001-C001": "A0001"}))
     calls = []
     def fetch(url, key):
         calls.append("fetch")
