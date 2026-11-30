@@ -315,8 +315,14 @@ Le contrôle des décisions apparues après la consultation initiale est
 raccordé à la finalisation, à l'application et à la préparation locale
 de la publication ; le transport privé configuré est rafraîchi avant les
 écritures anglaises initiales ou reprises. Aucune nouvelle recherche ni
-réécriture des preuves scellées. Restent le traitement séparé des absences,
-la collecte des nouveaux dossiers documentaires hors Codex, la conservation
-autorisée de texte et l'activation normative coordonnée.
+réécriture des preuves scellées. Le traitement séparé des dossiers
+incomplets est préparé sous profil inactif : le premier ZIP réserve leurs
+lignes vierges, le réimport conserve le reste du brouillon sans finaliser,
+et la reprise consulte seulement ces candidats. Quand tous les dossiers
+sont admissibles, un ZIP de continuation conserve le travail effectué et
+ne demande que les attestations encore manquantes. Les cas non admissibles
+restent bloqués. Restent la collecte des nouveaux dossiers documentaires
+hors Codex, la conservation autorisée de texte et l'activation normative
+coordonnée.
 Aucune recherche rétrospective des anciens Works. Les tests actuels ne
 constituent pas une attestation juridique réelle.
