@@ -23,7 +23,7 @@ from wikidebia_editorial_workspace import validate_work_id
 MODES = {"prepared", "integrated"}
 # Coordinated activation with the new reviewed resolver pin. Legacy direct
 # preparation and its per-batch contract remain available.
-SHARED_WAVE_ACTIVE = False
+SHARED_WAVE_ACTIVE = True
 WAVE = "wikidebia-translation-handoff-wave-1"
 MAX_WAVE_SUMMARY_BYTES = 16 * 1024 * 1024
 
