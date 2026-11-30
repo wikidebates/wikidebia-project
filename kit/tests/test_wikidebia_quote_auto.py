@@ -11,7 +11,8 @@ from test_wikidebia_quote_prepare import setup, fake_resolver
 
 
 @pytest.mark.parametrize("mode", ["integrated", "prepared"])
-def test_receipt_first_only_searches_true_misses(tmp_path, monkeypatch, mode):
+@pytest.mark.parametrize("shared_wave", [False, True])
+def test_receipt_first_only_searches_true_misses(tmp_path, monkeypatch, mode, shared_wave):
     hit, hit_row = fixture()
     ids = ["A0002-C001", "A0003-C001", "A0004-C001", "A0005-C001"]
     missing, retry, conflict, ai = [item(cid) for cid in ids]
@@ -42,7 +43,20 @@ def test_receipt_first_only_searches_true_misses(tmp_path, monkeypatch, mode):
                 "batches": [{"request_path": str(req), "handoff_path": str(out),
                              "handoff_sha256": auto.bridge.digest(handoff)}]}
 
-    monkeypatch.setattr(auto.runner, "prepare", fake)
+    monkeypatch.setattr(auto.runner, "SHARED_WAVE_ACTIVE", shared_wave)
+    if shared_wave:
+        def wave(*args, **kwargs):
+            assert kwargs["mode"] == mode
+            first = fake(*args, **{**kwargs, "mode": "prepared"})
+            second = (fake(*args, **{**kwargs, "mode": "integrated",
+                                     "citation_ids": {missing["id"]}, "audit_budget": 7})
+                      if mode == "integrated" else None)
+            return first, second
+        monkeypatch.setattr(auto.runner, "prepare_receipt_first_wave", wave)
+        monkeypatch.setattr(auto.runner, "prepare",
+                            lambda *a, **kw: pytest.fail("Shared wave must not dispatch a second process"))
+    else:
+        monkeypatch.setattr(auto.runner, "prepare", fake)
     env = {"WIKIDEBIA_QUOTE_RESOLVER_ROOT": str(tmp_path / "resolver"),
            "WIKIDEBIA_QUOTE_RESOLVER_STATE": str(tmp_path / "state"),
            "WIKIDEBIA_QUOTE_RESOLVER_MODE": mode}
@@ -279,3 +293,258 @@ def test_import_cache_does_not_bypass_bundle_validation(tmp_path, monkeypatch):
     monkeypatch.setattr(auto.runner, "_invoke", refuse)
     with pytest.raises(auto.bridge.QuoteBridgeError, match="pinned_refuses_changed_bundle"):
         auto.import_bundle(*args)
+
+
+@pytest.mark.parametrize("fault", [None, "missing", "changed", "scope", "competing", "extra_receipt"])
+def test_enriched_import_cache_requires_exact_documentary_registry(tmp_path, monkeypatch, fault):
+    import sqlite3
+    from wikidebia_quote_receipt_relay import BUNDLE_V2
+
+    args, rows, calls = _import_cache_fixture(tmp_path, monkeypatch)
+    project, resolver, state, bundle, _ = args
+    original_invoke = auto.runner._invoke
+    attestation = {"document": {"fixture": "english-document"}, "scope": {"kind": "edition"},
+                   "origin_receipt_sha256": rows[0]["entry_sha256"], "decision": {"fixture": True}}
+    att_key = auto.bridge.digest(attestation)
+    scope_key = auto.bridge.digest({"document": attestation["document"], "scope": attestation["scope"]})
+    att_raw = auto.bridge.canonical_json(attestation).decode("utf-8")
+    value = {"schema": BUNDLE_V2, "entries": rows,
+             "documentary_attestations": [{"attestation_sha256": att_key, "entry": attestation}],
+             "rights": "unreviewed", "auto_publish": False}
+    bundle.write_bytes(auto.bridge.canonical_json(value) + b"\n")
+    sha = auto.bridge.digest(value)
+    db_path = state / "works.sqlite3"
+
+    def import_fixture(*a):
+        result = original_invoke(*a)
+        with sqlite3.connect(db_path) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS documentary_attestations_v1 "
+                       "(attestation_sha256 TEXT PRIMARY KEY, scope_key TEXT, entry TEXT)")
+            db.execute("INSERT OR REPLACE INTO documentary_attestations_v1 VALUES (?,?,?)",
+                       (att_key, scope_key, att_raw))
+        return {**result, "bundle_sha256": sha, "attestations": 1,
+                "attestations_inserted": 1, "attestations_already_present": 0}
+
+    monkeypatch.setattr(auto.runner, "_invoke", import_fixture)
+    args = (project, resolver, state, bundle, sha)
+    assert auto.import_bundle(*args)["attestations"] == 1
+    with sqlite3.connect(db_path) as db:
+        if fault == "missing":
+            db.execute("DELETE FROM documentary_attestations_v1")
+        elif fault == "changed":
+            db.execute("UPDATE documentary_attestations_v1 SET entry='{}'")
+        elif fault == "scope":
+            db.execute("UPDATE documentary_attestations_v1 SET scope_key=?", ("f"*64,))
+        elif fault == "competing":
+            db.execute("INSERT INTO documentary_attestations_v1 VALUES (?,?,?)",
+                       ("f"*64, scope_key, "{}"))
+        elif fault == "extra_receipt":
+            db.execute("INSERT INTO prepared_citations_v1 VALUES (?,?,?)",
+                       ("f"*64, "e"*64, "{}"))
+    result = auto.import_bundle(*args)
+    assert result.get("import_skipped", False) == (fault is None)
+    assert len(calls) == (1 if fault is None else 2)
+    if fault is None:
+        assert result["attestations_already_present"] == 1
+        assert result["attestations_inserted"] == 0
+        assert result["auto_publish"] is False
+
+def test_portable_preparation_queries_once_and_omits_redundant_review_template(tmp_path, monkeypatch):
+    from test_wikidebia_published_quote_review import portable_fixture
+
+    src, row = fixture()
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+    owners = {src["id"]: "A0001"}
+    monkeypatch.setattr(auto.bridge, "snapshot", lambda *a: (workspace, LOCK, [src], owners))
+    monkeypatch.setattr(auto.published.contract, "PORTABLE_ACTIVE", True)
+    req = {"schema": auto.bridge.REQUEST, "source_lock_sha256": LOCK, "items": [src]}
+    handoff = envelope(req, [row])
+    request_path, output_path = tmp_path / "request.json", tmp_path / "handoff.json"
+    request_path.write_text(json.dumps(req))
+    output_path.write_text(json.dumps(handoff))
+    calls = []
+
+    def lookup(*args, **kwargs):
+        assert kwargs["mode"] == "prepared"
+        calls.append("lookup")
+        return {"source_lock_sha256": LOCK, "fresh_audit_requests": 2, "retrieval_requests": 0,
+                "batches": [{"request_path": str(request_path), "handoff_path": str(output_path),
+                             "handoff_sha256": auto.bridge.digest(handoff)}]}
+
+    def documentary(*args, **kwargs):
+        candidates = args[3]
+        assert len(candidates) == 1
+        assert kwargs["target_policy_sha256"] == auto.published.contract.documentary_policy_sha256()
+        calls.append("documentary")
+        return {"evidence": {src["id"]: portable_fixture(candidates[0])}, "pending": {},
+                "blocked_local": [], "publication_authorized": False}
+
+    state = tmp_path / ".state" / "quote-resolver"
+    state.mkdir(mode=0o700, parents=True)
+    import sqlite3
+    db = sqlite3.connect(state / "works.sqlite3")
+    with db:
+        db.execute("CREATE TABLE documentary_attestations_v1 (fixture TEXT)")
+    db.close()
+    (state / "works.sqlite3").chmod(0o600)
+    monkeypatch.setattr(auto.runner, "SHARED_WAVE_ACTIVE", True)
+    monkeypatch.setattr(auto.runner, "prepare_receipt_first_wave",
+                        lambda *a, **kw: (lookup(*a, **kw), None))
+    monkeypatch.setattr(auto.published, "query_portable_reviews", documentary)
+    env = {"WIKIDEBIA_QUOTE_RESOLVER_ROOT": str(tmp_path / "resolver"),
+           "WIKIDEBIA_QUOTE_RESOLVER_STATE": str(state),
+           "WIKIDEBIA_QUOTE_RESOLVER_MODE": "prepared"}
+    result = auto.prepare_configured(tmp_path, "debate", "work", environ=env)
+    assert calls == ["lookup", "documentary"] and result["retrieval_requests"] == 0
+    report = json.loads(Path(result["report_path"]).read_text())
+    entry, = report["candidates"]
+    assert "review_template_path" not in entry
+    assert entry["documentary_evidence_sha256"] == result["portable_reuse"]["evidence_hashes"][src["id"]]
+    proof_path, = (workspace / "audits/quote-resolver/published-quotes/evidence").glob("*.json")
+    proof = json.loads(proof_path.read_text())
+    assert proof["documentary_proof"] and proof_path.stat().st_mode & 0o077 == 0
+    assert proof["evidence_sha256"] == entry["documentary_evidence_sha256"]
+    assert not result["publication_authorized"]
+
+@pytest.mark.parametrize("case", ["unchanged", "later_day", "missing", "conflict", "changed", "missing_config"])
+def test_final_portable_registry_check_reuses_only_current_identical_attestations(tmp_path, monkeypatch, case):
+    from copy import deepcopy
+    from test_wikidebia_published_quote_review import prepare, portable_fixture
+
+    contract = auto.published.contract
+    monkeypatch.setattr(contract, "PORTABLE_ACTIVE", True)
+    monkeypatch.setattr(contract, "documentary_today", lambda: "2026-11-30")
+    src, row = fixture()
+    candidate, = prepare(src, row)
+    cid = src["id"]
+    wrapper = portable_fixture(candidate)
+    proof = contract.lockable_portable_evidence(wrapper)
+    arguments = [{"id": "A0001", "citations": [{
+        "id": cid, "translation_origin": "published_translation",
+        "published_quote_evidence": proof,
+    }]}]
+    saved = deepcopy(arguments)
+    calls = []
+
+    def forbidden(*a, **kw):
+        pytest.fail("No correspondence search or fresh handoff at final check")
+
+    monkeypatch.setattr(auto.runner, "prepare", forbidden)
+    def settings(*a, **kw):
+        calls.append("settings")
+        assert kw["require_enriched_remote"] is True
+        return None if case == "missing_config" else (tmp_path, tmp_path, "prepared", None, "local")
+
+    def lookup(*a, **kw):
+        calls.append("query")
+        assert a[3] == [candidate]
+        assert kw["target_policy_sha256"] == contract.documentary_policy_sha256()
+        result = {"evidence": {}, "pending": {}, "blocked_local": [],
+                  "publication_authorized": False}
+        if case in ("missing", "conflict"):
+            result["pending"][cid] = ["passage:missing" if case == "missing"
+                                      else "rights_document:competing_attestations"]
+            if case == "conflict":
+                result["blocked_local"] = [cid]
+        else:
+            current = deepcopy(wrapper["documentary_proof"])
+            current["applicability"]["as_of"] = contract.documentary_today()
+            if case == "changed":
+                scope = current["applicability"]["scopes"]["passage"]
+                old = scope["attestation_sha256s"][0]
+                attestation = current["attestations"].pop(old)
+                attestation["decision"]["page"] = "28"
+                new = contract.digest(attestation)
+                current["attestations"][new] = attestation
+                scope["attestation_sha256s"] = [new]
+                current["applicability"]["projected_metadata"]["page"] = "28"
+            result["evidence"][cid] = contract.make_portable_evidence(
+                candidate, contract.digest(candidate), current,
+                target_policy_sha256=kw["target_policy_sha256"], as_of=kw["as_of"])
+        return result
+
+    monkeypatch.setattr(auto, "_configured_registry", settings)
+    monkeypatch.setattr(auto.published, "query_portable_reviews", lookup)
+    if case == "later_day":
+        monkeypatch.setattr(contract, "documentary_today", lambda: "2026-12-01")
+    if case in ("unchanged", "later_day"):
+        result = auto.check_portable_registry(tmp_path, arguments, LOCK, environ={})
+        assert result == {"checked": 1, "publication_authorized": False,
+                          "fresh_documentary_verification": False}
+    else:
+        with pytest.raises(auto.bridge.QuoteBridgeError, match=(
+                "configuration_required" if case == "missing_config" else "review_required")):
+            auto.check_portable_registry(tmp_path, arguments, LOCK, environ={})
+    assert arguments == saved
+    assert calls == (["settings"] if case == "missing_config" else ["settings", "query"])
+
+
+def test_final_portable_check_skips_private_registry_for_legacy_works(tmp_path, monkeypatch):
+    def forbidden(*a, **kw):
+        pytest.fail("Legacy or non-MIA quotations must not access the private registry")
+    monkeypatch.setattr(auto, "_configured_registry", forbidden)
+    monkeypatch.setattr(auto.published, "query_portable_reviews", forbidden)
+    assert auto.check_portable_registry(tmp_path, [
+        {"id": "A0001", "citations": [{"id": "A0001-C001", "translation_origin": "ai_translation"},
+                                    {"id": "A0001-C002", "published_quote_evidence": {"schema": "legacy"}}]}
+    ], LOCK, environ={}) is None
+    assert auto.check_portable_package(tmp_path, tmp_path) is None
+
+
+def test_portable_registry_requires_enriched_remote_snapshot(tmp_path, monkeypatch):
+    import wikidebia_quote_receipt_snapshot as snapshot
+    from wikidebia_quote_receipt_relay import BUNDLE_V1
+    bundle = {"schema": BUNDLE_V1, "entries": [], "rights": "unreviewed", "auto_publish": False}
+    raw = auto.bridge.canonical_json(bundle) + b"\n"
+    monkeypatch.setattr(snapshot, "fetch", lambda *a: (raw, auto.bridge.digest(bundle)))
+    def forbidden(*a, **kw):
+        pytest.fail("A legacy remote snapshot is insufficient for a portable final check")
+    monkeypatch.setattr(auto, "import_received", forbidden)
+    with pytest.raises(auto.bridge.QuoteBridgeError, match="requires_enriched_snapshot"):
+        auto._configured_registry(tmp_path, {"WIKIDEBIA_QUOTE_RECEIPTS_KEY": "a"*64},
+                                  require_enriched_remote=True)
+
+
+@pytest.mark.parametrize("transport", ["local", "encrypted_snapshot", "private_https"])
+def test_documentary_capability_depends_on_actual_enriched_registry(tmp_path, transport):
+    import sqlite3
+    project, resolver, state = (tmp_path / name for name in ("project", "resolver", "state"))
+    for p in (project, resolver, state):
+        p.mkdir(mode=0o700)
+    db = sqlite3.connect(state / "works.sqlite3")
+    (state / "works.sqlite3").chmod(0o600)
+    try:
+        with db:
+            db.execute("CREATE TABLE prepared_citations_v1 (fixture TEXT)")
+        assert not auto._documentary_registry_available(project, resolver, state, None, transport)
+        assert auto._documentary_registry_available(project, resolver, state,
+                                                    {"entries": 1, "attestations": 0}, transport)
+        with db:
+            db.execute("CREATE TABLE documentary_attestations_v1 (fixture TEXT)")
+        assert auto._documentary_registry_available(project, resolver, state, None, transport) == (transport == "local")
+    finally:
+        db.close()
+
+
+def test_remote_v1_cannot_downgrade_previously_enriched_registry(tmp_path, monkeypatch):
+    import sqlite3
+    import wikidebia_quote_receipt_snapshot as snapshot
+    from test_wikidebia_quote_receipt_snapshot import RAW, SHA, KEY
+    project, state, resolver = (tmp_path / name for name in ("project", "state", "resolver"))
+    for p in (project, state, resolver):
+        p.mkdir(mode=0o700)
+    db = sqlite3.connect(state / "works.sqlite3")
+    with db:
+        db.execute("CREATE TABLE documentary_attestations_v1 (fixture TEXT)")
+    db.close()
+    (state / "works.sqlite3").chmod(0o600)
+    monkeypatch.setattr(snapshot, "fetch", lambda *a: (RAW, SHA))
+    monkeypatch.setattr(auto, "import_received",
+                        lambda *a, **kw: pytest.fail("Must not import downgrade"))
+    env = {"WIKIDEBIA_QUOTE_RECEIPTS_KEY": KEY,
+           "WIKIDEBIA_QUOTE_RESOLVER_ROOT": str(resolver),
+           "WIKIDEBIA_QUOTE_RESOLVER_STATE": str(state)}
+    with pytest.raises(auto.bridge.QuoteBridgeError, match="requires_enriched_snapshot"):
+        auto._configured_registry(project, env)
+

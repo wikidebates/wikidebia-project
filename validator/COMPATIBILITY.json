@@ -1,10 +1,10 @@
 {
   "package": "wikidebia-validator",
-  "validator_version": "0.4.110",
-  "implemented_normative_revision": "1.2.93",
-  "normative_revision": "1.2.93",
-  "kit_version": "2.16.52",
-  "recommended_kit_version": "2.16.52",
+  "validator_version": "0.4.111",
+  "implemented_normative_revision": "1.2.94",
+  "normative_revision": "1.2.94",
+  "kit_version": "2.16.53",
+  "recommended_kit_version": "2.16.53",
   "recommended_normative_archive": "wikidebia-normes.zip",
   "stable_archive_name": "wikidebia-validator.zip",
   "version_source": "VERSIONS.json",
@@ -113,7 +113,8 @@
     "1.2.90",
     "1.2.91",
     "1.2.92",
-    "1.2.93"
+    "1.2.93",
+    "1.2.94"
   ],
   "supported_normative_revisions": [
     "1.2.53",
@@ -156,7 +157,8 @@
     "1.2.90",
     "1.2.91",
     "1.2.92",
-    "1.2.93"
+    "1.2.93",
+    "1.2.94"
   ],
   "compatibility_scope": "schema_capability_reader_and_migration",
   "editorial_policy": "current_rules_are_cumulative_and_version_independent",

@@ -1054,3 +1054,7 @@ Dans le modèle français `{{Citation}}`, le paramètre canonique facultatif d'a
 ## Consolidation 1.2.93 — auteurs et voix des résumés
 
 Les résumés nouveaux exposent directement le raisonnement, sans attribution dispensable ; une attribution indispensable conserve le sens, et les résumés historiques restent protégés. Les modèles documentaires rendent un nom vérifié par élément de `metadata.authors`, séparés par `, ` sans annotation de rôle. Se reporter aux §§ 5.1 et 7.7 de la norme active ; aucune correction automatique des auteurs ou des citations historiques.
+
+## Consolidation 1.2.94 — preuves documentaires portables
+
+Le rendu reprend seulement la proposition exacte d'une preuve publiée vérifiée, liée à l'occurrence et au verrou courant. Les attestations portables et leurs reçus d'origine sont conservés dans la preuve structurée existante, pas dans de nouveaux paramètres MediaWiki. Les données communes vérifiées de l'édition ne remplacent pas les données particulières du passage. Les droits contextuels ne sont pas projetés automatiquement. Une citation réservée en attente documentaire n'est jamais rendue comme citation finale.

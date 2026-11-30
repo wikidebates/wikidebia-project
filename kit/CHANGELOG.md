@@ -599,3 +599,38 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 ## Réutilisation des preuves complètes de citations avant le ZIP anglais — 30 novembre 2026
 
 - Une preuve locale complète, exactement liée à un candidat fraîchement revalidé, est projetée dans une citation encore vierge avant le premier ZIP. Reprend les attestations existantes sans nouvelle recherche, réécriture ni attestation inventée ; garde la seconde revue des faibles ratios, les retraits et les autres travaux intacts. Le registre de correspondances non revues pour les droits n'est pas assimilé à ces preuves.
+
+## Préparation du transport enrichi des attestations documentaires — 30 novembre 2026
+
+- Le même instantané statique AES-GCM accepte les bundles v1 et v2 ; émission v2 explicitement optionnelle, pas de rétrogradation accidentelle de l'instantané, validation de l'enveloppe canonique et de ses compteurs.
+- La réutilisation d'un import v2 exige l'égalité de toutes les lignes de reçus et d'attestations ; au moindre écart, l'import épinglé et transactionnel est réexécuté.
+- Le pin de production et le timer existant restent inchangés ; la CI exerce séparément le producteur expérimental. Aucun texte de citation supplémentaire, aucune sélection éditoriale ni autorisation de publication.
+
+## Projection documentaire portable (expérimentale) — 30 novembre 2026
+
+- Consultation groupée du registre par le producteur épinglé expérimental, vérification du lot et reconstitution des métadonnées et de la revue à partir des attestations originales.
+- Contrat pur identique dans le kit et le validateur ; restriction initiale aux droits de document complets et explicites, refus des droits contextuels, preuves expirées, conflits et conditions non représentables.
+- Raccordement préparé avant le premier ZIP sous profil inactif : preuve originale conservée dans le verrou, politique cible CC BY-SA 4.0 épinglée par son périmètre, consultation groupée et sélection limitée aux preuves courantes ; refus des conflits, expirations et dossiers périmés. Les dossiers complets n'ont plus de fiche de revue supplémentaire. Contrôle groupé des nouvelles décisions avant finalisation, application et préparation de la publication ; rafraîchissement du registre distant v2 avant écritures anglaises initiales ou reprises. Aucun changement des verrous, aucun accès au registre pour les revues historiques. Le pin et l'activation normative restent à coordonner.
+
+## Conservation des traductions en attente de preuves documentaires — 30 novembre 2026
+
+- Sous le profil portable inactif, le premier ZIP liste uniquement les citations revalidées mais non sélectionnées. Ces lignes restent vierges et le travail effectué sur les autres champs est réimporté comme brouillon, sans finalisation.
+- La reprise du même Work consulte seulement les candidats déjà conservés. Quand toutes les preuves requises sont disponibles, le kit intègre les passages et réémet le ZIP à partir du brouillon existant. Les attestations globales encore manquantes et les secondes revues de faible ratio restent explicites. Les empreintes des fichiers et du contexte sont contrôlées ; en cas d'échec de la réémission, retour au brouillon conservé.
+- Le parcours historique et les contrôles normaux de finalisation et de publication ne sont pas modifiés. Aucune preuve n'est inventée ni aucune recherche de correspondance déclenchée.
+
+## Transfert chiffré des fragments autorisés — 30 novembre 2026
+
+- Instantané V3 explicitement optionnel sur la même URL et avec le même chiffrement et la même clé. V1/V2 demeurent sans texte ; refus de la rétrogradation accidentelle. Le relais HTTPS historique ne transmet pas les fragments V3.
+- Le résolveur vérifie la permission de conservation et de transfert, les coordonnées et empreintes exactes, puis fusionne reçus, attestations et fragments dans la même transaction. Une décision locale contraire empêche la conservation du texte, sans écarter les nouvelles preuves négatives.
+- L'import V3 identique n'est évité qu'après comparaison des reçus, attestations et fragments reçus. Pas de modification du pin, du timer, de l'autorisation de publication ou de la revalidation fraîche du document.
+
+## Mutualisation des lectures lors d'un Work — 30 novembre 2026
+
+- Sous le profil `SHARED_WAVE_ACTIVE=False`, une seule invocation du résolveur traite les lots du Work avec les caches frais déjà existants. Tous les reçus sont consultés avant les recherches intégrées, limitées aux manques exacts. Les budgets, formats de handoff, preuves, contrôles de couverture et de verrou sont conservés.
+- Les accès ne sont pas mutualisés entre Works ou invocations. Aucune durée supplémentaire de validité n'est introduite. Le kit vérifie indépendamment le sous-ensemble des recherches ; le profil historique et le pin actif restent inchangés.
+
+## 2.16.53 — 30 novembre 2026 — réutilisation documentaire des citations préparées
+
+- Norme 1.2.94, validateur 0.4.111. Résolveur fusionné et épinglé à 8cdad17e6510e8c2a608de25d8954b8abc6a7f34 ; préparation groupée active. Projection portable, contrôle indépendant et attente documentaire disponibles avec un registre enrichi. Les sections de développement ci-dessus décrivent leurs étapes antérieures, alors inactives.
+- Compatibilité du timer V1 avec son ancien objet vérifié uniquement pour l'export sans texte. V2/V3 sur émission explicite après migration des clients ; le timer conserve ensuite le format authentifié. Le serveur existant n'est pas modifié par cette PR.
+- Conserve les résumés MediaWiki explicites des PR #254 et #255, leurs motifs, contrôles et tests ; réconciliation de la norme § 12.1 et des manifestes.

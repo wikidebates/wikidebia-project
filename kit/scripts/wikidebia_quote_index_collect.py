@@ -29,7 +29,10 @@ from wikidebia_quote_index_stage import (
 )
 
 # Tested producer version; update together with the cross-repository CI pin.
-RESOLVER_COMMIT = "488f05ac1d787a4abd9d9630b3b25eb75648eb53"
+RESOLVER_COMMIT = "8cdad17e6510e8c2a608de25d8954b8abc6a7f34"
+# The installed V1 timer may still have only this already reviewed object.
+# A legacy text-free export alone may use it during migration.
+LEGACY_V1_EXPORT_COMMIT = "488f05ac1d787a4abd9d9630b3b25eb75648eb53"
 MAX_SOURCE_BYTES = 16 * 1024 * 1024
 MAX_MODULES = 200
 RUN_TIMEOUT_SECONDS = 600
@@ -61,21 +64,31 @@ def _git(root, home, *args, stdout=subprocess.PIPE):
     return result.stdout
 
 
-def materialize(root, temporary, *, entrypoint="public_quote_index.py", include_search_data=False):
+def materialize(root, temporary, *, entrypoint="public_quote_index.py", include_search_data=False,
+                legacy_v1_export=False):
     """Extract and verify the pinned Python modules and selected search assets.
 
     Using the object tree allows a checkout to have a different HEAD and
     avoids accidentally importing changed or ignored local files.
     """
     if (entrypoint not in {"public_quote_index.py", "translation_handoff.py", "registry_transfer.py"}
-            or (include_search_data and entrypoint != "translation_handoff.py")):
+            or (include_search_data and entrypoint != "translation_handoff.py")
+            or (legacy_v1_export and entrypoint != "registry_transfer.py")):
         raise contract.QuoteIndexError("public_quote_resolver_invalid_entrypoint")
     root = Path(root).resolve()
     if not root.is_dir():
         raise contract.QuoteIndexError("public_quote_resolver_checkout_missing")
-    if _git(root,temporary,"rev-parse","--verify",RESOLVER_COMMIT+"^{commit}").decode().strip()!=RESOLVER_COMMIT:
+    commit = RESOLVER_COMMIT
+    try:
+        actual = _git(root,temporary,"rev-parse","--verify",commit+"^{commit}").decode().strip()
+    except contract.QuoteIndexError as exc:
+        if not legacy_v1_export or str(exc) != "public_quote_resolver_pinned_commit_unavailable":
+            raise
+        commit = LEGACY_V1_EXPORT_COMMIT
+        actual = _git(root,temporary,"rev-parse","--verify",commit+"^{commit}").decode().strip()
+    if actual != commit:
         raise contract.QuoteIndexError("public_quote_resolver_pinned_commit_unavailable")
-    tree = _git(root,temporary,"ls-tree","-r","-z",RESOLVER_COMMIT)
+    tree = _git(root,temporary,"ls-tree","-r","-z",commit)
     wanted = {}
     for row in tree.split(b"\0"):
         if not row:
@@ -102,7 +115,7 @@ def materialize(root, temporary, *, entrypoint="public_quote_index.py", include_
         raise contract.QuoteIndexError("public_quote_resolver_invalid_source_tree")
     archive = temporary/"source.tar"
     with archive.open("wb") as stream:
-        _git(root,temporary,"archive","--format=tar",RESOLVER_COMMIT,"--",*sorted(wanted),stdout=stream)
+        _git(root,temporary,"archive","--format=tar",commit,"--",*sorted(wanted),stdout=stream)
     if archive.stat().st_size > MAX_SOURCE_BYTES:
         raise contract.QuoteIndexError("public_quote_resolver_source_limit")
     src = temporary/"src"

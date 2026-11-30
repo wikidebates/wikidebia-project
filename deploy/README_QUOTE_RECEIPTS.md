@@ -1,6 +1,6 @@
 # Registre des citations : transfert statique chiffré (recommandé)
 
-Le serveur de campagne conserve sa base privée. Le kit exporte uniquement les reçus canoniques du résolveur épinglé, puis les chiffre avec AES-256-GCM et HKDF-SHA-256 (clé dédiée aléatoire de 32 octets, nonce aléatoire par export). Aucun texte de citation, SQLite, clé ou export en clair n'est placé sur le web ou dans Git. La date et la taille du ciphertext sont publiques. La clé doit rester privée; les anciennes copies téléchargées ne peuvent pas être rappelées en cas de fuite ultérieure de la clé. L'intégrité et la date de production sont authentifiées. Le client refuse les copies âgées de plus de 30 minutes ou datées de plus d'une minute dans le futur; un rejeu dans cette fenêtre reste possible. Aucune publication wiki.
+Le serveur de campagne conserve sa base privée. Le kit exporte uniquement les reçus canoniques du résolveur épinglé, puis les chiffre avec AES-256-GCM et HKDF-SHA-256 (clé dédiée aléatoire de 32 octets, nonce aléatoire par export). Aucun texte de citation en clair, SQLite, clé ou export déchiffré n'est placé sur le web ou dans Git. La date et la taille du ciphertext sont publiques. La clé doit rester privée; les anciennes copies téléchargées ne peuvent pas être rappelées en cas de fuite ultérieure de la clé. L'intégrité et la date de production sont authentifiées. Le client refuse les copies âgées de plus de 30 minutes ou datées de plus d'une minute dans le futur; un rejeu dans cette fenêtre reste possible. Aucune publication wiki.
 
 ## Une seule installation sur Debian
 
@@ -78,7 +78,7 @@ Ajouter au gestionnaire d'environnement :
 Pour le script d'installation de l'environnement Codex, depuis la racine du projet, créer une fois le checkout avec le pin du kit et ses dépendances (ne pas écraser un checkout existant) :
 
     git clone https://github.com/wikinuma/wikidebia-quote-resolver.git .state/quote-resolver-code
-    git -C .state/quote-resolver-code checkout --detach 488f05ac1d787a4abd9d9630b3b25eb75648eb53
+    git -C .state/quote-resolver-code checkout --detach 8cdad17e6510e8c2a608de25d8954b8abc6a7f34
     python -m pip install -r .state/quote-resolver-code/requirements-navigation.txt
 
 Configurer alors WIKIDEBIA_QUOTE_RESOLVER_ROOT vers ce checkout (chemin absolu dans l'environnement si le répertoire de travail varie). Le pin doit rester celui de wikidebia_quote_index_collect.py lors de toute mise à jour. Le checkout du résolveur n'est pas téléchargé par le kit. Le cache local est créé si nécessaire; un nouvel environnement Cloud importe de nouveau les reçus depuis la base réelle. Un environnement persistant ajoute les reçus de façon idempotente. Le serveur exporte l'état actuel à chaque consultation, sans timer supplémentaire, sans déposer d'export dans Git et sans intervention à chaque nouveau reçu. Ce service doit être activé explicitement; le code seul ne prouve pas sa disponibilité.
@@ -92,3 +92,61 @@ Sur un débat avec citations MIA et source française verrouillée, lancer la pr
 Vérifier dans le bilan privé le nombre de reçus importés et les états des occurrences, notamment reviewed_receipt_rights_unreviewed / retry_documentary / insufficient_evidence selon le contrat du handoff. Le mode prepared doit donner retrieval_requests=0. Vérifier que le bilan représente le Work entier et qu'il n'autorise aucune publication. Une absence de reçu ne prouve pas une absence de traduction publiée. Le rapport de la campagne peut comporter plus de correspondances potentielles que de reçus réellement exploitables; ne pas confondre les compteurs. Refaire l'essai après un nouvel ajout au registre pour confirmer la synchronisation, sans relancer la campagne ni transmettre de texte au chat.
 
 Si le test réussit, le mode integrated (par défaut) ne lance la recherche que sur les absences explicites du premier passage. La sélection et la revue des droits restent séparées. Un service inaccessible ou une réponse altérée doit bloquer avant le lookup; ne pas réutiliser silencieusement un export périmé. La procédure ne nécessite aucun accès SSH depuis Codex, mais elle exige une configuration initiale du serveur et des secrets par son administrateur.
+
+## Migration coordonnée vers V2 ou V3
+
+La nouvelle version du kit et du validateur lit V1, V2 et V3. Le nouveau
+pin de consultation et de validation est
+8cdad17e6510e8c2a608de25d8954b8abc6a7f34. Le timer V1 installé reste
+compatible : si son checkout ne possède pas encore ce commit, son seul
+export V1 sans texte peut utiliser l'ancien objet immuable vérifié
+488f05ac1d787a4abd9d9630b3b25eb75648eb53. Aucun autre parcours ni export
+enrichi ne peut employer ce repli. Aucun fetch ou changement de checkout
+n'est lancé par cette compatibilité.
+
+Avant de passer la distribution au format enrichi, mettre à jour tous les
+clients, y compris leurs composants installés et le setup du résolveur.
+Vérifier une synchronisation V1 réussie avec le nouveau client. Un V1
+seul laisse le parcours historique : il ne fournit pas les attestations
+portables. Après une première importation enrichie, une distribution V1
+ne peut remplacer ce registre dans la préparation automatique.
+
+Sous le compte propriétaire de la campagne, une fois les clients mis à
+jour, récupérer uniquement le nouvel objet dans le checkout de campagne
+existant (sans modifier sa branche ni ses fichiers locaux) :
+
+    git -C "$HOME/.local/share/wikidebia-mia/resolver" fetch --depth=1 --no-tags \
+      https://github.com/wikinuma/wikidebia-quote-resolver.git \
+      8cdad17e6510e8c2a608de25d8954b8abc6a7f34
+
+Une seule émission explicite V2 suffit ; utiliser le DocumentRoot existant
+confirmé lors de l'installation et la clé existante :
+
+    cd "$HOME/files/Wikidéb'IA"
+    campaign="$HOME/.local/share/wikidebia-mia"
+    "$campaign/venv/bin/python" -B kit/scripts/wikidebia_quote_receipt_snapshot.py publish \
+      --project-root "$PWD" --resolver-root "$campaign/resolver" --state "$campaign/state" \
+      --key-file "$campaign/quote-receipts.key" --docroot /DOCUMENTROOT/EXISTANT \
+      --include-attestations
+
+V3 est une option distincte : remplacer la dernière option par
+`--include-retained-passages`, seulement si la conservation et le
+transfert chiffré des fragments sont explicitement autorisés. V1 et V2
+demeurent sans texte. Le relais HTTPS historique reste V1. Ne jamais
+déposer le JSON déchiffré dans le DocumentRoot, Git, un ZIP de revue
+ou des logs. Les notes des attestations ne doivent contenir ni secret
+ni texte de citation.
+
+Le timer existant, sans option de format, conserve désormais le format
+du dernier instantané authentifié : il ne passe jamais seul de V1 à V2
+ou V3. Une émission explicite plus ancienne que le format courant est
+refusée. Aucune nouvelle unité, clé, URL ni configuration serveur
+n'est nécessaire. Vérifier le succès du prochain timer et exécuter
+le contrôle puis la synchronisation depuis le client. En cas d'échec,
+diagnostiquer le verrou, le pin ou l'intégrité ; ne pas supprimer la base
+ni remplacer un instantané enrichi par un V1.
+
+La révocation logique dans les registres ne garantit pas l'effacement
+des anciennes copies ou sauvegardes. Le transfert ne décide jamais de la
+publication des citations. Les tests synthétiques ne démontrent ni la
+disponibilité du vrai serveur ni l'existence de droits réels.

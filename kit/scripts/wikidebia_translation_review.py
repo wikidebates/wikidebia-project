@@ -2676,6 +2676,19 @@ def _validate_argument(item: Mapping[str, Any], mapping: Mapping[str, str], sour
     }
 
 
+def _check_current_portable_reviews(project_root, source, arguments):
+    from wikidebia_quote_auto import check_portable_registry
+    from wikidebia_quote_bridge import QuoteBridgeError
+    from wikidebia_published_quote_contract import PublishedQuoteError
+    try:
+        return check_portable_registry(
+            project_root, arguments,
+            sha256_bytes((source / "data/fr_content_lock.json").read_bytes()))
+    except (QuoteBridgeError, PublishedQuoteError, ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
+        reason = str(exc) if isinstance(exc, (QuoteBridgeError, PublishedQuoteError)) else type(exc).__name__
+        raise TranslationReviewError("Attestations portables à vérifier hors Codex : " + reason) from exc
+
+
 def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[str, Any]:
     workspace, meta = _load_workspace(project_root, debate_id, work_id)
     if meta.get("status") not in {"en_translation_review_ready", "en_translation_review_finalized"}:
@@ -2764,6 +2777,7 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
         raise TranslationReviewError("Contrat expérimental et citations publiées incohérents")
     if has_published:
         _check_published_quote_duplicates(final_arguments)
+        _check_current_portable_reviews(project_root, source, final_arguments)
     # New finalizations with quotations will require the global gate on
     # activation, even if no published passage was ultimately selected.
     # A selected index also opts in before activation; never ignore it merely
@@ -3225,6 +3239,7 @@ def apply_review(project_root: Path, debate_id: str, work_id: str, confirm_revie
                 or previous.get("prepared_content_reviewed_copy_sha256") != review["prepared_content_reviewed_copy_sha256"]
                 or (workspace / FRENCH_NORMALIZATION_RECEIPT).exists()):
             raise TranslationReviewError("Reçu français absent et aucune revue anglaise historique scellée correspondante")
+    _check_current_portable_reviews(project_root, source, review["final_values"]["arguments"])
     temp = Path(tempfile.mkdtemp(prefix=".translated-copy.tmp-", dir=workspace))
     try:
         shutil.rmtree(temp)

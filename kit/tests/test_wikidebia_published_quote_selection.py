@@ -505,3 +505,85 @@ def test_recovery_does_not_infer_missing_or_ambiguous_attestation(tmp_path, case
     assert recovered == [] and states[src["id"]] == expected
     assert unreadable == int(case == "corrupt")
     assert draft == before
+
+def test_thirty_current_portable_reviews_selected_without_new_attestation(tmp_path, monkeypatch):
+    import hashlib
+    from test_wikidebia_quote_bridge import item
+    from test_wikidebia_published_quote_review import portable_fixture, seal_row
+
+    monkeypatch.setattr(contract, "PORTABLE_ACTIVE", True)
+    draft, _, content, _ = draft_fixture()
+    content["citations"] = []
+    items, hashes, portable_hashes = [], {}, {}
+    for i in range(1, 31):
+        src = item(f"A0001-C{i:03}")
+        src["source_parameters"][0]["value"] = f"Citation synthetique {i}."
+        src, row = fixture(source_item=src)
+        passage = row["published_passage"]
+        quote = f"Synthetic distinct passage number {i}."
+        fragment = passage["fragments"][0]
+        fragment.update(text=quote, char_end=fragment["char_start"] + len(quote),
+                        text_sha256=hashlib.sha256(quote.encode()).hexdigest())
+        receipt = passage["receipt"]
+        receipt["fragments"] = [{k:v for k,v in fragment.items() if k != "text"}]
+        target = receipt["target"]
+        target.update(char_end=fragment["char_end"], text_sha256=fragment["text_sha256"])
+        target["candidate_key"] = bridge.digest({k:v for k,v in target.items() if k != "candidate_key"})
+        seal_row(row)
+        candidate, = prepare(src, row)
+        evidence = contract.lockable_portable_evidence(portable_fixture(candidate))
+        review.write_private(tmp_path, evidence, "evidence")
+        items.append(src)
+        hashes[src["id"]] = evidence["candidate_sha256"]
+        portable_hashes[src["id"]] = evidence["evidence_sha256"]
+        content["citations"].append({"id": src["id"], "source_template": src["source_template"],
+            "source_parameters": deepcopy(src["source_parameters"]),
+            "citation": src["source_parameters"][0]["value"]})
+    owners = {src["id"]: "A0001" for src in items}
+    trans = draft["arguments"][0]["translation"]
+    trans["french"]["content"] = deepcopy(content)
+    trans["citations"] = [_blank_citation(source) for source in content["citations"]]
+    before = deepcopy(draft)
+    evidence, states, errors = selection.matching_attested_evidence(
+        tmp_path, draft, LOCK, items, owners, hashes, portable_hashes=portable_hashes)
+    assert len(evidence) == 30 and errors == 0
+    assert set(states.values()) == {"portable_review_recovered"}
+    updated, summary = selection.select_draft(draft, LOCK, items, owners, [content], evidence,
+                                               portable_hashes=portable_hashes)
+    assert len(summary["attested_complete"]) == 30 and not summary["second_review_required"]
+    rows = updated["arguments"][0]["translation"]["citations"]
+    assert len({row["translated_citation"] for row in rows}) == 30
+    assert all(row["status"] == "approved" and row["quote_completeness_reviewed"]
+               and "documentary_proof" in row["published_quote_evidence"] for row in rows)
+    assert all(row["published_quote_evidence"]["evidence_sha256"] == portable_hashes[row["id"]]
+               for row in rows)
+    assert draft == before
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("stale", "documentary_review_required"),
+    ("blocked", "registry_documentary_review_required"),
+    ("missing_current", "current_portable_evidence_required"),
+    ("competing", "competing_local_reviews"),
+])
+def test_portable_recovery_cannot_reuse_stale_or_contrary_reviews(tmp_path, monkeypatch, case, expected):
+    from test_wikidebia_published_quote_review import portable_fixture
+
+    monkeypatch.setattr(contract, "PORTABLE_ACTIVE", True)
+    draft, src, content, legacy = draft_fixture()
+    candidate = legacy["candidate"]
+    portable = contract.lockable_portable_evidence(portable_fixture(candidate))
+    cid = src["id"]
+    if case != "missing_current":
+        review.write_private(tmp_path, portable, "evidence")
+    if case != "stale":
+        review.write_private(tmp_path, legacy, "evidence")
+    hashes = {cid: portable["evidence_sha256"]} if case in ("missing_current", "competing") else {}
+    blocked = [cid] if case == "blocked" else []
+    found, states, errors = selection.matching_attested_evidence(
+        tmp_path, draft, LOCK, [src], {cid: "A0001"}, {cid: portable["candidate_sha256"]},
+        portable_hashes=hashes, registry_blocked=blocked)
+    assert not found and not errors and states[cid] == expected
+    with pytest.raises(bridge.QuoteBridgeError, match="requires_current_registry_result"):
+        selection.select_draft(draft, LOCK, [src], {cid: "A0001"}, [content], [portable])
+

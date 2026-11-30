@@ -289,3 +289,85 @@ Pendant la campagne, choisir explicitement prepared ; integrated reste un parcou
 Ordre de livraison : lot 1 dans le kit, puis conception et migration coordonnées du registre et du contrat de preuve, validation croisée des deux dépôts, puis pin/activation du kit et de la norme/du validateur, enfin vérification fonctionnelle en conditions réelles, sans mesure directe ni estimation des crédits Codex. Aucun accès serveur, transport de données privées réelles, changement de droits ni publication nécessaire pour les tests synthétiques. Les attestations non disponibles ne peuvent pas être déclarées réalisées.
 
 Précision issue de l'inspection du résolveur épinglé : `Auditor.docs` et `grouped_review.pinned_loader` mutualisent déjà les documents et révisions à l'intérieur d'un processus de handoff. Le kit limite les lots à 200 occurrences ; chaque lot et le passage lookup-only → integrated recréent le processus et ses caches de revalidation. Réutiliser ces mécanismes plutôt que créer un troisième cache. Mesurer d'abord les documents distincts et les redondances entre lots/Works ; la revalidation fraîche et ses budgets ne doivent jamais être assimilés à une nouvelle recherche sémantique. `publication_metadata` extrait déjà des champs bibliographiques et signaux de licence : les exploiter comme données mécaniques à vérifier, jamais comme droits établis.
+
+### Avancement du contrat portable
+
+Le registre et le transport v2 font l'objet des PR résolveur #53 et kit
+#253, sans activation du pin ni du timer. Les preuves de passage sont
+distinctes des preuves d'édition et de droits. La consultation groupée
+déduplique les attestations ; le consommateur dispose désormais d'un
+contrat expérimental de projection et de vérification indépendante.
+La preuve doit rester liée à l'occurrence revalidée et conserver les
+attestations originales et leurs reçus d'origine. La première projection
+est volontairement limitée aux droits documentaires explicitement
+applicables à tous les passages ; les droits contextuels ne sont pas
+généralisés à partir du seul verrou français.
+
+Le raccordement avant le premier ZIP est préparé sous profil inactif.
+La politique cible est identifiée par le périmètre versionné de la page
+publique Wikidebates:Copyrights (CC BY-SA 4.0). L'enveloppe de preuve
+existante conserve les attestations originales ; le kit et le validateur
+recalculent la projection indépendamment. La consultation du registre
+courant est obligatoire pour une présélection portable ; les preuves
+contraires, concurrentes ou expirées bloquent cette récupération.
+Les fiches de revue redondantes sont évitées pour les preuves complètes.
+Le contrôle des décisions apparues après la consultation initiale est
+raccordé à la finalisation, à l'application et à la préparation locale
+de la publication ; le transport privé configuré est rafraîchi avant les
+écritures anglaises initiales ou reprises. Aucune nouvelle recherche ni
+réécriture des preuves scellées. Le traitement séparé des dossiers
+incomplets est préparé sous profil inactif : le premier ZIP réserve leurs
+lignes vierges, le réimport conserve le reste du brouillon sans finaliser,
+et la reprise consulte seulement ces candidats. Quand tous les dossiers
+sont admissibles, un ZIP de continuation conserve le travail effectué et
+ne demande que les attestations encore manquantes. Les cas non admissibles
+restent bloqués. La conservation locale autorisée des seuls fragments retenus est
+validée dans la PR résolveur #53 :
+autorisation explicite de rétention distincte de celle de publication,
+cache dans la même base, empreintes et révocation logique contrôlées.
+La revalidation du document courant reste obligatoire. Les exports v1/v2
+restent sans texte. Le format V3 optionnel est implémenté dans les deux
+PR : même transport chiffré, transfert limité aux fragments explicitement
+autorisés, import transactionnel et comparaison des trois tables. Les
+trois workflows du kit et les quatre workflows du résolveur ont réussi
+sur le lot V3 (kit 848146fa1f7f229678bee1e919cea7fbb0efe2cc ;
+résolveur 44b5f987b90d70339fa7783fc01dea7aa4a6216a).
+
+L'alimentation des nouveaux dossiers hors Codex est raccordée au résultat
+des revues linguistiques : `plan-attestations` ne prend que les reçus
+explicitement sélectionnés, mutualise les tâches d'édition et de droits
+par identité documentaire exacte et conserve les tâches de passage
+distinctes. Seules les attestations manquantes sont à préparer ; une
+preuve contraire, expirée ou concurrente n'est pas une invitation à
+la réexaminer automatiquement. Une réponse compacte fournit les
+décisions explicites ; Python dérive les identités et empreintes depuis
+le plan, contrôle la concurrence et enregistre dans les tables
+existantes. Aucun nouveau dossier n'est déduit d'un reçu linguistique.
+Le test inter-dépôts utilise cette alimentation avant le transfert
+chiffré et la projection indépendante, avec la politique cible du kit.
+La CI du lot a réussi dans les deux dépôts.
+
+Le raccordement optionnel aux nouveaux lots est implémenté : avec
+`--documentary-policy-sha256`, les commandes d'application de revues
+linguistiques produisent directement le plan privé. La campagne
+`apply-many` mutualise les tâches sur l'ensemble des paquets acceptés.
+Une reprise de la même réponse déjà appliquée peut régénérer son plan
+depuis les reçus exacts, sans nouvelle lecture des documents. La CI
+inter-dépôts vérifie désormais la sortie du même écrivain de plan privé.
+Sans l'option explicite, les parcours historiques et Codex sont inchangés.
+La mutualisation des accès entre lots et phases est implémentée sous
+profil inactif `SHARED_WAVE_ACTIVE`. Une invocation par Work partage
+l'auditeur frais et le chargeur des révisions ; les handoffs individuels
+et les budgets restent contrôlés indépendamment. Tous les reçus sont
+consultés avant l'ouverture de l'index intégré, limitée aux manques
+exacts. Aucune durée de fraîcheur entre Works ou invocations.
+La CI finale de ce lot reste requise. Restent l'harmonisation normative,
+la migration du pin et l'activation coordonnée.
+Aucune recherche rétrospective des anciens Works. Les tests actuels ne
+constituent pas une attestation juridique réelle.
+
+### Livraison coordonnée 1.2.94 / 0.4.111 / 2.16.53
+
+Le lot de mutualisation mécanique a passé les sept workflows. La PR résolveur #53 est fusionnée dans experiment/pilot-v04 au commit 8cdad17e6510e8c2a608de25d8954b8abc6a7f34, sans différence de fichiers par rapport à sa tête testée. Le candidat kit et validateur active la vérification portable et la préparation groupée au nouveau pin. La préparation portable est conditionnée par la disponibilité d'un registre enrichi ; un transport distant V1 ne peut pas remplacer un registre déjà enrichi. Le timer V1 installé peut continuer son seul export text-free depuis l'ancien objet épinglé si le nouveau manque. Après une émission V2/V3 explicitement autorisée, le timer préserve le format authentifié sans réinstallation. La norme, les instructions et les guides sont alignés ; les versions précédentes et les preuves historiques restent préservées.
+
+Restent la CI du candidat final et, seulement après livraison des clients, la migration explicite de la distribution privée selon deploy/README_QUOTE_RECEIPTS.md. Aucun accès serveur, import réel, attestation de droits réelle ni publication n'a été effectué. La campagne historique des correspondances n'est pas réinventoriée.

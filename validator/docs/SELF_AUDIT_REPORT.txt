@@ -1,9 +1,9 @@
-Wikidéb’IA Validator 0.4.110 — auto-audit
+Wikidéb’IA Validator 0.4.111 — auto-audit
 
 Statut : PASSED
-Norme active unique : 1.2.93
-Tests : 1217 réussis
-Kit associé : 2.16.52
+Norme active unique : 1.2.94
+Tests : 1233 réussis
+Kit associé : 2.16.53
 
 Les contrôles historiques sont différentiels et bornés par les verrous autoritatifs.
 Les contrôles de création restent actifs pour les contenus nouveaux.
@@ -21,6 +21,12 @@ Lieu d’édition et lien documentaire : 6 tests nouveaux depuis 0.4.108, dont 5
 
 Liste d’auteurs et voix directe des résumés : 3 nouveaux tests. Suite du validateur réussie (1215 tests, CI sur 1da2eaa9039689d10164ce8b9b59f77220f91246). Le contrôle de livraison intégrale est requis sur l’arbre final avant fusion.
 
+Contrat portable des attestations : 16 cas supplémentaires, projection indépendante, portée, crédit, droits, dates et conservation de la preuve. Le compteur 1231 est celui du lot candidat ; l'auto-audit et la CI intégrale restent requis avant fusion.
+
+Activation du contrat portable et norme 1.2.94 : compteur 1231 inchangé. Le lot précédent a passé la CI complète ; nouvelle validation requise pour la livraison coordonnée.
+
 Résumés de suppressions relationnelles : 1 nouveau test vérifie le contexte scellé et le rejet d'un résumé générique. Compteur candidat 1216 à confirmer par la CI intégrale ; aucune publication réelle.
 
 Résumés de changement de titre : 1 test supplémentaire vérifie le rejet d’une mise à jour générique pour un lien vers un argument renommé. Compteur candidat 1217 à confirmer par la CI intégrale ; aucune publication réelle.
+
+Réconciliation des deux chantiers : 1233 tests attendus sur l'arbre commun ; CI intégrale et export requis avant fusion.

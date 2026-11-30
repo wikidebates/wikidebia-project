@@ -41,6 +41,7 @@ on:
       - 'kit/tests/test_wikidebia_quote_duplicates.py'
       - 'kit/tests/test_wikidebia_quote_bridge.py'
       - 'tools/test_quote_bridge_contract.py'
+      - 'tools/test_enriched_quote_transport.py'
       - '.github/workflows/quote-bridge-contract.yml'
 permissions:
   contents: read
@@ -56,7 +57,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: wikinuma/wikidebia-quote-resolver
-          ref: 488f05ac1d787a4abd9d9630b3b25eb75648eb53
+          ref: 8cdad17e6510e8c2a608de25d8954b8abc6a7f34
           path: _resolver
           persist-credentials: false
       - uses: actions/setup-python@v7
@@ -66,3 +67,11 @@ jobs:
       - run: python -m pytest -q kit/tests/test_wikidebia_quote_auto.py kit/tests/test_wikidebia_quote_receipt_relay.py kit/tests/test_wikidebia_quote_receipt_snapshot.py kit/tests/test_wikidebia_quote_prepare.py kit/tests/test_wikidebia_quote_bridge.py kit/tests/test_wikidebia_quote_duplicates.py kit/tests/test_wikidebia_quote_public_check.py kit/tests/test_wikidebia_published_quote_review.py kit/tests/test_wikidebia_quote_index_contract.py kit/tests/test_wikidebia_quote_index_collect.py kit/tests/test_wikidebia_quote_resume.py kit/tests/test_wikidebia_published_quote_selection.py kit/tests/test_final_publication_debate_first_21646.py
       - run: PYTHONPATH=validator/src python -m pytest -q validator/tests/test_published_quote_contract.py validator/tests/test_final_quote_audit.py
       - run: python tools/test_quote_bridge_contract.py --resolver-root _resolver
+      # Check the old V1 timer with a checkout containing only the legacy pin.
+      - uses: actions/checkout@v7
+        with:
+          repository: wikinuma/wikidebia-quote-resolver
+          ref: 488f05ac1d787a4abd9d9630b3b25eb75648eb53
+          path: _resolver_legacy
+          persist-credentials: false
+      - run: python tools/test_enriched_quote_transport.py --resolver-root _resolver --expected-sha 8cdad17e6510e8c2a608de25d8954b8abc6a7f34 --legacy-root _resolver_legacy

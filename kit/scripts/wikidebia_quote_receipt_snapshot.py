@@ -2,7 +2,9 @@
 
 The public file contains only ciphertext plus a version, time and random nonce.
 The encryption key is never sent to the HTTP server. The private registry and
-the pinned import/export contract remain unchanged.
+the pinned import/export contract remain authoritative. The authenticated
+payload may be the legacy v1, opt-in v2 documentary, or opt-in v3 retained
+fragment bundle. The envelope encryption and key remain unchanged.
 """
 from __future__ import annotations
 
@@ -108,16 +110,25 @@ def fetch(url, key, *, opener=None, now=None):
     return raw, sha
 
 
-def entries(raw):
-    value = json.loads(raw)
-    rows = value.get("entries") if isinstance(value, dict) else None
-    if not isinstance(rows, list) or not rows:
+def counts(raw):
+    value = relay.bundle_counts(raw)
+    if not value["entries"]:
         relay.fail("encrypted_receipt_registry_empty_or_invalid")
-    return len(rows)
+    return value
 
 
-def publish(project, resolver, state, key_file, docroot):
-    """Only ciphertext can be written to the explicit web document root."""
+def entries(raw):
+    return counts(raw)["entries"]
+
+
+def publish(project, resolver, state, key_file, docroot, *, include_attestations=False,
+            include_retained_passages=False, preserve_existing=False):
+    """Only ciphertext can be written to the explicit web document root.
+
+    The installed timer can preserve the already authenticated format after
+    an explicit one-time migration. It never upgrades a new V1 by itself.
+    Explicit format requests still cannot downgrade an existing snapshot.
+    """
     project, resolver, state = (Path(p).resolve(strict=True) for p in (project, resolver, state))
     docroot = Path(docroot).resolve(strict=True)
     key_file = Path(key_file).absolute()
@@ -130,12 +141,27 @@ def publish(project, resolver, state, key_file, docroot):
     target = docroot / FILENAME
     if target.is_symlink() or (target.exists() and not target.is_file()):
         relay.fail("invalid_encrypted_receipt_output")
+    if include_retained_passages:
+        include_attestations = True
     if target.exists():
         # Do not overwrite an unrelated or tampered file (or an old key's file).
         with target.open("rb") as stream:
-            unseal(stream.read(MAX_CIPHERTEXT + 1), key, require_fresh=False)
-    raw, sha = relay.export(project, resolver, state)
-    count = entries(raw)
+            previous, _ = unseal(stream.read(MAX_CIPHERTEXT + 1), key, require_fresh=False)
+        prior = counts(previous)
+        if preserve_existing and not (include_attestations or include_retained_passages):
+            include_attestations = "attestations" in prior
+            include_retained_passages = "retained_passages" in prior
+        if (("attestations" in prior and not include_attestations)
+                or ("retained_passages" in prior and not include_retained_passages)):
+            relay.fail("encrypted_receipt_downgrade_refused")
+    options = {"include_attestations": include_attestations}
+    if include_retained_passages:
+        options["include_retained_passages"] = True
+    raw, sha = relay.export(project, resolver, state, **options)
+    summary = counts(raw)
+    if (("attestations" in summary) != include_attestations
+            or ("retained_passages" in summary) != include_retained_passages):
+        relay.fail("encrypted_receipt_unexpected_bundle_schema")
     blob = seal(raw, sha, key)
     fd, name = tempfile.mkstemp(prefix=".wikidebia-ciphertext-", dir=docroot)
     try:
@@ -147,7 +173,7 @@ def publish(project, resolver, state, key_file, docroot):
         os.replace(name, target)
     finally:
         Path(name).unlink(missing_ok=True)
-    return {"entries": count, "bundle_sha256": sha, "encrypted_bytes": len(blob),
+    return {**summary, "bundle_sha256": sha, "encrypted_bytes": len(blob),
             "publication_authorized": False}
 
 
@@ -157,6 +183,10 @@ def main(argv=None):
     p = sub.add_parser("publish")
     for name in ("project-root", "resolver-root", "state", "key-file", "docroot"):
         p.add_argument("--" + name, type=Path, required=True)
+    p.add_argument("--include-attestations", action="store_true",
+                   help="opt-in v2; requires a compatible pinned resolver and clients")
+    p.add_argument("--include-retained-passages", action="store_true",
+                   help="opt-in encrypted v3; only explicitly permitted fragments")
     for command in ("check", "sync"):
         c = sub.add_parser(command)
         c.add_argument("--url", default=os.environ.get("WIKIDEBIA_QUOTE_RECEIPTS_URL") or DEFAULT_URL)
@@ -166,10 +196,13 @@ def main(argv=None):
         args = parser.parse_args(argv)
         if args.command == "publish":
             result = publish(args.project_root, args.resolver_root, args.state,
-                             args.key_file, args.docroot)
+                             args.key_file, args.docroot,
+                             include_attestations=args.include_attestations,
+                             include_retained_passages=args.include_retained_passages,
+                             preserve_existing=not (args.include_attestations or args.include_retained_passages))
         else:
             raw, sha = fetch(args.url, os.environ.get("WIKIDEBIA_QUOTE_RECEIPTS_KEY"))
-            result = {"entries": entries(raw), "bundle_sha256": sha,
+            result = {**counts(raw), "bundle_sha256": sha,
                       "authenticated_and_fresh": True, "publication_authorized": False}
             if args.command == "sync":
                 from wikidebia_quote_auto import import_received
@@ -178,7 +211,8 @@ def main(argv=None):
                                 project / ".state/quote-resolver-code").resolve()
                 state = Path(os.environ.get("WIKIDEBIA_QUOTE_RESOLVER_STATE") or
                              project / ".state/quote-resolver")
-                imported = import_received(project, resolver, state, raw, sha)
+                options = {"allow_retained_passages": True} if "retained_passages" in result else {}
+                imported = import_received(project, resolver, state, raw, sha, **options)
                 result["imported"] = imported
         print(json.dumps(result, sort_keys=True))
     except (ValueError, RuntimeError, OSError, TypeError, KeyError, AttributeError) as exc:

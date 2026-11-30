@@ -13,7 +13,8 @@ from test_wikidebia_quote_bridge import item
 import wikidebia_quote_receipt_relay as relay
 
 KEY = "a" * 64
-RAW = b'{"schema":"synthetic-test-only"}\n'
+RAW = auto.bridge.canonical_json({"schema": relay.BUNDLE_V1,
+    "entries": [{"synthetic": "test-only"}], "rights": "unreviewed", "auto_publish": False}) + b"\n"
 SHA = hashlib.sha256(RAW[:-1]).hexdigest()
 
 
@@ -105,11 +106,12 @@ def test_remote_config_imports_before_lookup_and_blocks_on_failure(tmp_path, mon
         return {"entries": 1}
     def prepare(*a, **kw):
         calls.append("lookup")
-        assert kw["mode"] == "prepared"
+        assert kw["mode"] == "integrated"
         raise auto.bridge.QuoteBridgeError("test_stop_after_transfer")
     monkeypatch.setattr(relay, "fetch", fetch)
     monkeypatch.setattr(auto, "import_bundle", import_bundle)
-    monkeypatch.setattr(auto.runner, "prepare", prepare)
+    monkeypatch.setattr(auto.runner, "SHARED_WAVE_ACTIVE", True)
+    monkeypatch.setattr(auto.runner, "prepare_receipt_first_wave", prepare)
     with pytest.raises(auto.bridge.QuoteBridgeError, match="test_stop_after_transfer"):
         auto.prepare_configured(project, "debate", "work", environ=env)
     assert state.is_dir() and state.stat().st_mode & 0o077 == 0
@@ -130,3 +132,26 @@ def test_pinned_subprocess_creates_private_files(tmp_path):
     assert auto.runner._invoke(script, tmp_path, [], 10) == {}
     for name in ("new.sqlite3", "campaign.lock"):
         assert (tmp_path / name).stat().st_mode & 0o077 == 0
+
+
+def test_legacy_http_endpoint_refuses_retained_text():
+    value = {"schema": relay.BUNDLE_V3, "entries": [], "documentary_attestations": [],
+             "retained_passages": [{"synthetic": "private fragment"}],
+             "rights": "unreviewed", "auto_publish": False}
+    raw = auto.bridge.canonical_json(value) + b"\n"
+    sha = auto.bridge.digest(value)
+    with HTTPServer(("127.0.0.1", 0), relay.handler(bytes.fromhex(KEY), lambda: (raw, sha))) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            try:
+                connection.request("GET", relay.ROUTE, headers={"Authorization": relay.bearer(bytes.fromhex(KEY)),
+                    "X-Wikidebia-Receipt-Nonce": "d"*64})
+                response = connection.getresponse()
+                assert response.status == 503 and response.read() == b""
+            finally:
+                connection.close()
+        finally:
+            server.shutdown()
+            thread.join()

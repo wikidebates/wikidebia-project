@@ -437,3 +437,9 @@ Dans le modèle français `{{Citation}}`, le paramètre canonique facultatif d'a
 - Précise que `auteurs=` / `authors=` est une liste de noms individuels vérifiés, sans mentions de rôle ou coordination de personnes distinctes ; le rendu sépare les noms par une virgule et une espace.
 - Exige des résumés directs et impersonnels, exposant le raisonnement plutôt que l’opinion attribuée d’un auteur, sauf nécessité sémantique ou documentaire.
 - Distingue contrôle de forme et signal de revue contextuelle, sans réécriture automatique, sans nouvelle étape de revue ni changement des textes ou citations historiques verrouillés.
+
+## 1.2.94 — 30 novembre 2026 — réutilisation des citations anglaises préparées
+
+- Conserver le registre privé et les reçus existants ; mutualiser les attestations d'édition et de droits seulement à leur portée documentaire vérifiée. Ne pas recenser rétroactivement les anciens Works.
+- Récupérer mécaniquement les preuves complètes avant le ZIP et la mémoire générique ; ne pas refaire le travail documentaire dans Codex. Réserver les passages incomplets et conserver le brouillon, sans traduction IA de remplacement.
+- Distinguer droits de publication, conservation et transfert. Conserver la vérification fraîche et indépendante, la complétude, les secondes revues de faible ratio, la convergence et l'unicité. Ne pas mesurer ni estimer les crédits sans API.

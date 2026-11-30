@@ -2,7 +2,7 @@
 
 Ce raccordement est une interface documentaire **en lecture seule**, et non une
 nouvelle procédure de publication. Il est testé contre le commit
-`488f05ac1d787a4abd9d9630b3b25eb75648eb53` du dépôt
+`8cdad17e6510e8c2a608de25d8954b8abc6a7f34` du dépôt
 [wikidebia-quote-resolver](https://github.com/wikinuma/wikidebia-quote-resolver).
 
 Les améliorations consolidées du résolveur (routages de chapitres, preuves
@@ -443,7 +443,7 @@ Ne pas modifier les fichiers d'un ZIP déjà commencé sans suivre le protocole 
 
 ## Synchronisation privée du registre depuis Codex Cloud
 
-Le mode recommandé est le fichier statique chiffré et authentifié (AES-256-GCM avec clé dérivée par HKDF). Un timer Debian publie atomiquement, toutes les cinq minutes, uniquement le ciphertext du bundle de reçus. Aucun hôte virtuel supplémentaire, reverse proxy, serveur Python permanent, SQLite public, dépôt Git de reçus ou texte de citation. Le client HTTPS vérifie l'authenticité, l'intégrité et l'âge authentifié (maximum 30 minutes, tolérance horloge future 60 secondes). Une copie ancienne peut être rejouée dans cette fenêtre; ce n'est pas une preuve de disponibilité de la toute dernière décision. La taille et la date du ciphertext restent publiques. Un échec bloque avant la recherche; aucune base vide de substitution.
+Le mode recommandé est le fichier statique chiffré et authentifié (AES-256-GCM avec clé dérivée par HKDF). Un timer Debian publie atomiquement, toutes les cinq minutes, uniquement le ciphertext du bundle de reçus. Aucun hôte virtuel supplémentaire, reverse proxy, serveur Python permanent, SQLite public, dépôt Git de reçus ou texte de citation en clair. Le client HTTPS vérifie l'authenticité, l'intégrité et l'âge authentifié (maximum 30 minutes, tolérance horloge future 60 secondes). Une copie ancienne peut être rejouée dans cette fenêtre; ce n'est pas une preuve de disponibilité de la toute dernière décision. La taille et la date du ciphertext restent publiques. Un échec bloque avant la recherche; aucune base vide de substitution.
 
 Une fois le timer et l'espace web configurés (voir [installation](../deploy/README_QUOTE_RECEIPTS.md)), configurer seulement `WIKIDEBIA_QUOTE_RECEIPTS_KEY` dans l'environnement autorisé de Codex et exécuter le script d'installation du checkout épinglé. Le chemin par défaut est `.state/quote-resolver-code`, l'adresse par défaut `https://fr.wikidebates.org/wikidebia-quote-receipts.enc`, le cache privé `.state/quote-resolver`. Une URL personnalisée se termine par `/wikidebia-quote-receipts.enc`; utiliser `WIKIDEBIA_QUOTE_RECEIPTS_TRANSPORT=encrypted_snapshot` si nécessaire. Les installations historiques du relais dynamique avec URL explicite sans extension .enc restent compatibles (transport private_https). Ne pas combiner les transports. La clé ne doit jamais être affichée ni transmise au serveur HTTP.
 
@@ -460,3 +460,159 @@ Le téléchargement authentifié et le contrôle de fraîcheur restent obligatoi
 Pendant la campagne anticipée, privilégier la configuration explicite `WIKIDEBIA_QUOTE_RESOLVER_MODE=prepared` pour éviter toute recherche nouvelle de correspondance dans Codex. Le défaut général `integrated` reste inchangé pour les installations qui souhaitent la recherche ciblée. Ce choix ne dispense pas des revalidations mécaniques ni des attestations manquantes. Voir la feuille de route consolidée dans `docs/PROPOSED_PUBLISHED_QUOTE_CONTRACT.md`.
 
 Les compteurs du rapport distinguent les occurrences MIA admissibles au parcours, les consultations de reçus, les occurrences confiées à la recherche intégrée (`correspondence_search_requested_occurrences`), les candidats revalidés, les requêtes mécaniques et les preuves complètes reprises. Un dispatch de recherche n'est pas une mesure du nombre de recherches effectivement nécessaires à l'intérieur du résolveur. Les compteurs ne mesurent pas les appels ou crédits de Codex.
+
+### Transport enrichi V2
+
+Le fichier statique chiffré, la clé et le contrat d'authentification/fraîcheur
+restent les mêmes. Le client distingue les enveloppes canoniques V1, V2 et V3 et
+rapporte séparément les nombres de reçus et d'attestations. Pour v2, un import
+identique peut être évité uniquement si les deux tables complètes concordent
+exactement sous le verrou de campagne ; toute absence, modification ou
+attestation locale supplémentaire fait repasser par l'import épinglé. Cette
+égalité n'est ni une nouvelle revue documentaire ni une preuve de droits.
+
+L'émission v2 est optionnelle (`publish --include-attestations`) et exige
+un résolveur épinglé compatible, les clients mis à jour et une décision
+autorisant ce transfert privé. Le pin du client est mis à jour ; le timer
+V1 existant n'est pas modifié automatiquement. Son export sans texte peut
+continuer avec l'ancien objet épinglé, si le nouveau manque. N'activer
+V2 ou V3 qu'après mise à jour de tous les clients et du producteur. Le relais HTTP historique reste v1. Les
+reçus v1 et le contrat de recherche restent inchangés. Un instantané v2
+déjà publié ne peut pas être écrasé par une émission v1 involontaire.
+Aucun passage textuel supplémentaire ni droit de publication n'est transféré
+par cette évolution ; les notes doivent respecter la confidentialité et ne
+pas contenir de citations. Un registre distant déjà enrichi ne peut pas
+être remplacé par un V1 pour la préparation portable.
+
+### Projection portable avec registre enrichi
+
+Le consommateur construit une seule requête privée par lot de candidats
+revalidés, sans texte de citation. Le résolveur épinglé renvoie
+les preuves dédupliquées et les reçus d'origine. Le kit vérifie les
+empreintes et la couverture du lot puis recalcule le dossier de revue à
+partir des attestations originales ; le validateur peut refaire ce calcul
+sans importer le kit ou le résolveur. La projection bibliographique
+annoncée par le producteur n'est pas autoritative. Les données propres au
+passage (page et localisation) restent distinctes.
+
+Ce contrat exige l'empreinte de la politique du site cible
+fournie par le consommateur de confiance, et la date UTC de vérification.
+La première projection automatique est limitée aux droits documentaires
+explicitement applicables à tous les passages et dont les conditions sont
+représentables ; elle ne couvre pas les exceptions contextuelles. Le
+contexte de consultation est lié au verrou français et ne constitue pas
+le contexte final du texte anglais. L'enveloppe portable conserve les
+attestations et leurs reçus d'origine ; ne pas extraire la seule revue v1
+pour contourner cette conservation. Une preuve absente, concurrente,
+expirée, incompatible ou non représentable reste en attente.
+
+La projection est disponible dans le parcours courant. Elle est déclenchée
+avant le premier ZIP uniquement avec une base locale enrichie ou un import
+V2/V3 vérifié. Le bilan `documentary_registry_status` vaut `available` ou
+`legacy_receipts_only`. Un V1 seul laisse le parcours historique de preuve
+locale, sans prétendre fournir les droits ni déclencher de nouvelle revue
+spontanée. L'empreinte de politique est calculée à partir
+du périmètre versionné du site anglais (CC BY-SA 4.0, page publique
+https://en.wikidebates.org/wiki/Wikidebates:Copyrights ; compatibilité,
+attribution et conditions requises), et non choisie par la preuve.
+Un dossier portable complet évite la création d'une fiche de revue
+supplémentaire ; il conserve `documentary_proof` dans la preuve de citation
+existante. Le sélecteur exige l'empreinte issue de la consultation courante
+et ne réutilise pas un ancien dossier portable à la place de celle-ci.
+Une décision contraire, expirée ou concurrente du registre bloque aussi
+la récupération automatique d'une preuve locale ; l'absence seule ne
+l'invalide pas. Les travaux existants, retraits et secondes revues de
+faible ratio restent intacts.
+
+Le validateur recalcule la projection depuis les attestations conservées,
+leur portée et la politique épinglée ; la validité temporelle est
+contrôlée à la date UTC courante. Une consultation groupée du registre local compare les preuves retenues
+à son état courant avant la finalisation, l'application et la préparation
+de la publication. Avant les premières écritures anglaises ou leur reprise,
+le registre est en outre synchronisé par le transport privé configuré
+(si distant, V2 ou V3 exigé). Une décision absente, différente ou concurrente
+interdit de poursuivre ; un changement du seul jour de consultation ne
+modifie pas les verrous. Les revues historiques sans preuve portable et
+les reprises strictement en lecture seule restent hors de ce contrôle.
+Aucune recherche de passage, nouvelle attestation ni réécriture des
+preuves signées n'est déclenchée. Un refus doit être traité hors Codex. Le test inter-dépôts utilise la politique épinglée
+mais uniquement des attestations fictives. Le timer de distribution
+reste V1 tant que sa migration explicite n'a pas été effectuée.
+Aucune décision réelle de droits ni
+autorisation de publication n'en résulte.
+
+### Brouillon anglais en attente documentaire
+
+Lorsque des correspondances ont été revalidées mais ne peuvent pas encore
+être sélectionnées, le contexte en lecture seule
+`reports/en_quote_documentary_pending.json` indique les identifiants et
+empreintes de ces candidats. Codex traduit les autres champs sans toucher
+aux lignes de citations déclarées. Le réimport conserve les deux fichiers
+éditables en brouillon, avec le statut `quote_documentary_required` ; il
+ne finalise pas la revue et n'avance pas les écritures. La couverture des
+citations, les sources françaises et les preuves déjà sélectionnées restent
+contrôlées. Il ne faut pas déclarer prématurément les attestations globales.
+
+Après enregistrement des preuves manquantes hors Codex, la reprise du même
+workflow vérifie le reçu local, les empreintes du brouillon et des sources,
+le contexte et le verrou français. Elle consulte uniquement les candidats
+conservés et n'effectue pas une nouvelle recherche de correspondance.
+Si tous les dossiers portables sont admissibles et non concurrents, les
+citations sont sélectionnées mécaniquement dans le brouillon conservé et
+un nouveau ZIP est produit avec `reports/en_quote_documentary_resume.json`.
+Ne compléter que les attestations encore manquantes, notamment les secondes
+revues explicitement requises ; ne pas recommencer la traduction. Sinon,
+le brouillon reste en attente. Le traitement des droits contextuels ou des
+refus ne devient pas une traduction IA implicite. Ce parcours suppose un
+registre enrichi disponible et le workflow de haut niveau ; les anciens
+Works et le V1 seul conservent leur contrat.
+
+### Fragments autorisés au transfert : V3
+
+Le format V3 ajoute uniquement les fragments anglais sélectionnés dont
+une attestation de rétention en vigueur autorise explicitement la
+conservation durable et le transfert chiffré. Les droits de publication
+ne suffisent pas. V1 et V2 ne contiennent toujours pas ces textes.
+L'option producteur `publish --include-retained-passages` réutilise
+l'instantané AES-GCM, la clé, l'URL et la même base SQLite ; elle implique
+les attestations V2 et ne doit pas être activée avant la migration
+coordonnée. Le relais HTTPS historique ne sert pas V3.
+
+La synchronisation de l'instantané authentifié peut importer ces fragments
+via le producteur épinglé compatible. Une importation locale générique
+ne les accepte pas implicitement. Une décision de rétention contraire
+dans le registre de destination empêche de stocker le texte correspondant ;
+elle est conservée. Les compteurs de transfert ne comportent aucun texte.
+Le cache d'import exige l'égalité des reçus, attestations et fragments
+transférés avant de sauter une importation identique. Une nouvelle
+attestation contraire retire le passage de la table logique ; la
+suppression de toutes les anciennes copies et sauvegardes n'est pas
+garantie.
+
+Le cache permet la réutilisation des fragments exacts dans le handoff ;
+il ne remplace pas la revalidation fraîche du document anglais ni la
+vérification du verrou français. Le nouveau pin est compatible V3 ; le
+timer n'émet V3 que sur décision explicite après migration des clients.
+Aucune donnée réelle n'est transférée par les tests.
+
+### Préparation groupée d'un Work
+
+L'option interne `SHARED_WAVE_ACTIVE` raccorde l'automatisation au
+nouveau `prepare-wave` du résolveur. Le kit conserve les demandes de
+200 occurrences au maximum et leurs handoffs individuels. Une seule
+invocation partage l'auditeur frais et le chargeur des révisions épinglées
+pendant ce Work : toutes les consultations des reçus précèdent les
+recherches intégrées, réservées aux manques exacts. L'index de recherche
+n'est ouvert que s'il existe des manques dans le mode intégré. La
+matérialisation des modules et, en mode intégré, des données de recherche
+ne se fait qu'une fois ; même si tout est déjà disponible, les données
+de recherche sont extraites du pin mais l'index n'est pas ouvert.
+
+Le kit contrôle le résumé privé, les empreintes de tous les handoffs,
+les budgets cumulatifs, le sous-ensemble autorisé et le verrou français.
+Le délai maximal de cette invocation groupée est 1 800 secondes.
+Aucune conservation de fraîcheur entre invocations ou Works, aucune
+nouvelle recherche sur un reçu non revalidé, aucune attestation implicite.
+Le parcours de préparation explicite par lots reste disponible. Le
+parcours automatique utilise le nouveau pin ; exécuter le setup existant
+pour disposer de cet objet Git si nécessaire.

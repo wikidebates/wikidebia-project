@@ -10,7 +10,10 @@ from test_wikidebia_quote_bridge import item
 import wikidebia_quote_receipt_snapshot as snapshot
 
 KEY = "a" * 64
-RAW = b'{"entries":[{"synthetic":"private-fixture"}]}\n'
+RAW = auto.bridge.canonical_json({
+    "schema": snapshot.relay.BUNDLE_V1, "entries": [{"synthetic": "private-fixture"}],
+    "rights": "unreviewed", "auto_publish": False,
+}) + b"\n"
 SHA = hashlib.sha256(RAW[:-1]).hexdigest()
 NOW = 1800000000
 
@@ -84,7 +87,7 @@ def test_atomic_ciphertext_only_and_preserve_old_on_export_failure(tmp_path, mon
     key = private / "key"
     key.write_text(KEY)
     key.chmod(0o600)
-    monkeypatch.setattr(snapshot.relay, "export", lambda *a: (RAW, SHA))
+    monkeypatch.setattr(snapshot.relay, "export", lambda *a, **kw: (RAW, SHA))
     result = snapshot.publish(project, resolver, state, key, web)
     target = web / snapshot.FILENAME
     old = target.read_bytes()
@@ -94,7 +97,7 @@ def test_atomic_ciphertext_only_and_preserve_old_on_export_failure(tmp_path, mon
     snapshot.publish(project, resolver, state, key, web)
     current = target.read_bytes()
     assert current != old
-    def broken(*a):
+    def broken(*a, **kw):
         raise RuntimeError("simulated export failure")
     monkeypatch.setattr(snapshot.relay, "export", broken)
     with pytest.raises(RuntimeError):
@@ -137,12 +140,13 @@ def test_key_only_configuration_sync_before_lookup(tmp_path, monkeypatch):
         calls.append("import")
         return {"entries": 1}
     def prepare(*a, **kw):
-        assert kw["mode"] == "prepared"
+        assert kw["mode"] == "integrated"
         calls.append("lookup")
         raise auto.bridge.QuoteBridgeError("test_stop")
     monkeypatch.setattr(snapshot, "fetch", fetch)
     monkeypatch.setattr(auto, "import_bundle", import_bundle)
-    monkeypatch.setattr(auto.runner, "prepare", prepare)
+    monkeypatch.setattr(auto.runner, "SHARED_WAVE_ACTIVE", True)
+    monkeypatch.setattr(auto.runner, "prepare_receipt_first_wave", prepare)
     with pytest.raises(auto.bridge.QuoteBridgeError, match="test_stop"):
         auto.prepare_configured(project, "debate", "work", environ={"WIKIDEBIA_QUOTE_RECEIPTS_KEY": KEY})
     assert calls == ["fetch", "import", "lookup"]
@@ -157,7 +161,7 @@ def test_key_only_configuration_sync_before_lookup(tmp_path, monkeypatch):
 
 
 def test_fresh_empty_registry_is_refused_before_import():
-    raw = b'{"entries":[]}\n'
+    raw = auto.bridge.canonical_json({**json.loads(RAW), "entries": []}) + b"\n"
     blob = snapshot.seal(raw, hashlib.sha256(raw[:-1]).hexdigest(), KEY, now=NOW)
     class Response(io.BytesIO):
         status = 200
@@ -186,3 +190,178 @@ def test_explicit_sync_no_work_no_retrieval(tmp_path, monkeypatch, capsys):
     result = json.loads(capsys.readouterr().out)
     assert calls == ["import"] and result["imported"]["inserted"] == 1
     assert result["authenticated_and_fresh"] and not result["publication_authorized"]
+
+
+def enriched():
+    value = {**json.loads(RAW), "schema": snapshot.relay.BUNDLE_V2,
+             "documentary_attestations": [{"synthetic": "private-documentary-fixture"}]}
+    raw = auto.bridge.canonical_json(value) + b"\n"
+    return raw, hashlib.sha256(raw[:-1]).hexdigest()
+
+
+def test_enriched_snapshot_reuses_same_key_and_rejects_downgrade(tmp_path, monkeypatch):
+    project, resolver, state, web, private = [tmp_path / x for x in
+                                             ("project", "resolver", "state", "web", "private")]
+    for p in (project, resolver, state, web, private):
+        p.mkdir(mode=0o700)
+    key = private / "key"
+    key.write_text(KEY)
+    key.chmod(0o600)
+    raw, sha = enriched()
+    calls = []
+    def export(*a, include_attestations=False):
+        calls.append(include_attestations)
+        return (raw, sha) if include_attestations else (RAW, SHA)
+    monkeypatch.setattr(snapshot.relay, "export", export)
+    snapshot.publish(project, resolver, state, key, web)
+    summary = snapshot.publish(project, resolver, state, key, web, include_attestations=True)
+    blob = (web / snapshot.FILENAME).read_bytes()
+    assert summary["entries"] == summary["attestations"] == 1
+    assert b"private-documentary-fixture" not in blob
+    assert snapshot.unseal(blob, KEY) == (raw, sha)
+    assert snapshot.counts(raw) == {"entries": 1, "attestations": 1}
+    class Response(io.BytesIO):
+        status = 200
+        headers = {}
+    class Opener:
+        def open(self, req, timeout):
+            return Response(blob)
+    assert snapshot.fetch(snapshot.DEFAULT_URL, KEY, opener=Opener()) == (raw, sha)
+    with pytest.raises(snapshot.relay.bridge.QuoteBridgeError, match="downgrade_refused"):
+        snapshot.publish(project, resolver, state, key, web)
+    assert (web / snapshot.FILENAME).read_bytes() == blob
+    assert calls == [False, True]
+
+
+@pytest.mark.parametrize("fault", ["unknown_schema", "missing_attestations", "wrong_type",
+                                  "unexpected_field", "noncanonical", "too_many", "auto_publish"])
+def test_authenticated_but_invalid_enriched_envelope_refused(monkeypatch, fault):
+    raw, _ = enriched()
+    value = json.loads(raw)
+    if fault == "unknown_schema":
+        value["schema"] = "unknown"
+    elif fault == "missing_attestations":
+        del value["documentary_attestations"]
+    elif fault == "wrong_type":
+        value["documentary_attestations"] = {}
+    elif fault == "unexpected_field":
+        value["unexpected"] = True
+    elif fault == "too_many":
+        monkeypatch.setattr(snapshot.relay, "MAX_ENTRIES", 1)
+    elif fault == "auto_publish":
+        value["auto_publish"] = True
+    raw = (json.dumps(value).encode() if fault == "noncanonical"
+           else auto.bridge.canonical_json(value)) + b"\n"
+    blob = snapshot.seal(raw, hashlib.sha256(raw[:-1]).hexdigest(), KEY, now=NOW)
+    class Response(io.BytesIO):
+        status = 200
+        headers = {}
+    class Opener:
+        def open(self, req, timeout):
+            return Response(blob)
+    with pytest.raises(snapshot.relay.bridge.QuoteBridgeError, match="bundle_envelope"):
+        snapshot.fetch(snapshot.DEFAULT_URL, KEY, opener=Opener(), now=NOW)
+
+
+def retained_bundle():
+    value = {**json.loads(enriched()[0]), "schema": snapshot.relay.BUNDLE_V3,
+             "retained_passages": [{"synthetic": "private-english-fragment"}]}
+    raw = auto.bridge.canonical_json(value) + b"\n"
+    return raw, auto.bridge.digest(value)
+
+
+def test_v3_snapshot_uses_same_key_and_refuses_both_downgrades(tmp_path, monkeypatch):
+    project, resolver, state, web, private = [tmp_path / x for x in
+                                             ("project", "resolver", "state", "web", "private")]
+    for path in (project, resolver, state, web, private):
+        path.mkdir(mode=0o700)
+    key = private / "key"
+    key.write_text(KEY)
+    key.chmod(0o600)
+    raw, sha = retained_bundle()
+    calls = []
+    def export(*args, include_attestations=False, include_retained_passages=False):
+        calls.append((include_attestations, include_retained_passages))
+        return (raw, sha) if include_retained_passages else (enriched() if include_attestations else (RAW, SHA))
+    monkeypatch.setattr(snapshot.relay, "export", export)
+    snapshot.publish(project, resolver, state, key, web, include_attestations=True)
+    result = snapshot.publish(project, resolver, state, key, web, include_retained_passages=True)
+    blob = (web / snapshot.FILENAME).read_bytes()
+    assert result["retained_passages"] == 1 and result["attestations"] == 1
+    assert b"private-english-fragment" not in blob
+    assert snapshot.unseal(blob, KEY) == (raw, sha)
+    for opts in ({}, {"include_attestations": True}):
+        with pytest.raises(auto.bridge.QuoteBridgeError, match="downgrade_refused"):
+            snapshot.publish(project, resolver, state, key, web, **opts)
+        assert (web / snapshot.FILENAME).read_bytes() == blob
+    assert calls == [(True, False), (True, True)]
+
+
+@pytest.mark.parametrize("fault", ["missing_fragments", "wrong_type", "wrong_schema", "limit"])
+def test_authenticated_invalid_v3_envelope_rejected(monkeypatch, fault):
+    value = json.loads(retained_bundle()[0])
+    if fault == "missing_fragments":
+        del value["retained_passages"]
+    elif fault == "wrong_type":
+        value["retained_passages"] = {}
+    elif fault == "wrong_schema":
+        value["schema"] = snapshot.relay.BUNDLE_V2
+    else:
+        monkeypatch.setattr(snapshot.relay, "MAX_ENTRIES", 2)
+    raw = auto.bridge.canonical_json(value) + b"\n"
+    blob = snapshot.seal(raw, auto.bridge.digest(value), KEY, now=NOW)
+    class Response(io.BytesIO):
+        status = 200
+        headers = {}
+    class Opener:
+        def open(self, req, timeout):
+            return Response(blob)
+    with pytest.raises(auto.bridge.QuoteBridgeError, match="bundle_envelope"):
+        snapshot.fetch(snapshot.DEFAULT_URL, KEY, opener=Opener(), now=NOW)
+
+
+def test_v3_sync_explicitly_permits_private_text_import(tmp_path, monkeypatch, capsys):
+    raw, sha = retained_bundle()
+    monkeypatch.setenv("WIKIDEBIA_QUOTE_RECEIPTS_KEY", KEY)
+    monkeypatch.setattr(snapshot, "fetch", lambda *a: (raw, sha))
+    calls = []
+    def receive(project, resolver, state, received, digest, *, allow_retained_passages=False):
+        assert received == raw and digest == sha and allow_retained_passages is True
+        calls.append("import")
+        return {"retained_passages": 1, "retained_inserted": 1, "auto_publish": False}
+    monkeypatch.setattr(auto, "import_received", receive)
+    assert snapshot.main(["sync", "--project-root", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "private-english-fragment" not in out
+    assert json.loads(out)["retained_passages"] == 1
+    assert calls == ["import"]
+
+
+def test_installed_timer_keeps_explicitly_migrated_format_without_upgrading_by_itself(tmp_path, monkeypatch, capsys):
+    project, resolver, state, web, private = [tmp_path / x for x in
+                                             ("project", "resolver", "state", "web", "private")]
+    for path in (project, resolver, state, web, private):
+        path.mkdir(mode=0o700)
+    key = private / "key"
+    key.write_text(KEY)
+    key.chmod(0o600)
+    calls = []
+    def export(*args, include_attestations=False, include_retained_passages=False):
+        calls.append((include_attestations, include_retained_passages))
+        return retained_bundle() if include_retained_passages else (enriched() if include_attestations else (RAW, SHA))
+    monkeypatch.setattr(snapshot.relay, "export", export)
+    args = ["publish", "--project-root", str(project), "--resolver-root", str(resolver),
+            "--state", str(state), "--docroot", str(web), "--key-file", str(key)]
+    for flags, schema in (([], snapshot.relay.BUNDLE_V1),
+                          (["--include-attestations"], snapshot.relay.BUNDLE_V2),
+                          ([], snapshot.relay.BUNDLE_V2),
+                          (["--include-retained-passages"], snapshot.relay.BUNDLE_V3),
+                          ([], snapshot.relay.BUNDLE_V3)):
+        assert snapshot.main(args + flags) == 0
+        capsys.readouterr()
+        raw, _ = snapshot.unseal((web / snapshot.FILENAME).read_bytes(), KEY)
+        assert json.loads(raw)["schema"] == schema
+    assert calls == [(False, False), (True, False), (True, False), (True, True), (True, True)]
+    assert snapshot.main(args + ["--include-attestations"]) == 1
+    assert "downgrade_refused" in capsys.readouterr().out
+

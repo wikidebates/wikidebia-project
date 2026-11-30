@@ -1,8 +1,8 @@
-Wikidéb’IA Validator 0.4.110 — rapport de tests
+Wikidéb’IA Validator 0.4.111 — rapport de tests
 
-Tests pytest : 1217 réussis
-Norme active : 1.2.93
-Kit recommandé : 2.16.52
+Tests pytest : 1233 réussis
+Norme active : 1.2.94
+Kit recommandé : 2.16.53
 
 Render preflight historical evidence : PASSED ; provenance historique et contenu nouveau restent distingués.
 Keyword multiword exception : PASSED ; une exception contrôlée autorise la locution longue sans désactiver l’atomicité.
@@ -23,6 +23,14 @@ Lieu d’édition et lien documentaire : 6 tests nouveaux depuis 0.4.108, dont 5
 
 Liste d’auteurs et voix directe des résumés : 3 nouveaux tests. Suite du validateur réussie (1215 tests, CI sur 1da2eaa9039689d10164ce8b9b59f77220f91246). Le contrôle de livraison intégrale est requis sur l’arbre final avant fusion.
 
+Projection documentaire portable expérimentale : 14 nouveaux cas synthétiques de projection, contrôle indépendant et rejet des portées, crédits, conditions, dates ou dossiers incompatibles, même après recalcul des empreintes. Compteur candidat 1229 à confirmer par CI ; aucune preuve documentaire ou juridique réelle.
+
+Conservation portable dans le verrou : deux nouveaux cas synthétiques (politique épinglée, refus de modification, expiration et audit explicite de retrait). Compteur candidat 1231 à confirmer par CI complète.
+
+Activation du contrat portable et norme 1.2.94 : compteur 1231 inchangé. Le lot précédent a passé la CI complète ; nouvelle validation requise pour la livraison coordonnée.
+
 Résumés de suppressions relationnelles : 1 nouveau test vérifie le contexte scellé et le rejet d'un résumé générique. Compteur candidat 1216 à confirmer par la CI intégrale ; aucune publication réelle.
 
 Résumés de changement de titre : 1 test supplémentaire vérifie le rejet d’une mise à jour générique pour un lien vers un argument renommé. Compteur candidat 1217 à confirmer par la CI intégrale ; aucune publication réelle.
+
+Réconciliation des deux chantiers : 1233 tests attendus sur l'arbre commun ; CI intégrale et export requis avant fusion.
