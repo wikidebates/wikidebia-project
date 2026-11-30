@@ -296,9 +296,11 @@ EDIT_SUMMARY_POLICIES = {
     "english_translation_creation",
     "content_diff_v1",
     "content_diff_relations_v2",
+    "content_diff_titles_v3",
     "french_interlanguage_addition",
     "canonical_title_move_v1",
     "canonical_title_move_relations_v2",
+    "canonical_title_move_titles_v3",
     "merge_redirect_v1",
     "retirement_v1",
 }
@@ -629,12 +631,133 @@ def relation_removal_summary(language: str, family: str, count: int, reason: str
     return f"{prefix}{label} ({reason})"
 
 
+
+def _relation_title_events(old_text: str, new_text: str, language: str,
+                           page_type: str, renames: dict[str, str]) -> list[dict[str, Any]]:
+    """Compare retained occurrences, matching exact pairs before retitled ones."""
+    def rows(text: str, parameter: str, template: str, displayed: str) -> Counter:
+        _, _, params = top_level_parameter_map(text, language, page_type)
+        values = {normalize_key(k): v for k, v in params.items()}
+        return Counter(
+            (call.get("page").strip(), call.get(displayed).strip())
+            for call in iter_templates(values.get(normalize_key(parameter), ""))
+            if normalize_key(call.name) == normalize_key(template) and call.get("page").strip()
+        )
+
+    events = []
+    for parameter, template, displayed in RELATION_PARAMETER_LAYOUT[(language, page_type)]:
+        old, new = rows(old_text, parameter, template, displayed), rows(new_text, parameter, template, displayed)
+        before, after = old - new, new - old
+        # Prefer an unchanged target or label before pairing the remaining
+        # occurrences of the same attested logical argument.
+        for priority in (0, 1, 2):
+            for (old_target, old_label), _ in sorted(before.items()):
+                for (new_target, new_label), _ in sorted(after.items()):
+                    old_key, new_key = _relation_target_key(old_target), _relation_target_key(new_target)
+                    if new_key not in {old_key, renames.get(old_key, old_key)}:
+                        continue
+                    if priority == 0 and old_target != new_target:
+                        continue
+                    if priority == 1 and old_label != new_label:
+                        continue
+                    count = min(before[(old_target, old_label)], after[(new_target, new_label)])
+                    if not count:
+                        continue
+                    before[(old_target, old_label)] -= count
+                    after[(new_target, new_label)] -= count
+                    for kind, previous, current in (
+                        ("canonical_title", old_target, new_target),
+                        ("displayed_title", old_label, new_label),
+                    ):
+                        if previous != current:
+                            events.append({
+                                "parameter": parameter, "kind": kind, "before": previous,
+                                "after": current, "old_target": old_target, "new_target": new_target,
+                                "count": count,
+                            })
+    return events
+
+
+def _title_event_key(event: dict[str, Any]) -> str:
+    return json.dumps([event[k] for k in ("parameter", "kind", "old_target", "new_target", "before", "after")],
+                      ensure_ascii=False, separators=(",", ":"))
+
+
+def _title_change_reason(language: str, before: str, after: str, rationale: str = "") -> str:
+    if rationale.strip():
+        return " ".join(rationale.split())
+    if before != after and split_title_ligatures(before) == after:
+        return "dissociation des ligatures" if language == "fr" else "ligature expansion"
+    if before != after and " ".join(before.replace("_", " ").split()) == " ".join(after.replace("_", " ").split()):
+        return "normalisation du titre" if language == "fr" else "title normalization"
+    return "motif non documenté" if language == "fr" else "reason not documented"
+
+
+def _compact_title_reason(reasons: list[str], limit: int = 105) -> str:
+    # The complete, unabridged rationale remains in the signed plan.
+    text = "; ".join(dict.fromkeys(reasons))
+    if len(text) > limit:
+        # Avoid displaying a partial wikilink in a MediaWiki summary.
+        text = re.sub(r"\[\[([^\[\]]+)\]\]", r"\1", text)
+        if len(text) > limit:
+            text = text[:limit].rsplit(" ", 1)[0].rstrip(" ;,:") + "…"
+    return text
+
+
+def _relation_title_summary_parts(events: list[dict[str, Any]], language: str,
+                                  context: dict[str, Any], *, compact: bool = False) -> tuple[list[str], set[str]]:
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for event in events:
+        groups.setdefault((event["parameter"], event["kind"]), []).append(event)
+    parts, handled = [], set()
+    for (parameter, kind), group in groups.items():
+        handled.add(parameter)
+        count = sum(event["count"] for event in group)
+        singular, plural = _RELATION_REMOVAL_LABELS[language][_RELATION_FAMILIES[parameter]]
+        qualifier = singular if count == 1 else f"{'de' if language == 'fr' else 'of'} {count} {plural}"
+        reasons = [
+            _title_change_reason(language, event["before"], event["after"],
+                                 str(context.get("title_reasons", {}).get(_title_event_key(event), "")))
+            for event in group
+        ]
+        reason = _compact_title_reason(reasons, 45 if compact else 105)
+        if kind == "canonical_title":
+            label = (f"Actualisation du lien {qualifier} après renommage" if count == 1 else
+                     f"Actualisation des liens {qualifier} après renommage") if language == "fr" else (
+                     f"Update of the link {qualifier} after rename" if count == 1 else
+                     f"Update of the links {qualifier} after rename")
+            if count == 1 and not compact and len(group[0]["after"]) <= 120:
+                label += (" vers " if language == "fr" else " to ") + f"[[{group[0]['after']}]]"
+        else:
+            label = (f"Modification du titre affiché {qualifier}" if count == 1 else
+                     f"Modification des titres affichés {qualifier}") if language == "fr" else (
+                     f"Change of the displayed title {qualifier}" if count == 1 else
+                     f"Change of the displayed titles {qualifier}")
+        parts.append(f"{label} ({reason})")
+    return parts, handled
+
+
+def _canonical_title_summary(language: str, rename: dict[str, Any], *, compact: bool = False) -> str:
+    before, after = rename["old_title"], rename["new_title"]
+    reason = _title_change_reason(language, before, after, str(rename.get("reason") or ""))
+    label = "Renommage du titre canonique" if language == "fr" else "Canonical-title rename"
+    if before != after and split_title_ligatures(before) == after:
+        label = "Correction orthographique du titre canonique" if language == "fr" else "Spelling correction of the canonical title"
+    # MediaWiki's move log already records both exact page names. The reason
+    # is still explicit in the history even when the move also edits content.
+    return f"{label} ({_compact_title_reason([reason], 45 if compact else 105)})"
+
+
 def relation_diff_edit_summary(old_text: str, new_text: str, language: str, page_type: str,
                                context: dict[str, Any], *, move: bool = False) -> str:
     """Render a signed removal-aware diff; the executor recalculates the counts."""
     removed = _removed_relation_targets(old_text, new_text, language, page_type, context["renames"])
-    if not removed:
-        raise UpdateError("Politique de suppression relationnelle sans suppression effective")
+    title_aware = "title_reasons" in context
+    events = _relation_title_events(old_text, new_text, language, page_type, context["renames"]) if title_aware else []
+    title_parts, title_parameters = _relation_title_summary_parts(events, language, context)
+    page_rename = context.get("page_rename") if title_aware and move else None
+    if not removed and not title_parts and not page_rename:
+        raise UpdateError("Politique de diff relationnel sans suppression ni changement de titre effectif")
     parts = []
     for parameter, counts in removed.items():
         grouped = Counter()
@@ -644,15 +767,22 @@ def relation_diff_edit_summary(old_text: str, new_text: str, language: str, page
         for reason, count in grouped.items():
             parts.append(relation_removal_summary(language, _RELATION_FAMILIES[parameter], count, reason))
     # Preserve unrelated edits without hiding a removal inside 'Mise à jour'.
-    changed = set(changed_top_level_parameters(old_text, new_text, language, page_type)) - set(removed)
+    changed = set(changed_top_level_parameters(old_text, new_text, language, page_type)) - set(removed) - title_parameters
     groups = _summary_groups(language, page_type, changed)
     if groups:
         parts.append(("Mise à jour " if language == "fr" else "Update to ") + _join_summary_items(groups, language))
-    if move:
-        parts.insert(0, "Renommage du titre canonique" if language == "fr" else "Canonical-title rename")
-    summary = "; ".join(parts)
+    def render(compact: bool = False) -> str:
+        titles = _relation_title_summary_parts(events, language, context, compact=compact)[0] if compact else title_parts
+        result = [*titles, *parts]
+        if move:
+            result.insert(0, _canonical_title_summary(language, page_rename, compact=compact) if page_rename else (
+                "Renommage du titre canonique" if language == "fr" else "Canonical-title rename"))
+        return "; ".join(result)
+    summary = render()
+    if title_aware and len(summary) > 500:
+        summary = render(compact=True)
     if len(summary) > 500:
-        raise UpdateError("Résumé des suppressions relationnelles trop long : préciser des motifs éditoriaux concis")
+        raise UpdateError("Résumé des modifications structurelles trop long : préciser des motifs éditoriaux concis")
     return summary
 
 
@@ -2088,6 +2218,42 @@ class RemoteUpdatePlanner:
         return f"Ajout du lien interlangue vers la page anglaise : [[:en:{title}|{title}]]"
 
 
+
+    def _review_title_rationales(self, language: str) -> dict[tuple[str, str, str, str], str]:
+        """Read a finalized review once, never infer a rationale from a title alone."""
+        if language != "fr":
+            return {}
+        cached = getattr(self, "_review_title_rationale_cache", None)
+        if cached is not None:
+            return cached
+        reasons = {}
+        for name in ("graph_title_review.json", "page_metadata_review.json"):
+            path = self.corpus_root / "reviews" / "fr" / name
+            if not path.is_file():
+                continue
+            review = load_json(path)
+            if review.get("status") != "approved" or not review.get("review_sha256"):
+                continue
+            if review.get("debate_id") != self.debate_id:
+                raise UpdateError("Revue de titres rattachée à un autre débat")
+            unsigned = {k: v for k, v in review.items() if k != "review_sha256"}
+            encoded = json.dumps(unsigned, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+            if hashlib.sha256(encoded).hexdigest() != review["review_sha256"]:
+                raise UpdateError("Empreinte de revue de titres divergente")
+            sources = {str(item.get("entity_id")): item.get("source") or {} for item in review.get("items") or []}
+            for final in review.get("final_values") or []:
+                pid = str(final.get("entity_id") or "")
+                source = sources.get(pid, {})
+                for field in ("canonical_title", "displayed_title"):
+                    before, after = source.get(field), final.get(field)
+                    reason = (final.get("rationales") or {}).get(field)
+                    if (isinstance(before, str) and isinstance(after, str) and before != after
+                            and (final.get("decisions") or {}).get(field) == "change"
+                            and isinstance(reason, str) and reason.strip()):
+                        reasons[(pid, field, before, after)] = reason.strip()
+        self._review_title_rationale_cache = reasons
+        return reasons
+
     def _apply_relation_removal_summary(self, op: dict[str, Any], old_text: str,
                                         new_text: str, *, move: bool = False) -> bool:
         language = str(op["language"])
@@ -2107,7 +2273,8 @@ class RemoteUpdatePlanner:
             and _relation_target_key(self.new_pages[key]["title"]) != title
         }
         removed = _removed_relation_targets(old_text, new_text, language, page_type, renames)
-        if not removed:
+        title_events = _relation_title_events(old_text, new_text, language, page_type, renames)
+        if not removed and not title_events and not move:
             return False
         decisions_path = self.corpus_root / "reviews/graph_action_decisions.json"
         decisions = []
@@ -2159,8 +2326,29 @@ class RemoteUpdatePlanner:
                         reason = ("doublon avec " if language == "fr" else "duplicate of ") + f"[[{target['title']}]]" + (f" ; {reason}" if reason else "")
                 if reason:
                     reasons[parameter][title] = reason
-        context = {"renames": renames, "reasons": reasons}
-        op["edit_summary_policy"] = "canonical_title_move_relations_v2" if move else "content_diff_relations_v2"
+        context: dict[str, Any] = {"renames": renames, "reasons": reasons}
+        if title_events or move:
+            reviewed = self._review_title_rationales(language)
+            title_reasons = {}
+            for event in title_events:
+                prior = previous.get(_relation_target_key(event["old_target"]))
+                pid = prior[1].page_id if prior else ""
+                rationale = reviewed.get((pid, event["kind"], event["before"], event["after"]), "")
+                title_reasons[_title_event_key(event)] = _title_change_reason(
+                    language, event["before"], event["after"], rationale,
+                )
+            context["title_reasons"] = title_reasons
+            if move:
+                before, after = str(op["old_title"]), str(op["new_title"])
+                pid = "debate" if page_type == "debate" else str(op["page_id"])
+                rationale = reviewed.get((pid, "canonical_title", before, after), "")
+                context["page_rename"] = {
+                    "old_title": before, "new_title": after,
+                    "reason": _title_change_reason(language, before, after, rationale),
+                }
+            op["edit_summary_policy"] = "canonical_title_move_titles_v3" if move else "content_diff_titles_v3"
+        else:
+            op["edit_summary_policy"] = "canonical_title_move_relations_v2" if move else "content_diff_relations_v2"
         op["relation_summary_context"] = context
         op["edit_summary"] = relation_diff_edit_summary(old_text, new_text, language, page_type, context, move=move)
         return True
@@ -4032,13 +4220,26 @@ class PlanExecutor:
             ) in {"ready", "published"}:
                 raise PlanConflict(f"Création anglaise sous politique générique interdite : {page_id}")
             expected = corpus_creation_edit_summary(language, page_type)
-        elif policy in {"content_diff_relations_v2", "canonical_title_move_relations_v2"}:
-            move = policy == "canonical_title_move_relations_v2"
+        elif policy in {"content_diff_relations_v2", "canonical_title_move_relations_v2",
+                        "content_diff_titles_v3", "canonical_title_move_titles_v3"}:
+            title_aware = policy in {"content_diff_titles_v3", "canonical_title_move_titles_v3"}
+            move = policy in {"canonical_title_move_relations_v2", "canonical_title_move_titles_v3"}
             if operation != ("move" if move else "update"):
                 raise PlanConflict(f"Politique relationnelle appliquée à une opération invalide : {page_id}")
             context = row.get("relation_summary_context")
             if not isinstance(context, dict) or not all(isinstance(context.get(k), dict) for k in ("renames", "reasons")):
                 raise PlanConflict(f"Contexte des suppressions relationnelles absent : {page_id}")
+            if title_aware:
+                if not isinstance(context.get("title_reasons"), dict):
+                    raise PlanConflict(f"Motifs des changements de titre absents : {page_id}")
+                rename = context.get("page_rename")
+                if move and (not isinstance(rename, dict) or rename.get("old_title") != row.get("old_title")
+                             or rename.get("new_title") != row.get("new_title") or not str(rename.get("reason") or "").strip()):
+                    raise PlanConflict(f"Contexte du renommage divergent : {page_id}")
+                if not move and rename is not None:
+                    raise PlanConflict(f"Renommage de page hors opération move : {page_id}")
+            elif "title_reasons" in context or "page_rename" in context:
+                raise PlanConflict(f"Contexte de titre hors politique v3 : {page_id}")
             try:
                 expected = relation_diff_edit_summary(remote_text, self._source_text(row), language, page_type, context, move=move)
             except (UpdateError, TypeError, AttributeError) as exc:
