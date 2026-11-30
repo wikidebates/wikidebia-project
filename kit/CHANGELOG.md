@@ -583,3 +583,7 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 ## Mutualisation locale de l’index public des citations — 30 novembre 2026
 
 - Cache partagé par projet et commit du producteur ; sélection et empreinte immuable par Work. Index frais réutilisable sans réseau, index expiré uniquement comme base différentielle. Préservation des contrôles d’intégrité, de l’expiration et des tentatives de rafraîchissement obligatoires.
+
+## Contrôle différentiel des révisions françaises — 30 novembre 2026
+
+- Reçu local des textes publics précédemment vérifiés, requête fraîche d'identité et d'empreinte du slot principal ; relecture complète en cas de doute ou d'API incompatible. Préserve le refus des révisions modifiées et tous les contrôles de publication.

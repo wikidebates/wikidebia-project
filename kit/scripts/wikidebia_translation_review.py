@@ -21,7 +21,7 @@ from wikidebia_french_normalization import (
     RECEIPT_PATH as FRENCH_NORMALIZATION_RECEIPT,
     prepare_normalization,
     verify_bound_normalization,
-    verify_live_pages,
+    verify_live_pages, LIVE_PAGES_RECEIPT_PATH,
     verify_normalization,
 )
 from wikidebia_title_structure import canonical_title_structure_issues
@@ -1282,7 +1282,7 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
     review_path = workspace / "reviews/en/translation_review.json"
     sources_path = workspace / "data/sources_en_working.json"
     normalization = verify_normalization(project_root, workspace, source, meta)
-    verify_live_pages(normalization["pages"])
+    verify_live_pages(normalization["pages"], receipt_path=workspace / LIVE_PAGES_RECEIPT_PATH)
     normalization_sha = normalization["receipt_sha256"]
     if review_path.exists() and not overwrite:
         current = load_json(review_path, "revue anglaise")

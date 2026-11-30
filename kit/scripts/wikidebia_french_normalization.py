@@ -1,7 +1,9 @@
 """Bind the French normalization review to the published source of a translation."""
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
+import re
 from typing import Any, Mapping
 from urllib.parse import quote
 
@@ -19,6 +21,8 @@ from wikidebia_workflow_baseline import sha_object
 
 REVIEW_PATH = "reviews/fr/translation_normalization.json"
 RECEIPT_PATH = "reviews/fr/translation_normalization_receipt.json"
+LIVE_PAGES_RECEIPT_PATH = "audits/fr-normalization-live-pages.json"
+LIVE_PAGES_SCHEMA = "wikidebia-fr-live-pages-1.0"
 SCHEMA = "wikidebia-fr-translation-normalization-1.0"
 CRITERIA = {
     "graph": "§ 3 — Couverture, fonction et ordre des arguments et objections, sens des liens et cibles canoniques directes.",
@@ -205,25 +209,103 @@ def _binding(source: Path, meta: Mapping[str, Any], pages: list[dict[str, Any]])
     }
 
 
-def verify_live_pages(pages: list[dict[str, Any]]) -> None:
+def _live_page_identity(page):
+    return {key: page[key] for key in ("title", "revision_id", "content_sha256")}
+
+
+def _prior_live_pages(receipt_path):
+    if receipt_path is None or not receipt_path.is_file() or receipt_path.is_symlink():
+        return {}
+    try:
+        receipt = _load_sealed(receipt_path, "receipt_sha256", "observation publique française")
+        if receipt.get("schema") != LIVE_PAGES_SCHEMA or receipt.get("language") != "fr":
+            return {}
+        rows = receipt["pages"]
+        by_title = {row["title"]: row for row in rows}
+        if len(by_title) != len(rows):
+            return {}
+        return by_title
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+        # The optional cache is not an editorial receipt. Recheck the bytes.
+        return {}
+
+
+def verify_live_pages(pages: list[dict[str, Any]], *, receipt_path: Path | None = None) -> None:
     reader = AnonymousMediaWiki()
     reader.headers["Cache-Control"] = "no-cache"
-    for start in range(0, len(pages), 50):
-        batch = pages[start:start + 50]
+    prior = _prior_live_pages(receipt_path)
+    verified = []
+
+    def read(method, batch):
         try:
-            observed = reader.pages("fr", [page["title"] for page in batch])
+            return method("fr", [page["title"] for page in batch])
         except PublicVisibilityError as exc:
             raise FrenchNormalizationError("Impossible de vérifier les révisions actuelles sur le wiki français") from exc
+
+    def check_identity(page, row):
+        if (row.get("exists") is not True or row.get("redirect") is not False
+                or row.get("revision_id") != page["revision_id"]):
+            raise FrenchNormalizationError(
+                f"Révision française non confirmée pour « {page['title']} » "
+                f"(révision revue {page['revision_id']}, révision actuelle {row.get('revision_id')})"
+            )
+
+    def check_text(page, row):
+        check_identity(page, row)
+        if not isinstance(row.get("text"), str) or sha_text(row["text"]) != page["content_sha256"]:
+            raise FrenchNormalizationError(f"Révision française non confirmée pour « {page['title']} » : contenu divergent")
+        if (type(row.get("pageid")) is int and row["pageid"] > 0
+                and isinstance(row.get("canonical_title"), str)):
+            verified.append({**_live_page_identity(page), "pageid": row["pageid"],
+                             "canonical_title": row["canonical_title"],
+                             "slot_sha1": hashlib.sha1(row["text"].encode("utf-8")).hexdigest()})
+
+    for start in range(0, len(pages), 50):
+        batch = pages[start:start + 50]
+        eligible, full = [], []
         for page in batch:
-            row = observed.get(page["title"], {})
-            if (row.get("exists") is not True or row.get("redirect") is not False
-                    or row.get("revision_id") != page["revision_id"]
-                    or not isinstance(row.get("text"), str)
-                    or sha_text(row["text"]) != page["content_sha256"]):
-                raise FrenchNormalizationError(
-                    f"Révision française non confirmée pour « {page['title']} » "
-                    f"(révision revue {page['revision_id']}, révision actuelle {row.get('revision_id')})"
-                )
+            cached = prior.get(page["title"], {})
+            if (isinstance(cached, dict)
+                    and all(cached.get(k) == v for k, v in _live_page_identity(page).items())
+                    and type(cached.get("pageid")) is int and cached["pageid"] > 0
+                    and isinstance(cached.get("canonical_title"), str)
+                    and re.fullmatch(r"[0-9a-f]{40}", str(cached.get("slot_sha1", "")))):
+                eligible.append(page)
+            else:
+                full.append(page)
+        if eligible:
+            try:
+                observed = reader.revision_metadata("fr", [page["title"] for page in eligible])
+            except PublicVisibilityError:
+                # Older or REST-only APIs may not expose main-slot hashes.
+                observed = None
+            if not isinstance(observed, dict):
+                full.extend(eligible)
+            else:
+                for page in eligible:
+                    row = observed.get(page["title"], {})
+                    check_identity(page, row)
+                    cached = prior[page["title"]]
+                    if isinstance(row.get("text"), str):
+                        # The existing REST fallback may return full text.
+                        check_text(page, row)
+                    elif (row.get("pageid") == cached["pageid"]
+                            and row.get("canonical_title") == cached["canonical_title"]
+                            and row.get("content_model") == "wikitext"
+                            and row.get("content_hidden") is False
+                            and row.get("slot_sha1") == cached["slot_sha1"]):
+                        verified.append(cached)
+                    else:
+                        full.append(page)
+        if full:
+            observed = read(reader.pages, full)
+            for page in full:
+                check_text(page, observed.get(page["title"], {}))
+    if receipt_path is not None and not receipt_path.is_symlink():
+        receipt = {"schema": LIVE_PAGES_SCHEMA, "language": "fr",
+                   "pages": sorted(verified, key=lambda row: row["title"])}
+        receipt["receipt_sha256"] = sha_object(receipt)
+        write_json(receipt_path, receipt)
 
 
 def prepare_normalization(
@@ -231,7 +313,7 @@ def prepare_normalization(
 ) -> dict[str, Any]:
     binding = _binding(source, meta, _published_pages(project_root, source, meta))
     path = workspace / REVIEW_PATH
-    verify_live_pages(binding["pages"])
+    verify_live_pages(binding["pages"], receipt_path=workspace / LIVE_PAGES_RECEIPT_PATH)
     if path.exists() and not overwrite:
         existing = load_json(path, "revue de normalisation française")
         if any(existing.get(key) != value for key, value in binding.items()):

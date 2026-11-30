@@ -283,3 +283,7 @@ Un ancien verrou qui omettait ces textes est refusé à la préparation anglaise
 ou au rendu. Reprendre les revues et les verrous concernés ; ne pas compléter
 leurs empreintes ou attestations à la main. Une source historique incertaine
 reste signalée séparément et n'autorise pas une correction silencieuse du passage.
+
+### Vérification différentielle des révisions françaises
+
+Le premier contrôle public vérifie toujours le wikitexte et son empreinte SHA-256 normalisée. Les observations exactes sont conservées dans un reçu local distinct de la revue, `audits/fr-normalization-live-pages.json`. Au contrôle suivant, une requête anonyme fraîche (`rvprop=ids|slotsha1|contentmodel`) vérifie l'identité, la révision et l'empreinte du slot principal sans récupérer le texte déjà contrôlé. Une révision différente, une disparition ou une redirection reste bloquante. Si le reçu ou l'empreinte distante ne permet pas de confirmer l'identité du contenu, le contrôle retélécharge et vérifie intégralement le texte ; l'API REST existante peut également imposer ce parcours. Ce reçu ne remplace ni les décisions éditoriales ni les vérifications de publication.
