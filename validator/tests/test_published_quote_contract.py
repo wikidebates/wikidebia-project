@@ -134,3 +134,136 @@ def test_locked_and_rendered_published_quote_is_independently_checked(tmp_path,m
     assert any(f.code=="WDV-MWK-021" for f in audit(locked,False))
     path.write_bytes(b"Changed import\n")
     assert any(f.code=="WDV-MWK-021" for f in audit(locked))
+
+def portable_fixture():
+    c, _, source, imported = sample()
+    receipt = c["row"]["published_passage"]["receipt"]
+    current = receipt["entry_sha256"]
+    doc = receipt["target"]["document"]
+    origin = {k: deepcopy(v) for k, v in receipt.items() if k != "entry_sha256"}
+    other = deepcopy(origin)
+    other["reviewer"] = "Another synthetic reviewer"
+    prior = p.digest(other)
+    policy = "3"*64
+    date = "2026-11-30"
+    review = {"reviewer": "Synthetic documentary editor", "reviewed_on": "2026-11-27",
+              "valid_until": "2026-12-31", "evidence_urls": [doc["url"]],
+              "note": "Synthetic explicit review, not a real documentary decision."}
+    def record(kind, origin_sha, decision, scope=None):
+        return {"schema": "wikidebia-documentary-attestation-1",
+                "document": doc, "scope": scope or {"kind": kind},
+                "origin_receipt_sha256": origin_sha, "review": deepcopy(review),
+                "decision": decision, "auto_publish": False}
+    metadata = dict.fromkeys((set(p.EDITION_FIELDS) - {"page", "location"}) | {"translation_credit"})
+    metadata.update(authors="Synthetic author", work="Verified edition",
+                    publisher="Synthetic publisher; translated by Test translator",
+                    link=doc["url"], translation_credit="Test translator")
+    edition = record("edition", prior, {"metadata": metadata, "applies_to_all_passages": True,
+                       "missing_metadata_reviewed": True, "translation_credit_reviewed": True})
+    edition_sha = p.digest(edition)
+    passage = record("passage", current, {"status": "confirmed",
+                       "edition_attestation_sha256": edition_sha, "page": "42", "location": "Chapter II",
+                       "same_work_and_authorship_confirmed": True, "full_meaning_and_boundaries_confirmed": True,
+                       "passage_metadata_reviewed": True},
+                     {"kind": "passage", "receipt_sha256": current})
+    rights = record("rights_document", prior, {"status": "reuse_reviewed", "basis": "compatible_license",
+                      "conditions": "Synthetic attribution conditions explicitly represented.",
+                      "all_passages_covered": True, "all_conditions_representable": True},
+                    {"kind": "rights_document", "target_origin": p.DOCUMENTARY_ORIGIN,
+                     "target_policy_sha256": policy})
+    entries = {p.digest(e): e for e in (edition, passage, rights)}
+    scopes = {e["scope"]["kind"]: {"status": "attestation_found", "attestation_sha256s": [sha]}
+              for sha, e in entries.items()}
+    scopes["rights_use"] = {"status": "missing", "attestation_sha256s": []}
+    projected = {k: v for k, v in metadata.items() if k != "translation_credit"}
+    projected.update(page="42", location="Chapter II")
+    proof = {"applicability": {"schema": "wikidebia-documentary-applicability-1",
+        "receipt_sha256": current, "document": doc, "target_origin": p.DOCUMENTARY_ORIGIN,
+        "target_policy_sha256": policy, "use_sha256": p.documentary_use_sha256(c),
+        "as_of": date, "status": "reviews_available", "reasons": [], "scopes": scopes,
+        "projected_metadata": projected, "auto_publish": False,
+        "fresh_documentary_verification": False},
+        "attestations": entries, "origin_receipts": {current: origin, prior: other}}
+    return c, proof, policy, date, source, imported
+
+
+def test_portable_documentary_projection_keeps_exact_passage_and_origin():
+    c, proof, policy, date, source, imported = portable_fixture()
+    value = p.make_portable_evidence(c, p.digest(c), proof, target_policy_sha256=policy, as_of=date)
+    assert value["documentary_proof"] == proof
+    result = p.verify_portable_evidence(value, c["source_lock_sha256"], c["item"], c["page_id"],
+                                        target_policy_sha256=policy, as_of=date)
+    params = {x["name"]: x["value"] for x in result["parameters"]}
+    assert params == {"quote": c["plain_quote"], "authors": "Synthetic author",
+                      "work": "Verified edition", "page": "42", "location": "Chapter II",
+                      "publisher": "Synthetic publisher; translated by Test translator", "link": c["target_url"]}
+    assert not result["publication_authorized"]
+    # The experimental envelope cannot be silently accepted as active v1.
+    with pytest.raises(p.PublishedQuoteError):
+        p.verify_evidence(value, c["source_lock_sha256"], c["item"], c["page_id"])
+
+
+@pytest.mark.parametrize("fault", ["policy", "use", "expiry", "future", "contextual",
+                                  "conflict", "projection", "origin", "denied",
+                                  "passage", "credit", "conditions"])
+def test_portable_projection_rejects_invalid_scope_even_with_resealed_attestations(fault):
+    c, proof, policy, date, _, _ = portable_fixture()
+    a = proof["applicability"]
+    if fault == "policy":
+        policy = "4"*64
+    elif fault == "use":
+        a["use_sha256"] = "4"*64
+    elif fault == "expiry":
+        date = "2027-01-01"
+    elif fault == "future":
+        date = "2026-11-29"
+    elif fault == "contextual":
+        a["scopes"]["rights_use"]["status"] = "attestation_found"
+    elif fault == "conflict":
+        a["scopes"]["edition"]["status"] = "competing_attestations"
+    elif fault == "projection":
+        a["projected_metadata"]["page"] = "43"
+    elif fault == "origin":
+        del proof["origin_receipts"][a["receipt_sha256"]]
+    else:
+        kind = {"denied": "rights_document", "passage": "passage", "credit": "edition",
+                "conditions": "rights_document"}[fault]
+        scope = a["scopes"][kind]
+        key = scope["attestation_sha256s"][0]
+        entry = proof["attestations"].pop(key)
+        if fault == "denied":
+            entry["decision"]["status"] = "denied"
+        elif fault == "passage":
+            entry["decision"]["edition_attestation_sha256"] = "0"*64
+        elif fault == "credit":
+            entry["decision"]["metadata"]["translation_credit"] = "Unrepresented translator"
+        else:
+            entry["decision"]["all_conditions_representable"] = False
+        new_key = p.digest(entry)
+        proof["attestations"][new_key] = entry
+        scope["attestation_sha256s"] = [new_key]
+        if fault == "credit":
+            # Rebind the passage to the changed edition too: credit itself must block.
+            ps = a["scopes"]["passage"]
+            pk = ps["attestation_sha256s"][0]
+            passage = proof["attestations"].pop(pk)
+            passage["decision"]["edition_attestation_sha256"] = new_key
+            new_pk = p.digest(passage)
+            proof["attestations"][new_pk] = passage
+            ps["attestation_sha256s"] = [new_pk]
+    with pytest.raises(p.PublishedQuoteError):
+        p.make_portable_evidence(c, p.digest(c), proof, target_policy_sha256=policy, as_of=date)
+
+
+def test_portable_consumer_recomputes_the_review_after_digest_is_resealed():
+    c, proof, policy, date, _, _ = portable_fixture()
+    value = p.make_portable_evidence(c, p.digest(c), proof, target_policy_sha256=policy, as_of=date)
+    # A different internally consistent v1 review is not the portable decision.
+    review = deepcopy(value["evidence"]["review"])
+    review["edition"]["page"] = "99"
+    value["evidence"] = p.make_evidence(c, p.digest(c), review)
+    value["portable_sha256"] = p.digest({k: v for k, v in value.items() if k != "portable_sha256"})
+    with pytest.raises(p.PublishedQuoteError, match="portable_review_projection_mismatch"):
+        p.verify_portable_evidence(value, c["source_lock_sha256"], c["item"], c["page_id"],
+                                   target_policy_sha256=policy, as_of=date)
+
