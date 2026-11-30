@@ -2235,6 +2235,7 @@ def corpus_workspace_translation_relevance(
     root: Path, debate_id: str, *, work_id: str,
     page_id: str | None = None, review: Path | None = None,
     page_ids: list[str] | None = None, occurrence_id: str | None = None,
+    confirm_preview_sha256: str | None = None,
 ) -> int:
     script = root / "kit" / "scripts" / "wikidebia_translation_relevance.py"
     if not script.is_file():
@@ -2243,7 +2244,11 @@ def corpus_workspace_translation_relevance(
         python_command(root), str(script), "--project-root", str(root),
         "--debate-id", debate_id, "--work-id", work_id,
     ]
-    if page_id is not None:
+    if confirm_preview_sha256 is not None:
+        if review is None:
+            raise ManagementError("La confirmation du périmètre exige --review")
+        command.extend(["seal", str(review.resolve()), "--confirm-preview-sha256", confirm_preview_sha256])
+    elif page_id is not None:
         command.extend(["context", page_id])
     elif page_ids is not None:
         command.extend(["pages-context", *page_ids])
@@ -3189,6 +3194,8 @@ def build_parser() -> argparse.ArgumentParser:
     relevance_mode.add_argument("--page-ids", nargs="+")
     relevance_mode.add_argument("--occurrence-id")
     relevance_mode.add_argument("--review", type=Path)
+    relevance_parser.add_argument("--confirm-preview-sha256",
+        help="Sceller le périmètre après revue explicite (pas une autorisation de publication)")
 
     corpus_worklist_parser = sub.add_parser(
         "corpus-workspace-translation-worklist",
@@ -3731,6 +3738,7 @@ def main(argv: list[str] | None = None) -> int:
             root, args.debate_id, work_id=args.work_id,
             page_id=args.page_id, review=args.review,
             page_ids=args.page_ids, occurrence_id=args.occurrence_id,
+            confirm_preview_sha256=args.confirm_preview_sha256,
         )
 
     if args.command == "corpus-workspace-translation-worklist":
