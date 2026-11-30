@@ -338,3 +338,49 @@ def test_relocation_requires_explicit_nonempty_reason_and_known_parent():
     review["relocations"]["O5"] = {"parent_occurrence_id": "O999", "reason": "Invalid"}
     with pytest.raises(RelevanceError, match="retained parent"):
         preview(*inputs, review)
+
+
+def test_independent_validator_rejects_resealed_projection_tampering(monkeypatch):
+    from pathlib import Path
+    from hashlib import sha256
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "validator" / "src"))
+    from wikidebia_validator.translation_relevance import validate_preview, RelevanceValidationError
+
+    inputs = fixture()
+    review = review_for(inputs)
+    omit(review, "O3", "O4")
+    review["relocations"]["O5"] = {
+        "parent_occurrence_id": "O1", "reason": "D supports A independently",
+    }
+    candidate = preview(*inputs, review)
+    assert validate_preview(*inputs, review, candidate)["status"] == "verified_preview"
+
+    def reseal(value):
+        raw = json.dumps({k:v for k,v in value.items() if k != "preview_sha256"},
+                         ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        value["preview_sha256"] = sha256(raw.encode()).hexdigest()
+
+    forged = deepcopy(candidate)
+    forged["target_graph"]["occurrences"][2]["parent_occurrence_id"] = "O2"
+    reseal(forged)
+    with pytest.raises(RelevanceValidationError, match="unapproved relocation"):
+        validate_preview(*inputs, review, forged)
+    forged = deepcopy(candidate)
+    forged["selected_page_ids"].append("C")
+    reseal(forged)
+    with pytest.raises(RelevanceValidationError, match="page coverage"):
+        validate_preview(*inputs, review, forged)
+    forged = deepcopy(candidate)
+    forged["publication_authorized"] = True
+    reseal(forged)
+    with pytest.raises(RelevanceValidationError, match="cannot authorize"):
+        validate_preview(*inputs, review, forged)
+    forged = deepcopy(candidate)
+    forged["target_graph"]["relations"][0]["relation"] = "objection"
+    reseal(forged)
+    with pytest.raises(RelevanceValidationError, match="incorrect target relation"):
+        validate_preview(*inputs, review, forged)
+    review = review_for(inputs)
+    assert validate_preview(*inputs, review, preview(*inputs, review))["selected_pages"] == 5
+    review["debate"] = {"decision": "exclude", "reason": "Local controversy"}
+    assert validate_preview(*inputs, review, preview(*inputs, review))["selected_pages"] == 0
