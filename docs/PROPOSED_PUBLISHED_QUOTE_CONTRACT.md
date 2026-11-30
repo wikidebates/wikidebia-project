@@ -345,10 +345,17 @@ le plan, contrôle la concurrence et enregistre dans les tables
 existantes. Aucun nouveau dossier n'est déduit d'un reçu linguistique.
 Le test inter-dépôts utilise cette alimentation avant le transfert
 chiffré et la projection indépendante, avec la politique cible du kit.
-La CI du lot reste requise.
+La CI du lot a réussi dans les deux dépôts.
 
-Restent le raccordement optionnel du plan aux sorties des parcours de
-préparation, l'optimisation des accès documentaires mécaniques sans
-assouplir les contrôles, et l'activation normative coordonnée.
+Le raccordement optionnel aux nouveaux lots est implémenté : avec
+`--documentary-policy-sha256`, les commandes d'application de revues
+linguistiques produisent directement le plan privé. La campagne
+`apply-many` mutualise les tâches sur l'ensemble des paquets acceptés.
+Une reprise de la même réponse déjà appliquée peut régénérer son plan
+depuis les reçus exacts, sans nouvelle lecture des documents. La CI
+inter-dépôts vérifie désormais la sortie du même écrivain de plan privé.
+Sans l'option explicite, les parcours historiques et Codex sont inchangés.
+Restent l'optimisation des accès documentaires mécaniques entre lots,
+sans assouplir les contrôles, et l'activation normative coordonnée.
 Aucune recherche rétrospective des anciens Works. Les tests actuels ne
 constituent pas une attestation juridique réelle.
