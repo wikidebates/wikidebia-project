@@ -1,11 +1,11 @@
 {
   "artifact": "wikidebia-validator",
-  "version": "0.4.108",
-  "normative_revision": "1.2.91",
+  "version": "0.4.109",
+  "normative_revision": "1.2.92",
   "status": "passed",
-  "declared_file_count": 537,
-  "declared_test_count": 1207,
-  "package_manifest_sha256": "e0fdd15788f0dcff5a98795aa0c1d152ab979e7e5cb6e3cbcc473d8d9e68d409",
-  "generated_date": "2026-11-29",
-  "receipt_sha256": "d2fe7011064a7f3224ebfa8043bce53223b234a7f528f1f970895b7a446fc601"
+  "declared_file_count": 539,
+  "declared_test_count": 1212,
+  "package_manifest_sha256": "593cd3cfd28f6df9514b6106468ba92e7dfe55198f0f19e831921059a03c4ba8",
+  "generated_date": "2026-11-30",
+  "receipt_sha256": "bba7ff9fb00cb47a989b950a78de541b322c37c570f4ce0f5ef9df26094fb403"
 }
