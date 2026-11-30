@@ -45,7 +45,7 @@ from wikidebia_graph_extract import (
     title_from_template,
 )
 from wikidebia_publish import PywikibotAdapter
-from wikidebia_update import UpdateAdapter, redirect_text, sha_text, relation_removal_summary
+from wikidebia_update import UpdateAdapter, redirect_text, sha_text, relation_removal_summary, _RELATION_REMOVAL_LABELS
 
 ACTION_PLAN_SCHEMA = "wikidebia-graph-action-plan-1.0"
 ACTION_RECEIPT_SCHEMA = "wikidebia-graph-action-execution-receipt-1.0"
@@ -577,14 +577,23 @@ def _source_page(build: Path, debate_row: Mapping[str, Any], arg_rows: Mapping[s
 
 
 def _summary_join(parts: Sequence[str]) -> str:
-    unique: list[str] = []
+    counts: dict[str, int] = {}
     for part in parts:
         p = re.sub(r"\s+", " ", str(part)).strip()
-        if p and p not in unique:
-            unique.append(p)
+        if p:
+            counts[p] = counts.get(p, 0) + 1
+    unique: list[str] = []
+    for part, count in counts.items():
+        if count > 1:
+            for family, (singular, _plural) in _RELATION_REMOVAL_LABELS["fr"].items():
+                prefix = f"Suppression {singular} ("
+                if part.startswith(prefix) and part.endswith(")"):
+                    part = relation_removal_summary("fr", family, count, part[len(prefix):-1])
+                    break
+        unique.append(part)
     text = "; ".join(unique)
-    if len(text) > 480:
-        text = text[:477].rstrip() + "…"
+    if len(text) > 500:
+        raise GraphActionError("Résumé des suppressions relationnelles trop long : préciser des motifs éditoriaux concis")
     if len(text) < 3:
         raise GraphActionError("Résumé de modification individualisé vide")
     return text

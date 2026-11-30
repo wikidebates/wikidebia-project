@@ -1850,6 +1850,7 @@ def test_relation_removal_does_not_confuse_rename_reorder_or_empty_parameter():
     before = "{{Argument|objections={{Objection|page=A}}{{Objection|page=B}}|justifications=}}"
     after = "{{Argument|objections={{Objection|page=B}}{{Objection|page=A renommé}}}}"
     assert module._removed_relation_targets(before, after, "fr", "argument", {"A": "A renommé"}) == {}
+    assert module._removed_relation_targets(before, before, "fr", "argument", {"A": "A renommé"}) == {}
     new = "{{Argument|résumé=Texte}}"
     context = {"renames": {}, "reasons": {"objections": {"A": "redondance", "B": "redondance"}}}
     assert module.relation_diff_edit_summary(before, new, "fr", "argument", context, move=True) == (
@@ -1865,7 +1866,7 @@ def test_relation_removal_planner_and_executor_keep_migration_reason(tmp_path):
         tmp_path, old_pages=[("fr", "A1", "Parent", old), ("fr", "A2", "Enfant", child)],
         new_pages=[("fr", "A1", "Parent", new)],
         migrations=[{"language": "fr", "old_page_id": "A2", "kind": "remove", "reason": "hors sujet"}],
-        remote_pages={("fr", "Parent"): (10, old), ("fr", "Enfant"): (20, child)},
+        remote_pages={("fr", "Parent"): (10, old), ("fr", "Enfant"): (10, child)},
     )
     row = p["operations"]["update"][0]
     assert row["edit_summary_policy"] == "content_diff_relations_v2"

@@ -597,10 +597,11 @@ def _removed_relation_targets(old_text: str, new_text: str, language: str,
     after = _relation_targets(new_text, language, page_type)
     removed = {}
     for parameter, counts in before.items():
-        remaining = after[parameter].copy()
+        # Preserve exact targets first, then match the remaining occurrences
+        # against attested renames. A retained old redirect is not a removal.
+        remaining = after[parameter] - counts
         delta = Counter()
-        for title, count in sorted(counts.items()):
-            # Match by attested page identity, not by the displayed label or order.
+        for title, count in sorted((counts - after[parameter]).items()):
             target = renames.get(title, title)
             retained = min(count, remaining[target])
             remaining[target] -= retained
@@ -618,6 +619,13 @@ def relation_removal_summary(language: str, family: str, count: int, reason: str
     reason = " ".join(str(reason or "").split())
     if not reason:
         reason = "motif non documenté" if language == "fr" else "reason not documented"
+    # Keep the complete rationale in the signed context. Abbreviate verbose
+    # review prose without truncating a retained-page wikilink.
+    links = re.findall(r"\[\[[^\[\]]+\]\]", reason)
+    prose = re.sub(r"\[\[[^\[\]]+\]\]", "", reason).strip()
+    if len(prose) > 150:
+        prose = prose[:150].rsplit(" ", 1)[0].rstrip(" ;,:") + "…"
+        reason = " ".join([prose, *links])
     return f"{prefix}{label} ({reason})"
 
 
