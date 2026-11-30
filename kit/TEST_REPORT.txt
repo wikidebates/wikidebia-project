@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.52 — rapport de tests
 
-Tests pytest : 2189 réussis
+Tests pytest : 2195 réussis
 Norme : 1.2.93
 Validateur : 0.4.110
 
@@ -43,3 +43,5 @@ Filtrage MIA en amont : deux nouveaux tests de non-régression (formes de liens 
 Mémoire de traduction sélective : 17 tests ciblés réussis localement sur les fichiers de code et de test correspondant exactement à la base Git, avec les dépendances du kit fourni (2.16.48). Trois cas ajoutés ; compteur complet candidat 2186 à confirmer par la CI du dépôt avant fusion.
 
 Index public mutualisé : 9 tests locaux ciblés réussis, dont trois cas ajoutés (réutilisation inter-Works, expiration, rafraîchissement forcé ou en attente). Tests locaux sur l’environnement du kit joint ; la CI sur la base Git finale reste obligatoire. Compteur candidat 2189 à confirmer.
+
+Révisions françaises différentielles : 43 tests ciblés de normalisation et de visibilité publique réussis dans l’environnement du kit, de la norme et du validateur joints (versions antérieures à main), dont six nouveaux cas. Compteur candidat 2195 à confirmer par la CI complète.

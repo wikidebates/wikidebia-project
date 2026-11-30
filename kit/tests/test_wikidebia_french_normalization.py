@@ -199,3 +199,81 @@ def test_legacy_sealed_english_review_can_apply_without_resealing(tmp_path):
     assert result["status"] == "en_translation_applied"
     assert not (workspace / "translated-copy" / normalization.RECEIPT_PATH).exists()
     assert load_json(path)["review_sha256"] == review["review_sha256"]
+
+
+def _live_page_fixture(monkeypatch):
+    import hashlib
+    from unittest.mock import Mock
+
+    text = "{{Argument|résumé=Texte vérifié}}"
+    page = {"title": "Argument vérifié", "revision_id": 31,
+            "content_sha256": normalization.sha_text(text)}
+    live = {"exists": True, "redirect": False, "pageid": 9,
+            "revision_id": 31, "canonical_title": page["title"]}
+    metadata = {**live, "slot_sha1": hashlib.sha1(text.encode("utf-8")).hexdigest(),
+                "content_model": "wikitext", "content_hidden": False}
+    reader = Mock()
+    reader.headers = {}
+    reader.pages.return_value = {page["title"]: {**live, "text": text}}
+    reader.revision_metadata.return_value = {page["title"]: metadata}
+    monkeypatch.setattr(normalization, "AnonymousMediaWiki", lambda: reader)
+    return page, metadata, reader
+
+
+def test_live_revision_reuses_only_previously_verified_content(tmp_path, monkeypatch):
+    page, metadata, reader = _live_page_fixture(monkeypatch)
+    receipt = tmp_path / "live.json"
+    normalization.verify_live_pages([page], receipt_path=receipt)
+    reader.pages.assert_called_once_with("fr", [page["title"]])
+    reader.revision_metadata.assert_not_called()
+    reader.reset_mock()
+    normalization.verify_live_pages([page], receipt_path=receipt)
+    reader.revision_metadata.assert_called_once_with("fr", [page["title"]])
+    reader.pages.assert_not_called()
+    metadata["revision_id"] += 1
+    with pytest.raises(normalization.FrenchNormalizationError, match="Révision française non confirmée"):
+        normalization.verify_live_pages([page], receipt_path=receipt)
+    reader.pages.assert_not_called()
+
+
+@pytest.mark.parametrize("fault", ["hash", "hidden", "unsupported", "tampered_receipt"])
+def test_live_revision_falls_back_to_full_verified_text(tmp_path, monkeypatch, fault):
+    page, metadata, reader = _live_page_fixture(monkeypatch)
+    receipt = tmp_path / "live.json"
+    normalization.verify_live_pages([page], receipt_path=receipt)
+    reader.reset_mock()
+    if fault == "hash":
+        metadata["slot_sha1"] = "0" * 40
+    elif fault == "hidden":
+        metadata["content_hidden"] = True
+    elif fault == "unsupported":
+        reader.revision_metadata.side_effect = normalization.PublicVisibilityError("unsupported")
+    else:
+        receipt.write_text("{}", encoding="utf-8")
+    normalization.verify_live_pages([page], receipt_path=receipt)
+    reader.pages.assert_called_once_with("fr", [page["title"]])
+    reader.pages.return_value[page["title"]]["text"] = "Texte divergent"
+    if fault == "tampered_receipt":
+        receipt.write_text("{}", encoding="utf-8")
+    with pytest.raises(normalization.FrenchNormalizationError, match="contenu divergent"):
+        normalization.verify_live_pages([page], receipt_path=receipt)
+
+
+def test_revision_metadata_requests_no_wikitext(monkeypatch):
+    import json
+    from urllib.parse import parse_qs, urlsplit
+
+    reader = normalization.AnonymousMediaWiki()
+    calls = []
+
+    def response(language, url):
+        calls.append(parse_qs(urlsplit(url).query))
+        return json.dumps({"query": {"pages": [{"title": "Argument", "pageid": 9,
+            "revisions": [{"revid": 31, "slots": {"main": {
+                "sha1": "a" * 40, "contentmodel": "wikitext"}}}]}]}}).encode()
+
+    monkeypatch.setattr(reader, "_read", response)
+    result = reader.revision_metadata("fr", ["Argument"])["Argument"]
+    assert calls[0]["rvprop"] == ["ids|slotsha1|contentmodel"]
+    assert result["slot_sha1"] == "a" * 40 and result["content_hidden"] is False
+    assert result["revision_id"] == 31 and "text" not in result

@@ -211,13 +211,21 @@ class AnonymousMediaWiki:
         return document
 
     def pages(self, language: str, titles: list[str]) -> dict[str, dict[str, Any]]:
+        return self._query_pages(language, titles, metadata_only=False)
+
+    def revision_metadata(self, language: str, titles: list[str]) -> dict[str, dict[str, Any]]:
+        """Read current identity and main-slot hash without downloading wikitext."""
+        return self._query_pages(language, titles, metadata_only=True)
+
+    def _query_pages(self, language: str, titles: list[str], *, metadata_only: bool) -> dict[str, dict[str, Any]]:
         if len(titles) > 50 or len(set(titles)) != len(titles):
             raise PublicVisibilityError("Lot public invalide (>50 ou doublons)")
         if language in self._rest_only:
             return self._rest_pages(language, titles)
         params = {
             "action": "query", "format": "json", "formatversion": "2",
-            "prop": "revisions", "rvprop": "ids|content", "rvslots": "main",
+            "prop": "revisions", "rvslots": "main",
+            "rvprop": "ids|slotsha1|contentmodel" if metadata_only else "ids|content",
             "titles": "|".join(titles),
         }
         url = ("https://" + PUBLIC_DOMAINS[language]
@@ -270,14 +278,21 @@ class AnonymousMediaWiki:
                     or version["revid"] <= 0):
                 raise PublicUnavailable(f"Identifiant de révision publique absent : {title}")
             main = (version.get("slots") or {}).get("main") or {}
-            raw = main.get("content", main.get("*", version.get("*")))
-            if not isinstance(raw, str):
-                raise PublicUnavailable(f"Wikitexte public indisponible : {title}")
-            output[title] = {
+            observed = {
                 "exists": True, "pageid": page["pageid"],
-                "revision_id": version["revid"], "text": raw,
+                "revision_id": version["revid"],
                 "canonical_title": target, "redirect": bool(page.get("redirect")),
             }
+            if metadata_only:
+                observed.update(slot_sha1=main.get("sha1"), content_model=main.get("contentmodel"),
+                                content_hidden=any(flag in version or flag in main
+                                                   for flag in ("sha1hidden", "texthidden", "suppressed")))
+            else:
+                raw = main.get("content", main.get("*", version.get("*")))
+                if not isinstance(raw, str):
+                    raise PublicUnavailable(f"Wikitexte public indisponible : {title}")
+                observed["text"] = raw
+            output[title] = observed
         return output
 
     def _rest_pages(self, language: str, titles: list[str]) -> dict[str, dict[str, Any]]:
