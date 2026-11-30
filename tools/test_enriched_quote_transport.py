@@ -11,7 +11,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def exercise(resolver, expected_sha):
+def exercise(resolver, expected_sha, legacy_root):
     actual = subprocess.check_output(
         ["git", "-C", str(resolver), "rev-parse", "HEAD"], text=True).strip()
     assert actual == expected_sha
@@ -32,12 +32,13 @@ def exercise(resolver, expected_sha):
     from test_citation_registry import RAW, QUOTE, ENGLISH, candidate, document, ref, review
     from work_library import WorkLibrary
 
-    # Only this test process may substitute the experimental producer.
-    # The production pin and existing cross-repository test are unchanged.
-    auto.runner.pinned.RESOLVER_COMMIT = expected_sha
+    assert auto.runner.pinned.RESOLVER_COMMIT == expected_sha
+    assert auto.runner.SHARED_WAVE_ACTIVE
+    assert published.contract.PORTABLE_ACTIVE and independent.PORTABLE_ACTIVE
+    assert subprocess.check_output(["git", "-C", str(legacy_root), "rev-parse", "HEAD"],
+                                   text=True).strip() == auto.runner.pinned.LEGACY_V1_EXPORT_COMMIT
     policy = published.contract.documentary_policy_sha256()
     assert policy == independent.documentary_policy_sha256()
-    published.contract.PORTABLE_ACTIVE = independent.PORTABLE_ACTIVE = True
     with TemporaryDirectory(prefix="enriched-quote-contract-") as tmp:
         base = Path(tmp)
         state, web, dest, private = [base / name for name in ("state", "web", "dest", "private")]
@@ -137,7 +138,10 @@ def exercise(resolver, expected_sha):
         key_file = private / "key"
         key_file.write_text("a"*64)
         key_file.chmod(0o600)
-        legacy = snapshot.publish(ROOT, resolver, state, key_file, web)
+        raw_legacy, sha_legacy = relay.export(ROOT, legacy_root, state)
+        raw_current, sha_current = relay.export(ROOT, resolver, state)
+        assert (raw_legacy, sha_legacy) == (raw_current, sha_current)
+        legacy = snapshot.publish(ROOT, legacy_root, state, key_file, web)
         assert legacy["entries"] == 2 and "attestations" not in legacy
         enriched = snapshot.publish(ROOT, resolver, state, key_file, web, include_attestations=True)
         assert enriched["entries"] == 2 and enriched["attestations"] == 4
@@ -317,5 +321,6 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--resolver-root", type=Path, required=True)
     p.add_argument("--expected-sha", required=True)
+    p.add_argument("--legacy-root", type=Path, required=True)
     args = p.parse_args()
-    exercise(args.resolver_root.resolve(), args.expected_sha)
+    exercise(args.resolver_root.resolve(), args.expected_sha, args.legacy_root.resolve())
