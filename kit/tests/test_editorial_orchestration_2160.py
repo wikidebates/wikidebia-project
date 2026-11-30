@@ -2043,3 +2043,170 @@ def test_active_quote_index_missing_keeps_returned_review_retryable(tmp_path, mo
     result = wf.import_review(project, "debat_test", archive)
     assert result["phase"] == "semantic_convergence_1"
     assert calls
+
+def _deferred_documentary_fixture(tmp_path, monkeypatch):
+    import wikidebia_quote_bridge as bridge
+    import wikidebia_published_quote_contract as contract
+    import wikidebia_published_quote_review as published
+    from test_wikidebia_published_quote_review import fixture
+    from test_wikidebia_published_quote_selection import draft_fixture
+    from test_wikidebia_quote_bridge import request, envelope
+
+    project = tmp_path / "project"
+    project.mkdir()
+    base = make_base(project)
+    state = make_state(project, base, "en_translation_review")
+    state.update(work_id="EDIT-20261130-001", french_graph_publication={"status": "published"},
+                 french_content_publication={"status": "published"})
+    draft, src, french, _ = draft_fixture()
+    draft.update(debate_id=state["debate_id"], work_id=state["work_id"],
+                 prepared_content_reviewed_copy_sha256="c"*64,
+                 french_normalization_receipt_sha256="d"*64)
+    common.write_json(base / "content-reviewed-copy/data/fr_content_lock.json",
+                      {"fixture": "locked"})
+    lock = wf._sha256_file(base / "content-reviewed-copy/data/fr_content_lock.json")
+    src, row = fixture(source_item=src)
+    req = request(src)
+    req["source_lock_sha256"] = lock
+    handoff = envelope(req, [row])
+    candidate, = published.prepare(req, handoff, bridge.digest(handoff), lock, [src], {src["id"]: "A0001"})
+    sha = bridge.digest(candidate)
+    published.write_private(base, candidate, "candidate")
+    state["quote_preparation"] = {"candidate_hashes": {src["id"]: sha}, "portable_reuse": {"pending": {src["id"]: ["passage:missing"]}}}
+    monkeypatch.setattr(contract, "PORTABLE_ACTIVE", True)
+    common.write_json(base / wf.EN_REVIEW_PATH, draft)
+    common.write_json(base / wf.EN_SOURCES_PATH, {"sources": []})
+    wf._save_workflow(project, state)
+    plan = wf._documentary_plan(base, state, draft, state["quote_preparation"])
+    assert plan["candidate_hashes"] == {src["id"]: sha}
+    common.write_json(base / wf.QUOTE_DOCUMENTARY_PLAN, plan)
+    pending = wf.create_review_package(
+        project, state, review_type="en_translation_review", base=base,
+        editable_paths=[wf.EN_REVIEW_PATH, wf.EN_SOURCES_PATH],
+        context_paths=["data/context.json", "content-reviewed-copy/data/fr_content_lock.json",
+                       wf.QUOTE_DOCUMENTARY_PLAN], counts={"quote_documentary_pending": 1})
+    def forbidden(*args, **kwargs):
+        pytest.fail("A deferred return must not finalize, collect the index or advance")
+    monkeypatch.setattr(wf, "finalize_translation_review", forbidden)
+    monkeypatch.setattr(wf, "_ensure_active_quote_index", forbidden)
+    monkeypatch.setattr(wf, "_mechanical_advance", forbidden)
+    return project, base, pending, draft, src, french, candidate, lock
+
+
+def _return_deferred_documentary(tmp_path, project, pending, *, fault=None):
+    returned = tmp_path / "documentary-return.zip"
+    def edit(root):
+        path = root / "editable" / wf.EN_REVIEW_PATH
+        value = common.load_json(path, "review")
+        trans = value["arguments"][0]["translation"]
+        trans.update(status="approved", summary="Previously translated argument; preserve exactly.")
+        if fault == "ai":
+            trans["citations"][0].update(status="approved", translated_citation="Invented substitute.")
+        elif fault == "drop":
+            trans["citations"].clear()
+        elif fault == "source":
+            trans["citations"][0]["source"]["citation"] = "Changed French source."
+        elif fault == "sealed":
+            value["status"] = "approved"
+        elif fault == "identity":
+            value["work_id"] = "different"
+        common.write_json(path, value)
+        common.write_json(root / "editable" / wf.EN_SOURCES_PATH, {"sources": [], "fixture": "prior editorial work"})
+    rewrite_zip(project / pending["package_path"], returned, edit)
+    return returned
+
+
+@pytest.mark.parametrize("fault", [None, "ai", "drop", "source", "sealed", "identity"])
+def test_documentary_return_parks_only_unchanged_pending_rows(tmp_path, monkeypatch, fault):
+    project, base, pending, draft, src, french, candidate, lock = _deferred_documentary_fixture(tmp_path, monkeypatch)
+    returned = _return_deferred_documentary(tmp_path, project, pending, fault=fault)
+    if fault:
+        with pytest.raises(wf.WorkflowError):
+            wf.import_review(project, "debat_test", returned)
+        assert common.load_json(base / wf.EN_REVIEW_PATH) == draft
+        assert wf._load_workflow(project, "debat_test")["pending_review"]["package_id"] == pending["package_id"]
+        return
+    state = wf.import_review(project, "debat_test", returned)
+    assert state["phase"] == wf.QUOTE_DOCUMENTARY_PHASE
+    assert state["status"] == wf.QUOTE_DOCUMENTARY_STATUS and state["pending_review"] is None
+    receipt = state["quote_documentary_deferred"]
+    assert receipt["publication_authorized"] is False
+    assert receipt["review_file_sha256"] == wf._sha256_file(base / wf.EN_REVIEW_PATH)
+    assert receipt["sources_file_sha256"] == wf._sha256_file(base / wf.EN_SOURCES_PATH)
+    actual = common.load_json(base / wf.EN_REVIEW_PATH)
+    assert actual["status"] == "draft" and actual["review_sha256"] is None
+    assert actual["arguments"][0]["translation"]["citations"] == draft["arguments"][0]["translation"]["citations"]
+    assert actual["arguments"][0]["translation"]["summary"] == "Previously translated argument; preserve exactly."
+    assert common.load_json(base / wf.EN_SOURCES_PATH)["fixture"] == "prior editorial work"
+    with pytest.raises(wf.WorkflowError, match="Aucune revue"):
+        wf.import_review(project, "debat_test", returned)
+
+
+@pytest.mark.parametrize("case", ["pending", "ready", "draft_changed", "context_changed", "package_failure"])
+def test_documentary_resume_queries_only_saved_candidates_and_preserves_draft(tmp_path, monkeypatch, case):
+    import wikidebia_quote_bridge as bridge
+    import wikidebia_quote_auto as auto
+    import wikidebia_published_quote_review as published
+    from test_wikidebia_published_quote_review import portable_fixture
+
+    project, base, pending, draft, src, french, candidate, lock = _deferred_documentary_fixture(tmp_path, monkeypatch)
+    state = wf.import_review(project, "debat_test", _return_deferred_documentary(tmp_path, project, pending))
+    before = (base / wf.EN_REVIEW_PATH).read_bytes()
+    sources = (base / wf.EN_SOURCES_PATH).read_bytes()
+    outgoing = project / pending["package_path"]
+    old_archive = outgoing.read_bytes()
+    monkeypatch.setattr(wf, "_current_workspace_meta", lambda *a: (base, {"status": "en_translation_review_ready"}))
+    monkeypatch.setattr(bridge, "_snapshot_inputs", lambda *a: (base, lock, (base, {}, {}, {"arguments": [french]}, {})))
+    monkeypatch.setattr(bridge, "locked_items", lambda *a: ([src], {src["id"]: "A0001"}))
+    monkeypatch.setattr(auto, "_configured_registry", lambda *a, **kw: (base, base, "prepared", None, "local"))
+    calls = []
+    def query(*args, **kwargs):
+        assert args[3] == [candidate]
+        calls.append(src["id"])
+        if case == "pending":
+            return {"evidence": {}, "pending": {src["id"]: ["passage:missing"]}, "blocked_local": []}
+        return {"evidence": {src["id"]: portable_fixture(candidate)}, "pending": {}, "blocked_local": []}
+    monkeypatch.setattr(published, "query_portable_reviews", query)
+    monkeypatch.setattr(auto.runner, "prepare", lambda *a, **kw: pytest.fail("No new correspondence search"))
+    if case == "draft_changed":
+        (base / wf.EN_REVIEW_PATH).write_bytes(before + b" ")
+    elif case == "context_changed":
+        (base / "data/context.json").write_text("{}")
+    elif case == "package_failure":
+        def broken(*args, **kwargs):
+            outgoing.write_bytes(b"bad new archive")
+            raise OSError("synthetic package failure")
+        monkeypatch.setattr(wf, "create_review_package", broken)
+    if case in ("draft_changed", "context_changed", "package_failure"):
+        with pytest.raises((wf.WorkflowError, OSError)):
+            wf._resume_documentary_translation(project, state)
+        assert wf._load_workflow(project, "debat_test") == state
+        assert outgoing.read_bytes() == old_archive
+        assert (base / wf.EN_REVIEW_PATH).read_bytes() == (before + b" " if case == "draft_changed" else before)
+        assert calls == ([src["id"]] if case == "package_failure" else [])
+    else:
+        result = wf._resume_documentary_translation(project, state)
+        assert calls == [src["id"]]
+        if case == "pending":
+            assert result == state
+            assert outgoing.read_bytes() == old_archive
+            assert (base / wf.EN_REVIEW_PATH).read_bytes() == before
+        else:
+            assert result["status"] == "awaiting_review"
+            assert result["pending_review"]["package_id"] != pending["package_id"]
+            assert "quote_documentary_deferred" not in result
+            assert result["quote_documentary_completed"]["selected"] == [src["id"]]
+            actual = common.load_json(base / wf.EN_REVIEW_PATH)
+            old = json.loads(before)
+            trans = actual["arguments"][0]["translation"]
+            assert trans["summary"] == old["arguments"][0]["translation"]["summary"]
+            assert trans["status"] == "approved"
+            quote = trans["citations"][0]
+            assert quote["translated_citation"] == candidate["plain_quote"]
+            assert quote["published_quote_evidence"]["documentary_proof"]
+            assert actual["status"] == "draft" and actual["review_sha256"] is None
+            manifest, _ = wf._read_returned_package(outgoing)
+            context = {row["target_path"] for row in manifest["context_files"]}
+            assert wf.QUOTE_DOCUMENTARY_RESUME in context and wf.QUOTE_DOCUMENTARY_PLAN not in context
+    assert (base / wf.EN_SOURCES_PATH).read_bytes() == sources
+
