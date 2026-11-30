@@ -1,7 +1,7 @@
 {
-  "normative_revision": "1.2.92",
-  "recommended_validator_version": "0.4.109",
-  "recommended_kit_version": "2.16.51",
+  "normative_revision": "1.2.93",
+  "recommended_validator_version": "0.4.110",
+  "recommended_kit_version": "2.16.52",
   "version_source": "VERSIONS.json",
   "compatibility_policy": "schema_and_capability_driven",
   "historical_revision_index": {
