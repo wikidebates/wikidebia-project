@@ -1,0 +1,31 @@
+{{Argument
+|initialisation=Justification@24085
+|objections={{Objection
+|page=L'information est contrôlée par les puissances financières et politiques
+|titre-affiché=La plupart des médias sont complaisants envers les travers du capitalisme
+}}{{Objection
+|page=L'Europe n'a plus les moyens de sa politique sociale
+|titre-affiché=Les acquis sociaux ne sont jamais à l'abri d'une régression
+}}{{Objection
+|page=Les patrons n'ont cessé et ne cessent encore de se battre pour empêcher les travailleurs de s'organiser dans des syndicats pour défendre leurs droits
+|titre-affiché=Les syndicats ont de tous temps été réprimés par le pouvoir en place
+}}{{Objection
+|page=Les victoires sociales sont arrachées malgré le capitalisme et non grâce à lui
+|titre-affiché=Les victoires sociales sont arrachées malgré le capitalisme et non grâce à lui
+}}{{Objection
+|page=Les médias indépendants sont marginaux, précaires et jamais à l'abri d'une dissolution
+|titre-affiché=Les médias indépendants sont marginaux, précaires et jamais à l'abri d'une dissolution
+}}{{Objection
+|page=Usage de procédures-bâillon
+|titre-affiché=La multiplication des procédures-bâillon menace la liberté de la presse
+}}{{Objection
+|page=Le néolibéralisme alimente une montée du fascisme
+|titre-affiché=La montée des populismes partout dans le monde met en danger les contre-pouvoirs
+}}{{Objection
+|page=La plupart des médias sont complaisants envers les travers du capitalisme
+|titre-affiché=La plupart des médias sont complaisants envers les travers du capitalisme
+}}{{Objection
+|page=Le capitalisme n'a aucun problème à museler les critiques qu'il perçoit comme une menace existentielle aux intérêts de la bourgeoisie
+|titre-affiché=Le capitalisme n'a aucun problème à museler les critiques qu'il perçoit comme une menace existentielle aux intérêts de la bourgeoisie
+}}
+}}

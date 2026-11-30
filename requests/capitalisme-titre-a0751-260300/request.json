@@ -1,0 +1,23 @@
+{
+  "schema": "wikidebia-fr-publication-request-1.2",
+  "site": "https://fr.wikidebates.org",
+  "language": "fr",
+  "request_id": "capitalisme-titre-a0751-260300",
+  "authorization": "explicit_user_request",
+  "pages": [
+    {
+      "page_id": "titre-a0751",
+      "old_title": "Le capitalisme entretient des groupes qui le critiquent et l'amendent (médias et syndicats indépendants, ONG, églises...)",
+      "new_title": "Le capitalisme entretient des groupes qui le critiquent et l'amendent (notamment des médias et des syndicats indépendants, des ONG et des églises)",
+      "source_revision_id": 260300,
+      "before_file": "before/titre-a0751.wiki",
+      "after_file": "after/titre-a0751.wiki",
+      "source_sha256": "445a8a844c485e46f912bf11f836bdde717fdf9354b8d7387a9b126cb2c661fa",
+      "target_sha256": "445a8a844c485e46f912bf11f836bdde717fdf9354b8d7387a9b126cb2c661fa",
+      "reason": "Expliciter le caractère non exhaustif des exemples et conserver une redirection depuis le titre publié.",
+      "edit_summary": "Mise à jour du contenu de la page",
+      "editorial_summary_for_review": "Remplace les points de suspension du titre canonique par « notamment » en conservant les exemples."
+    }
+  ],
+  "request_sha256": "4161b46e0a85f135fb91b06816182c9e969fa072bd7274d56b50ea33c73bbdc5"
+}
