@@ -130,6 +130,7 @@ def exercise(resolver, expected_sha):
             target_policy_sha256=policy, as_of=today)
         assert not outcome["pending"] and len(outcome["evidence"]) == 2
         assert outcome["publication_authorized"] is False
+        arguments = []
         for cand, page in zip(candidates, ("12", "28")):
             proof = outcome["evidence"][cand["item"]["id"]]
             params = independent.verify_portable_evidence(
@@ -141,6 +142,15 @@ def exercise(resolver, expected_sha):
             lockable = published.contract.lockable_portable_evidence(proof)
             assert independent.verify_evidence(lockable, req["source_lock_sha256"],
                 cand["item"], cand["page_id"]) == lockable["proposal"]
+            arguments.append({"id": cand["page_id"], "citations": [{
+                "id": cand["item"]["id"], "translation_origin": "published_translation",
+                "published_quote_evidence": lockable}]})
+        env = {"WIKIDEBIA_QUOTE_RESOLVER_ROOT": str(resolver),
+               "WIKIDEBIA_QUOTE_RESOLVER_STATE": str(dest)}
+        before = published.bridge.digest(arguments)
+        checked = auto.check_portable_registry(ROOT, arguments, req["source_lock_sha256"], environ=env)
+        assert checked["checked"] == 2 and not checked["publication_authorized"]
+        assert published.bridge.digest(arguments) == before
         with WorkLibrary(dest / "works.sqlite3") as lib:
             store = DocumentaryAttestations(CitationRegistry(lib.db))
             store.record({**common, "scope": rights_scope,
@@ -152,6 +162,13 @@ def exercise(resolver, expected_sha):
             target_policy_sha256=policy, as_of=today)
         assert not conflict["evidence"]
         assert set(conflict["blocked_local"]) == set(owners)
+        try:
+            auto.check_portable_registry(ROOT, arguments, req["source_lock_sha256"], environ=env)
+        except published.bridge.QuoteBridgeError as exc:
+            assert "portable_registry_review_required" in str(exc)
+        else:
+            raise AssertionError("New contrary attestations must block final checks")
+        assert published.bridge.digest(arguments) == before
         with WorkLibrary(dest / "works.sqlite3") as lib:
             with lib.db:
                 lib.db.execute("DELETE FROM documentary_attestations_v1")
