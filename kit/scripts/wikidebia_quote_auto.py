@@ -466,7 +466,7 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
                 seen.add(cid)
                 rows[cid] = row["state"]
                 reason = (row.get("evidence") or {}).get("reason", "")
-                if row["state"] == "retry_documentary" and reason.startswith("prepared_correspondence_"):
+                if row["state"] == "retry_documentary" and isinstance(reason, str) and reason.startswith("prepared_correspondence_"):
                     known_correspondences[cid] = {"sha256": bridge.digest(row), "reason": reason,
                         "handoff_sha256": batch["handoff_sha256"],
                         "handoff_path": str(batch["handoff_path"])}

@@ -365,3 +365,34 @@ def test_installed_timer_keeps_explicitly_migrated_format_without_upgrading_by_i
     assert snapshot.main(args + ["--include-attestations"]) == 1
     assert "downgrade_refused" in capsys.readouterr().out
 
+
+
+def test_v4_snapshot_preserves_prepared_correspondences_and_refuses_downgrade(tmp_path, monkeypatch):
+    project, resolver, state, web, private = [tmp_path / name for name in
+                                             ("project", "resolver", "state", "web", "private")]
+    for path in (project, resolver, state, web, private):
+        path.mkdir(mode=0o700)
+    key = private / "key"
+    key.write_text(KEY)
+    key.chmod(0o600)
+    value = {**json.loads(retained_bundle()[0]), "schema": snapshot.relay.BUNDLE_V4,
+             "prepared_correspondences": [{"fixture": "private-known-correspondence"}]}
+    raw = auto.bridge.canonical_json(value) + b"\n"
+    calls = []
+    def export(*args, **kwargs):
+        calls.append(kwargs)
+        return raw, auto.bridge.digest(value)
+    monkeypatch.setattr(snapshot.relay, "export", export)
+    summary = snapshot.publish(project, resolver, state, key, web, include_correspondences=True)
+    assert summary["correspondences"] == 1
+    blob = (web / snapshot.FILENAME).read_bytes()
+    assert b"private-known-correspondence" not in blob
+    assert snapshot.unseal(blob, KEY)[0] == raw
+    with pytest.raises(auto.bridge.QuoteBridgeError, match="downgrade_refused"):
+        snapshot.publish(project, resolver, state, key, web, include_retained_passages=True)
+    snapshot.publish(project, resolver, state, key, web, preserve_existing=True)
+    assert calls == [{"include_attestations": True, "include_retained_passages": True,
+                      "include_correspondences": True}]*2
+    bad = {**value, "prepared_correspondences": {}}
+    with pytest.raises(auto.bridge.QuoteBridgeError, match="bundle_envelope"):
+        snapshot.counts(auto.bridge.canonical_json(bad) + b"\n")

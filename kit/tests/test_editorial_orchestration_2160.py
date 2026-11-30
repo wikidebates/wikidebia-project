@@ -2044,7 +2044,7 @@ def test_active_quote_index_missing_keeps_returned_review_retryable(tmp_path, mo
     assert result["phase"] == "semantic_convergence_1"
     assert calls
 
-def _deferred_documentary_fixture(tmp_path, monkeypatch):
+def _deferred_documentary_fixture(tmp_path, monkeypatch, known_only=False):
     import wikidebia_quote_bridge as bridge
     import wikidebia_published_quote_contract as contract
     import wikidebia_published_quote_review as published
@@ -2073,12 +2073,16 @@ def _deferred_documentary_fixture(tmp_path, monkeypatch):
     sha = bridge.digest(candidate)
     published.write_private(base, candidate, "candidate")
     state["quote_preparation"] = {"candidate_hashes": {src["id"]: sha}, "portable_reuse": {"pending": {src["id"]: ["passage:missing"]}}}
+    if known_only:
+        state["quote_preparation"] = {"candidate_hashes": {}, "known_correspondence_hashes": {src["id"]: "e"*64}}
     monkeypatch.setattr(contract, "PORTABLE_ACTIVE", True)
     common.write_json(base / wf.EN_REVIEW_PATH, draft)
     common.write_json(base / wf.EN_SOURCES_PATH, {"sources": []})
     wf._save_workflow(project, state)
     plan = wf._documentary_plan(base, state, draft, state["quote_preparation"])
-    assert plan["candidate_hashes"] == {src["id"]: sha}
+    assert plan["candidate_hashes"] == ({} if known_only else {src["id"]: sha})
+    if known_only:
+        assert plan["known_correspondence_hashes"] == {src["id"]: "e"*64}
     common.write_json(base / wf.QUOTE_DOCUMENTARY_PLAN, plan)
     pending = wf.create_review_package(
         project, state, review_type="en_translation_review", base=base,
@@ -2116,9 +2120,10 @@ def _return_deferred_documentary(tmp_path, project, pending, *, fault=None):
     return returned
 
 
+@pytest.mark.parametrize("known_only", [False, True])
 @pytest.mark.parametrize("fault", [None, "ai", "drop", "source", "sealed", "identity"])
-def test_documentary_return_parks_only_unchanged_pending_rows(tmp_path, monkeypatch, fault):
-    project, base, pending, draft, src, french, candidate, lock = _deferred_documentary_fixture(tmp_path, monkeypatch)
+def test_documentary_return_parks_only_unchanged_pending_rows(tmp_path, monkeypatch, fault, known_only):
+    project, base, pending, draft, src, french, candidate, lock = _deferred_documentary_fixture(tmp_path, monkeypatch, known_only)
     returned = _return_deferred_documentary(tmp_path, project, pending, fault=fault)
     if fault:
         with pytest.raises(wf.WorkflowError):
@@ -2142,14 +2147,15 @@ def test_documentary_return_parks_only_unchanged_pending_rows(tmp_path, monkeypa
         wf.import_review(project, "debat_test", returned)
 
 
+@pytest.mark.parametrize("known_only", [False, True])
 @pytest.mark.parametrize("case", ["pending", "ready", "draft_changed", "context_changed", "package_failure"])
-def test_documentary_resume_queries_only_saved_candidates_and_preserves_draft(tmp_path, monkeypatch, case):
+def test_documentary_resume_queries_only_saved_candidates_and_preserves_draft(tmp_path, monkeypatch, case, known_only):
     import wikidebia_quote_bridge as bridge
     import wikidebia_quote_auto as auto
     import wikidebia_published_quote_review as published
     from test_wikidebia_published_quote_review import portable_fixture
 
-    project, base, pending, draft, src, french, candidate, lock = _deferred_documentary_fixture(tmp_path, monkeypatch)
+    project, base, pending, draft, src, french, candidate, lock = _deferred_documentary_fixture(tmp_path, monkeypatch, known_only)
     state = wf.import_review(project, "debat_test", _return_deferred_documentary(tmp_path, project, pending))
     before = (base / wf.EN_REVIEW_PATH).read_bytes()
     sources = (base / wf.EN_SOURCES_PATH).read_bytes()
@@ -2160,6 +2166,13 @@ def test_documentary_resume_queries_only_saved_candidates_and_preserves_draft(tm
     monkeypatch.setattr(bridge, "locked_items", lambda *a: ([src], {src["id"]: "A0001"}))
     monkeypatch.setattr(auto, "_configured_registry", lambda *a, **kw: (base, base, "prepared", None, "local"))
     calls = []
+    preparation_calls = []
+    def prepare(*args, **kwargs):
+        assert known_only
+        assert kwargs["citation_ids"] == {src["id"]} and kwargs["query_documentary"] is False
+        preparation_calls.append(src["id"])
+        return {"candidate_hashes": {} if case == "pending" else {src["id"]: bridge.digest(candidate)}}
+    monkeypatch.setattr(auto, "prepare_configured", prepare)
     def query(*args, **kwargs):
         assert args[3] == [candidate]
         calls.append(src["id"])
@@ -2184,9 +2197,11 @@ def test_documentary_resume_queries_only_saved_candidates_and_preserves_draft(tm
         assert outgoing.read_bytes() == old_archive
         assert (base / wf.EN_REVIEW_PATH).read_bytes() == (before + b" " if case == "draft_changed" else before)
         assert calls == ([src["id"]] if case == "package_failure" else [])
+        assert preparation_calls == ([src["id"]] if known_only and case == "package_failure" else [])
     else:
         result = wf._resume_documentary_translation(project, state)
-        assert calls == [src["id"]]
+        assert calls == ([] if known_only and case == "pending" else [src["id"]])
+        assert preparation_calls == ([src["id"]] if known_only else [])
         if case == "pending":
             assert result == state
             assert outgoing.read_bytes() == old_archive

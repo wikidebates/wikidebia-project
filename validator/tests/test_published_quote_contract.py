@@ -309,3 +309,14 @@ def test_portable_lock_refuses_expiration_but_allows_explicit_withdrawal_audit(m
     assert p.verify_evidence(locked, c["source_lock_sha256"], c["item"], c["page_id"],
                              historical_portable=True) == locked["proposal"]
 
+
+
+def test_external_provider_scope_is_exact_and_not_a_rights_grant():
+    assert len(p.EXACT_EXTERNAL_TARGETS) == 9
+    for url in p.EXACT_EXTERNAL_TARGETS:
+        p.https(url, provider=True)
+        for alias in (url + "?changed", url + "#fragment", url + "extra"):
+            with pytest.raises(ValueError):
+                p.https(alias, provider=True)
+    with pytest.raises(ValueError):
+        p.https("https://en.wikisource.org/wiki/Unreviewed_edition", provider=True)
