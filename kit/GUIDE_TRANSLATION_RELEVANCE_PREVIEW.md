@@ -77,13 +77,41 @@ candidate, blocked ou deferred. blocked produit un code de sortie 2.
 Il ne constitue ni une validation canonique du graphe ni un consentement
 propriétaire ; les deux drapeaux d'autorisation restent faux.
 
-Un descendant conservé sous un parent omis bloque. Une occurrence secondaire
-conservée après retrait de la primaire bloque jusqu'à revue explicite de la
-nouvelle primaire. Aucun rattachement ou changement de polarité n'est inventé.
+Un descendant conservé sous un parent omis bloque, sauf déplacement
+explicitement motivé dans `relocations`. La nouvelle cible doit être une
+occurrence conservée. Le type justification/objection reste identique ; les
+changements de polarité et promotions de racines ne font pas partie de cette
+primitive. Une occurrence secondaire conservée après retrait de la primaire
+bloque jusqu'à sélection nominative de la nouvelle primaire dans
+`primary_overrides`. Ces deux cartes sont facultatives pour les anciennes
+revues expérimentales.
+
+Exemple : `relocations.O00042 = {"parent_occurrence_id":"O00010","reason":"..."}`
+et `primary_overrides.A0042 = {"occurrence_id":"O00042","reason":"..."}`.
+Le graphe cible est calculé dans target_graph avec ses propres relations,
+ses profondeurs, branches, ordre et primaires. Les relations nouvelles
+reçoivent un identifiant EN- déterministe ; aucun identifiant source n'est
+modifié. Les cycles, placements dupliqués et parents secondaires bloquent.
+Aucun rattachement ou changement de polarité n'est inventé.
 La disparition complète d'une orientation bloque ; une décision sur un
 débat entier peut différer toutes ses occurrences sans impliquer leur retrait
 du wiki. Les suppressions de relations d'un parent réutilisé sont signalées.
 Aucune opération distante n'est produite, même pour une page déjà traduite.
+
+## Vérification indépendante
+
+Le validateur dispose d'une commande expérimentale distincte :
+
+```sh
+PYTHONPATH=validator/src python -m wikidebia_validator.translation_relevance \
+  --source CHEMIN --review REVIEW.json --preview PREVIEW.json
+```
+
+Elle ne charge pas le code du kit. Elle recalcule les empreintes, la couverture
+des décisions et les invariants du graphe cible, puis refuse les modifications
+non autorisées même si le fichier a été recalculé avec une nouvelle empreinte.
+Elle ne vérifie pas la qualité sémantique du jugement éditorial, ne confère
+aucun consentement propriétaire et n'active pas la validation bilingue partielle.
 
 ## Raccordements restant à réaliser avant activation
 
@@ -94,7 +122,8 @@ Aucune opération distante n'est produite, même pour une page déjà traduite.
 - Introduire le paquet de revue de pertinence à la frontière précédant
   `prepare_review` et les recherches de citations. Lier l'autorisation
   propriétaire au Work et au périmètre exact ; ne pas assimiler reviewed_all
-  à un consentement. Prévoir le déplacement motivé et la re-sélection primaire.
+  à un consentement. Les déplacements et re-sélections primaires sont déjà
+  représentés et vérifiés dans la projection expérimentale.
 - Revoir le contrat des relations de page réutilisée et la protection des
   pages déjà publiées. Prévoir la traduction autonome d'une ou plusieurs pages
   et l'insertion indépendante d'une relation dans une page anglaise existante.
