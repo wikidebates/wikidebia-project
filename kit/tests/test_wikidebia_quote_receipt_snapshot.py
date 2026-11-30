@@ -140,12 +140,13 @@ def test_key_only_configuration_sync_before_lookup(tmp_path, monkeypatch):
         calls.append("import")
         return {"entries": 1}
     def prepare(*a, **kw):
-        assert kw["mode"] == "prepared"
+        assert kw["mode"] == "integrated"
         calls.append("lookup")
         raise auto.bridge.QuoteBridgeError("test_stop")
     monkeypatch.setattr(snapshot, "fetch", fetch)
     monkeypatch.setattr(auto, "import_bundle", import_bundle)
-    monkeypatch.setattr(auto.runner, "prepare", prepare)
+    monkeypatch.setattr(auto.runner, "SHARED_WAVE_ACTIVE", True)
+    monkeypatch.setattr(auto.runner, "prepare_receipt_first_wave", prepare)
     with pytest.raises(auto.bridge.QuoteBridgeError, match="test_stop"):
         auto.prepare_configured(project, "debate", "work", environ={"WIKIDEBIA_QUOTE_RECEIPTS_KEY": KEY})
     assert calls == ["fetch", "import", "lookup"]
