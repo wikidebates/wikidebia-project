@@ -27,8 +27,15 @@ d'identité et d'intégrité de la source française de la vraie phase de traduc
 ```sh
 ./wikidebia corpus-workspace-translation-relevance DEBAT --work-id WORK
 ./wikidebia corpus-workspace-translation-relevance DEBAT --work-id WORK --page-id A0001
+./wikidebia corpus-workspace-translation-relevance DEBAT --work-id WORK --page-ids A0001 A0002
+./wikidebia corpus-workspace-translation-relevance DEBAT --work-id WORK --occurrence-id O00042
 ./wikidebia corpus-workspace-translation-relevance DEBAT --work-id WORK --review REVIEW.json
 ```
+
+Le mode groupe lit une seule fois les verrous, puis développe uniquement les
+pages demandées. Le mode occurrence présente le raisonnement, son parent,
+la relation, les arguments voisins et les autres placements de cette même
+page. Il ne confond pas l'intérêt autonome et la pertinence locale.
 
 Elle n'ouvre pas une phase de workflow, ne produit pas de reçu de publication
 et ne déclenche pas de recherche de citations. L'essai hors workspace suivant
