@@ -92,3 +92,17 @@ Sur un débat avec citations MIA et source française verrouillée, lancer la pr
 Vérifier dans le bilan privé le nombre de reçus importés et les états des occurrences, notamment reviewed_receipt_rights_unreviewed / retry_documentary / insufficient_evidence selon le contrat du handoff. Le mode prepared doit donner retrieval_requests=0. Vérifier que le bilan représente le Work entier et qu'il n'autorise aucune publication. Une absence de reçu ne prouve pas une absence de traduction publiée. Le rapport de la campagne peut comporter plus de correspondances potentielles que de reçus réellement exploitables; ne pas confondre les compteurs. Refaire l'essai après un nouvel ajout au registre pour confirmer la synchronisation, sans relancer la campagne ni transmettre de texte au chat.
 
 Si le test réussit, le mode integrated (par défaut) ne lance la recherche que sur les absences explicites du premier passage. La sélection et la revue des droits restent séparées. Un service inaccessible ou une réponse altérée doit bloquer avant le lookup; ne pas réutiliser silencieusement un export périmé. La procédure ne nécessite aucun accès SSH depuis Codex, mais elle exige une configuration initiale du serveur et des secrets par son administrateur.
+
+## Préparation du format enrichi v2 (non activé)
+
+Le client accepte le même fichier AES-GCM contenant une enveloppe v1 ou v2 ;
+aucune nouvelle clé, URL, base ou service n'est requis. L'option
+`publish --include-attestations` est destinée à la migration coordonnée
+avec un résolveur et des clients compatibles. Elle ne doit pas être ajoutée
+au timer actuellement installé. Le pin de production reste inchangé et
+le test de bout en bout utilise un producteur expérimental dans un processus
+isolé. Le producteur refuse de remplacer un fichier v2 par un v1 involontaire.
+Le relais HTTPS historique reste v1. Les droits et la sélection des citations
+ne sont pas décidés par le transfert. Ne transférer les attestations privées
+que si leur conservation et leur transmission sont autorisées ; aucune note
+ne doit contenir de secret ou de texte de citation.
