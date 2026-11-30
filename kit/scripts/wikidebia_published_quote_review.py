@@ -69,6 +69,136 @@ def prepare(request,handoff,handoff_sha,lock_sha,items,owners):
     return candidates
 
 
+
+def documentary_query(candidates, target_policy_sha256):
+    """Build one text-free request for the current, revalidated candidates."""
+    if not bridge.is_digest(target_policy_sha256):
+        fail("portable_target_policy_required")
+    indexed = bridge.unique_rows([{"id": c["item"]["id"], "candidate": c} for c in candidates], "id")
+    items = []
+    for cid, row in indexed.items():
+        c = row["candidate"]
+        _check(contract._validate_receipt, c["row"], c["item"])
+        receipt = c["row"]["published_passage"]["receipt"]
+        items.append({"id": cid, "receipt_sha256": receipt["entry_sha256"],
+                      "document": receipt["target"]["document"],
+                      "use_sha256": contract.documentary_use_sha256(c)})
+    return {"schema": "wikidebia-documentary-query-1",
+            "target_origin": contract.DOCUMENTARY_ORIGIN,
+            "target_policy_sha256": target_policy_sha256, "items": items}
+
+
+def project_documentary_query(candidates, request, result, expected_sha, *,
+                             target_policy_sha256, as_of):
+    """Check one resolver response, then reconstruct each portable proof.
+
+    No draft mutation or rights grant. Missing/ambiguous cases stay pending;
+    the independent contract validates every proposed review before return.
+    """
+    if request != documentary_query(candidates, target_policy_sha256):
+        fail("portable_query_candidate_binding_mismatch")
+    if (not isinstance(result, dict) or not bridge.is_digest(expected_sha)
+            or bridge.digest(result) != expected_sha
+            or set(result) != {"schema", "request_sha256", "as_of", "rows",
+                              "origin_receipts", "attestations", "auto_publish",
+                              "fresh_documentary_verification"}
+            or result["schema"] != "wikidebia-documentary-query-result-1"
+            or result["request_sha256"] != bridge.digest(request)
+            or result["as_of"] != as_of or result["auto_publish"] is not False
+            or result["fresh_documentary_verification"] is not False
+            or not isinstance(result["rows"], list)
+            or not isinstance(result["attestations"], dict)
+            or not isinstance(result["origin_receipts"], dict)):
+        fail("portable_query_result_mismatch")
+    indexed = bridge.unique_rows(result["rows"], "id")
+    if set(indexed) != {c["item"]["id"] for c in candidates}:
+        fail("portable_query_occurrence_coverage_mismatch")
+    output, pending = {}, {}
+    used_attestations, used_origins = set(), set()
+    for c, item in zip(candidates, request["items"]):
+        cid = item["id"]
+        a = indexed[cid].get("applicability")
+        if (set(indexed[cid]) != {"id", "applicability"} or not isinstance(a, dict)
+                or a.get("receipt_sha256") != item["receipt_sha256"]
+                or a.get("document") != item["document"] or a.get("use_sha256") != item["use_sha256"]
+                or a.get("target_origin") != request["target_origin"]
+                or a.get("target_policy_sha256") != target_policy_sha256
+                or a.get("as_of") != as_of or a.get("auto_publish") is not False
+                or a.get("fresh_documentary_verification") is not False
+                or not isinstance(a.get("scopes"), dict)
+                or set(a["scopes"]) != set(contract.DOCUMENTARY_SCOPES)):
+            fail("portable_query_occurrence_binding_mismatch")
+        entries, origins = {}, {}
+        for scope in a["scopes"].values():
+            if (not isinstance(scope, dict) or set(scope) != {"status", "attestation_sha256s"}
+                    or not isinstance(scope["attestation_sha256s"], list)):
+                fail("portable_query_invalid_scope")
+            for sha in scope["attestation_sha256s"]:
+                entry = result["attestations"].get(sha) if bridge.is_digest(sha) else None
+                if not isinstance(entry, dict) or bridge.digest(entry) != sha:
+                    fail("portable_query_attestation_digest_mismatch")
+                origin_sha = entry.get("origin_receipt_sha256")
+                origin = result["origin_receipts"].get(origin_sha) if bridge.is_digest(origin_sha) else None
+                if not isinstance(origin, dict) or bridge.digest(origin) != origin_sha:
+                    fail("portable_query_origin_digest_mismatch")
+                entries[sha] = entry
+                origins[origin_sha] = origin
+        used_attestations.update(entries)
+        used_origins.update(origins)
+        if a.get("status") == "documentary_review_required":
+            pending[cid] = "documentary_review_required"
+            continue
+        if a.get("status") != "reviews_available":
+            fail("portable_query_unknown_status")
+        proof = {"applicability": a, "attestations": entries, "origin_receipts": origins}
+        try:
+            output[cid] = contract.make_portable_evidence(
+                c, bridge.digest(c), proof, target_policy_sha256=target_policy_sha256, as_of=as_of)
+        except contract.PublishedQuoteError as exc:
+            # The document-wide projection intentionally abstains for
+            # contextual rights, unsupported rendering or incomplete proof.
+            pending[cid] = str(exc)
+    if used_attestations != set(result["attestations"]) or used_origins != set(result["origin_receipts"]):
+        fail("portable_query_unreferenced_evidence")
+    return {"evidence": output, "pending": pending, "publication_authorized": False}
+
+
+def query_portable_reviews(project, resolver, state, candidates, *,
+                           target_policy_sha256, as_of):
+    """Experimental one-process lookup in the existing private registry.
+
+    This function is not yet called by the active translation workflow.
+    Only the pinned producer runs, without network or model calls.
+    """
+    import wikidebia_quote_prepare as runner
+    request = documentary_query(candidates, target_policy_sha256)
+    if not request["items"]:
+        return {"evidence": {}, "pending": {}, "publication_authorized": False}
+    state = runner._private_state(state, project, resolver, "prepared")
+    with tempfile.TemporaryDirectory(prefix="wikidebia-documentary-query-") as name:
+        temporary = Path(name)
+        request_path, output = temporary / "query.json", temporary / "result.json"
+        request_path.write_bytes(bridge.canonical_json(request) + b"\n")
+        request_path.chmod(0o600)
+        script = runner.pinned.materialize(resolver, temporary, entrypoint="registry_transfer.py")
+        summary = runner._invoke(script, temporary, [
+            "--state", str(state), "query-attestations", "--request", str(request_path),
+            "--sha256", bridge.digest(request), "--out", str(output)], 600)
+        if (summary.get("auto_publish") is not False
+                or summary.get("fresh_documentary_verification") is not False
+                or summary.get("occurrences") != len(request["items"])
+                or output.is_symlink() or not output.is_file()
+                or output.stat().st_mode & 0o077 or not 0 < output.stat().st_size <= 64*1024*1024):
+            fail("portable_query_invalid_summary")
+        raw = output.read_bytes()
+        result = json.loads(raw)
+        if raw != bridge.canonical_json(result) + b"\n":
+            fail("portable_query_noncanonical_result")
+        return project_documentary_query(
+            candidates, request, result, summary.get("sha256"),
+            target_policy_sha256=target_policy_sha256, as_of=as_of)
+
+
 def write_private(workspace, value, kind):
     """Immutable, content-addressed file inside the private audit directory."""
     if kind not in {"candidate","review-template","proposal","evidence","public-index","final-audit","resume-audit","automatic-report"}:
