@@ -521,9 +521,16 @@ faible ratio restent intacts.
 
 Le validateur recalcule la projection depuis les attestations conservées,
 leur portée et la politique épinglée ; la validité temporelle est
-contrôlée à la date UTC courante. Le contrôle des conflits apparus après
-la consultation initiale, avant finalisation et reprise des écritures,
-reste à raccorder. Le test inter-dépôts utilise la politique épinglée
+contrôlée à la date UTC courante. Une consultation groupée du registre local compare les preuves retenues
+à son état courant avant la finalisation, l'application et la préparation
+de la publication. Avant les premières écritures anglaises ou leur reprise,
+le registre est en outre synchronisé par le transport privé configuré
+(si distant, v2 exigé). Une décision absente, différente ou concurrente
+interdit de poursuivre ; un changement du seul jour de consultation ne
+modifie pas les verrous. Les revues historiques sans preuve portable et
+les reprises strictement en lecture seule restent hors de ce contrôle.
+Aucune recherche de passage, nouvelle attestation ni réécriture des
+preuves signées n'est déclenchée. Un refus doit être traité hors Codex. Le test inter-dépôts utilise la politique épinglée
 mais uniquement des attestations fictives. Le pin et le timer de
 production restent inchangés. Aucune décision réelle de droits ni
 autorisation de publication n'en résulte.
