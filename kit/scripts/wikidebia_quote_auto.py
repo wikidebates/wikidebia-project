@@ -92,12 +92,9 @@ def _reuse_verified_import(state, raw, sha):
         if (len(data) > MAX_TRANSFER_BYTES or not data.endswith(b"\n")
                 or hashlib.sha256(data[:-1]).hexdigest() != sha):
             return None
-        bundle = json.loads(data)
-        if data != bridge.canonical_json(bundle) + b"\n":
-            return None
+        from wikidebia_quote_receipt_relay import bundle_envelope
+        bundle, counts = bundle_envelope(data)
         rows = bundle["entries"]
-        from wikidebia_quote_receipt_relay import bundle_counts
-        counts = bundle_counts(data)
         extended = "attestations" in counts
         if counts["entries"] != count or extended != ("attestations" in marker):
             return None
