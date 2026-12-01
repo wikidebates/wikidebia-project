@@ -1344,7 +1344,10 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
         live_pages = [row for row in live_pages if row["page_id"] in wanted]
         if {row["page_id"] for row in live_pages} != wanted or len(live_pages) != len(wanted):
             raise TranslationReviewError("Révisions françaises autonomes incomplètes")
-    verify_live_pages(live_pages, receipt_path=workspace / LIVE_PAGES_RECEIPT_PATH)
+    # A standalone subset must not replace the ordinary whole-source cache.
+    live_receipt = ("audits/fr-normalization-standalone-live-pages.json"
+                    if standalone else LIVE_PAGES_RECEIPT_PATH)
+    verify_live_pages(live_pages, receipt_path=workspace / live_receipt)
     normalization_sha = normalization["receipt_sha256"]
     if review_path.exists() and not overwrite:
         current = load_json(review_path, "revue anglaise")
