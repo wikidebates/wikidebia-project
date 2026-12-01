@@ -107,6 +107,28 @@ def _raw_file(root, rel):
     return path.read_bytes()
 
 
+def _verified_source_template(ctx, root, baseline, pid, *, canonical):
+    # A preview is validated before its manifest declares bilingual output.
+    # Authenticate the French source directly, rather than applying the
+    # defaults for a page created from scratch.
+    from .schema_validation import _valid_translation_source_preservation
+    if _valid_translation_source_preservation(ctx):
+        receipt = ctx.load_json("data/source_preservation_receipt.json", required=True)
+        page_type = "debate" if pid == "debate" else "argument"
+        matches = [row for row in receipt["pages"]
+                   if row.get("kind") == page_type
+                   and (page_type == "debate" or row.get("page_id") == pid)]
+        _require(len(matches) == 1, "missing frozen French translation source: " + pid)
+        return parse_template(_raw_file(ctx.root, matches[0]["import_path"]).decode("utf-8"))
+    rel = _path("fr", pid)
+    old_rel = ("provenance/fr-selected-render/" + rel.removeprefix("fr/")
+               if canonical else "baseline/" + rel)
+    original = _raw_file(root, old_rel)
+    _require(_normalized_sha(original) == baseline[pid]["content_sha256"],
+             "unattested French translation source: " + pid)
+    return parse_template(original.decode("utf-8"))
+
+
 def validate_render_preview(ctx: PackageContext, root: Path, *, canonical=False, applied=None) -> dict:
     _require(not root.is_symlink() and root.is_dir(), "unsafe selected preview directory")
     root = root.resolve()
@@ -221,7 +243,9 @@ def validate_render_preview(ctx: PackageContext, root: Path, *, canonical=False,
                          "page_origin": content.get("page_origin", "new"),
                          "preserved_parameters": content.get("preserved_parameters") or {}}
         tmpl = parse_template(raw.decode("utf-8"))
-        validate_template_shape(ctx, tmpl, "en", page_type, rel, page_manifest)
+        source_template = _verified_source_template(ctx, root, baseline, pid, canonical=canonical)
+        validate_template_shape(ctx, tmpl, "en", page_type, rel, page_manifest,
+                                source_template=source_template)
         _check_reference_language_and_typography(ctx, tmpl, rel, "en")
         from .wikicode import _protected_historical_summary_keys, _historically_absent_summary_keys, _owner_removed_summary_keys
         _validate_wikipedia_hover_links(ctx, tmpl, rel, "en", page_type,
