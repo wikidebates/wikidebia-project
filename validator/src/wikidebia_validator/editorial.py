@@ -15,7 +15,7 @@ from .historical_summary import (
     historically_absent_summary_keys as _shared_historically_absent_summary_keys,
     owner_removed_summary_keys as _shared_owner_removed_summary_keys,
 )
-from .translation import english_translation_deferred, english_translation_status, reuses_existing_english_page
+from .translation import english_translation_deferred, english_translation_status, reuses_existing_english_page, selected_english_population
 from .wikicode import WikiParseError, get_subs, parse_template, _preserved_historical_french_introduction
 AUTO_OBJECTION_FR = re.compile("^(?:cependant|toutefois|néanmoins|pourtant|mais|en revanche|inversement|une limite|cette limite|cet argument|l'argument)\\b", re.I)
 AUTO_OBJECTION_EN = re.compile('^(?:however|nevertheless|yet|but|by contrast|conversely|one limitation|this limitation|this argument|the argument)\\b', re.I)
@@ -1471,7 +1471,7 @@ def _validate_normative_non_regression(ctx: PackageContext, manifest: dict[str, 
             ctx.report.error('WDV-EDT-011', 'Handoff correctif courant incohérent', path=handoff_rel, details={'work_id': handoff.get('work_id'), 'normative_versions': nv, 'remote_operations_performed': handoff.get('remote_operations_performed'), 'expected_work': expected_work, 'expected_norm': norm, 'expected_validator': expected_validator})
     return {'active_norms': names, 'current_handoff': handoff_rel if isinstance(handoff, dict) else None}
 
-def validate_individual_review_data(review: Any, nodes: list[dict[str, Any]], norm: str | None=None, english_deferred: bool=False, displayed_title_policy_revision: str | None=None, displayed_title_policy_node_ids: set[str] | None=None, translation_validation_mode: str='absolute', translation_semantic_review_schema_version: str='1.0', preexisting_node_ids: set[str] | None=None) -> list[dict[str, Any]]:
+def validate_individual_review_data(review: Any, nodes: list[dict[str, Any]], norm: str | None=None, english_deferred: bool=False, displayed_title_policy_revision: str | None=None, displayed_title_policy_node_ids: set[str] | None=None, translation_validation_mode: str='absolute', translation_semantic_review_schema_version: str='1.0', preexisting_node_ids: set[str] | None=None, selected_translated_ids: frozenset[str] | None=None) -> list[dict[str, Any]]:
     """Return stable inconsistencies in a generic page-by-page editorial ledger."""
     issues: list[dict[str, Any]] = []
     if not isinstance(review, dict):
@@ -1497,7 +1497,8 @@ def validate_individual_review_data(review: Any, nodes: list[dict[str, Any]], no
             continue
         fr = node.get('fr') or {}
         en = node.get('en') or {}
-        node_english_deferred = english_deferred or reuses_existing_english_page(node)
+        node_english_deferred = (english_deferred or reuses_existing_english_page(node)
+                                 or selected_translated_ids is not None and node_id not in selected_translated_ids)
         if entry.get('title_decision') not in {'reformulated', 'retained_after_review'}:
             issues.append({'reason': 'title_decision', 'node_id': node_id})
         if entry.get('canonical_referents_explicit_fr') is not True or (not node_english_deferred and entry.get('canonical_referents_explicit_en') is not True):
@@ -1743,7 +1744,8 @@ def _validate_individual_editorial_review(ctx: PackageContext, nodes: list[dict[
         policy_node_ids = {str(node.get('id')) for node in nodes if str(node.get('id')) not in historical_ids}
     page_rows = (ctx.manifest() or {}).get('pages') or []
     preexisting_node_ids = {str(row.get('page_id')) for row in page_rows if isinstance(row, dict) and row.get('language') == 'fr' and row.get('page_type') == 'argument' and row.get('page_origin') == 'preexisting' and row.get('page_id')}
-    issues = validate_individual_review_data(review, nodes, norm=norm, english_deferred=deferred, displayed_title_policy_revision=controls.get('displayed_title_policy_revision'), displayed_title_policy_node_ids=policy_node_ids, translation_validation_mode=str(controls.get('translation_validation_mode') or 'absolute'), translation_semantic_review_schema_version=str(controls.get('translation_semantic_review_schema_version') or '1.0'), preexisting_node_ids=preexisting_node_ids)
+    selection = selected_english_population(ctx)
+    issues = validate_individual_review_data(review, nodes, norm=norm, english_deferred=deferred, displayed_title_policy_revision=controls.get('displayed_title_policy_revision'), displayed_title_policy_node_ids=policy_node_ids, translation_validation_mode=str(controls.get('translation_validation_mode') or 'absolute'), translation_semantic_review_schema_version=str(controls.get('translation_semantic_review_schema_version') or '1.0'), preexisting_node_ids=preexisting_node_ids, selected_translated_ids=selection['translated'] if selection is not None else None)
     if issues:
         ctx.report.error('WDV-EDT-012', 'Revue individuelle des titres affichés et rubriques absente ou incohérente', path=rel or 'manifest.json', details={'issue_count': len(issues), 'issues': issues[:25]})
     entries = review.get('entries', []) if isinstance(review, dict) else []
@@ -2139,6 +2141,7 @@ def validate_editorial(ctx: PackageContext) -> None:
     if missing_119 or invalid_119:
         ctx.report.error('WDV-EDT-013', 'Configuration éditoriale courante incomplète ou désactivée', path='manifest.json', details={'missing': missing_119, 'must_be_true': invalid_119})
     nodes = [n for n in (registry.get('graph') or {}).get('nodes', []) if n.get('status') == 'active']
+    selection = selected_english_population(ctx)
     title_metrics: dict[str, Any] = {}
     classification_metrics: dict[str, Any] = {}
     summary_counts: dict[str, Any] = {}
@@ -2155,6 +2158,15 @@ def validate_editorial(ctx: PackageContext) -> None:
                 return source.get('page_origin') == 'preexisting'
         return bool(target and target.get('page_origin') == 'preexisting')
     vocab_fr, vocab_en = _load_keyword_vocabulary(ctx, editorial_controls)
+    if selection is not None:
+        # EN usages are a projection, not the French site's full vocabulary.
+        # Retain original FR definitions, usages and descriptive frequencies.
+        source_fr, _ = _load_keyword_vocabulary(ctx, {"keyword_vocabulary_path": "data/keyword_vocabulary.json"})
+        if not source_fr:
+            ctx.report.error('WDV-EDT-008', 'Vocabulaire français intégral absent', path='data/keyword_vocabulary.json')
+        vocab_fr = {fr: {**vocab_fr.get(fr, {}), **entry,
+                         **({"en": vocab_fr[fr]["en"]} if fr in vocab_fr else {})}
+                    for fr, entry in source_fr.items()}
     from .source_preservation import source_keywords, source_page_keywords
     preserved_keywords = source_keywords(ctx)
     capitalization_vocabularies = (('fr', vocab_fr),) if english_deferred else (('fr', vocab_fr), ('en', vocab_en))
@@ -2204,7 +2216,8 @@ def validate_editorial(ctx: PackageContext) -> None:
     for lang in editorial_languages:
         assessed_nodes = [
             node for node in nodes
-            if lang != 'en' or not reuses_existing_english_page(node)
+            if lang != 'en' or (not reuses_existing_english_page(node)
+                               and (selection is None or node.get('id') in selection['translated']))
         ]
         ratio = title_copy_ratio(assessed_nodes, lang)
         exact_ids = {str(node.get('id')) for node in assessed_nodes if ((node.get(lang) or {}).get('canonical_title') or '').strip() and ((node.get(lang) or {}).get('canonical_title') or '').strip().casefold() == ((node.get(lang) or {}).get('displayed_title') or '').strip().casefold()}
@@ -2367,7 +2380,8 @@ def validate_editorial(ctx: PackageContext) -> None:
                         if atomicity_reasons:
                             keyword_quality_counts[lang] += 1
                             ctx.report.error('WDV-EDT-025', 'Mot-clé non atomique ou exception multi-mots insuffisamment justifiée', path=editorial_controls.get('keyword_vocabulary_path'), details={'node_id': node_id, 'language': lang, 'keyword': keyword, 'reasons': atomicity_reasons})
-                if lang == 'fr' and (not english_deferred) and not reuses_existing_english_page(node):
+                if (lang == 'fr' and not english_deferred and not reuses_existing_english_page(node)
+                        and (selection is None or node.get('id') in selection['translated'])):
                     en_keywords = (node.get('en') or {}).get('keywords') or []
                     if len(keywords) == len(en_keywords):
                         for fr_keyword, en_keyword in zip(keywords, en_keywords):
