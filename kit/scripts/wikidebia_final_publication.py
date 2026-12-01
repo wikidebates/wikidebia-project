@@ -1523,7 +1523,7 @@ def publish_final_release(
     confirm_preflight_sha256: str | None = None,
     verify_only: bool = False,
 ) -> dict[str, Any]:
-    _require_selective_publication_available(release_copy)
+    selected = _selected_population(release_copy)
     if not confirm_preflight_sha256:
         raise FinalPublicationError("Empreinte du préflight signé obligatoire avant publication ou reprise")
     project_root = project_root.resolve()
@@ -1566,6 +1566,7 @@ def publish_final_release(
             state_dir, debate_id, work_id,
             old_plans["en_plan"], old_plans["fr_plan"], late_reuse=old_reuse,
             release_copy=release_copy, manifest_sha256=sha256_file(release_copy / "manifest.json"),
+            **({"selected_safety_plan": old_plans["safety_plan"]} if selected is not None else {}),
             report_filename=("public-visibility-recheck.json" if originally_attested
                              else "public-visibility-report.json"),
         )
@@ -1630,12 +1631,13 @@ def publish_final_release(
         en_receipt_path = state_dir / "english-publication-receipt.json"
         if verified_receipts is None and not en_receipt_path.is_file():
             _assert_no_historical_dated_plan(plans["en_plan"])
-            plans, preflight, authorization = _migrate_english_publication_order(
-                project_root, debate_id, release_copy, state_dir, baseline, plans, preflight, authorization
-            )
-            plans, preflight, authorization = _migrate_english_plan_after_kit_change(
-                project_root, debate_id, release_copy, state_dir, baseline, plans, preflight, authorization
-            )
+            if selected is None:
+                plans, preflight, authorization = _migrate_english_publication_order(
+                    project_root, debate_id, release_copy, state_dir, baseline, plans, preflight, authorization
+                )
+                plans, preflight, authorization = _migrate_english_plan_after_kit_change(
+                    project_root, debate_id, release_copy, state_dir, baseline, plans, preflight, authorization
+                )
             if resuming:
                 _check_current_portable_package(project_root, release_copy, remote_execution_started=True,
                                                 synchronize=True)
@@ -1700,6 +1702,7 @@ def publish_final_release(
             state_dir, debate_id, work_id,
             plans["en_plan"], plans["fr_plan"], late_reuse=late_reuse,
             release_copy=release_copy, manifest_sha256=sha256_file(release_copy / "manifest.json"),
+            **({"selected_safety_plan": plans["safety_plan"]} if selected is not None else {}),
         )
         if public_report["status"] != PUBLIC_VERIFIED:
             raise FinalPublicationError(
