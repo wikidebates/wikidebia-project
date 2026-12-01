@@ -61,7 +61,7 @@ def _link_only(raw: bytes, title: str) -> bytes:
 
 
 def _french_baselines(project_root: Path, source: Path, debate_id: str, work_id: str,
-                      fr_content: Mapping, normalization: Mapping) -> dict[str, bytes]:
+                      fr_content: Mapping, normalization: Mapping, *, page_ids=None) -> dict[str, bytes]:
     published = _published_content_checkpoint(project_root, debate_id, work_id, fr_content)
     frozen = source / "data/source_preservation_receipt.json"
     provenance = {}
@@ -77,6 +77,8 @@ def _french_baselines(project_root: Path, source: Path, debate_id: str, work_id:
     result = {}
     for page in normalization["pages"]:
         pid = page["page_id"]
+        if page_ids is not None and pid not in page_ids:
+            continue
         if published is not None:
             path = published / _page_path("fr", pid).removeprefix("fr/")
         else:
@@ -97,6 +99,7 @@ def build_pages(applied: Path, french_baselines: Mapping[str, bytes]) -> tuple[l
     """Return exact page plan, bytes and reused-page obligations; no writes."""
     application = load_json(applied / APPLICATION_PATH)
     receipt = load_json(applied / SCOPE_PATH)
+    standalone = receipt["scope"] == "standalone"
     target_graph = load_json(applied / TARGET_GRAPH_PATH)["graph"]
     review = load_json(applied / "reviews/en/translation_review.json")
     registry = load_json(applied / "data/registre_debat.json")
@@ -115,15 +118,16 @@ def build_pages(applied: Path, french_baselines: Mapping[str, bytes]) -> tuple[l
     nodes = {r["id"]: r for r in registry["graph"]["nodes"] if r["status"] == "active"}
     fr_args = {r["id"]: r for r in fr_content["arguments"]}
     en_args = {r["id"]: r for r in en_content["arguments"]}
+    expected_baselines = selected if standalone else {"debate", *nodes}
     if (set(nodes) != selected | omitted or set(fr_args) != set(nodes)
-            or set(french_baselines) != {"debate", *nodes} or set(en_args) != translated):
+            or set(french_baselines) != expected_baselines or set(en_args) != translated):
         raise RenderError("Selected rendering does not cover the sealed page population")
     target = english_graph_view(registry, target_graph)
     # Index once: rendering a large corpus must not scan the full relation list for each page.
     outgoing_by_parent = {}
     for relation in target_graph["relations"]:
         outgoing_by_parent.setdefault(relation["parent_node_id"], []).append(relation)
-    titles = {"debate": registry["debate"]["pages"]["en"]["canonical_title"]}
+    titles = {} if standalone else {"debate": registry["debate"]["pages"]["en"]["canonical_title"]}
     titles.update({nid: nodes[nid]["en"]["canonical_title"] for nid in selected})
     fr_titles = {"debate": registry["debate"]["pages"]["fr"]["canonical_title"]}
     fr_titles.update({nid: nodes[nid]["fr"]["canonical_title"] for nid in nodes})
@@ -142,10 +146,11 @@ def build_pages(applied: Path, french_baselines: Mapping[str, bytes]) -> tuple[l
     for pid, raw in sorted(french_baselines.items()):
         rendered = _link_only(raw, titles[pid]) if pid in titles else raw
         add("fr", pid, fr_titles[pid], rendered, raw)
-    debate_text = _render_debate(lang="en", registry=target, metadata_lock=en_meta,
-                                 content_lock=en_content, sources=sources,
-                                 source_content=fr_content["debate"])
-    add("en", "debate", titles["debate"], debate_text.encode("utf-8"))
+    if not standalone:
+        debate_text = _render_debate(lang="en", registry=target, metadata_lock=en_meta,
+                                     content_lock=en_content, sources=sources,
+                                     source_content=fr_content["debate"])
+        add("en", "debate", titles["debate"], debate_text.encode("utf-8"))
     for nid in sorted(translated):
         from wikidebia_render import _optional_preserved_parameter
         dedicated, _ = _optional_preserved_parameter(fr_args[nid], "débat-dédié")
@@ -187,7 +192,12 @@ def render_inputs(project_root: Path, workspace: Path, meta: Mapping, applied: P
     normalization = verify_normalization(project_root, workspace, source, meta)
     fr = load_json(source / "data/fr_content_lock.json")
     debate_id, work_id = meta["debate_id"], meta["work_id"]
-    baselines = _french_baselines(project_root, source, debate_id, work_id, fr, normalization)
+    scope = load_json(applied / SCOPE_PATH)
+    standalone = scope["scope"] == "standalone"
+    if standalone and rendered_at is not None:
+        raise RenderError("Standalone canonical release is not enabled; use the local preview")
+    baselines = _french_baselines(project_root, source, debate_id, work_id, fr, normalization,
+                                 **({"page_ids": set(application["selected_page_ids"])} if standalone else {}))
     rows, files, obligations = build_pages(applied, baselines)
     canonical = rendered_at is not None
     plan = {"schema": "wikidebia-selected-render-1.0" if canonical else "wikidebia-selected-render-preview-1.0",
