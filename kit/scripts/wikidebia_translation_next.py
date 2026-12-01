@@ -38,8 +38,7 @@ def prepare_next_unit(
     initial = build_worklist(project_root, debate_id, work_id)
     units = initial.get("units") or []
     if not units:
-        status = ("selective_draft_complete" if initial.get("selective_draft_complete")
-                  else "complete" if initial.get("complete") else "global_review_required")
+        status = "complete" if initial.get("complete") else "global_review_required"
         result: dict[str, Any] = {
             "schema": "wikidebia-translation-next-unit-1.0",
             "status": status,
