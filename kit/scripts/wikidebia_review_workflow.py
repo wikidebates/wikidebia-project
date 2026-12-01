@@ -1689,7 +1689,8 @@ def _documentary_plan(workspace, state, review, preparation):
     withdrawn = {r.get("citation_id") for r in review.get("published_quote_withdrawals") or []}
     candidates = {}
     reservations = {}
-    prepared = preparation["candidate_hashes"] if "portable_reuse" in preparation else {}
+    prepared = preparation.get("documentary_candidate_hashes",
+                               preparation["candidate_hashes"] if "portable_reuse" in preparation else {})
     if set(prepared) & set(known):
         raise WorkflowError("Correspondance préparée et reçu contradictoires")
     for cid, sha in {**prepared, **known}.items():
@@ -1960,9 +1961,38 @@ def _resume_documentary_translation(project_root, state):
         return resumed
 
 
+def _merge_expanded_quote_preparation(previous, fresh):
+    """Combine disjoint page waves without losing existing documentary decisions."""
+    if not previous:
+        return copy.deepcopy(fresh)
+    if not fresh:
+        return copy.deepcopy(previous)
+    combined = copy.deepcopy(previous)
+    for key in ("candidate_hashes", "known_correspondence_hashes"):
+        left = previous.get(key) or {}
+        right = fresh.get(key) or {}
+        if set(left) & set(right):
+            raise WorkflowError("Une extension ne doit pas rechercher à nouveau une citation déjà préparée")
+        combined[key] = {**left, **right}
+    def documentary_candidates(wave):
+        return wave.get("documentary_candidate_hashes",
+                        wave.get("candidate_hashes", {}) if "portable_reuse" in wave else {})
+    combined["documentary_candidate_hashes"] = {
+        **documentary_candidates(previous), **documentary_candidates(fresh),
+    }
+    if set(combined["candidate_hashes"]) & set(combined["known_correspondence_hashes"]):
+        raise WorkflowError("Correspondances et reçus contradictoires après extension")
+    # Keep both exact reports and their proof hashes; this summary is only
+    # a documentary allowlist, never a new evidence or publication receipt.
+    combined["candidates"] = len(combined["candidate_hashes"])
+    combined["expansion_waves"] = [*(previous.get("expansion_waves") or []), copy.deepcopy(fresh)]
+    return combined
+
+
 def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, correction: bool = False) -> dict[str, Any]:
     workspace, meta = _current_workspace_meta(project_root, state)
     quote_preparation = None
+    expanding = False
     if not correction and (state.get("selective_draft") or {}).get("scope_receipt_sha256") and meta.get("status") in {"en_translation_review_finalized", "en_translation_applied", "bilingual_rendered", "release_ready", "remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}:
         draft = state["selective_draft"]
         review_sha = str((meta.get("english_translation_review") or {}).get("review_sha256") or "")
@@ -2004,7 +2034,18 @@ def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, c
             return state
         from wikidebia_quote_auto import prepare_configured
         try:
-            quote_preparation = prepare_configured(project_root, str(state["debate_id"]), str(state["work_id"]))
+            previous_sha = previous_selected.get("scope_receipt_sha256")
+            expanding = bool(selected_sha and previous_sha and selected_sha != previous_sha)
+            if expanding:
+                from wikidebia_scope_revision import added_translation_ids_since
+                # prepare_review may have refreshed workspace metadata.
+                workspace, meta = _current_workspace_meta(project_root, state)
+                added_pages = added_translation_ids_since(workspace, meta, previous_sha)
+                if added_pages:
+                    quote_preparation = prepare_configured(
+                        project_root, str(state["debate_id"]), str(state["work_id"]), page_ids=added_pages)
+            else:
+                quote_preparation = prepare_configured(project_root, str(state["debate_id"]), str(state["work_id"]))
             if quote_preparation and quote_preparation.get("candidate_hashes"):
                 from wikidebia_corpus_build import exclusive_lock
                 from wikidebia_published_quote_selection import select_workspace
@@ -2024,6 +2065,8 @@ def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, c
             raise WorkflowError("La correction globale bilingue ne prend pas encore en charge le périmètre sélectif")
         # Use the compact local unit machinery, not a ZIP containing all
         # French imports or a return path that would finalize the legacy graph.
+        if expanding:
+            quote_preparation = _merge_expanded_quote_preparation(state.get("quote_preparation"), quote_preparation)
         if quote_preparation is not None:
             state["quote_preparation"] = quote_preparation
             plan = _documentary_plan(workspace, state, review, quote_preparation)
