@@ -258,6 +258,9 @@ def semantic_content_payload(review: Mapping[str, Any]) -> dict[str, Any]:
         payload["debate"]["relation_labels"] = copy.deepcopy(debate_final["relation_labels"])
     if final.get("selected_scope") is not None:
         payload["selected_scope"] = copy.deepcopy(final["selected_scope"])
+    if review.get("review_mode") == "standalone":
+        payload.pop("debate", None)
+        payload["standalone_page_ids"] = copy.deepcopy(review["standalone_page_ids"])
     return payload
 
 def semantic_content_sha256(review: Mapping[str, Any]) -> str:
@@ -2768,6 +2771,7 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
         selection = verify_draft_scope(project_root, workspace, meta, source, review)
     except (RelevanceError, OSError, KeyError, TypeError) as exc:
         raise TranslationReviewError(str(exc)) from exc
+    standalone = selection is not None and selection["scope"] == "standalone"
     if review.get("status") == "approved" and review.get("review_sha256"):
         if review.get("review_sha256") != translation_review_sha256(review):
             raise TranslationReviewError("Empreinte de revue anglaise invalide")
@@ -2818,15 +2822,17 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
         except RelevanceError as exc:
             raise TranslationReviewError(str(exc)) from exc
     vocabulary, keyword_map = _validate_vocabulary(review.get("vocabulary"), vocabulary_fr.get("entries") or [])
-    authoritative_debate_origin = _french_source_page_origin(metadata_lock.get("debate") or {}, content_lock.get("debate") or {})
     source_policy = content_lock.get("source_preservation_policy")
-    if (review.get("debate") or {}).get("french") != {"metadata": metadata_lock.get("debate"), "content": content_lock.get("debate")}:
-        raise TranslationReviewError("La source française intégrée de Debate diffère du snapshot autoritatif")
-    final_debate = _validate_debate(
-        review.get("debate") or {}, keyword_map, by_source, debate_id,
-        authoritative_source_page_origin=authoritative_debate_origin,
-        authoritative_source_preservation_policy=source_policy,
-    )
+    final_debate = None
+    if not standalone:
+        authoritative_debate_origin = _french_source_page_origin(metadata_lock.get("debate") or {}, content_lock.get("debate") or {})
+        if (review.get("debate") or {}).get("french") != {"metadata": metadata_lock.get("debate"), "content": content_lock.get("debate")}:
+            raise TranslationReviewError("La source française intégrée de Debate diffère du snapshot autoritatif")
+        final_debate = _validate_debate(
+            review.get("debate") or {}, keyword_map, by_source, debate_id,
+            authoritative_source_page_origin=authoritative_debate_origin,
+            authoritative_source_preservation_policy=source_policy,
+        )
     items = review.get("arguments")
     if not isinstance(items, list):
         raise TranslationReviewError("Liste des arguments anglais absente")
@@ -2894,7 +2900,8 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
         if quote_audit["status"] != "clear_exact_literal_scope":
             raise TranslationReviewError("Doublons exacts de citations anglaises : voir reports/en_quote_duplicate_audit.json")
     if selection is not None:
-        final_debate["relation_labels"] = [r for r in contextual_labels if r["source_page_id"] == "debate"]
+        if final_debate is not None:
+            final_debate["relation_labels"] = [r for r in contextual_labels if r["source_page_id"] == "debate"]
         for argument in final_arguments:
             argument["relation_labels"] = [r for r in contextual_labels if r["source_page_id"] == argument["id"]]
     elif (
@@ -2922,12 +2929,25 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
         if _reuses_existing_english_page(node)
     ]
     all_argument_titles = [*canonical_titles, *reused_titles]
-    if len(set(all_argument_titles)) != len(all_argument_titles) or final_debate["canonical_title"].casefold() in all_argument_titles:
+    if len(set(all_argument_titles)) != len(all_argument_titles) or (
+            final_debate is not None and final_debate["canonical_title"].casefold() in all_argument_titles):
         raise TranslationReviewError("Collision de titres canoniques anglais")
+    if standalone:
+        # Page-only selection must not conceal a known English title from
+        # another page in the source registry. The remote preflight remains
+        # necessary for identities outside this registry.
+        translated_ids = {row["id"] for row in final_arguments}
+        other_titles = {
+            str((node.get("en") or {}).get("canonical_title") or "").casefold()
+            for node in registry["graph"]["nodes"] if node["id"] not in translated_ids
+        }
+        other_titles.add(str(((registry["debate"].get("pages") or {}).get("en") or {}).get("canonical_title") or "").casefold())
+        if set(canonical_titles) & other_titles:
+            raise TranslationReviewError("Collision avec un titre anglais connu hors périmètre autonome")
     exact = sum(row["canonical_title"].casefold() == row["displayed_title"].casefold() for row in final_arguments)
     generated_arguments = [row for row in final_arguments if row.get("source_page_origin") == "new"]
     keyword_sets = collections.Counter(tuple(row["keywords"]) for row in generated_arguments)
-    if generated_arguments and max(keyword_sets.values(), default=0) / len(generated_arguments) > 0.25:
+    if not standalone and generated_arguments and max(keyword_sets.values(), default=0) / len(generated_arguments) > 0.25:
         raise TranslationReviewError("Un même jeu exact de keywords domine plus de 25 % des arguments issus d’une création")
     review_units = review.get("review_units")
     if not isinstance(review_units, list) or (items and not review_units):
@@ -2958,7 +2978,8 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
     _text(global_review.get("reviewed_at"), "date de revue globale anglaise", 10)
     _text(global_review.get("note"), "note de revue globale anglaise", 12)
     selected_ids: set[str] = set()
-    for ids in final_debate["documentation"].values(): selected_ids.update(ids)
+    if final_debate is not None:
+        for ids in final_debate["documentation"].values(): selected_ids.update(ids)
     for arg in final_arguments:
         for ids in arg["sources"].values(): selected_ids.update(ids)
     if selected_ids != set(by_source):
@@ -2968,8 +2989,9 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
         "kit_version": KIT_VERSION, "status": "approved", "finalized_at": now_iso(),
         "citation_place_policy": PLACE_POLICY,
         "source_registry_sha256": sha256_bytes(canonical_json({"source_registry_version": "1.0", "debate_id": debate_id, "sources": english_rows})),
-        "final_values": {"debate": final_debate, "arguments": final_arguments, "vocabulary": vocabulary, "sources": english_rows},
-        "summary": {"arguments": len(final_arguments), "vocabulary_entries": len(vocabulary), "sources": len(english_rows), "debate_documentary_references": sum(len(v) for v in final_debate["documentation"].values()), "argument_documentary_references": sum(len(v) for arg in final_arguments for v in arg["sources"].values()), "citations": sum(len(arg.get("citations") or []) for arg in final_arguments)},
+        "final_values": {**({"debate": final_debate} if final_debate is not None else {}),
+                         "arguments": final_arguments, "vocabulary": vocabulary, "sources": english_rows},
+        "summary": {"arguments": len(final_arguments), "vocabulary_entries": len(vocabulary), "sources": len(english_rows), "debate_documentary_references": sum(len(v) for v in final_debate["documentation"].values()) if final_debate is not None else 0, "argument_documentary_references": sum(len(v) for arg in final_arguments for v in arg["sources"].values()), "citations": sum(len(arg.get("citations") or []) for arg in final_arguments)},
         "review_sha256": None,
     })
     if selection is not None:
@@ -3336,6 +3358,8 @@ def apply_review(project_root: Path, debate_id: str, work_id: str, confirm_revie
     try:
         selection = verify_draft_scope(project_root, workspace, meta, source, review)
         if selection is not None:
+            if selection["scope"] == "standalone":
+                raise RelevanceError("La publication autonome n'est pas encore raccordée ; conserver la revue et les preuves de convergence")
             registry, _, _, vocabulary = _source_snapshot(source)
             verify_selected_final_binding(review, selection, registry, vocabulary, source)
     except (RelevanceError, OSError, KeyError, TypeError) as exc:
