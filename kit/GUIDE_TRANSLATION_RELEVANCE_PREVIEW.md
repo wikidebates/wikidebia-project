@@ -672,13 +672,44 @@ auteur, résumé, balises et contenu exact, et n'écrit pas deux fois.
 La vérification distribuée des dépendances n'est pas atomique avec
 l'édition distante ; la révision de base du parent reste obligatoire.
 
-**Frontière actuelle :** ce raccordement apporte les gardes au circuit
-existant des mises à jour anglaises explicitement approuvées. Il ne
-produit pas encore automatiquement le paquet canonique d'insertion,
-et ne relâche pas la règle création/réutilisation seule de la première
-publication sélective. Le parcours de préparation locale ne peut donc
-pas être utilisé seul pour publier. Restent également à traiter les
-transclusions indirectes et l'insertion d'un argument pas encore traduit.
+### Matérialisation du paquet d'insertion
+
+Une fois l'aperçu scellé, produire son paquet local sans régénérer les
+autres pages :
+
+```sh
+./wikidebia corpus-workspace-occurrence-insertion DEBAT --work-id WORK \
+  --packet-from-preview-sha256 EMPREINTE_APERCU
+```
+
+La commande recharge le reçu exact, vérifie le Work français et refait
+les observations publiques nécessaires. Elle crée atomiquement un dossier
+`occurrence-insertion-packets/<preview_sha256>/` dans le workspace.
+Il contient uniquement les deux versions de la page anglaise concernée,
+les données françaises verrouillées et le reçu de normalisation comme
+preuves de provenance, le reçu d'insertion et un inventaire signé
+`insertion-packet.json`. Le champ `adoption_candidate` est une
+proposition de mise à jour, pas une approbation propriétaire.
+
+Le validateur indépendant `wikidebia_validator.occurrence_packet`
+contrôle le paquet hors ligne : empreintes, identité et polarité de
+l'occurrence dans le graphe français, révisions attestées, inventaire,
+graphe descendant déclaré et unique ajout de modèle sans modification
+des octets d'origine. Le kit refuse un résultat divergent, ne remplace
+pas un paquet déjà matérialisé et ne produit aucun fichier français à
+publier. Ce contrôle hors ligne vérifie la cohérence des preuves
+archivées, non leur authenticité distante actuelle.
+
+**Frontière actuelle :** le paquet d'insertion n'est pas un corpus
+installable ni une release autorisée. La publication finale bilingue
+exige encore une baseline anglaise vide avant première publication.
+Elle ne peut donc pas servir telle quelle à une mise à jour ultérieure
+d'une page déjà publiée. Il faut raccorder le paquet au traitement
+d'une baseline anglaise existante, avec approbation explicite et
+conservation de l'état publié antérieur, sans simuler une nouvelle
+traduction ni affaiblir les gardes de première publication. Restent
+également à traiter les transclusions indirectes et l'insertion
+d'un argument pas encore traduit.
 
 ## Raccordements restant à réaliser avant activation
 
@@ -694,7 +725,7 @@ transclusions indirectes et l'insertion d'un argument pas encore traduit.
   Les déplacements et re-sélections primaires sont déjà représentés et
   vérifiés dans la projection expérimentale.
 - Revoir le contrat des relations de page réutilisée et la protection des
-  pages déjà publiées. La traduction autonome est raccordée au rendu canonique, à la release et aux contrôles de publication signée pour les sélections comportant de nouvelles traductions ; confirmer un essai de publication intégral simulé ; l'aperçu et le scellement locaux d'une insertion indépendante sont raccordés, les gardes du plan signé existant sont raccordées, mais la construction du paquet canonique d'insertion reste à traiter.
+  pages déjà publiées. La traduction autonome est raccordée au rendu canonique, à la release et aux contrôles de publication signée pour les sélections comportant de nouvelles traductions ; confirmer un essai de publication intégral simulé ; l'aperçu et le scellement locaux d'une insertion indépendante sont raccordés, le paquet d'insertion local est matérialisé et les gardes du plan signé existant sont raccordées ; la baseline anglaise déjà publiée et la transaction de mise à jour correspondante restent à traiter.
 - La finalisation locale, les passes de convergence et les verrous appliqués
   sont liés au graphe approuvé. La capacité de manifeste et la vérification
   bilingue pré-rendu sont déclarées. Le même moteur de pages alimente
