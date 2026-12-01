@@ -273,10 +273,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--applied", required=True, type=Path)
     parser.add_argument("--preview", required=True, type=Path)
+    parser.add_argument("--canonical", action="store_true")
     args = parser.parse_args(argv)
     ctx = PackageContext(args.applied.resolve(), Report("selected-render-preview", str(args.applied), ["bilingual", "wikicode"]))
     try:
-        result = validate_render_preview(ctx, args.preview)
+        result = validate_render_preview(ctx, args.preview, canonical=args.canonical)
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
         details = "; ".join(f.message for f in ctx.report.findings if f.level == "ERROR")
