@@ -216,61 +216,62 @@ def complete_translation_review(workspace: Path, *, stage_quote_index: bool = Tr
             "reviewer": "English reviewer", "reviewed_at": "2026-08-03T21:30:00+02:00",
             "note": "The English term is idiomatic and preserves the French navigation concept.",
         })
-    debate = review["debate"]
-    fr_meta = debate["french"]["metadata"]
-    debate.update({
-        "status": "approved", "canonical_title": "Test debate", "topic": "Test debate",
-        "complete_topic": "the proposition of the test debate",
-        "sections": sorted([translation.SECTION_MAP[x] for x in fr_meta["rubriques"]], key=str.casefold),
-        "keywords": [translations[x] for x in fr_meta["keywords"]],
-        "introduction": "{{Subsection|title=Definition and scope|content=The test debate contrasts two clearly delimited answers and specifies what is actually at issue.}}{{Subsection|title=Stakes of the debate|content=The answer adopted changes how the phenomenon is explained and which standards are used to accept a conclusion. It may also shape collective decisions, institutional practices, and individual choices beyond the theoretical disagreement itself. Suspending judgment shifts attention toward the limits of the available evidence and toward the degree of confidence that can reasonably be placed in each position.}}",
-        "subsections": [{"title": "Definition and scope", "purpose": "Define the proposition and the exact scope required to understand the disagreement.", "necessary_for_understanding": True, "technical_or_specialized": False, "relevance_to_debate_explained": True, "stakes_section": False, "concrete_stakes": []}, {"title": "Stakes of the debate", "purpose": "Explain the intellectual, institutional, and practical consequences of the possible answers.", "necessary_for_understanding": True, "technical_or_specialized": False, "relevance_to_debate_explained": True, "stakes_section": True, "concrete_stakes": ["Changes to explanatory frameworks and standards of rational belief", "Consequences for collective decisions and institutional practices"]}],
-        "wikipedia_articles": ["Argumentation theory"],
-        "documentation": {
-            "pro-bibliography": ["S10001"], "con-bibliography": ["S10002"], "bibliography": [],
-            "pro-webliography": ["S10003"], "con-webliography": ["S10004"], "webliography": [],
-            "pro-videography": ["S10005"], "con-videography": ["S10006"], "videography": [],
-        },
-        "documentation_family_notes": {"bibliography": "Broad English-language works cover the debate.", "webliography": "Verified English-language web sources complement the books.", "videography": "Verified English-language videos cover each position."},
-        "topic_label_rationale": "The nominal label identifies the controversy without restating it as a question.",
-        "metadata_equivalent_to_french": True, "content_equivalent_to_french": True,
-        "canonical_title_semantic_inventory_reviewed": True,
-        "canonical_title_semantic_inventory_note": "Subject, predicate, scope and force of the canonical debate title were compared against the French source.",
-        "topic_semantic_equivalence_reviewed": True,
-        "complete_topic_semantic_equivalence_reviewed": True,
-        "introduction_claim_inventory_reviewed": True,
-        "introduction_claim_inventory_note": "All substantive claims, distinctions, historical framing and stakes in the French introduction were checked against the English introduction.",
-        "subsection_structure_equivalence_reviewed": True,
-        "sections_exactly_mapped": True, "keywords_exactly_mapped": True,
-        "keywords_order_preserved_by_relevance": True,
-        "introduction_functionally_equivalent": True, "wikipedia_articles_verified": True,
-        "all_debate_sources_english": True, "reviewer": "English reviewer",
-        "reviewed_at": "2026-08-03T21:40:00+02:00",
-        "note": "The Debate metadata, introduction and documentation are ready for the bilingual lock.",
-    })
-    fr_dmeta = debate["french"]["metadata"]
-    fr_dcontent = debate["french"]["content"]
-    debate_pairs = {
-        "canonical_title": (str(fr_dmeta.get("canonical_title") or ""), debate["canonical_title"]),
-        "topic": (str(fr_dcontent.get("subject") or ""), debate["topic"]),
-        "complete_topic": (str(fr_dcontent.get("complete_topic") or ""), debate["complete_topic"]),
-        "introduction": (str(fr_dcontent.get("introduction") or ""), debate["introduction"]),
-    }
-    debate_risks = []
-    debate_evidence = []
-    for field_name, (source_text, target_text) in debate_pairs.items():
-        for risk in translation._semantic_risk_signals(source_text, target_text):
-            tagged = f"{field_name}:{risk}"
-            debate_risks.append(tagged)
-            debate_evidence.append({"risk": tagged, "source_excerpt": source_text, "target_excerpt": target_text, "note": "The source and target field were compared directly for this semantic-risk signal."})
-    debate["debate_field_semantic_risk_reviewed"] = bool(debate_risks)
-    debate["debate_field_semantic_risk_note"] = "All detected Debate field-level semantic risks were checked against the locked French source." if debate_risks else ""
-    debate["debate_field_semantic_risk_evidence"] = debate_evidence
-    for field in translation.INTRO_TRUE_FIELDS:
-        debate[field] = True
-    for field in translation.HISTORICAL_INTRO_TRANSLATION_TRUE_FIELDS:
-        debate[field] = True
-    debate["introduction_adaptation_rationale"] = "The historical French introduction was reviewed for France-specific context and adapted only where appropriate for an international English-speaking readership."
+    if "debate" in review:
+        debate = review["debate"]
+        fr_meta = debate["french"]["metadata"]
+        debate.update({
+            "status": "approved", "canonical_title": "Test debate", "topic": "Test debate",
+            "complete_topic": "the proposition of the test debate",
+            "sections": sorted([translation.SECTION_MAP[x] for x in fr_meta["rubriques"]], key=str.casefold),
+            "keywords": [translations[x] for x in fr_meta["keywords"]],
+            "introduction": "{{Subsection|title=Definition and scope|content=The test debate contrasts two clearly delimited answers and specifies what is actually at issue.}}{{Subsection|title=Stakes of the debate|content=The answer adopted changes how the phenomenon is explained and which standards are used to accept a conclusion. It may also shape collective decisions, institutional practices, and individual choices beyond the theoretical disagreement itself. Suspending judgment shifts attention toward the limits of the available evidence and toward the degree of confidence that can reasonably be placed in each position.}}",
+            "subsections": [{"title": "Definition and scope", "purpose": "Define the proposition and the exact scope required to understand the disagreement.", "necessary_for_understanding": True, "technical_or_specialized": False, "relevance_to_debate_explained": True, "stakes_section": False, "concrete_stakes": []}, {"title": "Stakes of the debate", "purpose": "Explain the intellectual, institutional, and practical consequences of the possible answers.", "necessary_for_understanding": True, "technical_or_specialized": False, "relevance_to_debate_explained": True, "stakes_section": True, "concrete_stakes": ["Changes to explanatory frameworks and standards of rational belief", "Consequences for collective decisions and institutional practices"]}],
+            "wikipedia_articles": ["Argumentation theory"],
+            "documentation": {
+                "pro-bibliography": ["S10001"], "con-bibliography": ["S10002"], "bibliography": [],
+                "pro-webliography": ["S10003"], "con-webliography": ["S10004"], "webliography": [],
+                "pro-videography": ["S10005"], "con-videography": ["S10006"], "videography": [],
+            },
+            "documentation_family_notes": {"bibliography": "Broad English-language works cover the debate.", "webliography": "Verified English-language web sources complement the books.", "videography": "Verified English-language videos cover each position."},
+            "topic_label_rationale": "The nominal label identifies the controversy without restating it as a question.",
+            "metadata_equivalent_to_french": True, "content_equivalent_to_french": True,
+            "canonical_title_semantic_inventory_reviewed": True,
+            "canonical_title_semantic_inventory_note": "Subject, predicate, scope and force of the canonical debate title were compared against the French source.",
+            "topic_semantic_equivalence_reviewed": True,
+            "complete_topic_semantic_equivalence_reviewed": True,
+            "introduction_claim_inventory_reviewed": True,
+            "introduction_claim_inventory_note": "All substantive claims, distinctions, historical framing and stakes in the French introduction were checked against the English introduction.",
+            "subsection_structure_equivalence_reviewed": True,
+            "sections_exactly_mapped": True, "keywords_exactly_mapped": True,
+            "keywords_order_preserved_by_relevance": True,
+            "introduction_functionally_equivalent": True, "wikipedia_articles_verified": True,
+            "all_debate_sources_english": True, "reviewer": "English reviewer",
+            "reviewed_at": "2026-08-03T21:40:00+02:00",
+            "note": "The Debate metadata, introduction and documentation are ready for the bilingual lock.",
+        })
+        fr_dmeta = debate["french"]["metadata"]
+        fr_dcontent = debate["french"]["content"]
+        debate_pairs = {
+            "canonical_title": (str(fr_dmeta.get("canonical_title") or ""), debate["canonical_title"]),
+            "topic": (str(fr_dcontent.get("subject") or ""), debate["topic"]),
+            "complete_topic": (str(fr_dcontent.get("complete_topic") or ""), debate["complete_topic"]),
+            "introduction": (str(fr_dcontent.get("introduction") or ""), debate["introduction"]),
+        }
+        debate_risks = []
+        debate_evidence = []
+        for field_name, (source_text, target_text) in debate_pairs.items():
+            for risk in translation._semantic_risk_signals(source_text, target_text):
+                tagged = f"{field_name}:{risk}"
+                debate_risks.append(tagged)
+                debate_evidence.append({"risk": tagged, "source_excerpt": source_text, "target_excerpt": target_text, "note": "The source and target field were compared directly for this semantic-risk signal."})
+        debate["debate_field_semantic_risk_reviewed"] = bool(debate_risks)
+        debate["debate_field_semantic_risk_note"] = "All detected Debate field-level semantic risks were checked against the locked French source." if debate_risks else ""
+        debate["debate_field_semantic_risk_evidence"] = debate_evidence
+        for field in translation.INTRO_TRUE_FIELDS:
+            debate[field] = True
+        for field in translation.HISTORICAL_INTRO_TRANSLATION_TRUE_FIELDS:
+            debate[field] = True
+        debate["introduction_adaptation_rationale"] = "The historical French introduction was reviewed for France-specific context and adapted only where appropriate for an international English-speaking readership."
     titles = {
         "A0001": ("Demonstration A explicitly supports the proposition of the test debate", "Evidence A supports the thesis"),
         "A0002": ("Demonstration B directly challenges the proposition of the test debate", "Evidence B challenges the thesis"),
@@ -430,7 +431,10 @@ def complete_translation_review(workspace: Path, *, stage_quote_index: bool = Tr
         usages = [{"page_id": "debat_test", "language": "en", "role": source_roles[sid], "language_fit": "native", "preferred_equivalent_source_id": None, "documentary_scope": "broad_synthesis", "selection_reason": "This verified English source documents the orientation assigned to it."}]
         if sid == "S10001":
             usages.extend({"page_id": nid, "language": "en", "role": "supports_summary", "argument_development_verified": True, "also_develops_objections": False, "objection_coverage_note": None, "language_fit": "native", "preferred_equivalent_source_id": None, "documentary_scope": "narrow_argument", "selection_reason": "This English source directly supports the mechanism stated in the argument summary."} for nid in (translated_by_id if review.get("translation_scope_receipt_sha256") else titles))
-        sources.append(en_source(sid, stype, usages))
+        if review.get("review_mode") == "standalone":
+            usages = [usage for usage in usages if usage["page_id"] in translated_by_id]
+        if usages:
+            sources.append(en_source(sid, stype, usages))
     common.write_json(workspace / "data/sources_en_working.json", {"schema": translation.EN_SOURCES_WORKING_SCHEMA, "source_registry_version": "1.0", "debate_id": "debat_test", "work_id": review["work_id"], "status": "draft", "prepared_at": review["prepared_at"], "sources": sources})
 
 
@@ -1807,3 +1811,72 @@ def test_finalize_selective_review_with_real_french_locks_and_convergence(tmp_pa
     with pytest.raises(RelevanceValidationError, match="approved projection"):
         validate_applied_scope(context())
 
+
+
+def test_standalone_argument_review_and_convergence_use_real_french_checkpoint(tmp_path, monkeypatch):
+    import wikidebia_standalone_scope as standalone
+    import wikidebia_translation_scope as scope
+    import wikidebia_translation_worklist as worklist
+    import wikidebia_translation_packet as packet
+    import wikidebia_workspace_status as workspace_status
+    from french_normalization_fixture import fixture_french_wiki, fake_wiki, complete_fixture_french_normalization
+
+    project, workspace, work_id = make_french_locked(tmp_path)
+    mark_existing_english_argument(workspace)
+    source = workspace / "content-reviewed-copy"
+    _, revisions = fixture_french_wiki(project, "debat_test", work_id)
+    with fake_wiki(revisions):
+        translation.prepare_french_normalization(project, "debat_test", work_id)
+        complete_fixture_french_normalization(workspace)
+        inputs = translation._source_snapshot(source)[:3]
+        review = standalone.prepare_review(*inputs, ["A0004", "A0001"])
+        assert standalone.preview_review(*inputs, review)["status"] == "blocked"
+        review["reviewed_all"] = True
+        preview = standalone.preview_review(*inputs, review)
+        assert preview["target_graph"] == {"node_ids": [], "occurrences": [], "relations": []}
+        receipt = scope.seal_scope(project, "debat_test", work_id, review, preview["preview_sha256"])
+        assert receipt["scope"] == "standalone"
+        assert not receipt["execution_plan"]["debate_selected"]
+        assert receipt["execution_plan"]["argument_translation_ids"] == ["A0001"]
+        assert receipt["execution_plan"]["reuse_existing_english_ids"] == ["A0004"]
+        assert not receipt["publication_authorized"]
+        seen = []
+        real_verify = translation.verify_live_pages
+
+        def verify_pages(pages, **kwargs):
+            seen.extend(row["page_id"] for row in pages)
+            return real_verify(pages, **kwargs)
+
+        monkeypatch.setattr(translation, "verify_live_pages", verify_pages)
+        prepared = translation.prepare_review(project, "debat_test", work_id)
+        assert prepared["standalone_draft_only"]
+        assert seen == ["A0001", "A0004"]
+    path = workspace / "reviews/en/translation_review.json"
+    draft = common.load_json(path, "standalone draft")
+    assert "debate" not in draft and draft["relation_labels"] == []
+    assert [row["id"] for row in draft["arguments"]] == ["A0001"]
+    assert {usage["entity_id"] for row in draft["vocabulary"] for usage in row["usages"]} == {"A0001"}
+    listing = worklist.build_worklist(project, "debat_test", work_id)
+    assert listing["debate"] is None
+    assert listing["counts"]["arguments_total"] == 1
+    assert not listing["publication_supported"]
+    payload = packet.build_packet(project, "debat_test", work_id, draft["review_units"][0]["id"])
+    assert [row["id"] for row in payload["arguments"]] == ["A0001"]
+    assert payload["relation_labels"] == []
+    complete_translation_review(workspace)
+    before = common.full_tree_sha256(source)
+    sealed = translation.finalize_review(project, "debat_test", work_id)
+    approved = common.load_json(path, "standalone sealed review")
+    assert "debate" not in approved["final_values"]
+    assert [row["id"] for row in approved["final_values"]["arguments"]] == ["A0001"]
+    assert approved["final_values"]["selected_scope"]["standalone_page_ids"] == ["A0001", "A0004"]
+    assert "debate" not in translation.semantic_content_payload(approved)
+    assert translation.finalize_review(project, "debat_test", work_id)["idempotent"]
+    complete_semantic_convergence(project, work_id)
+    with pytest.raises(translation.TranslationReviewError, match="publication autonome"):
+        translation.apply_review(project, "debat_test", work_id, sealed["review_sha256"])
+    assert not (workspace / "translated-copy").exists()
+    assert common.full_tree_sha256(source) == before
+    status = workspace_status.summarize_workspace(project, "debat_test", work_id)
+    assert status["next_action"] == "await_standalone_publication_support"
+    assert status["next_command"] is None
