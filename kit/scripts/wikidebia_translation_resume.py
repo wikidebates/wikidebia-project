@@ -211,12 +211,12 @@ def write_resume_capsule(
 
     if review.get("translation_scope_receipt_sha256") and review.get("status") == "approved":
         next_command, edit_path = None, None
-        if meta.get("status") == "en_translation_applied":
-            next_action = "await_selective_canonical_render"
-            if not (workspace / "selective-render-preview/render-preview.json").is_file():
-                next_action = "render_selected_preview"
-                next_command = (f"./wikidebia corpus-workspace-render {debate_id} --work-id {work_id} "
-                                f"--preview-selection --confirm-translation-sha256 {review['review_sha256']}")
+        if meta.get("status") == "bilingual_rendered":
+            next_action = "await_selective_publication_support"
+        elif meta.get("status") == "en_translation_applied":
+            next_action = "render_selected_canonical"
+            next_command = (f"./wikidebia corpus-workspace-render {debate_id} --work-id {work_id} "
+                            f"--confirm-translation-sha256 {review['review_sha256']}")
         elif (meta.get("semantic_convergence") or {}).get("status") == "converged":
             next_action = "apply_selected_translation"
             next_command = (f"./wikidebia corpus-workspace-translation {debate_id} --work-id {work_id} "
