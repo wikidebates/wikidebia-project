@@ -7,7 +7,7 @@ one existing English page. This evidence is not a publication authorization.
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict, deque
+from collections import deque
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -186,7 +186,7 @@ def _context(inputs, normalization, occurrence_id):
         relation = source["edges"][row["edge_id"]]["relation"]
         parent_id, page_type = parent["id"], "argument"
         fr_parameter = en_parameter = relation + "s"
-        parent_en = _english_identity(parent["pages"]["en"], parent["en"])
+        parent_en = _english_identity((parent.get("pages") or {}).get("en") or {}, parent.get("en") or {})
         placements = sorted(source["by_node"][parent_id])
         parent_fr = parent["fr"]["canonical_title"]
     else:
@@ -195,13 +195,14 @@ def _context(inputs, normalization, occurrence_id):
         fr_parameter = {"pro": "arguments-pour", "con": "arguments-contre"}[relation]
         en_parameter = {"pro": "pro-arguments", "con": "con-arguments"}[relation]
         pages = registry["debate"]["pages"]
-        parent_en = _english_identity(pages["en"], pages["en"])
+        parent_en = _english_identity(pages.get("en") or {}, pages.get("en") or {})
         placements = []
         parent_fr = pages["fr"]["canonical_title"]
-    child_en = _english_identity(child["pages"]["en"], child["en"])
+    child_en = _english_identity((child.get("pages") or {}).get("en") or {}, child.get("en") or {})
     _require(_title_key(parent_en["title"]) != _title_key(child_en["title"]),
              "English parent and child are the same page")
     normalized = {page["page_id"]: page for page in normalization["pages"]}
+    _require(len(normalized) == len(normalization["pages"]), "Duplicate French normalization page")
     fr = []
     for pid, title in ((parent_id, parent_fr), (child["id"], child["fr"]["canonical_title"])):
         page = normalized.get(pid)
