@@ -256,6 +256,8 @@ def semantic_content_payload(review: Mapping[str, Any]) -> dict[str, Any]:
             item["en_dedicated_debate"] = arg["dedicated_debate"]
     if debate_final.get("relation_labels"):
         payload["debate"]["relation_labels"] = copy.deepcopy(debate_final["relation_labels"])
+    if final.get("selected_scope") is not None:
+        payload["selected_scope"] = copy.deepcopy(final["selected_scope"])
     return payload
 
 def semantic_content_sha256(review: Mapping[str, Any]) -> str:
@@ -2736,15 +2738,25 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
         raise TranslationReviewError(f"Statut incompatible avec la finalisation anglaise : {meta.get('status')}")
     _assert_source_unchanged(project_root, debate_id, meta)
     source = _assert_content_copy(workspace, meta)
-    _assert_selected_scope(project_root, workspace, meta, source)
+    from wikidebia_translation_scope import (
+        verify_draft_scope, validate_selected_review, assert_selected_documentary_usages,
+        selected_final_binding, verify_selected_final_binding, RelevanceError,
+    )
     review_path = workspace / "reviews/en/translation_review.json"
     review = load_json(review_path, "revue anglaise")
+    try:
+        selection = verify_draft_scope(project_root, workspace, meta, source, review)
+    except (RelevanceError, OSError, KeyError, TypeError) as exc:
+        raise TranslationReviewError(str(exc)) from exc
     if review.get("status") == "approved" and review.get("review_sha256"):
         if review.get("review_sha256") != translation_review_sha256(review):
             raise TranslationReviewError("Empreinte de revue anglaise invalide")
         if review.get("prepared_content_reviewed_copy_sha256") != full_tree_sha256(source):
             raise TranslationReviewError("content-reviewed-copy a changé depuis la finalisation anglaise")
-        return {"status": "en_translation_review_finalized", "debate_id": debate_id, "work_id": work_id, "review_sha256": review["review_sha256"], "idempotent": True}
+        if selection is not None:
+            registry, _, _, vocabulary_fr = _source_snapshot(source)
+            verify_selected_final_binding(review, selection, registry, vocabulary_fr, source)
+        return {"status": "en_translation_review_finalized", "debate_id": debate_id, "work_id": work_id, "review_sha256": review["review_sha256"], "idempotent": True, **({"selective_review_only": True, "publication_authorized": False} if selection else {})}
     if review.get("schema") != TRANSLATION_REVIEW_SCHEMA or review.get("debate_id") != debate_id or review.get("work_id") != work_id:
         raise TranslationReviewError("Schéma ou identité de revue anglaise invalide")
     if review.get("prepared_content_reviewed_copy_sha256") != full_tree_sha256(source):
@@ -2778,6 +2790,13 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
                 + "; tous les cas dans reports/en_documentary_review_preflight.json"
             )
     english_rows, by_source = _validate_sources(working_sources, debate_id, french_ids)
+    contextual_labels = None
+    if selection is not None:
+        try:
+            vocabulary_fr, contextual_labels = validate_selected_review(review, selection, vocabulary_fr, registry, source)
+            assert_selected_documentary_usages(english_rows, selection)
+        except RelevanceError as exc:
+            raise TranslationReviewError(str(exc)) from exc
     vocabulary, keyword_map = _validate_vocabulary(review.get("vocabulary"), vocabulary_fr.get("entries") or [])
     authoritative_debate_origin = _french_source_page_origin(metadata_lock.get("debate") or {}, content_lock.get("debate") or {})
     source_policy = content_lock.get("source_preservation_policy")
@@ -2797,7 +2816,11 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
         for node in active_nodes
         if not _reuses_existing_english_page(node)
     }
-    if {str(item.get("id")) for item in items if isinstance(item, dict)} != translation_ids:
+    if selection is not None:
+        translation_ids = set(selection["execution_plan"]["argument_translation_ids"])
+        selected_pages = set(selection["preview"]["selected_page_ids"])
+        active_nodes = [node for node in active_nodes if node["id"] in selected_pages]
+    if {str(item.get("id")) for item in items if isinstance(item, dict)} != translation_ids or (selection is not None and len(items) != len(translation_ids)):
         raise TranslationReviewError("La revue anglaise ne couvre pas exactement les arguments restant à traduire")
     fr_meta_by_id = {str(row.get("entity_id") or row.get("id")): row for row in (metadata_lock.get("arguments") or []) if isinstance(row, dict)}
     fr_content_by_id = {str(row.get("id")): row for row in (content_lock.get("arguments") or []) if isinstance(row, dict)}
@@ -2850,7 +2873,11 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
         write_json(workspace/"reports/en_quote_duplicate_audit.json", quote_audit)
         if quote_audit["status"] != "clear_exact_literal_scope":
             raise TranslationReviewError("Doublons exacts de citations anglaises : voir reports/en_quote_duplicate_audit.json")
-    if (
+    if selection is not None:
+        final_debate["relation_labels"] = [r for r in contextual_labels if r["source_page_id"] == "debate"]
+        for argument in final_arguments:
+            argument["relation_labels"] = [r for r in contextual_labels if r["source_page_id"] == argument["id"]]
+    elif (
         _requires_relation_label_review(metadata_lock, content_lock)
         or _historical_relation_labels_required(content_lock)
     ):
@@ -2901,7 +2928,8 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
     if sorted(covered) != sorted(str(item.get("id")) for item in items) or len(covered) != len(set(covered)):
         raise TranslationReviewError("Les unités de revue ne couvrent pas exactement chaque argument une fois")
     global_review = review.get("global_review") or {}
-    for field in ("all_entities_translated", "all_equivalences_reviewed", "all_selected_sources_verified", "relations_and_occurrences_unchanged", "no_final_pages_generated", "remote_access_not_used"):
+    relation_attestation = "selected_relations_and_occurrences_reviewed" if selection else "relations_and_occurrences_unchanged"
+    for field in ("all_entities_translated", "all_equivalences_reviewed", "all_selected_sources_verified", relation_attestation, "no_final_pages_generated", "remote_access_not_used"):
         if global_review.get(field) is not True:
             raise TranslationReviewError(f"Attestation globale anglaise manquante : {field}")
     if global_review.get("blocking_issues") not in ([], None):
@@ -2924,6 +2952,8 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
         "summary": {"arguments": len(final_arguments), "vocabulary_entries": len(vocabulary), "sources": len(english_rows), "debate_documentary_references": sum(len(v) for v in final_debate["documentation"].values()), "argument_documentary_references": sum(len(v) for arg in final_arguments for v in arg["sources"].values()), "citations": sum(len(arg.get("citations") or []) for arg in final_arguments)},
         "review_sha256": None,
     })
+    if selection is not None:
+        finalized["final_values"]["selected_scope"] = selected_final_binding(selection, contextual_labels)
     if quote_audit is not None:
         finalized["quote_uniqueness_policy"] = UNIQUENESS_POLICY
         finalized["quote_public_index_sha256"] = quote_index_sha
@@ -2938,7 +2968,7 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
     meta["workspace_sha256"] = None
     meta["workspace_sha256"] = workspace_receipt_hash(meta)
     write_json(workspace / "workspace.json", meta)
-    return {"status": "en_translation_review_finalized", "debate_id": debate_id, "work_id": work_id, "review_sha256": finalized["review_sha256"], **finalized["summary"], "content_reviewed_copy_mutated": False, "final_pages_generated": False}
+    return {"status": "en_translation_review_finalized", "debate_id": debate_id, "work_id": work_id, "review_sha256": finalized["review_sha256"], **finalized["summary"], "content_reviewed_copy_mutated": False, "final_pages_generated": False, **({"selective_review_only": True, "publication_authorized": False} if selection else {})}
 
 
 def _merge_introduction_review(path: Path, debate: Mapping[str, Any]) -> None:
