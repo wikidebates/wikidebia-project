@@ -10,7 +10,7 @@ from wikidebia_publish import sha_text
 from wikidebia_selected_remote_compare import (
     classify_english, classify_french, classify_reused, compare_pages, _read_pages,
 )
-from wikidebia_translation_scope import APPLICATION_PATH
+from wikidebia_translation_scope import APPLICATION_PATH, SCOPE_PATH
 
 
 def observed(title, text, revision=41):
@@ -94,6 +94,7 @@ def test_french_link_candidate_requires_exact_revision_and_baseline():
 def test_compare_reads_only_selected_titles_and_never_uses_write_client(tmp_path):
     applied, preview = tmp_path / "applied", tmp_path / "preview"
     write_json(applied / APPLICATION_PATH, {"selected_page_ids": ["A", "C"]})
+    write_json(applied / SCOPE_PATH, {"scope": "selective"})
     write_json(applied / "data/registre_debat.json", {
         "debate": {"pages": {"en": {"wiki": {}}}},
         "graph": {"nodes": [
