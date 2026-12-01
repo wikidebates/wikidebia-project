@@ -2003,7 +2003,7 @@ def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, c
     expanding = False
     if not correction and meta.get("status") in {"en_translation_review_finalized", "en_translation_applied"} and meta.get("translation_scope_receipt_sha256"):
         current = load_json(workspace / EN_REVIEW_PATH, "revue anglaise")
-        if current.get("review_mode") == "standalone":
+        if current.get("review_mode") == "standalone" and not current.get("arguments"):
             from wikidebia_workspace_status import summarize_workspace
             if meta["status"] == "en_translation_review_finalized":
                 finalize_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]))
@@ -3405,7 +3405,7 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
     if state.get("status") == "blocked" and state.get("phase") == "en_translation_review" and selective_draft:
         if selective_draft.get("review_mode") == "standalone":
             if selective_draft.get("status") == "standalone_applied":
-                print("Verrous autonomes appliqués : aperçu et comparaison en lecture seule.")
+                print("Sélection autonome sans nouvelle traduction : aperçu et comparaison en lecture seule.")
             elif selective_draft.get("status") == "standalone_converged":
                 print("Revue autonome convergente : appliquer les verrous des arguments sélectionnés.")
             elif selective_draft.get("status") == "finalized":
