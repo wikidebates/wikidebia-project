@@ -1926,6 +1926,10 @@ class GenericPublisher:
             note=note,
         )
 
+    def _verify_package_fingerprints(self, plan: dict[str, Any]) -> None:
+        if plan.get("package_fingerprints") != self._package_fingerprints():
+            raise PublicationError("Corpus, configuration, validateur ou kit modifié depuis le plan")
+
     def _verify_plan(self, plan: dict[str, Any], confirmation: str) -> None:
         from wikidebia_translation_scope import APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH
         if ((self.manifest.get("editorial_controls") or {}).get("translation_scope_application")
@@ -1951,8 +1955,7 @@ class GenericPublisher:
             raise PublicationError("Plan rattaché à un autre débat")
         if plan.get("operation_id") != self.operation.get("id"):
             raise PublicationError("Plan rattaché à une autre opération")
-        if plan.get("package_fingerprints") != self._package_fingerprints():
-            raise PublicationError("Corpus, configuration, validateur ou kit modifié depuis le plan")
+        self._verify_package_fingerprints(plan)
         if plan.get("change_tags") != self.tags:
             raise PublicationError("Balises divergentes du plan")
         if plan.get("translation_change_tag") != self.translation_tag:
