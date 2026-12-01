@@ -2259,6 +2259,9 @@ def corpus_workspace_translation_relevance(
     page_id: str | None = None, review: Path | None = None,
     page_ids: list[str] | None = None, occurrence_id: str | None = None,
     confirm_preview_sha256: str | None = None,
+    previous_scope_sha256: str | None = None,
+    revision_reason: str | None = None,
+    confirm_revision_sha256: str | None = None,
 ) -> int:
     script = root / "kit" / "scripts" / "wikidebia_translation_relevance.py"
     if not script.is_file():
@@ -2267,7 +2270,16 @@ def corpus_workspace_translation_relevance(
         python_command(root), str(script), "--project-root", str(root),
         "--debate-id", debate_id, "--work-id", work_id,
     ]
-    if confirm_preview_sha256 is not None:
+    if any(value is not None for value in (previous_scope_sha256, revision_reason, confirm_revision_sha256)):
+        if (review is None or previous_scope_sha256 is None or revision_reason is None
+                or confirm_preview_sha256 is not None
+                or any(value is not None for value in (page_id, page_ids, occurrence_id))):
+            raise ManagementError("La révision exige --review, --previous-scope-sha256 et --revision-reason")
+        command.extend(["revise", str(review.resolve()), "--previous-scope-sha256", previous_scope_sha256,
+                        "--reason", revision_reason])
+        if confirm_revision_sha256 is not None:
+            command.extend(["--confirm-revision-sha256", confirm_revision_sha256])
+    elif confirm_preview_sha256 is not None:
         if review is None:
             raise ManagementError("La confirmation du périmètre exige --review")
         command.extend(["seal", str(review.resolve()), "--confirm-preview-sha256", confirm_preview_sha256])
@@ -3220,7 +3232,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     relevance_parser = sub.add_parser(
         "corpus-workspace-translation-relevance",
-        help="Simuler un périmètre de traduction sélective (expérimental, sans écriture)",
+        help="Préparer, sceller ou réviser localement un périmètre de traduction sélective",
     )
     relevance_parser.add_argument("debate_id")
     relevance_parser.add_argument("--work-id", required=True)
@@ -3231,6 +3243,9 @@ def build_parser() -> argparse.ArgumentParser:
     relevance_mode.add_argument("--review", type=Path)
     relevance_parser.add_argument("--confirm-preview-sha256",
         help="Sceller le périmètre après revue explicite (pas une autorisation de publication)")
+    relevance_parser.add_argument("--previous-scope-sha256", help="Empreinte du périmètre actif à réviser")
+    relevance_parser.add_argument("--revision-reason", help="Motif explicite de la révision")
+    relevance_parser.add_argument("--confirm-revision-sha256", help="Confirmer l'aperçu différentiel exact")
 
     corpus_worklist_parser = sub.add_parser(
         "corpus-workspace-translation-worklist",
@@ -3782,6 +3797,9 @@ def main(argv: list[str] | None = None) -> int:
             page_id=args.page_id, review=args.review,
             page_ids=args.page_ids, occurrence_id=args.occurrence_id,
             confirm_preview_sha256=args.confirm_preview_sha256,
+            previous_scope_sha256=args.previous_scope_sha256,
+            revision_reason=args.revision_reason,
+            confirm_revision_sha256=args.confirm_revision_sha256,
         )
 
     if args.command == "corpus-workspace-translation-worklist":
