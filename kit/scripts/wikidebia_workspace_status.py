@@ -399,7 +399,8 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
                     next_step = {"action": action, "command": command,
                                  "remote_read_possible": action in {"prepare_selective_draft", "prepare_standalone_draft", "compare_selected_release"},
                                  "remote_write_possible": False,
-                                 "note": ("La publication autonome n’est pas encore raccordée." if receipt["scope"] == "standalone"\n                                          else "La publication exige le préflight final bilingue et sa confirmation.")}
+                                 "note": ("La publication autonome n’est pas encore raccordée." if receipt["scope"] == "standalone"
+                                          else "La publication exige le préflight final bilingue et sa confirmation.")}
         except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
             scope_limited = True
             next_step = {"action": "repair_translation_scope_evidence", "command": None,
