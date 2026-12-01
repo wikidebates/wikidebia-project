@@ -2001,17 +2001,21 @@ def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, c
     workspace, meta = _current_workspace_meta(project_root, state)
     quote_preparation = None
     expanding = False
-    if not correction and meta.get("status") == "en_translation_review_finalized" and meta.get("translation_scope_receipt_sha256"):
+    if not correction and meta.get("status") in {"en_translation_review_finalized", "en_translation_applied"} and meta.get("translation_scope_receipt_sha256"):
         current = load_json(workspace / EN_REVIEW_PATH, "revue anglaise")
         if current.get("review_mode") == "standalone":
-            result = finalize_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]))
+            from wikidebia_workspace_status import summarize_workspace
+            if meta["status"] == "en_translation_review_finalized":
+                finalize_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]))
+            status = summarize_workspace(project_root, str(state["debate_id"]), str(state["work_id"]))
             state["selective_draft"] = {
                 "scope_receipt_sha256": current["translation_scope_receipt_sha256"],
                 "review_mode": "standalone",
                 "review_path": _relative(workspace / EN_REVIEW_PATH, project_root),
                 "arguments": len(current["arguments"]), "review_units": len(current["review_units"]),
-                "review_sha256": result["review_sha256"], "next_command": None,
-                "status": ("standalone_converged" if (meta.get("semantic_convergence") or {}).get("status") == "converged"
+                "review_sha256": current["review_sha256"], "next_command": status["next_command"],
+                "status": ("standalone_applied" if meta["status"] == "en_translation_applied"
+                           else "standalone_converged" if (meta.get("semantic_convergence") or {}).get("status") == "converged"
                            else "finalized"),
                 "publication_authorized": False,
             }
@@ -3400,8 +3404,10 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
     selective_draft = state.get("selective_draft") or {}
     if state.get("status") == "blocked" and state.get("phase") == "en_translation_review" and selective_draft:
         if selective_draft.get("review_mode") == "standalone":
-            if selective_draft.get("status") == "standalone_converged":
-                print("Revue autonome convergente : conserver les preuves ; publication autonome non raccordée.")
+            if selective_draft.get("status") == "standalone_applied":
+                print("Verrous autonomes appliqués : aperçu et comparaison en lecture seule.")
+            elif selective_draft.get("status") == "standalone_converged":
+                print("Revue autonome convergente : appliquer les verrous des arguments sélectionnés.")
             elif selective_draft.get("status") == "finalized":
                 print("Revue autonome finalisée : effectuer les deux passes sémantiques ordinaires.")
             else:
