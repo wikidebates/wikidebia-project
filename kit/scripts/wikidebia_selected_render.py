@@ -203,7 +203,7 @@ def render_inputs(project_root: Path, workspace: Path, meta: Mapping, applied: P
     return plan, files, baselines
 
 
-def _verify_preview(project_root: Path, applied: Path, preview: Path, expected_sha: str) -> None:
+def _verify_preview(project_root: Path, applied: Path, preview: Path, expected_sha: str, *, canonical=False) -> None:
     validator = project_root / "validator" / "src"
     module = validator / "wikidebia_validator/selected_render.py"
     if not module.is_file():
@@ -215,12 +215,14 @@ def _verify_preview(project_root: Path, applied: Path, preview: Path, expected_s
     # satisfying the check using a different validator.
     runner = "import sys,runpy; sys.path.insert(0,sys.argv.pop(1)); runpy.run_module('wikidebia_validator.selected_render',run_name='__main__')"
     result = subprocess.run([str(python), "-I", "-B", "-c", runner, str(validator),
-                             "--applied", str(applied), "--preview", str(preview)],
+                             "--applied", str(preview if canonical else applied), "--preview", str(preview),
+                             *(["--canonical"] if canonical else [])],
                             capture_output=True, text=True, check=False)
     if result.returncode:
         raise RenderError("Independent selective render validation failed: " + result.stderr[-2500:])
     verified = json.loads(result.stdout)
-    if (verified.get("status") != "verified_selected_render_preview"
+    expected_status = "verified_selected_canonical_render" if canonical else "verified_selected_render_preview"
+    if (verified.get("status") != expected_status
             or verified.get("preview_sha256") != expected_sha
             or verified.get("publication_authorized") is not False):
         raise RenderError("Independent render validator returned an unexpected result")
