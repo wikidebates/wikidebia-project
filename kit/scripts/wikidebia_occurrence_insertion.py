@@ -381,7 +381,7 @@ def _archive(project_root, workspace, plan):
 
 
 def run_insertion(project_root, debate_id, work_id, *, occurrence_id=None,
-                  review=None, confirm_preview_sha256=None, client=None):
+                  review=None, confirm_preview_sha256=None, client=None, occurrence_titles=None):
     root = project_root.expanduser().resolve()
     debate_id, work_id = validate_debate_id(debate_id), validate_work_id(work_id)
     if client is None:
@@ -392,10 +392,16 @@ def run_insertion(project_root, debate_id, work_id, *, occurrence_id=None,
         from wikidebia_scope_revision import PENDING_MARKER
         _require(PENDING_MARKER not in meta, "Interrupted translation scope revision")
         if review is None:
-            _require(occurrence_id is not None and confirm_preview_sha256 is None,
+            _require((occurrence_id is None) != (occurrence_titles is None)
+                     and confirm_preview_sha256 is None,
                      "Supply an occurrence or an explicitly reviewed request")
+            if occurrence_titles is not None:
+                from wikidebia_title_selection import resolve_occurrence_id
+                _require(isinstance(occurrence_titles, (list, tuple)) and len(occurrence_titles) == 2,
+                         "Supply the French parent and child titles")
+                occurrence_id = resolve_occurrence_id(*inputs, *occurrence_titles)
             return prepare_review(inputs, normalization, occurrence_id, client)
-        _require(occurrence_id is None, "Supply the reviewed request alone")
+        _require(occurrence_id is None and occurrence_titles is None, "Supply the reviewed request alone")
         plan = preview_review(inputs, normalization, review, client)
         if confirm_preview_sha256 is None:
             return plan
@@ -430,6 +436,7 @@ def main(argv=None):
     parser.add_argument("--work-id", required=True)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--occurrence-id")
+    group.add_argument("--occurrence-titles", nargs=2, metavar=("PARENT_FR", "CHILD_FR"))
     group.add_argument("--review", type=Path)
     group.add_argument("--packet-from-preview-sha256",
                        help="Materialize the exact sealed insertion as a non-publishable packet")
@@ -456,7 +463,9 @@ def main(argv=None):
             result = run_insertion(args.project_root, args.debate_id, args.work_id,
                                    occurrence_id=args.occurrence_id,
                                    review=_read(args.review) if args.review else None,
-                                   confirm_preview_sha256=args.confirm_preview_sha256)
+                                   confirm_preview_sha256=args.confirm_preview_sha256,
+                                   **({"occurrence_titles": args.occurrence_titles}
+                                      if args.occurrence_titles is not None else {}))
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         return 0
     except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:

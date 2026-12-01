@@ -533,6 +533,13 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("prepare")
     standalone = sub.add_parser("standalone")
     standalone.add_argument("page_ids", nargs="+")
+    standalone_titles = sub.add_parser("standalone-titles")
+    standalone_titles.add_argument("titles", nargs="+")
+    title_context = sub.add_parser("titles-context")
+    title_context.add_argument("titles", nargs="+")
+    occurrence_titles = sub.add_parser("occurrence-titles-context")
+    occurrence_titles.add_argument("parent_title")
+    occurrence_titles.add_argument("child_title")
     context = sub.add_parser("context")
     context.add_argument("page_id")
     group = sub.add_parser("pages-context")
@@ -586,11 +593,23 @@ def main(argv: list[str] | None = None) -> int:
             inputs = [_read(args.source / "data" / name) for name in paths]
         if args.command == "prepare":
             result = prepare(*inputs)
-        elif args.command == "standalone":
+        elif args.command in {"standalone", "standalone-titles"}:
             from wikidebia_standalone_scope import prepare_review
-            review = prepare_review(*inputs, args.page_ids)
+            if args.command == "standalone-titles":
+                from wikidebia_title_selection import resolve_page_ids
+                ids = resolve_page_ids(*inputs, args.titles)
+            else:
+                ids = args.page_ids
+            review = prepare_review(*inputs, ids)
             result = {"review": review, "preview": preview(*inputs, review),
                       "publication_authorized": False}
+        elif args.command == "titles-context":
+            from wikidebia_title_selection import resolve_page_ids
+            result = pages_context(*inputs, resolve_page_ids(*inputs, args.titles))
+        elif args.command == "occurrence-titles-context":
+            from wikidebia_title_selection import resolve_occurrence_id
+            oid = resolve_occurrence_id(*inputs, args.parent_title, args.child_title)
+            result = occurrence_context(*inputs, oid)
         elif args.command == "context":
             result = page_context(*inputs, args.page_id)
         elif args.command == "pages-context":

@@ -814,3 +814,26 @@ de reprise et d'adoption restent à confirmer par la CI.
 
 Le module est volontairement non raccordé à la production tant que ces
 conditions ne sont pas remplies.
+
+## Entrée par titres canoniques français
+
+Sur un Work français déjà vérifié, les mêmes primitives acceptent maintenant
+les titres de pages (entre guillemets) au lieu des identifiants internes :
+
+```sh
+./wikidebia corpus-workspace-translation-relevance DEBAT --work-id WORK --page-titles "Argument A" "Argument B"
+./wikidebia corpus-workspace-translation-relevance DEBAT --work-id WORK --standalone-page-titles "Argument A"
+./wikidebia corpus-workspace-translation-relevance DEBAT --work-id WORK --occurrence-titles "Parent" "Argument A"
+./wikidebia corpus-workspace-occurrence-insertion DEBAT --work-id WORK --occurrence-titles "Parent" "Argument A"
+```
+
+La résolution utilise le registre français verrouillé, sans recherche floue,
+ni titre affiché, ni nouvelle identité. Les espaces et underscores MediaWiki
+et les formes Unicode canoniquement équivalentes sont acceptés ; la casse
+n'est pas modifiée. Une collision, un titre absent ou plusieurs occurrences
+entre les mêmes pages bloquent. Le parent peut être le débat français ou un
+argument français. La dernière commande prépare la même revue d'insertion
+que l'identifiant d'occurrence, sous les mêmes gardes de révision et sans
+publication. Les fichiers de revue et les autorisations restent inchangés.
+Ce raccordement ne crée pas de Work ni de verrou à partir d'une simple page
+publique ; le parcours sans Work préexistant reste distinct.

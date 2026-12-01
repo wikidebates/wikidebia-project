@@ -2263,6 +2263,9 @@ def corpus_workspace_translation_relevance(
     revision_reason: str | None = None,
     confirm_revision_sha256: str | None = None,
     standalone_page_ids: list[str] | None = None,
+    page_titles: list[str] | None = None,
+    standalone_page_titles: list[str] | None = None,
+    occurrence_titles: list[str] | None = None,
 ) -> int:
     script = root / "kit" / "scripts" / "wikidebia_translation_relevance.py"
     if not script.is_file():
@@ -2271,7 +2274,19 @@ def corpus_workspace_translation_relevance(
         python_command(root), str(script), "--project-root", str(root),
         "--debate-id", debate_id, "--work-id", work_id,
     ]
-    if standalone_page_ids is not None:
+    title_modes = [(mode, values) for mode, values in (
+        ("titles-context", page_titles), ("standalone-titles", standalone_page_titles),
+        ("occurrence-titles-context", occurrence_titles)) if values is not None]
+    if title_modes:
+        if len(title_modes) != 1 or any(value is not None for value in (
+                review, page_id, page_ids, occurrence_id, standalone_page_ids,
+                confirm_preview_sha256, previous_scope_sha256, revision_reason, confirm_revision_sha256)):
+            raise ManagementError("La sélection par titres prépare une revue distincte, sans confirmation")
+        mode, values = title_modes[0]
+        if not values or (mode == "occurrence-titles-context" and len(values) != 2):
+            raise ManagementError("Nombre de titres invalide")
+        command.extend([mode, *values])
+    elif standalone_page_ids is not None:
         if any(value is not None for value in (review, page_id, page_ids, occurrence_id,
                 confirm_preview_sha256, previous_scope_sha256, revision_reason, confirm_revision_sha256)):
             raise ManagementError("La sélection autonome prépare une revue distincte à confirmer ensuite")
@@ -2307,13 +2322,14 @@ def corpus_workspace_occurrence_insertion(root: Path, debate_id: str, *, work_id
                                           confirm_preview_sha256: str | None = None,
                                           packet_from_preview_sha256: str | None = None,
                                           publication_from_preview_sha256: str | None = None,
-                                          confirm_preflight_sha256: str | None = None) -> int:
+                                          confirm_preflight_sha256: str | None = None,
+                                          occurrence_titles: list[str] | None = None) -> int:
     script = root / "kit" / "scripts" / "wikidebia_occurrence_insertion.py"
     if not script.is_file():
         raise ManagementError("Outil de revue d'insertion indépendante absent du kit")
     command = [python_command(root), str(script), debate_id, "--project-root", str(root),
                "--work-id", work_id]
-    if sum(value is not None for value in (occurrence_id, review, packet_from_preview_sha256, publication_from_preview_sha256)) != 1:
+    if sum(value is not None for value in (occurrence_id, occurrence_titles, review, packet_from_preview_sha256, publication_from_preview_sha256)) != 1:
         raise ManagementError("Choisir une occurrence, une revue, un aperçu scellé ou un paquet d'insertion")
     if confirm_preflight_sha256 is not None and publication_from_preview_sha256 is None:
         raise ManagementError("La confirmation du préflight exige le parcours de publication d'insertion")
@@ -2327,10 +2343,15 @@ def corpus_workspace_occurrence_insertion(root: Path, debate_id: str, *, work_id
         if confirm_preview_sha256 is not None:
             raise ManagementError("Un paquet exige un aperçu déjà scellé")
         command.extend(["--packet-from-preview-sha256", packet_from_preview_sha256])
-    elif occurrence_id is not None:
+    elif occurrence_id is not None or occurrence_titles is not None:
         if confirm_preview_sha256 is not None:
             raise ManagementError("La confirmation d'insertion exige --review")
-        command.extend(["--occurrence-id", occurrence_id])
+        if occurrence_titles is not None:
+            if len(occurrence_titles) != 2:
+                raise ManagementError("Indiquer les deux titres français du parent et de l'enfant")
+            command.extend(["--occurrence-titles", *occurrence_titles])
+        else:
+            command.extend(["--occurrence-id", occurrence_id])
     else:
         command.extend(["--review", str(review.resolve())])
         if confirm_preview_sha256 is not None:
@@ -3283,6 +3304,9 @@ def build_parser() -> argparse.ArgumentParser:
     relevance_mode.add_argument("--page-ids", nargs="+")
     relevance_mode.add_argument("--standalone-page-ids", nargs="+", help="Préparer la revue de pages Argument seules, sans traduction du débat")
     relevance_mode.add_argument("--occurrence-id")
+    relevance_mode.add_argument("--page-titles", nargs="+", help="Contexte des arguments par titres canoniques français")
+    relevance_mode.add_argument("--standalone-page-titles", nargs="+", help="Revue autonome par titres canoniques français")
+    relevance_mode.add_argument("--occurrence-titles", nargs=2, metavar=("PARENT_FR", "ENFANT_FR"))
     relevance_mode.add_argument("--review", type=Path)
     relevance_parser.add_argument("--confirm-preview-sha256",
         help="Sceller le périmètre après revue explicite (pas une autorisation de publication)")
@@ -3298,6 +3322,7 @@ def build_parser() -> argparse.ArgumentParser:
     insertion_parser.add_argument("--work-id", required=True)
     insertion_mode = insertion_parser.add_mutually_exclusive_group(required=True)
     insertion_mode.add_argument("--occurrence-id")
+    insertion_mode.add_argument("--occurrence-titles", nargs=2, metavar=("PARENT_FR", "ENFANT_FR"))
     insertion_mode.add_argument("--review", type=Path)
     insertion_mode.add_argument("--packet-from-preview-sha256")
     insertion_mode.add_argument("--publication-from-preview-sha256")
@@ -3858,12 +3883,16 @@ def main(argv: list[str] | None = None) -> int:
             revision_reason=args.revision_reason,
             confirm_revision_sha256=args.confirm_revision_sha256,
             **({"standalone_page_ids": args.standalone_page_ids} if args.standalone_page_ids is not None else {}),
+            **{name: getattr(args, name) for name in
+               ("page_titles", "standalone_page_titles", "occurrence_titles")
+               if getattr(args, name) is not None},
         )
 
     if args.command == "corpus-workspace-occurrence-insertion":
         return corpus_workspace_occurrence_insertion(
             root, args.debate_id, work_id=args.work_id, occurrence_id=args.occurrence_id,
             review=args.review, confirm_preview_sha256=args.confirm_preview_sha256,
+            **({"occurrence_titles": args.occurrence_titles} if args.occurrence_titles is not None else {}),
             **({"packet_from_preview_sha256": args.packet_from_preview_sha256}
                if args.packet_from_preview_sha256 is not None else {}),
             **({"publication_from_preview_sha256": args.publication_from_preview_sha256,
