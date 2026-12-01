@@ -692,7 +692,8 @@ def test_real_preparation_worklist_and_unit_packet_use_selected_scope(tmp_path, 
     assert listing["counts"]["arguments_total"] == 3
     assert listing["finalization_supported"] is True
     assert listing["application_supported"] is True
-    assert listing["canonical_render_supported"] is False
+    assert listing["canonical_render_supported"] is True
+    assert listing["publication_supported"] is False
     unit = draft["review_units"][0]["id"]
     payload = packet.build_packet(tmp_path, "test", "WORK-TEST", unit)
     assert {r["id"] for r in payload["arguments"]} == {"A", "B", "D"}
