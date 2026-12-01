@@ -510,7 +510,8 @@ def validate_applied_scope(ctx) -> dict | None:
     ]
     verified = validate_finalized_scope(source_registry, metadata, content, scope, review)
     standalone = scope["scope"] == "standalone"
-    _require(not standalone or not rendered, "standalone canonical release is not enabled")
+    _require(not (standalone and rendered) or bool(scope["execution_plan"]["argument_translation_ids"]),
+             "standalone reuse-only selection requires a separate link-only publication decision")
     normalization = ctx.load_json("reviews/fr/translation_normalization_receipt.json", required=True)
     _require(normalization["receipt_sha256"] == scope["french_normalization_receipt_sha256"]
              and normalization["receipt_sha256"] == _hash({k:v for k,v in normalization.items() if k != "receipt_sha256"})
@@ -653,6 +654,13 @@ def validate_applied_scope(ctx) -> dict | None:
                 expected_debate["pages"][language]["title_status"] = "locked"
                 _rendered_record(expected_debate["pages"][language], rendered_pages[language, "debate"],
                                  rendered_at, None)
+    elif rendered:
+        # The French Debate remains archival evidence only. Its local file
+        # record may be locked, but neither its interlanguage nor its EN
+        # identity may change under a page-only review.
+        expected_debate["pages"]["fr"]["title_status"] = "locked"
+        _rendered_record(expected_debate["pages"]["fr"], rendered_pages["fr", "debate"],
+                         rendered_at, None)
     _require(registry["debate"] == expected_debate, "unapproved French debate change")
     vocabulary = ctx.load_json("data/keyword_vocabulary_bilingual.json", required=True)
     expected_terms = _index(reviewed["vocabulary"], "fr")
@@ -665,8 +673,9 @@ def validate_applied_scope(ctx) -> dict | None:
     if manifest.get("global_status") == "release_ready":
         _require(rendered, "selected release requires canonical render")
         comparison = ctx.load_json("release/remote_comparison_input.json", required=True)
-        allowed = {"fr": selected | {scope["debate_id"]},
-                   "en": set(plan["argument_translation_ids"]) | {scope["debate_id"]}}
+        debate_ids = set() if standalone else {scope["debate_id"]}
+        allowed = {"fr": selected | debate_ids,
+                   "en": set(plan["argument_translation_ids"]) | debate_ids}
         expected_pages = [
             {"page_id": p["page_id"], "language": p["language"], "page_type": p["page_type"],
              "canonical_title": p["canonical_title"], "file_path": p["file_path"],
