@@ -3293,6 +3293,12 @@ def build_parser() -> argparse.ArgumentParser:
     corpus_status_parser.add_argument("--work-id", required=True, help="Identifiant du workspace éditorial")
     corpus_status_parser.add_argument("--machine-readable", action="store_true")
 
+    from wikidebia_translation_request import add_arguments as add_translation_request_arguments
+    add_translation_request_arguments(sub.add_parser(
+        "translation-request",
+        help="Lire les pages publiques demandées sans corpus ni Work préalable",
+    ))
+
     relevance_parser = sub.add_parser(
         "corpus-workspace-translation-relevance",
         help="Préparer, sceller ou réviser localement un périmètre de traduction sélective",
@@ -3872,6 +3878,10 @@ def main(argv: list[str] | None = None) -> int:
             root, args.debate_id, work_id=args.work_id,
             machine_readable=args.machine_readable,
         )
+
+    if args.command == "translation-request":
+        from wikidebia_translation_request import run as translation_request_run
+        return translation_request_run(args)
 
     if args.command == "corpus-workspace-translation-relevance":
         return corpus_workspace_translation_relevance(

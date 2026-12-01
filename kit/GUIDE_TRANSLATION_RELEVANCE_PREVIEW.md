@@ -856,3 +856,36 @@ ni reçu d'un corpus complet n'est créé. Une apparition d'inventaire après
 le préflight, un pointeur altéré ou un historique orphelin bloquent ; la
 reprise exige les mêmes preuves et ne réexécute pas une écriture attestée.
 Les autres pages et l'état français restent inchangés.
+
+## Demande ponctuelle sans Work préalable
+
+La commande `translation-request` prépare une entrée indépendante à partir
+des seuls titres publics explicitement demandés. Elle n'exige ni identifiant
+de débat, ni inventaire, ni Work :
+
+```sh
+./wikidebia translation-request --page-titles "Argument A" "Argument B"
+./wikidebia translation-request --occurrence-titles "Parent FR" "Argument A"
+./wikidebia translation-request --link-titles "Argument A" "Argument EN"
+./wikidebia translation-request --page-titles "Argument A" --candidate-en "Argument A" "Candidate EN"
+./wikidebia translation-request --verify-request DEMANDE.json
+```
+
+Enregistrer la sortie JSON localement, hors de Git. La lecture anonyme groupe
+les pages françaises et les cibles anglaises explicites ou déclarées, sans
+exploration du corpus, ni consultation des descendants, ni recherche de
+citations. Le résultat lie le texte intégral et les empreintes exactes aux
+révisions publiques. En mode insertion, le parent français peut être un
+débat ou un argument ; sa relation directe et son libellé sont lus dans le
+wikicode, sans choix arbitraire de polarité. Un candidat explicite ne peut
+pas remplacer un lien déclaré différent. Une cible absente n'atteste jamais
+l'absence d'une traduction à un autre titre.
+
+La commande de vérification relit exactement les mêmes identités et refuse
+une différence, même si seul le numéro de révision a changé. Les résultats
+restent des demandes de revue, et non des verrous français, des équivalences
+attestées, des plans de publication ou des autorisations. Aucun corpus n'est
+créé et aucune page n'est modifiée. Le raccordement des opérations de
+traduction, d'insertion et de lien autonome à cette preuve d'entrée reste
+une étape séparée ; les parcours d'exécution existants continuent d'exiger
+leurs propres preuves et validations.
