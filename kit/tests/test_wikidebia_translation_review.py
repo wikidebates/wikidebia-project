@@ -1665,7 +1665,21 @@ def test_finalize_selective_review_with_real_french_locks_and_convergence(tmp_pa
                 break
         assert draft is not None
         preview = relevance.preview(*inputs, draft)
-        receipt = scope.seal_scope(project, "debat_test", work_id, draft, preview["preview_sha256"])
+        # Exercise a deferred scope reactivated into a selective scope using
+        # the real French checkpoint and normalization, then the whole local
+        # translation/render/release path below.
+        from wikidebia_scope_revision import revise_scope
+        deferred = relevance.prepare(*inputs)["review"]
+        deferred["reviewed_all"] = True
+        deferred["debate"] = {"decision": "exclude", "reason": "Initial local controversy"}
+        first = scope.seal_scope(project, "debat_test", work_id, deferred,
+                                 relevance.preview(*inputs, deferred)["preview_sha256"])
+        reason = "Comparative value of the remaining arguments"
+        plan = revise_scope(project, "debat_test", work_id, draft, first["receipt_sha256"], reason)
+        assert plan["delta"]["selected_page_ids"]["added"] == preview["selected_page_ids"]
+        revised = revise_scope(project, "debat_test", work_id, draft, first["receipt_sha256"],
+                               reason, plan["revision_sha256"])
+        receipt = revised["successor_receipt"]
         result = translation.prepare_review(project, "debat_test", work_id)
     assert result["arguments"] == 3 and result["excluded_arguments"] == 1
     complete_translation_review(workspace)
