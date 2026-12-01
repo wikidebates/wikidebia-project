@@ -767,8 +767,7 @@ def _load_or_build_plans(
     _assert_safe_english_plan(en_plan, approved_updates)
     write_json(state_dir / "english-publication-plan.json", en_plan)
     if selected is not None:
-        from wikidebia_selected_publication import verify_selected_pair
-        verify_selected_pair(release_copy, selected, safety_plan, en_plan, fr_plan)
+        _verify_selected_pair(release_copy, selected, safety_plan, en_plan, fr_plan)
 
     return {
         "safety_config_path": safety_config_path, "safety_config": safety_config, "safety_plan": safety_plan,
@@ -807,12 +806,11 @@ def _observe_preflight(project_root: Path, plans: Mapping[str, Any]) -> dict[str
     snapshots = []
     selected_reuse = None
     if (plans["safety_plan"].get("state_source") or {}).get("translation_scope"):
-        from wikidebia_selected_publication import verify_selected_pair
         root = Path(plans["en_config"]["corpus_root"])
         population = _selected_population(root)
         if population is None:
             raise FinalPublicationError("Périmètre du plan de sécurité absent")
-        selected_reuse = verify_selected_pair(root, population, plans["safety_plan"], plans["en_plan"], plans["fr_plan"])
+        selected_reuse = _verify_selected_pair(root, population, plans["safety_plan"], plans["en_plan"], plans["fr_plan"])
     english_rows = _remote_snapshot_for_english(en_adapter, plans["en_plan"], str(users.get("en") or "ChatGPT"),
                                                 **({"selected_reuse": selected_reuse} if selected_reuse is not None else {}))
     snapshots.extend(row for row in english_rows if row["operation"] != "reuse_existing")
@@ -1363,6 +1361,14 @@ def _authorization(
     return value
 
 
+def _verify_selected_pair(*args):
+    from wikidebia_selected_publication import verify_selected_pair
+    try:
+        return verify_selected_pair(*args)
+    except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+        raise FinalPublicationError("Plans finaux sélectifs invalides : " + str(exc)) from exc
+
+
 def _selected_population(release_copy: Path):
     from wikidebia_translation_scope import publication_population
     path = release_copy / "manifest.json"
@@ -1405,8 +1411,7 @@ def prepare_final_release(
                 or full_tree_sha256(release_copy) != existing.get("release_copy_tree_sha256")):
             raise FinalPublicationError("Préparation de publication devenue incohérente")
         if selected is not None:
-            from wikidebia_selected_publication import verify_selected_pair
-            verify_selected_pair(release_copy, selected, plans["safety_plan"], plans["en_plan"], plans["fr_plan"])
+            _verify_selected_pair(release_copy, selected, plans["safety_plan"], plans["en_plan"], plans["fr_plan"])
         if preflight["preflight_sha256"] == existing["preflight_sha256"]:
             return existing
         # Older kits could overwrite the approved preflight and stop before
