@@ -139,11 +139,39 @@ la finalisation et l'application de la traduction existante. Les reprises
 du handoff conservent les décisions déjà saisies.
 
 Dans cet incrément, un périmètre intégral confirmé continue par le chemin
-anglais ordinaire. Les périmètres partiels et différés s'arrêtent
-explicitement avant création de la revue anglaise et avant toute récupération
-de citations. Leur plan n'est pas encore exécutable. Ne pas utiliser cette
-option sur un chantier de production exigeant une traduction sélective
-complète, ni supprimer manuellement un reçu pour contourner ce verrou.
+anglais ordinaire. Un périmètre différé s'arrête avant le brouillon et les
+recherches anglaises. Un périmètre sélectif confirmé prépare désormais un
+brouillon anglais local avec les seuls arguments à traduire, les concepts
+effectivement utilisés par ces pages et le débat, les labels du graphe cible
+et les unités correspondantes. Les pages anglaises attestées réutilisables
+ne génèrent pas de nouvelle traduction du corps de page. La préparation
+documentaire et les instantanés du résolveur de citations utilisent le même
+périmètre ; l'empreinte du verrou français complet reste inchangée.
+
+Après la confirmation, reprendre le workflow. Il produit le brouillon
+sélectif et récupère les correspondances configurées, sans émettre le ZIP
+intégral historique. La reprise conserve les travaux préparés. Le Work peut
+utiliser les commandes locales existantes :
+
+```sh
+./wikidebia corpus-workspace-translation-worklist DEBAT --work-id WORK
+./wikidebia corpus-workspace-translation-next DEBAT --work-id WORK
+```
+
+Les unités, la mémoire et les paquets vérifient la couverture du périmètre
+scellé ; ne pas réintroduire manuellement un argument exclu. Les correspondances
+documentaires déjà repérées doivent rester réservées à leur traitement
+documentaire : ne pas les remplacer par une traduction IA. Les vérifications
+des révisions françaises restent intégrales, indépendamment de la sélection
+anglaise.
+
+La finalisation sélective, la convergence bilingue partielle, la génération
+des pages et leur publication ne sont pas encore activées. Même si toutes
+les unités sont traitées, la liste de travail ne recommande pas la
+finalisation intégrale. Le plan du reçu conserve execute=false : il ne
+constitue pas une autorisation d'exécution ou de publication complète.
+Ne pas utiliser cette option sur un chantier de production nécessitant
+immédiatement une publication sélective, ni contourner les verrous.
 L'option n'est pas activée par défaut.
 
 ## Vérification indépendante
@@ -168,15 +196,16 @@ aucun consentement propriétaire et n'active pas la validation bilingue partiell
   Le reçu scellé réutilise la preuve de normalisation et sa liaison aux
   révisions françaises publiées (ou à leur préservation historique).
 - Le handoff local optionnel et son reçu de confirmation précèdent
-  `prepare_review` et les recherches de citations. Raccorder le plan
-  sélectif au chemin de préparation effectif et aux autres modes de revue ;
-  conserver une possibilité de révision explicite du périmètre avant exécution.
+  `prepare_review` et les recherches de citations. Le plan sélectif alimente
+  maintenant le brouillon local, les unités, le vocabulaire, la mémoire et
+  les instantanés du résolveur. Raccorder les autres modes de revue et
+  prévoir la révision explicite du périmètre avant finalisation.
   Les déplacements et re-sélections primaires sont déjà représentés et
   vérifiés dans la projection expérimentale.
 - Revoir le contrat des relations de page réutilisée et la protection des
   pages déjà publiées. Prévoir la traduction autonome d'une ou plusieurs pages
   et l'insertion indépendante d'une relation dans une page anglaise existante.
-- Étendre les schémas, registres, lots, worklists, mémoire, verrous, convergence,
+- Étendre les schémas, registres, lots définitifs, verrous anglais, convergence,
   rendu, manifeste, liens interlangues et validation indépendante au périmètre
   approuvé. Ne pas filtrer seulement la liste de traduction : cela créerait
   des incohérences à la publication.
