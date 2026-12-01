@@ -361,7 +361,9 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
                     scope_limited = True
                     action = "translation_deferred" if receipt["scope"] == "deferred" else "prepare_selective_draft"
                     command = None if receipt["scope"] == "deferred" else _command("corpus-workspace-translation", debate_id, work_id, "--prepare")
-                    if receipt["scope"] == "standalone":
+                    standalone = receipt["scope"] == "standalone"
+                    standalone_publishable = standalone and bool(receipt["execution_plan"]["argument_translation_ids"])
+                    if standalone:
                         action = "prepare_standalone_draft"
                         if status == "en_translation_review_ready":
                             action = "review_standalone_draft_units"
@@ -373,6 +375,10 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
                                 action = "apply_standalone_translation"
                                 command = _command("corpus-workspace-translation", debate_id, work_id, "--apply",
                                                    "--confirm-review-sha256", str(meta["english_translation_review"]["review_sha256"]))
+                        elif status == "en_translation_applied" and standalone_publishable:
+                            action = "render_standalone_canonical"
+                            command = _command("corpus-workspace-render", debate_id, work_id,
+                                               "--confirm-translation-sha256", str(meta["english_translation_review"]["review_sha256"]))
                         elif status == "en_translation_applied":
                             from wikidebia_selected_render import PREVIEW_DIR, PLAN_NAME
                             action = "render_standalone_preview"
@@ -389,7 +395,9 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
                                 action = "compare_standalone_preview"
                                 command = _command("corpus-workspace-remote-compare-selection", debate_id, work_id,
                                                    "--confirm-preview-sha256", plan["preview_sha256"])
-                        elif status not in {"fr_content_applied", "fr_source_preserved"}:
+                        elif status not in {"fr_content_applied", "fr_source_preserved"} and not (
+                                standalone_publishable and status in {"bilingual_rendered", "release_ready",
+                                "remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}):
                             raise WorkspaceStatusError("Statut incompatible avec la traduction autonome")
                     if receipt["scope"] == "selective" and status == "en_translation_review_ready":
                         action = "review_selective_draft_units"
@@ -404,20 +412,20 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
                         action = "render_selected_canonical"
                         command = _command("corpus-workspace-render", debate_id, work_id,
                                            "--confirm-translation-sha256", str((meta.get("english_translation_review") or {})["review_sha256"]))
-                    if receipt["scope"] == "selective" and status == "bilingual_rendered":
+                    if (receipt["scope"] == "selective" or standalone_publishable) and status == "bilingual_rendered":
                         action = "release_selected_canonical"
                         command = _command("corpus-workspace-release", debate_id, work_id, "--confirm-render-sha256",
                                            str(meta["rendered_copy"]["tree_sha256"]))
-                    if receipt["scope"] == "selective" and status == "release_ready":
+                    if (receipt["scope"] == "selective" or standalone_publishable) and status == "release_ready":
                         action = "compare_selected_release"
                         command = _command("corpus-workspace-remote-compare", debate_id, work_id, "--confirm-release-sha256",
                                            str(meta["release_copy"]["tree_sha256"]), "--scope", "all")
-                    if receipt["scope"] == "selective" and status in {"remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}:
+                    if (receipt["scope"] == "selective" or standalone_publishable) and status in {"remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}:
                         action, command = "await_selective_publication_support", None
                     next_step = {"action": action, "command": command,
                                  "remote_read_possible": action in {"prepare_selective_draft", "prepare_standalone_draft", "compare_selected_release", "compare_standalone_preview"},
                                  "remote_write_possible": False,
-                                 "note": ("Aperçu et comparaison autonomes sans autorisation de publication ; scellement canonique non raccordé." if receipt["scope"] == "standalone"
+                                 "note": ("Sélection autonome de pages réutilisées seules : aperçu et comparaison sans publication." if standalone and not standalone_publishable
                                           else "La publication exige le préflight final bilingue et sa confirmation.")}
         except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
             scope_limited = True
