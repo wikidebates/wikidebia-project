@@ -77,7 +77,8 @@ def validate_coherence(ctx: PackageContext) -> None:
         if key not in title_by_key:
             ctx.report.error("WDV-FS-006", f"Manifeste de page sans objet correspondant dans le registre : {key}")
             continue
-        if page.get("language") == "en" and selection is not None and key[0] != debate_id and key[0] not in selection["translated"]:
+        if page.get("language") == "en" and selection is not None and (
+                key[0] not in selection["translated"] and (key[0] != debate_id or selection.get("standalone"))):
             ctx.report.error("WDV-FS-006", f"Page anglaise hors périmètre de génération : {key[0]}", path="manifest.json")
         if page.get("language") == "en" and deferred:
             if page.get("page_id") == debate_id:
