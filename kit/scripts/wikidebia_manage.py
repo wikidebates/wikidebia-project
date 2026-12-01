@@ -3299,6 +3299,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Lire les pages publiques demandées sans corpus ni Work préalable",
     ))
 
+    from wikidebia_direct_links import add_arguments as add_direct_link_arguments
+    add_direct_link_arguments(sub.add_parser(
+        "translation-link-review",
+        help="Préparer et vérifier uniquement les ajouts interlangues FR vers des pages EN existantes",
+    ))
+
     relevance_parser = sub.add_parser(
         "corpus-workspace-translation-relevance",
         help="Préparer, sceller ou réviser localement un périmètre de traduction sélective",
@@ -3882,6 +3888,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "translation-request":
         from wikidebia_translation_request import run as translation_request_run
         return translation_request_run(args)
+
+    if args.command == "translation-link-review":
+        from wikidebia_direct_links import run as direct_link_run
+        return direct_link_run(args)
 
     if args.command == "corpus-workspace-translation-relevance":
         return corpus_workspace_translation_relevance(

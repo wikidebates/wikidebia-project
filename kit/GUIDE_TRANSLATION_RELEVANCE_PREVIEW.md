@@ -889,3 +889,30 @@ créé et aucune page n'est modifiée. Le raccordement des opérations de
 traduction, d'insertion et de lien autonome à cette preuve d'entrée reste
 une étape séparée ; les parcours d'exécution existants continuent d'exiger
 leurs propres preuves et validations.
+
+## Revue autonome des seuls liens interlangues
+
+Pour des pages déjà publiées dans les deux langues, la demande directe en
+mode liens permet de préparer une unique revue groupée des équivalences :
+
+```sh
+./wikidebia translation-request --link-titles "Argument FR" "Argument EN" > DEMANDE.json
+./wikidebia translation-link-review --request DEMANDE.json > REVUE.json
+./wikidebia translation-link-review --request DEMANDE.json --review REVUE.json > APERCU.json
+./wikidebia translation-link-review --request DEMANDE.json --verify-preview APERCU.json
+```
+
+Le relecteur compare les contenus réellement observés, renseigne le motif
+et la décision `equivalent=true` pour chaque paire, son identité et
+`reviewed_all=true` seulement après la revue. Les identités et empreintes
+du brouillon ne sont pas modifiées. L'aperçu relit les révisions françaises
+et anglaises et vérifie aussi l'accessibilité du HTML anglais. Il ne propose
+que l'insertion exacte d'un lien FR, ou un non-changement si le lien est déjà
+correct. L'éditeur de paramètres ordinaire est réutilisé et chaque delta
+doit restituer exactement les octets français initiaux après retrait de
+la seule insertion. Un lien différent, un commentaire qui serait perdu ou
+une révision modifiée bloque. Aucune page anglaise n'est proposée à l'écriture.
+
+Cet aperçu reste non exécutable. Il ne constitue pas un préflight autorisé,
+un corpus bilingue ni une attestation de publication ; le raccordement au
+publieur et la vérification publique après écriture restent nécessaires.
