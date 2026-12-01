@@ -324,6 +324,7 @@ TARGET_GRAPH_PATH = "data/en_argument_graph.json"
 SOURCE_REGISTRY_PATH = "provenance/fr-translation-scope/registre_debat.json"
 SCOPE_PATH = "reviews/en/translation_scope_receipt.json"
 REVIEW_PATH = "reviews/en/translation_review.json"
+CANONICAL_RENDER_PATH = "data/en_selected_render.json"
 
 
 def _remapped_content(final, remap):
@@ -336,7 +337,7 @@ def _remapped_content(final, remap):
     return effective
 
 
-def _check_link(before, after, title):
+def _check_link(before, after, title, *, rendered_at=None):
     original = copy.deepcopy(before)
     previous = original.get("target_title")
     _require(not previous or previous == title, "existing interlanguage conflict")
@@ -344,30 +345,67 @@ def _check_link(before, after, title):
         _require(previous == title and after == original, "published interlanguage changed")
     else:
         original.update(target_title=title, status="ready")
+        if rendered_at is not None:
+            original.update(status="inserted", inserted_at=rendered_at, verified_at=None)
         _require(after == original, "incorrect selected interlanguage proposal")
+
+
+def _rendered_record(record, row, timestamp, batch_id):
+    """Independently reconstruct the mechanical generation delta."""
+    record["file"].update(sha256=row["sha256"], status="validated")
+    generation = record["generation"]
+    generation.pop("creation_date", None)
+    generation.update(status="validated", assigned_batch_id=batch_id,
+                      generated_at=timestamp, validated_at=timestamp)
 
 
 def validate_applied_scope(ctx) -> dict | None:
     """Verify local selective application without trusting generated coverage flags.
 
     The legacy FR registry remains complete.  The English graph is a separately
-    authenticated projection.  Until canonical rendering supports it, an applied
-    selective package must remain pre-render and non-publishable.
+    authenticated projection. The only post-application changes allowed here
+    are the exact deterministic render lifecycle and page-file records.
     """
     manifest = ctx.manifest()
     control = (manifest.get("editorial_controls") or {}).get("translation_scope_application")
-    paths = (APPLICATION_PATH, TARGET_GRAPH_PATH, SOURCE_REGISTRY_PATH, SCOPE_PATH)
+    paths = (APPLICATION_PATH, TARGET_GRAPH_PATH, SOURCE_REGISTRY_PATH, SCOPE_PATH, CANONICAL_RENDER_PATH)
     if control is None and not any(ctx.exists(path) for path in paths):
         return None
     _require(isinstance(control, dict) and control.get("profile") == "selected-en-content-lock-1.0",
              "missing selective application capability")
-    _require((manifest.get("translation_status") or {}).get("en") == "pending"
-             and not manifest.get("pages") and not manifest.get("batches"),
-             "selective package must remain pre-render")
-    _require(manifest.get("global_status") not in {"bilingual_validated", "interlanguage_prepared",
-             "release_ready", "published", "interlanguage_applied", "released", "archived"},
-             "selective publication not activated")
-    _require(not any(p.is_file() for p in ctx.iter_files("output/**/*")), "unexpected rendered files")
+    rendered = ctx.exists(CANONICAL_RENDER_PATH)
+    rendered_at = None
+    rendered_pages = {}
+    if rendered:
+        render_plan = ctx.load_json(CANONICAL_RENDER_PATH, required=True)
+        render_lock = ctx.load_json("data/bilingual_render_lock.json", required=True)
+        rendered_at = render_plan["rendered_at"]
+        _require(isinstance(rendered_at, str) and rendered_at
+                 and manifest.get("global_status") == "bilingual_validated"
+                 and (manifest.get("translation_status") or {}).get("en") == "ready"
+                 and (manifest.get("publication_gate") or {}).get("remote_write_authorized") is False,
+                 "selective publication not activated")
+        _require(render_plan.get("schema") == "wikidebia-selected-render-1.0"
+                 and render_plan.get("canonical_render") is True
+                 and render_plan.get("publication_authorized") is False
+                 and render_plan.get("preview_sha256") == _hash({k:v for k,v in render_plan.items()
+                                                               if k != "preview_sha256"})
+                 and render_lock.get("selected_render_sha256") == render_plan["preview_sha256"]
+                 and render_lock.get("rendered_at") == rendered_at
+                 and render_lock.get("status") == "rendered_and_validated",
+                 "invalid canonical selected render evidence")
+        for row in render_plan["pages"]:
+            key = row["language"], row["page_id"]
+            _require(key not in rendered_pages, "duplicate canonical rendered page")
+            rendered_pages[key] = row
+    else:
+        _require((manifest.get("translation_status") or {}).get("en") == "pending"
+                 and not manifest.get("pages") and not manifest.get("batches"),
+                 "selective package must remain pre-render")
+        _require(manifest.get("global_status") not in {"bilingual_validated", "interlanguage_prepared",
+                 "release_ready", "published", "interlanguage_applied", "released", "archived"},
+                 "selective publication not activated")
+        _require(not any(p.is_file() for p in ctx.iter_files("output/**/*")), "unexpected rendered files")
     source_registry, metadata, content, scope, review, application, target_graph = [
         ctx.load_json(path, required=True) for path in (
             SOURCE_REGISTRY_PATH, "data/fr_page_metadata_lock.json", "data/fr_content_lock.json",
@@ -469,35 +507,52 @@ def validate_applied_scope(ctx) -> dict | None:
     registry = ctx.registry()
     old_graph = source_registry["graph"]
     current_graph = registry["graph"]
-    _require({k:v for k,v in old_graph.items() if k != "nodes"} ==
-             {k:v for k,v in current_graph.items() if k != "nodes"}, "French graph was modified")
+    expected_graph = copy.deepcopy({k:v for k,v in old_graph.items() if k != "nodes"})
+    if rendered:
+        from .graph import structural_sha256
+        expected_graph["lifecycle"].update(status="locked", locked_at=rendered_at,
+                                           locked_by_stage="bilingual_render",
+                                           structural_sha256=structural_sha256(source_registry))
+    _require(expected_graph == {k:v for k,v in current_graph.items() if k != "nodes"}, "French graph was modified")
     old_nodes, nodes = _index(old_graph["nodes"]), _index(current_graph["nodes"])
     _require(set(old_nodes) == set(nodes), "French node population changed")
     selected = set(application["selected_page_ids"])
     for nid, before in old_nodes.items():
         after = nodes[nid]
-        if nid not in selected:
-            _require(before == after, "omitted page was modified: " + nid)
-            continue
         expected = copy.deepcopy(before)
-        if nid in expected_args:
-            final = expected_args[nid]
-            expected.setdefault("en", {}).update({key: final[key] for key in
-                                                  ("canonical_title", "displayed_title", "sections", "keywords")},
-                                                 title_status="validated")
-            expected.setdefault("sources", {}).setdefault("en", {}).update(final["sources"])
-        title = expected["en"]["canonical_title"]
-        original_link = expected["pages"]["fr"].get("interlanguage") or {}
-        link = after["pages"]["fr"].get("interlanguage") or {}
-        _check_link(original_link, link, title)
-        expected["pages"]["fr"]["interlanguage"] = link
-        _require(after == expected, "unapproved selected page change: " + nid)
+        if nid in selected:
+            if nid in expected_args:
+                final = expected_args[nid]
+                expected.setdefault("en", {}).update({key: final[key] for key in
+                                                      ("canonical_title", "displayed_title", "sections", "keywords")},
+                                                     title_status="validated")
+                expected.setdefault("sources", {}).setdefault("en", {}).update(final["sources"])
+            title = expected["en"]["canonical_title"]
+            original_link = expected["pages"]["fr"].get("interlanguage") or {}
+            link = after["pages"]["fr"].get("interlanguage") or {}
+            _check_link(original_link, link, title, rendered_at=rendered_at)
+            expected["pages"]["fr"]["interlanguage"] = link
+        if rendered and before["status"] == "active":
+            expected["fr"]["title_status"] = "locked"
+            _rendered_record(expected["pages"]["fr"], rendered_pages["fr", nid], rendered_at, "FR-A-001")
+            if nid in selected:
+                expected["en"]["title_status"] = "locked"
+            if nid in expected_args:
+                _rendered_record(expected["pages"]["en"], rendered_pages["en", nid], rendered_at, "EN-A-001")
+        _require(after == expected, ("omitted page was modified: " if nid not in selected
+                                    else "unapproved selected page change: ") + nid)
     expected_debate = copy.deepcopy(source_registry["debate"])
     title = effective["debate"]["canonical_title"]
     expected_debate["pages"].setdefault("en", {}).update(canonical_title=title, title_status="validated")
     link = registry["debate"]["pages"]["fr"].get("interlanguage") or {}
-    _check_link(expected_debate["pages"]["fr"].get("interlanguage") or {}, link, title)
+    _check_link(expected_debate["pages"]["fr"].get("interlanguage") or {}, link, title,
+                rendered_at=rendered_at)
     expected_debate["pages"]["fr"]["interlanguage"] = link
+    if rendered:
+        for language in ("fr", "en"):
+            expected_debate["pages"][language]["title_status"] = "locked"
+            _rendered_record(expected_debate["pages"][language], rendered_pages[language, "debate"],
+                             rendered_at, None)
     _require(registry["debate"] == expected_debate, "unapproved French debate change")
     vocabulary = ctx.load_json("data/keyword_vocabulary_bilingual.json", required=True)
     expected_terms = _index(reviewed["vocabulary"], "fr")
@@ -507,7 +562,7 @@ def validate_applied_scope(ctx) -> dict | None:
         _require(all(actual_terms[fr].get(key) == row.get(key)
                      for key in ("concept_id", "en", "definition_en", "usages")),
                  "unapproved bilingual vocabulary change")
-    return {**verified, "status": "verified_selected_application"}
+    return {**verified, "status": "verified_selected_application", "canonical_render": rendered}
 
 
 def main(argv=None):
