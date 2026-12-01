@@ -248,7 +248,7 @@ def require_legacy_compatible_scope(project_root: Path, workspace: Path,
     if receipt is not None and receipt["scope"] != "exhaustive":
         raise RelevanceError(
             "Périmètre anglais " + receipt["scope"] +
-            " scellé : exécution sélective pas encore activée. "
+            " scellé : finalisation sélective pas encore activée. "
             "Ne pas lancer une traduction intégrale ni une recherche documentaire hors périmètre."
         )
     return receipt
