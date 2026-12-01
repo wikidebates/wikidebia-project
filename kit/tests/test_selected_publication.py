@@ -20,13 +20,17 @@ def signed(value, field="plan_sha256"):
     return value
 
 
-def fixture(tmp_path, monkeypatch):
+def fixture(tmp_path, monkeypatch, *, standalone=False):
     debate_id, work_id = "demo", "EDIT-20261121-001"
+    primary_id = "A0002" if standalone else debate_id
+    primary_type = "argument" if standalone else "debate"
+    primary_en = EN_ARGUMENT.replace("The substantive argument.", "A second substantive argument.") if standalone else EN_DEBATE
+    primary_fr = FR_DEBATE.replace("{{Débat\n|sujet=", "{{Argument\n|résumé=") if standalone else FR_DEBATE
     root = tmp_path / ".state/editorial-workspaces" / debate_id / work_id / "release-copy"
     state = tmp_path / ".state/final-publication" / debate_id / work_id
     pop = {"scope_receipt_sha256": "1"*64, "target_graph_sha256": "2"*64,
            "selected_render_sha256": "3"*64, "work_id": work_id,
-           "publication_ids": {"fr": {"demo", "A0001"}, "en": {"demo"}},
+           "publication_ids": {"fr": {primary_id, "A0001"}, "en": {primary_id}},
            "reused_ids": {"A0001"}, "omitted_ids": {"E"},
            "reused_page_obligations": {"A0001": {"title": "An actual argument", "required_relations": []}}}
     monkeypatch.setattr(selected, "publication_population", lambda *_: pop)
@@ -35,8 +39,8 @@ def fixture(tmp_path, monkeypatch):
     pages = []
     norm = []
     for lang, pid, typ, title, raw in (
-        ("en", "demo", "debate", "Should we agree?", EN_DEBATE),
-        ("fr", "demo", "debate", "Faut-il être d'accord ?", FR_DEBATE),
+        ("en", primary_id, primary_type, "Should we agree?", primary_en),
+        ("fr", primary_id, primary_type, "Faut-il être d'accord ?", primary_fr),
         ("fr", "A0001", "argument", "Un argument réel", FR_ARGUMENT),
         ("fr", "E", "argument", "Un argument exclu", "{{Argument|résumé=Local}}"),
     ):
@@ -64,16 +68,16 @@ def fixture(tmp_path, monkeypatch):
              "observation": {"status": "present", "revision_id": 5,
                              "content_sha256": sha_text(EN_ARGUMENT)}}
     en = signed({"debate_id": debate_id, "actions": [
-        {"language": "en", "page_id": "demo", "page_type": "debate",
-         "title": "Should we agree?", "operation": "create", "desired_sha256": sha_text(EN_DEBATE)}]})
+        {"language": "en", "page_id": primary_id, "page_type": primary_type,
+         "title": "Should we agree?", "operation": "create", "desired_sha256": sha_text(primary_en)}]})
     fr_ops = {k: [] for k in ("create", "update", "move", "redirect", "delete", "skip", "manual_review", "blocked")}
     for p, baseline in zip(pages[1:3], norm[:2]):
         fr_ops["skip"].append({"language": "fr", "page_id": p["page_id"], "page_type": p["page_type"],
                                "title": p["canonical_title"], "new_sha256": baseline["content_sha256"],
                                "observed_revision_id": 41, "remote_sha256": baseline["content_sha256"]})
     safety_ops = copy.deepcopy(fr_ops)
-    safety_ops["create"].append({"language": "en", "page_id": "demo", "page_type": "debate",
-                                  "title": "Should we agree?", "new_sha256": sha_text(EN_DEBATE)})
+    safety_ops["create"].append({"language": "en", "page_id": primary_id, "page_type": primary_type,
+                                  "title": "Should we agree?", "new_sha256": sha_text(primary_en)})
     configs = {k: {"corpus_root": str(root), "debate_id": debate_id} for k in ("safety", "en", "fr")}
     names = {"en": "english-publication", "fr": "french-update", "safety": "safety-update"}
     for k, cfg in configs.items():
@@ -91,7 +95,7 @@ def fixture(tmp_path, monkeypatch):
         write_json(state / (names[k] + "-plan.json"), value)
     baseline = signed({"debate_id": debate_id, "work_id": work_id,
                        "release": {"release_copy_tree_sha256": full_tree_sha256(root)}}, "baseline_sha256")
-    snapshots = [{"language": "en", "page_id": "demo", "title": "Should we agree?", "operation": "create",
+    snapshots = [{"language": "en", "page_id": primary_id, "title": "Should we agree?", "operation": "create",
                   "exists": False, "revision_id": None, "remote_sha256": None}]
     snapshots += [{"language": "fr", "page_id": r["page_id"], "title": r["title"], "operation": "skip",
                    "exists": True, "revision_id": r["observed_revision_id"], "remote_sha256": r["remote_sha256"]}
@@ -176,3 +180,43 @@ def test_prior_inventory_preserves_omitted_signed_rows_and_rejects_collisions():
                                           debate_id="demo", language="fr", selected_ids={"A"})
     with pytest.raises(selected.SelectedPublicationError, match="Incomplete fresh"):
         selected.preserve_prior_inventory(prior, [], debate_id="demo", language="fr", selected_ids={"A"})
+
+
+def test_standalone_signed_pair_checks_arguments_without_a_debate(tmp_path, monkeypatch):
+    root, state, pop, plans, configs = fixture(tmp_path, monkeypatch, standalone=True)
+    reuse = selected.verify_selected_pair(root, pop, plans["safety"], plans["en"], plans["fr"])
+    assert reuse["A0001"]["english_revision_id"] == 5
+    write_json(state / "english-publication-receipt.json",
+               signed({"status": "published", "plan_sha256": plans["en"]["plan_sha256"]}, "receipt_sha256"))
+    tx = selected.verify_selected_transaction(tmp_path, root, state / "french-update-config.json",
+                                               configs["fr"], plans["fr"], language="fr")
+    client = AnonymousFake()
+    client.pages_by_language["en"]["Should we agree?"] = (root / "output/en/A0002.wiki").read_text(encoding="utf-8")
+    client.pages_by_language["fr"]["Faut-il être d'accord ?"] = (root / "output/fr/A0002.wiki").read_text(encoding="utf-8")
+    report = selected.verify_public_english_before_french(tx, client=client)
+    assert report["status"] == visibility.ENGLISH_VERIFIED
+    assert report["publication_scope"] == "standalone"
+    assert report["public_debate_url"] is None
+    assert report["public_debate_verified"] is False
+    assert report["english_pages_verified"] == 2
+    assert len(report["public_argument_urls"]) == 2
+    assert report["french_links_checked"] == 0
+    assert all(call[1] == "en" for call in client.calls)
+
+    class Changed(AnonymousFake):
+        def pages(self, language, titles):
+            result = super().pages(language, titles)
+            if language == "en" and "An actual argument" in result:
+                result["An actual argument"]["revision_id"] = 6
+            return result
+
+    changed = Changed()
+    changed.pages_by_language["en"]["Should we agree?"] = client.pages_by_language["en"]["Should we agree?"]
+    with pytest.raises(selected.SelectedPublicationError, match="English public verification incomplete"):
+        selected.verify_public_english_before_french(tx, client=changed)
+
+    wrong = copy.deepcopy(plans["fr"])
+    wrong["operations"]["skip"].append({"language": "fr", "page_id": "demo", "page_type": "debate"})
+    signed(wrong)
+    with pytest.raises(selected.SelectedPublicationError, match="exact selected pages"):
+        selected.verify_selected_pair(root, pop, plans["safety"], plans["en"], wrong)
