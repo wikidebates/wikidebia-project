@@ -76,14 +76,19 @@ def validate_bilingual(ctx: PackageContext) -> None:
     from .translation_relevance import validate_applied_scope
     try:
         selected_application = validate_applied_scope(ctx)
+        rendered = None
+        if selected_application is not None and selected_application.get("canonical_render"):
+            from .selected_render import verify_canonical_render
+            rendered = verify_canonical_render(ctx, applied=selected_application)
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
         ctx.report.error("WDV-BIL-001", "Périmètre anglais sélectif invalide : " + str(exc),
                          path="data/en_scope_application.json")
         return
     if selected_application is not None:
         ctx.report.metrics["bilingual"] = {
-            "english_translation_status": "selected_content_locked",
+            "english_translation_status": "selected_render_validated" if rendered else "selected_content_locked",
             "selected_application": selected_application,
+            **({"selected_render": rendered} if rendered else {}),
         }
         return
     english_deferred = english_translation_deferred(manifest)
