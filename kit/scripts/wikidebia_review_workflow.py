@@ -1964,7 +1964,15 @@ def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, c
     workspace, meta = _current_workspace_meta(project_root, state)
     quote_preparation = None
     if not correction:
-        prepare_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]), overwrite=False)
+        prepared = prepare_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]), overwrite=False)
+        selected_sha = (prepared or {}).get("scope_receipt_sha256")
+        previous_selected = state.get("selective_draft") or {}
+        if selected_sha and previous_selected.get("scope_receipt_sha256") == selected_sha:
+            # The existing local draft has just been rechecked against its scope.
+            # Do not repeat the expensive documentary preparation on resume.
+            state["status"] = "blocked"
+            _save_workflow(project_root, state)
+            return state
         from wikidebia_quote_auto import prepare_configured
         try:
             quote_preparation = prepare_configured(project_root, str(state["debate_id"]), str(state["work_id"]))
@@ -1982,6 +1990,28 @@ def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, c
         except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
             raise WorkflowError("Préparation privée des citations bloquée; vérifier la configuration et reprendre le même Work") from exc
     review = load_json(workspace / "reviews/en/translation_review.json", "revue anglaise")
+    if review.get("translation_scope_receipt_sha256"):
+        if correction:
+            raise WorkflowError("La correction globale bilingue ne prend pas encore en charge le périmètre sélectif")
+        # Use the compact local unit machinery, not a ZIP containing all
+        # French imports or a return path that would finalize the legacy graph.
+        if quote_preparation is not None:
+            state["quote_preparation"] = quote_preparation
+            plan = _documentary_plan(workspace, state, review, quote_preparation)
+            if plan is not None:
+                write_json(workspace / QUOTE_DOCUMENTARY_PLAN, plan)
+        state["selective_draft"] = {
+            "scope_receipt_sha256": review["translation_scope_receipt_sha256"],
+            "review_path": _relative(workspace / EN_REVIEW_PATH, project_root),
+            "arguments": len(review.get("arguments") or []),
+            "review_units": len(review.get("review_units") or []),
+            "next_command": f"./wikidebia corpus-workspace-translation-worklist {state['debate_id']} --work-id {state['work_id']}",
+            "publication_authorized": False,
+        }
+        state["status"] = "blocked"
+        state["updated_at"] = now_iso()
+        _save_workflow(project_root, state)
+        return state
     context = [
         "audits/en_translation_inventory.json", "audits/en_translation_inventory.md",
         "content-reviewed-copy/data/fr_page_metadata_lock.json", "content-reviewed-copy/data/fr_content_lock.json",
@@ -2261,9 +2291,8 @@ def _mechanical_advance(
                     relevance = prepare_scope_handoff(project_root, debate_id, str(state["work_id"]))
                     state["translation_relevance"] = relevance
                     state["updated_at"] = now_iso()
-                    if relevance.get("status") != "sealed" or relevance.get("scope") != "exhaustive":
-                        # Do not let a selective/deferred scope silently enter the
-                        # old bilingual workflow. No English review or quotes yet.
+                    if relevance.get("status") != "sealed" or relevance.get("scope") not in {"exhaustive", "selective"}:
+                        # Unconfirmed and deferred scopes must never start English work.
                         state["status"] = "blocked"
                         _save_workflow(project_root, state)
                         return state
@@ -3257,6 +3286,14 @@ def status_summary(project_root: Path, debate_id: str) -> dict[str, Any]:
 
 def _print_user_result(state: Mapping[str, Any]) -> None:
     relevance = state.get("translation_relevance") or {}
+    selective_draft = state.get("selective_draft") or {}
+    if state.get("status") == "blocked" and state.get("phase") == "en_translation_review" and selective_draft:
+        print("Brouillon anglais sélectif préparé ; la finalisation et la publication restent désactivées.")
+        print(f"Arguments à traduire : {selective_draft['arguments']}")
+        print(f"Revue : {selective_draft['review_path']}")
+        print("Utiliser les unités de traduction locales ; conserver les preuves documentaires déjà récupérées.")
+        print(selective_draft["next_command"])
+        return
     if state.get("status") == "blocked" and state.get("phase") == "en_translation_review" and relevance:
         if relevance.get("status") == "review_required":
             print("Revue de pertinence anglaise préparée ; aucune recherche documentaire anglaise lancée.")
@@ -3265,7 +3302,7 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
             print(f"Prévisualiser : {relevance['preview_command']}")
             print(f"Confirmer : {relevance['seal_command_template']}")
         else:
-            print(f"Périmètre anglais {relevance.get('scope')} scellé ; exécution sélective non activée.")
+            print(f"Périmètre anglais {relevance.get('scope')} scellé ; aucun brouillon anglais autorisé.")
             print("Le français et les décisions sont conservés ; aucune traduction intégrale de substitution.")
         return
     if state.get("status") == QUOTE_DOCUMENTARY_STATUS:
