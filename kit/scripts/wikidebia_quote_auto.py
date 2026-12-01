@@ -399,7 +399,7 @@ def _configured_registry(project, env, *, require_enriched_remote=False, synchro
 
 def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
                        retrieval_budget=300, citation_ids=None, registry_settings=None,
-                       query_documentary=True, page_ids=None):
+                       query_documentary=True, page_ids=None, snapshot_provider=None, lock_id=None):
     """Lookup eligible MIA receipts first; search only exact misses, never failures.
 
     An unconfigured installation retains the explicit manual workflow. No
@@ -414,7 +414,14 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
         "WIKIDEBIA_QUOTE_RECEIPTS_KEY", "WIKIDEBIA_QUOTE_RECEIPTS_TRANSPORT"))
     if registry_settings is None and not configured and not (project / ".state/quote-resolver/works.sqlite3").is_file():
         return None
-    workspace, lock, items, owners = bridge.snapshot(project, debate, work)
+    # The detached path supplies an immutable, independently reconstructed
+    # source snapshot. It uses exactly the same pinned resolver, private
+    # registry, budgets, candidate and portable-review machinery.
+    if snapshot_provider is None and lock_id is None:
+        read_source = lambda: bridge.snapshot(project, debate, work)
+    else:
+        _, read_source = runner._source_reader(project, debate, work, snapshot_provider, lock_id)
+    workspace, lock, items, owners = read_source()
     if page_ids is not None:
         selected_pages = set(page_ids)
         if citation_ids is not None or any(not isinstance(nid, str) or not nid for nid in selected_pages):
@@ -442,6 +449,8 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     documentary_available = (published.contract.PORTABLE_ACTIVE and
                              _documentary_registry_available(project, resolver, state, transfer, transport))
     kwargs = dict(resolver_root=resolver, state=state, retrieval_budget=retrieval_budget)
+    if snapshot_provider is not None:
+        kwargs.update(snapshot_provider=snapshot_provider, lock_id=lock_id)
     shared_wave = runner.SHARED_WAVE_ACTIVE
     if shared_wave:
         lookup, searched = runner.prepare_receipt_first_wave(
@@ -508,7 +517,7 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
         consume(searched, selected)
     elif searched is not None:
         raise bridge.QuoteBridgeError("automatic_quote_coverage_mismatch")
-    if bridge.snapshot(project, debate, work) != (workspace, lock, items, owners):
+    if read_source() != (workspace, lock, items, owners):
         raise bridge.QuoteBridgeError("automatic_quote_source_changed")
     portable_reuse = None
     if documentary_available and candidate_values and query_documentary:
@@ -525,7 +534,7 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
             hashes[cid] = proof["evidence_sha256"]
         portable_reuse = {"evidence_hashes": hashes, "pending": outcome["pending"],
                           "blocked_local": outcome["blocked_local"]}
-        if bridge.snapshot(project, debate, work) != (workspace, lock, items, owners):
+        if read_source() != (workspace, lock, items, owners):
             raise bridge.QuoteBridgeError("automatic_quote_source_changed")
     for entry, candidate in zip(candidates, candidate_values):
         sha = (portable_reuse or {}).get("evidence_hashes", {}).get(entry["id"])

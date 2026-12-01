@@ -3328,6 +3328,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Raccorder une demande directe à une traduction autonome ou reprendre son insertion",
     ))
 
+    from wikidebia_direct_translation_source import add_arguments as add_direct_source_arguments
+    add_direct_source_arguments(sub.add_parser(
+        "translation-direct-source",
+        help="Préparer la source et la revue anglaise de seuls arguments publics, sans Work",
+    ))
+
     relevance_parser = sub.add_parser(
         "corpus-workspace-translation-relevance",
         help="Préparer, sceller ou réviser localement un périmètre de traduction sélective",
@@ -3931,6 +3937,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "translation-continue":
         from wikidebia_translation_continuation import run as translation_continuation_run
         return translation_continuation_run(root, args)
+
+    if args.command == "translation-direct-source":
+        from wikidebia_direct_translation_source import run as direct_source_run
+        return direct_source_run(root, args)
 
     if args.command == "corpus-workspace-translation-relevance":
         return corpus_workspace_translation_relevance(

@@ -1008,3 +1008,40 @@ et une source française de l'enfant inchangée ou enrichie du seul lien
 interlangue exact. Elle ne déduit pas d'équivalence de la seule présence de
 la page : la revue contextuelle ordinaire et le préflight de l'insertion
 restent nécessaires. Aucun ajout n'est publié par la reprise elle-même.
+
+## Source de traduction autonome sans Work
+
+Pour une demande ponctuelle contenant des arguments encore non traduits, la
+commande `translation-direct-source` propose un dossier de source distinct :
+
+```sh
+./wikidebia translation-direct-source --request DEMANDE.json > SOURCE_A_REVOIR.json
+# Extraire le champ review et compléter la revue groupée dans REVUE.json.
+./wikidebia translation-direct-source --request DEMANDE.json --review REVUE.json
+./wikidebia translation-direct-source --request DEMANDE.json --review REVUE.json --confirm-source-sha256 SHA_APPROUVE
+```
+
+La source ne comporte que les arguments demandés encore à traduire ; pour une
+insertion, elle ne comporte que l'enfant. Aucune page de débat, aucun corpus
+ni faux reçu de normalisation n'est fabriqué. Les octets de chaque import,
+son titre canonique et sa révision publique sont conservés. Les résumés,
+citations, passages intercalaires, paramètres historiques, rubriques,
+mots-clés et références brutes sont recensés. La revue de préservation ne
+prétend pas que ces références ont été revérifiées. Les relations sortantes
+hors traduction autonome sont recensées avec une décision motivée pour
+chacune, sans les supprimer du wiki français. Les formes lexicales des mots-clés
+sont revues ensemble. Les paramètres non pris en charge et les débats dédiés
+exigent le parcours canonique adapté.
+
+Après confirmation, le dossier privé `.state/direct-translation/REQUEST_SHA256/`
+contient la source scellée et une revue anglaise préparée par les mêmes
+fonctions de champs, de citations et de risque que le Work classique. Le
+résolveur de citations utilise les véritables occurrences et révisions, son
+registre privé habituel et la recherche uniquement après échec exact du
+lookup. Il peut être repris explicitement avec
+`translation-direct-source --prepare-quotes REQUEST_SHA256` ; aucun brouillon
+édité n'est écrasé par la reprise du dossier source. Les preuves anciennes
+restent distinctes et ne sont pas modifiées. Les équivalences déjà présentes
+ne passent pas dans la population de traduction. La finalisation, la
+convergence, le rendu et la publication de ce nouveau dossier indépendant
+nécessitent encore leur raccordement ; ce brouillon n'est pas publiable.

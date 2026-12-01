@@ -95,45 +95,60 @@ def locked_items(source, registry, metadata, content, provenance, *, include_reu
     for page_id, node in nodes.items():
         if not include_reused and _reuses_existing_english_page(node):
             continue
-        citations = locks[page_id].get("citations") or []
-        if not isinstance(citations, list):
-            raise QuoteBridgeError("invalid_locked_citation_list")
-        if not citations:
-            continue
-        imp = imports[page_id]
-        rev = imp.get("revision_id")
-        if rev is not None and (type(rev) is not int or rev <= 0):
-            raise QuoteBridgeError("invalid_import_revision")
-        path = Path(imp.get("import_path") or "")
-        actual = source / path
-        if (path.is_absolute() or path.parts[:2] != ("imports", "fr")
-                or ".." in path.parts or not actual.is_file()
-                or not actual.resolve().is_relative_to(source.resolve())
-                or actual.is_symlink() or sha256_file(actual) != imp.get("sha256")):
-            raise QuoteBridgeError("import_identity_changed")
-        title = imp.get("canonical_title")
-        if rev is None and not title:
-            title = metas[page_id].get("canonical_title") or locks[page_id].get("canonical_title")
-        if not isinstance(title, str) or not title.strip():
-            raise QuoteBridgeError("missing_import_title")
-        for citation in citations:
-            if not isinstance(citation, dict):
-                raise QuoteBridgeError("invalid_locked_citation")
-            cid = citation.get("id")
-            if (not isinstance(cid, str) or not cid.startswith(page_id + "-C")
-                    or cid in owners):
-                raise QuoteBridgeError("duplicate_or_invalid_citation_identity")
-            parameters = citation.get("source_parameters")
-            pairs = parameter_pairs(parameters)
-            template = citation.get("source_template")
-            if not isinstance(template, str) or not template.strip():
-                raise QuoteBridgeError("missing_locked_template")
-            if citation.get("citation") != pairs["citation"]:
-                raise QuoteBridgeError("locked_citation_text_mismatch")
-            owners[cid] = page_id
-            items.append({"id": cid, "wiki_title": title, "revision": rev,
-                          "source_template": template,
-                          "source_parameters": copy.deepcopy(parameters)})
+        page_items, page_owners = locked_argument_items(source, page_id, locks[page_id],
+                                                        metas[page_id], imports[page_id])
+        if set(owners) & set(page_owners):
+            raise QuoteBridgeError("duplicate_or_invalid_citation_identity")
+        items.extend(page_items)
+        owners.update(page_owners)
+    return items, owners
+
+
+def locked_argument_items(source, page_id, lock, meta, imp):
+    """Authoritative citation occurrences of one real imported Argument.
+
+    Shared by complete Work and detached argument source locks. The caller
+    verifies the enclosing lock and its exact population first.
+    """
+    items, owners = [], {}
+    citations = lock.get("citations") or []
+    if not isinstance(citations, list):
+        raise QuoteBridgeError("invalid_locked_citation_list")
+    if not citations:
+        return items, owners
+    rev = imp.get("revision_id")
+    if rev is not None and (type(rev) is not int or rev <= 0):
+        raise QuoteBridgeError("invalid_import_revision")
+    path = Path(imp.get("import_path") or "")
+    actual = source / path
+    if (path.is_absolute() or path.parts[:2] != ("imports", "fr")
+            or ".." in path.parts or not actual.is_file()
+            or not actual.resolve().is_relative_to(source.resolve())
+            or actual.is_symlink() or sha256_file(actual) != imp.get("sha256")):
+        raise QuoteBridgeError("import_identity_changed")
+    title = imp.get("canonical_title")
+    if rev is None and not title:
+        title = meta.get("canonical_title") or lock.get("canonical_title")
+    if not isinstance(title, str) or not title.strip():
+        raise QuoteBridgeError("missing_import_title")
+    for citation in citations:
+        if not isinstance(citation, dict):
+            raise QuoteBridgeError("invalid_locked_citation")
+        cid = citation.get("id")
+        if (not isinstance(cid, str) or not cid.startswith(page_id + "-C")
+                or cid in owners):
+            raise QuoteBridgeError("duplicate_or_invalid_citation_identity")
+        parameters = citation.get("source_parameters")
+        pairs = parameter_pairs(parameters)
+        template = citation.get("source_template")
+        if not isinstance(template, str) or not template.strip():
+            raise QuoteBridgeError("missing_locked_template")
+        if citation.get("citation") != pairs["citation"]:
+            raise QuoteBridgeError("locked_citation_text_mismatch")
+        owners[cid] = page_id
+        items.append({"id": cid, "wiki_title": title, "revision": rev,
+                      "source_template": template,
+                      "source_parameters": copy.deepcopy(parameters)})
     return items, owners
 
 
