@@ -1844,6 +1844,11 @@ class RemoteUpdatePlanner:
         self.debate_id = str(config["debate_id"])
         self.languages = tuple(config.get("languages") or ("fr", "en"))
         self.interlanguage_only = config.get("interlanguage_only") is True
+        from wikidebia_translation_scope import publication_population, RelevanceError
+        try:
+            self.selected_population = publication_population(self.corpus_root, self.manifest)
+        except (RelevanceError, OSError, KeyError, TypeError) as exc:
+            raise UpdateError("Périmètre de publication sélective invalide : " + str(exc)) from exc
         self.interlanguage_retargets = {
             str(page_id): str(title)
             for page_id, title in (config.get("interlanguage_retargets") or {}).items()
@@ -2047,6 +2052,8 @@ class RemoteUpdatePlanner:
             pid = str(row.get("page_id") or "")
             if not pid:
                 raise UpdateError("page_id absent dans le nouveau manifeste")
+            if self.selected_population is not None and pid not in self.selected_population["publication_ids"][language]:
+                continue
             key = page_key(language, pid)
             if key in result:
                 raise UpdateError(f"Page dupliquée : {language}/{pid}")
@@ -2898,6 +2905,12 @@ class RemoteUpdatePlanner:
     ) -> None:
         old = {key: value for key, value in self.state.items() if key[0] == language}
         new = {key: value for key, value in self.new_pages.items() if key[0] == language}
+        if getattr(self, "selected_population", None) is not None:
+            # Even mode=all is a selective translation, not a retirement
+            # campaign. Keep excluded/reused historical pages outside every
+            # operation and outside prefetch, including legacy migrations.
+            old = {key: value for key, value in old.items() if key in new}
+            include_retirements = False
         handled_old: set[tuple[str, str]] = set()
         titles = sorted({
             page.title for page in old.values()
@@ -3422,6 +3435,14 @@ class PlanExecutor:
         return path.resolve() if path.is_absolute() else (self.project_root / path).resolve()
 
     def verify_plan(self, plan: dict[str, Any], confirmation: str) -> None:
+        # Selective read-only plans can now be produced and sealed locally.
+        # Neither the generic executor nor a direct CLI may activate the
+        # selective publication path before its paired authorization exists.
+        from wikidebia_translation_scope import APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH
+        if ((self.manifest.get("editorial_controls") or {}).get("translation_scope_application")
+                or any((self.corpus_root / rel).exists() or (self.corpus_root / rel).is_symlink()
+                       for rel in (APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH))):
+            raise PlanConflict("Publication sélective interdite via un plan générique ; attendre le circuit bilingue signé")
         unsigned = dict(plan)
         claimed = unsigned.pop("plan_sha256", None)
         if not claimed or claimed != sha_object(unsigned) or confirmation != claimed:
