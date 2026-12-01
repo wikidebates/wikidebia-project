@@ -2262,6 +2262,7 @@ def corpus_workspace_translation_relevance(
     previous_scope_sha256: str | None = None,
     revision_reason: str | None = None,
     confirm_revision_sha256: str | None = None,
+    standalone_page_ids: list[str] | None = None,
 ) -> int:
     script = root / "kit" / "scripts" / "wikidebia_translation_relevance.py"
     if not script.is_file():
@@ -2270,7 +2271,12 @@ def corpus_workspace_translation_relevance(
         python_command(root), str(script), "--project-root", str(root),
         "--debate-id", debate_id, "--work-id", work_id,
     ]
-    if any(value is not None for value in (previous_scope_sha256, revision_reason, confirm_revision_sha256)):
+    if standalone_page_ids is not None:
+        if any(value is not None for value in (review, page_id, page_ids, occurrence_id,
+                confirm_preview_sha256, previous_scope_sha256, revision_reason, confirm_revision_sha256)):
+            raise ManagementError("La sélection autonome prépare une revue distincte à confirmer ensuite")
+        command.extend(["standalone", *standalone_page_ids])
+    elif any(value is not None for value in (previous_scope_sha256, revision_reason, confirm_revision_sha256)):
         if (review is None or previous_scope_sha256 is None or revision_reason is None
                 or confirm_preview_sha256 is not None
                 or any(value is not None for value in (page_id, page_ids, occurrence_id))):
@@ -3239,6 +3245,7 @@ def build_parser() -> argparse.ArgumentParser:
     relevance_mode = relevance_parser.add_mutually_exclusive_group()
     relevance_mode.add_argument("--page-id")
     relevance_mode.add_argument("--page-ids", nargs="+")
+    relevance_mode.add_argument("--standalone-page-ids", nargs="+", help="Préparer la revue de pages Argument seules, sans traduction du débat")
     relevance_mode.add_argument("--occurrence-id")
     relevance_mode.add_argument("--review", type=Path)
     relevance_parser.add_argument("--confirm-preview-sha256",
@@ -3800,6 +3807,7 @@ def main(argv: list[str] | None = None) -> int:
             previous_scope_sha256=args.previous_scope_sha256,
             revision_reason=args.revision_reason,
             confirm_revision_sha256=args.confirm_revision_sha256,
+            **({"standalone_page_ids": args.standalone_page_ids} if args.standalone_page_ids is not None else {}),
         )
 
     if args.command == "corpus-workspace-translation-worklist":
