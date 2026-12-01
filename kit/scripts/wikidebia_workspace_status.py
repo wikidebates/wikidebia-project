@@ -344,7 +344,8 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
     }
     next_step = _next_step(meta, debate_id, work_id)
     from wikidebia_translation_scope import SCOPE_MARKER, REQUIRED_MARKER, SCOPE_PATH, verify_scope
-    if meta.get(SCOPE_MARKER) or meta.get(REQUIRED_MARKER) or (workspace / SCOPE_PATH).exists():
+    if (status in {"fr_content_applied", "fr_source_preserved", "en_translation_review_ready"}
+            and (meta.get(SCOPE_MARKER) or meta.get(REQUIRED_MARKER) or (workspace / SCOPE_PATH).exists())):
         from wikidebia_translation_review import _assert_content_copy
         try:
             if meta.get(REQUIRED_MARKER) and not meta.get(SCOPE_MARKER) and not (workspace / SCOPE_PATH).exists():
