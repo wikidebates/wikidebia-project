@@ -375,6 +375,12 @@ def validate_applied_scope(ctx) -> dict | None:
         )
     ]
     verified = validate_finalized_scope(source_registry, metadata, content, scope, review)
+    normalization = ctx.load_json("reviews/fr/translation_normalization_receipt.json", required=True)
+    _require(normalization["receipt_sha256"] == scope["french_normalization_receipt_sha256"]
+             and normalization["receipt_sha256"] == _hash({k:v for k,v in normalization.items() if k != "receipt_sha256"})
+             and normalization["french_source_tree_sha256"] == scope["french_source_tree_sha256"]
+             and normalization["debate_id"] == scope["debate_id"] and normalization["work_id"] == scope["work_id"],
+             "invalid applied French normalization binding")
     graph = scope["preview"]["target_graph"]
     graph_sha = _hash(graph)
     plan = scope["execution_plan"]
@@ -433,6 +439,13 @@ def validate_applied_scope(ctx) -> dict | None:
                  and lock["review_sha256"] == review["review_sha256"]
                  and lock["debate_id"] == scope["debate_id"] and lock["work_id"] == scope["work_id"],
                  "English lock belongs to another selected scope")
+    from .editorial import _validate_semantic_convergence
+    convergence = _validate_semantic_convergence(ctx, manifest["editorial_controls"], False)
+    convergence_receipt = ctx.load_json("reviews/en/semantic_convergence_review.json", required=True)
+    _require(convergence.get("status") == "converged" and not convergence.get("issues")
+             and en_translation.get("semantic_convergence_receipt_sha256") == convergence_receipt["receipt_sha256"]
+             and en_translation.get("semantic_content_sha256") == review["semantic_content_sha256"],
+             "invalid applied semantic convergence binding")
     _require(en_translation.get("relations_and_occurrences_unchanged") is False
              and en_translation.get("french_graph_unchanged") is True
              and en_translation.get("argument_count") == len(expected_args),
