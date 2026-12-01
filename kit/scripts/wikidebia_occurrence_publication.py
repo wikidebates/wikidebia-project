@@ -134,45 +134,58 @@ def _parent_row(state, packet):
     return row
 
 
-def build_baseline(root, packet):
-    state = _published_state(root, packet["debate_id"])
-    row = _parent_row(state, packet)
+def _baseline_parent(state, packet):
     page = packet["page"]
-    _require(row["revision_id"] == page["observed_revision_id"]
-             and row["content_sha256"] == page["observed_sha256"],
-             "Published English parent differs from sealed insertion baseline")
+    if any(row["page_id"] == page["page_id"] for row in state["pages"]):
+        row = _parent_row(state, packet)
+        _require(row["revision_id"] == page["observed_revision_id"]
+                 and row["content_sha256"] == page["observed_sha256"],
+                 "Published English parent differs from sealed insertion baseline")
+        return row, False
+    # A reused page can have a locked equivalence and exact public revision
+    # without appearing in this debate's earlier local publication inventory.
+    # Adopt only that missing row, never replace an older conflicting identity.
+    _require(not any(_title_key(row["canonical_title"]) == _title_key(page["title"])
+                     for row in state["pages"]),
+             "English parent title is already bound to another published page")
+    return {"page_id": page["page_id"], "page_type": page["page_type"],
+            "canonical_title": page["title"], "revision_id": page["observed_revision_id"],
+            "content_sha256": page["observed_sha256"], "status": "published",
+            "attestation_origin": "reviewed_public_equivalence"}, True
+
+
+def _make_baseline(state, packet):
+    _signed(state, "state_sha256")
+    _require(state.get("debate_id") == packet["debate_id"] and state.get("language") == "en",
+             "Occurrence baseline belongs to another transaction")
+    row, adopt = _baseline_parent(state, packet)
+    english = {"mode": "existing_published_state", "empty_baseline": False,
+               "state_sha256": state["state_sha256"]}
+    if adopt:
+        english.update(mode="existing_published_state_with_observed_parent",
+                       observed_parent=row, packet_sha256=packet["packet_sha256"])
     return _seal({
         "schema": BASELINE, "debate_id": packet["debate_id"], "work_id": packet["work_id"],
         "packet_sha256": packet["packet_sha256"], "published_state": state,
-        "en": {"mode": "existing_published_state", "empty_baseline": False,
-               "state_sha256": state["state_sha256"]},
-        "fr": {"mode": "unchanged", "publication_required": False},
+        "en": english, "fr": {"mode": "unchanged", "publication_required": False},
         "publication_authorized": False,
     }, "baseline_sha256")
 
 
+def build_baseline(root, packet):
+    return _make_baseline(_published_state(root, packet["debate_id"]), packet)
+
+
 def _verify_baseline(baseline, packet):
     _signed(baseline, "baseline_sha256")
-    state = baseline["published_state"]
-    _signed(state, "state_sha256")
-    _require(baseline["schema"] == BASELINE
-             and baseline["debate_id"] == packet["debate_id"] == state["debate_id"]
-             and baseline["work_id"] == packet["work_id"]
-             and baseline["packet_sha256"] == packet["packet_sha256"]
-             and baseline["en"] == {"mode": "existing_published_state", "empty_baseline": False,
-                                    "state_sha256": state["state_sha256"]}
-             and baseline["fr"] == {"mode": "unchanged", "publication_required": False}
-             and baseline["publication_authorized"] is False
-             and state["language"] == "en", "Occurrence baseline belongs to another transaction")
-    row = _parent_row(state, packet)
-    _require(row["revision_id"] == packet["page"]["observed_revision_id"]
-             and row["content_sha256"] == packet["page"]["observed_sha256"],
-             "Occurrence baseline parent revision differs")
+    _require(baseline == _make_baseline(baseline["published_state"], packet),
+             "Occurrence baseline differs from prior state and sealed parent")
 
 
 def _merged_pages(baseline, packet, revision):
     prior = baseline["published_state"]
-    row = dict(_parent_row(prior, packet))
+    row, _ = _baseline_parent(prior, packet)
+    row = dict(row)
     row.update(revision_id=revision, content_sha256=packet["page"]["proposed_sha256"])
     return preserve_prior_inventory(prior, [row], debate_id=packet["debate_id"],
                                     language="en", selected_ids={row["page_id"]})
@@ -444,6 +457,8 @@ def _preflight_record(publisher, baseline, plan):
         "baseline_sha256": baseline["baseline_sha256"], "english_plan_sha256": plan["plan_sha256"],
         "page": publisher.packet["page"], "edit_summary": publisher.operation["edit_summaries"]["en"],
         "owner_approval_required": True, "remote_write_authorized": False, "remote_write_performed": False,
+        **({"parent_adoption": baseline["en"]["observed_parent"]}
+           if baseline["en"]["mode"] == "existing_published_state_with_observed_parent" else {}),
     }, "preflight_sha256")
 
 
