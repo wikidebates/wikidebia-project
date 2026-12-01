@@ -156,10 +156,7 @@ def write_resume_capsule(
         f"./wikidebia corpus-workspace-translation-next {debate_id} --work-id {work_id}"
     )
     edit_path: str | None = None
-    if selection and selection.get("status") == "selective_draft_complete":
-        next_action = "await_selective_finalization_support"
-        next_command = None
-    elif selection and selection.get("status") == "complete":
+    if selection and selection.get("status") == "complete":
         next_action = "finalize_translation_review"
         next_command = selection.get("next_command")
     elif selection and selection.get("status") == "global_review_required":
@@ -212,8 +209,10 @@ def write_resume_capsule(
                 f"--apply --confirm-fragment-sha256 {fragment_sha256}"
             )
 
-    if worklist and worklist.get("selective_draft_complete"):
-        next_action, next_command, edit_path = "await_selective_finalization_support", None, None
+    if review.get("translation_scope_receipt_sha256") and review.get("status") == "approved":
+        next_action = ("await_selective_application_support" if (meta.get("semantic_convergence") or {}).get("status") == "converged"
+                       else "record_two_semantic_convergence_passes")
+        next_command, edit_path = None, None
     capsule: dict[str, Any] = {
         "schema": "wikidebia-translation-resume-capsule-1.0",
         "debate_id": debate_id,
