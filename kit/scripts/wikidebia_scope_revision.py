@@ -1,8 +1,8 @@
-"""Explicit, recoverable revision of a sealed translation scope before English work.
+"""Explicit, recoverable revision of a sealed translation scope.
 
-The original scope receipts stay in an immutable local history. A revision
-is not a publication authorization. Do not regenerate an existing English
-draft or invalidate its documentary evidence through this entry point.
+Before English preparation a scope can be revised freely subject to the
+projection contract. An open selective draft supports additive expansion
+only, retaining every existing translation row and its documentary evidence.
 """
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def _difference(old, new):
 
 
 def build_revision(previous: dict, successor: dict, reason: str,
-                   previous_revision_sha256: str | None) -> dict:
+                   previous_revision_sha256: str | None, draft_expansion: dict | None = None) -> dict:
     if not isinstance(reason, str) or not reason.strip():
         raise RelevanceError("A scope revision requires an explicit reason")
     if previous_revision_sha256 is not None and not _sha(previous_revision_sha256):
@@ -71,6 +71,8 @@ def build_revision(previous: dict, successor: dict, reason: str,
         "delta": delta,
         "publication_authorized": False,
     }
+    if draft_expansion is not None:
+        record["draft_expansion"] = draft_expansion
     record["revision_sha256"] = _digest(record)
     return record
 
@@ -83,7 +85,8 @@ def _load_revision(workspace: Path, digest: str) -> dict:
     if record.get("schema") != REVISION_SCHEMA or record.get("revision_sha256") != digest:
         raise RelevanceError("Invalid scope revision history")
     expected = build_revision(record["previous_receipt"], record["successor_receipt"],
-                              record["reason"], record["previous_revision_sha256"])
+                              record["reason"], record["previous_revision_sha256"],
+                              record.get("draft_expansion"))
     if record != expected:
         raise RelevanceError("Altered scope revision history")
     for receipt in (record["previous_receipt"], record["successor_receipt"]):
@@ -127,6 +130,16 @@ def _before_english(workspace: Path, meta: Mapping) -> None:
         raise RelevanceError("English review has already started")
 
 
+def _expansion_path(workspace: Path, digest: str) -> Path:
+    if not _sha(digest):
+        raise RelevanceError("Invalid draft expansion fingerprint")
+    history = _receipt_path(workspace).parent / "history"
+    path = history / ("scope-draft-expansion." + digest + ".json")
+    if history.is_symlink() or path.is_symlink():
+        raise RelevanceError("Unsafe scope expansion history path")
+    return path
+
+
 def _rebuild(inputs, normalization, work_id, receipt):
     return build_receipt(inputs, normalization, work_id,
                          receipt["review"], receipt["confirmed_preview_sha256"])
@@ -142,7 +155,17 @@ def revise_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
         raise RelevanceError("Invalid previous scope fingerprint")
     with exclusive_lock(project_root, debate_id, "revise_translation_scope"):
         workspace, meta, inputs, normalization = _validated_inputs(project_root, debate_id, work_id)
-        _before_english(workspace, meta)
+        from wikidebia_scope_draft_expansion import (
+            guard_open_draft, build_expansion, expansion_summary, current_inputs,
+            assert_replay_inputs, DRAFT_PATH, READINESS_PATH,
+        )
+        open_draft = meta.get("status") == "en_translation_review_ready"
+        if open_draft:
+            guard_open_draft(project_root, workspace, meta)
+        else:
+            _before_english(workspace, meta)
+        source = workspace / "content-reviewed-copy"
+        payload = None
         candidate = preview(*inputs, review)
         successor = build_receipt(inputs, normalization, work_id, review, candidate["preview_sha256"])
         path = _receipt_path(workspace)
@@ -163,8 +186,9 @@ def revise_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
                 existing = _load_revision(workspace, confirm_revision_sha256)
         if existing is not None:
             previous = existing["previous_receipt"]
+            summary = existing.get("draft_expansion")
             expected = build_revision(previous, successor, reason,
-                                      existing["previous_revision_sha256"])
+                                      existing["previous_revision_sha256"], summary)
             if (previous["receipt_sha256"] != previous_scope_sha256
                     or expected != existing
                     or previous != _rebuild(inputs, normalization, work_id, previous)):
@@ -180,15 +204,27 @@ def revise_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
                     or active not in (previous, successor)):
                 raise RelevanceError("Stale scope revision; active scope has changed")
             verify_revision_binding(workspace, meta, previous)
+            if (summary is not None) != open_draft:
+                raise RelevanceError("Scope revision stage changed since confirmation")
+            if summary is not None:
+                payload = _read(_expansion_path(workspace, summary["payload_sha256"]))
+                draft, sources, readiness = current_inputs(workspace)
+                rebuilt_payload = build_expansion(source, inputs, previous, successor,
+                    payload["before_draft"], sources, payload["before_readiness"])
+                if payload != rebuilt_payload or expansion_summary(payload) != summary:
+                    raise RelevanceError("Archived draft expansion differs from confirmed preview")
+                assert_replay_inputs(workspace, payload, allow_after=pending is not None)
             record = existing
         else:
             if pending is not None:
                 raise RelevanceError("Pending scope revision journal is missing")
             if marker != previous_scope_sha256:
                 raise RelevanceError("Stale previous scope fingerprint")
-            previous = verify_scope(project_root, workspace, meta,
-                                    workspace / "content-reviewed-copy", normalization)
-            record = build_revision(previous, successor, reason, previous_revision)
+            previous = verify_scope(project_root, workspace, meta, source, normalization)
+            if open_draft:
+                payload = build_expansion(source, inputs, previous, successor, *current_inputs(workspace))
+            record = build_revision(previous, successor, reason, previous_revision,
+                                    expansion_summary(payload) if payload is not None else None)
         if meta.get(REQUIRED_MARKER) not in (None, successor["preview"]["source_sha256"]):
             raise RelevanceError("Required relevance scope no longer matches the French source")
         if confirm_revision_sha256 is None:
@@ -196,6 +232,13 @@ def revise_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
         if record["revision_sha256"] != confirm_revision_sha256:
             raise RelevanceError("Scope revision preview confirmation differs")
         if existing is None:
+            if payload is not None:
+                archive = _expansion_path(workspace, record["draft_expansion"]["payload_sha256"])
+                if archive.exists():
+                    if _read(archive) != payload:
+                        raise RelevanceError("Draft expansion archive already occupied")
+                else:
+                    write_json(archive, payload)
             write_json(_history_path(workspace, confirm_revision_sha256), record)
         if pending is None:
             # The journal alone is an uncommitted immutable proposal. Once the
@@ -204,6 +247,10 @@ def revise_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
             pending_meta[PENDING_MARKER] = confirm_revision_sha256
             pending_meta["workspace_sha256"] = workspace_receipt_hash(pending_meta)
             write_json(workspace / "workspace.json", pending_meta)
+        if payload is not None:
+            assert_replay_inputs(workspace, payload, allow_after=pending is not None)
+            write_json(workspace / DRAFT_PATH, payload["after_draft"])
+            write_json(workspace / READINESS_PATH, payload["after_readiness"])
         if active != successor:
             write_json(path, successor)
         # A crash after the previous write leaves a mismatch that verify_scope
