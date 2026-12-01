@@ -1329,11 +1329,21 @@ def _authorization(
     return value
 
 
+def _require_selective_publication_available(release_copy: Path) -> None:
+    from wikidebia_translation_scope import APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH
+    manifest = load_json(release_copy / "manifest.json", "manifest de libération")
+    if ((manifest.get("editorial_controls") or {}).get("translation_scope_application")
+            or any((release_copy / rel).exists() or (release_copy / rel).is_symlink()
+                   for rel in (APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH))):
+        raise FinalPublicationError("Publication sélective : plans de comparaison disponibles, autorisation bilingue finale non activée")
+
+
 def prepare_final_release(
     project_root: Path, debate_id: str, work_id: str, release_copy: Path,
     *, allow_preserved: bool = False,
 ) -> dict[str, Any]:
     """Prepare and attest all three signed plans, without granting write access."""
+    _require_selective_publication_available(release_copy)
     project_root = project_root.resolve()
     release_copy = release_copy.resolve()
     state_dir = _state_dir(project_root, debate_id, work_id)
@@ -1466,6 +1476,7 @@ def publish_final_release(
     confirm_preflight_sha256: str | None = None,
     verify_only: bool = False,
 ) -> dict[str, Any]:
+    _require_selective_publication_available(release_copy)
     if not confirm_preflight_sha256:
         raise FinalPublicationError("Empreinte du préflight signé obligatoire avant publication ou reprise")
     project_root = project_root.resolve()
