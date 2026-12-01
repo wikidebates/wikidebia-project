@@ -1874,6 +1874,7 @@ class RemoteUpdatePlanner:
             allow_preserved=self.config.get("preserved_source_publication") is True,
         ).resolve(self.languages)
         self.new_pages = self._new_pages()
+        self.selected_reuse_observations = []
 
     def _resolve(self, value: str | Path) -> Path:
         path = Path(value).expanduser()
@@ -2822,6 +2823,10 @@ class RemoteUpdatePlanner:
         return matches[0] if matches else None
 
     def build_plan(self, *, mode: str = "all") -> dict[str, Any]:
+        selected = getattr(self, "selected_population", None)
+        if selected is not None and mode == "only_delete":
+            raise UpdateError("Une traduction sélective n’autorise aucune suppression")
+        self.selected_reuse_observations = []
         report = self._validate_new_corpus()
         buckets: dict[str, list[dict[str, Any]]] = {name: [] for name in OPERATIONS}
         comparisons: list[dict[str, Any]] = []
@@ -2842,6 +2847,8 @@ class RemoteUpdatePlanner:
                 # No remote snapshot is retained across languages or plans.
                 self._planning_snapshot = None
                 self.adapter.close_language()
+        if selected is not None:
+            self._protect_selected_operations(buckets)
         for name in OPERATIONS:
             buckets[name].sort(key=lambda row: (row.get("language", ""), row.get("phase", 99), row.get("page_type", ""), row.get("page_id", ""), row.get("title", "")))
         plan: dict[str, Any] = {
@@ -2867,8 +2874,49 @@ class RemoteUpdatePlanner:
                 "remote_revision_rechecked_before_each_mutation",
             ],
         }
+        if selected is not None:
+            from wikidebia_translation_scope import publication_binding
+            plan["state_source"] = {**plan["state_source"], "translation_scope": publication_binding(selected),
+                                    "selected_reuse_observations": self.selected_reuse_observations}
+            plan["preconditions"].extend(["selected_translation_scope_bound",
+                                          "implicit_retirements_forbidden", "selective_read_only"])
         plan["plan_sha256"] = sha_object(plan)
         return plan
+
+    def _protect_selected_operations(self, buckets):
+        # The same ordinary planner remains responsible for creating candidate
+        # operations. A selected translation may not reinterpret omitted
+        # material as a retirement or as a replacement of existing EN pages.
+        selected = self.selected_population
+        norm = load_json(self.corpus_root / "reviews/fr/translation_normalization_receipt.json")
+        baselines = {r["page_id"]: r for r in norm["pages"]}
+        for category in ("create", "update", "move", "redirect", "delete", "skip"):
+            allowed = []
+            for row in buckets[category]:
+                lang, pid = row["language"], str(row["page_id"])
+                if pid not in selected["publication_ids"][lang]:
+                    raise UpdateError("Opération distante hors périmètre sélectif")
+                reason = None
+                if category in {"move", "redirect", "delete"}:
+                    reason = "La sélection de traduction n’autorise ni déplacement, ni redirection, ni suppression"
+                elif lang == "en" and category == "update":
+                    reason = "Mise à jour anglaise existante à autoriser séparément"
+                elif lang == "fr":
+                    baseline = baselines["debate" if row["page_type"] == "debate" else pid]
+                    revision = row.get("observed_revision_id")
+                    if category == "create":
+                        reason = "La traduction sélective ne crée aucune page française"
+                    elif (revision != baseline["revision_id"]
+                          or row.get("remote_sha256") != baseline["content_sha256"]):
+                        reason = "Révision française différente de la normalisation verrouillée"
+                    elif category == "update" and row.get("edit_summary_policy") != "french_interlanguage_addition":
+                        reason = "Delta français autre que le seul lien interlangue"
+                if reason:
+                    row = {**row, "justification": reason, "phase": 0}
+                    buckets["manual_review"].append(row)
+                else:
+                    allowed.append(row)
+            buckets[category] = allowed
 
     def _base_operation(self, *, language: str, page_id: str, page_type: str, title: str, justification: str) -> dict[str, Any]:
         return {
@@ -2912,11 +2960,13 @@ class RemoteUpdatePlanner:
             old = {key: value for key, value in old.items() if key in new}
             include_retirements = False
         handled_old: set[tuple[str, str]] = set()
+        reuse = ((self.selected_population or {}).get("reused_page_obligations") or {}
+                 if language == "en" and getattr(self, "selected_population", None) is not None else {})
         titles = sorted({
             page.title for page in old.values()
         } | {
             str(page["title"]) for page in new.values()
-        })
+        } | {str(row["title"]) for row in reuse.values()})
         prefetch = getattr(self.adapter, "prefetch_pages", None)
         if callable(prefetch):
             # RecordingAdapter owns its signed checkpoint and replay cache.
@@ -2934,6 +2984,22 @@ class RemoteUpdatePlanner:
                         raise UpdateError(f"Réponse MediaWiki invalide pendant le plan : {title}")
                 self._planning_snapshot = dict(snapshot)
 
+        if reuse:
+            from wikidebia_selected_remote_compare import classify_reused
+            nodes = {r["id"]: r for r in self._registry()["graph"]["nodes"]}
+            for pid, obligation in sorted(reuse.items()):
+                exists, revision, text = self._read_planning_page(obligation["title"])
+                observation = {"exists": exists, "revision_id": revision, "text": text,
+                               "redirect": is_redirect(text), "canonical_title": obligation["title"]}
+                checked = classify_reused(obligation, nodes[pid]["pages"]["en"]["wiki"], observation)
+                self.selected_reuse_observations.append(checked)
+                if checked["action"] != "reuse_unchanged":
+                    op = self._base_operation(language="en", page_id=pid, page_type="argument",
+                                              title=obligation["title"],
+                                              justification="Réutilisation anglaise non vérifiée : " + checked["reason"])
+                    op.update(observed_revision_id=revision,
+                              remote_sha256=sha_text(text) if exists else None, phase=0)
+                    buckets["manual_review"].append(op)
         # Current corpus pages: create, skip, controlled update, move, or review.
         for key, proposed in new.items():
             prior = old.get(key)
