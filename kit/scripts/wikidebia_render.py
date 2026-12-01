@@ -313,6 +313,12 @@ def _assert_translated_copy(workspace: Path, meta: Mapping[str, Any]) -> Path:
     ):
         if not (path / rel).is_file():
             raise RenderError(f"Verrou requis absent : {rel}")
+    from wikidebia_translation_scope import APPLICATION_PATH, TARGET_GRAPH_PATH, SCOPE_PATH
+    translation = load_json(path / "data/en_translation_lock.json", "verrou de traduction")
+    if (translation.get("translation_scope_receipt_sha256") or meta.get("translation_scope_receipt_sha256")
+            and (meta.get("translated_copy") or {}).get("translation_scope_receipt_sha256")
+            or any((path / rel).exists() for rel in (APPLICATION_PATH, TARGET_GRAPH_PATH, SCOPE_PATH))):
+        raise RenderError("Le rendu canonique du graphe anglais sélectif n’est pas encore activé")
     # Old locks can be hash-valid yet have discarded prose during quote-only import.
     from wikidebia_translation_review import _source_snapshot
     from wikidebia_citation_passages import validate_translations
@@ -1617,6 +1623,9 @@ def _build_rendered_copy(
     project_root: Path, source: Path, target: Path, *, debate_id: str, work_id: str,
     translation_review_sha256: str,
 ) -> dict[str, Any]:
+    from wikidebia_translation_scope import APPLICATION_PATH, TARGET_GRAPH_PATH, SCOPE_PATH
+    if any((source / rel).exists() for rel in (APPLICATION_PATH, TARGET_GRAPH_PATH, SCOPE_PATH)):
+        raise RenderError("Le rendu canonique du graphe anglais sélectif n’est pas encore activé")
     shutil.copytree(source, target, symlinks=False, copy_function=shutil.copy2)
     assert_no_symlinks(target)
     registry = load_json(target / "data/registre_debat.json", "registre du débat")
