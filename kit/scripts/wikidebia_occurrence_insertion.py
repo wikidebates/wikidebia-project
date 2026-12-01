@@ -433,10 +433,21 @@ def main(argv=None):
     group.add_argument("--review", type=Path)
     group.add_argument("--packet-from-preview-sha256",
                        help="Materialize the exact sealed insertion as a non-publishable packet")
+    group.add_argument("--publication-from-preview-sha256",
+                       help="Prepare the exact existing-English update, or execute after explicit preflight confirmation")
     parser.add_argument("--confirm-preview-sha256")
+    parser.add_argument("--confirm-preflight-sha256")
     args = parser.parse_args(argv)
     try:
-        if args.packet_from_preview_sha256 is not None:
+        _require(args.confirm_preflight_sha256 is None or args.publication_from_preview_sha256 is not None,
+                 "Publication confirmation requires the existing-English transaction")
+        if args.publication_from_preview_sha256 is not None:
+            _require(args.confirm_preview_sha256 is None, "Publication requires an already materialized packet")
+            from wikidebia_occurrence_publication import run_publication
+            result = run_publication(args.project_root, args.debate_id, args.work_id,
+                                     args.publication_from_preview_sha256,
+                                     confirm_preflight_sha256=args.confirm_preflight_sha256)
+        elif args.packet_from_preview_sha256 is not None:
             _require(args.confirm_preview_sha256 is None, "A packet requires an already sealed review")
             from wikidebia_occurrence_packet import build_packet
             result = build_packet(args.project_root, args.debate_id, args.work_id,
