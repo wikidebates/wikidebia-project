@@ -129,10 +129,11 @@ def test_key_only_configuration_sync_before_lookup(tmp_path, monkeypatch):
     monkeypatch.setattr(auto.bridge, "snapshot",
                         lambda *a: (workspace, "e"*64, [item("A0001-C001")], {"A0001-C001": "A0001"}))
     calls = []
-    def fetch(url, key):
+    def fetch(url, key, *, require_fresh, return_blob):
         assert url == snapshot.DEFAULT_URL and key == KEY
+        assert not require_fresh and return_blob
         calls.append("fetch")
-        return RAW, SHA
+        return RAW, SHA, snapshot.seal(RAW, SHA, KEY)
     def import_bundle(project, resolver, state, path, sha):
         assert resolver == project / ".state/quote-resolver-code"
         assert state == project / ".state/quote-resolver"
@@ -151,7 +152,7 @@ def test_key_only_configuration_sync_before_lookup(tmp_path, monkeypatch):
         auto.prepare_configured(project, "debate", "work", environ={"WIKIDEBIA_QUOTE_RECEIPTS_KEY": KEY})
     assert calls == ["fetch", "import", "lookup"]
     calls.clear()
-    def stale(*a):
+    def stale(*a, **kw):
         calls.append("expired")
         raise auto.bridge.QuoteBridgeError("encrypted_receipt_snapshot_expired_or_clock_invalid")
     monkeypatch.setattr(snapshot, "fetch", stale)
@@ -178,7 +179,7 @@ def test_explicit_sync_no_work_no_retrieval(tmp_path, monkeypatch, capsys):
     monkeypatch.delenv("WIKIDEBIA_QUOTE_RECEIPTS_URL", raising=False)
     monkeypatch.delenv("WIKIDEBIA_QUOTE_RESOLVER_ROOT", raising=False)
     monkeypatch.delenv("WIKIDEBIA_QUOTE_RESOLVER_STATE", raising=False)
-    monkeypatch.setattr(snapshot, "fetch", lambda url, key: (RAW, SHA))
+    monkeypatch.setattr(snapshot, "fetch", lambda *a, **kw: (RAW, SHA, snapshot.seal(RAW, SHA, KEY)))
     calls = []
     def receive(project, resolver, state, raw, sha):
         assert project == tmp_path and resolver == tmp_path / ".state/quote-resolver-code"
@@ -323,7 +324,7 @@ def test_authenticated_invalid_v3_envelope_rejected(monkeypatch, fault):
 def test_v3_sync_explicitly_permits_private_text_import(tmp_path, monkeypatch, capsys):
     raw, sha = retained_bundle()
     monkeypatch.setenv("WIKIDEBIA_QUOTE_RECEIPTS_KEY", KEY)
-    monkeypatch.setattr(snapshot, "fetch", lambda *a: (raw, sha))
+    monkeypatch.setattr(snapshot, "fetch", lambda *a, **kw: (raw, sha, snapshot.seal(raw, sha, KEY)))
     calls = []
     def receive(project, resolver, state, received, digest, *, allow_retained_passages=False):
         assert received == raw and digest == sha and allow_retained_passages is True
@@ -396,3 +397,107 @@ def test_v4_snapshot_preserves_prepared_correspondences_and_refuses_downgrade(tm
     bad = {**value, "prepared_correspondences": {}}
     with pytest.raises(auto.bridge.QuoteBridgeError, match="bundle_envelope"):
         snapshot.counts(auto.bridge.canonical_json(bad) + b"\n")
+
+def test_old_authentic_envelope_is_preparation_data_not_current_evidence():
+    blob = snapshot.seal(RAW, SHA, KEY, now=NOW)
+    later = NOW + 86400 * 7
+    class Response(io.BytesIO):
+        status = 200
+        headers = {}
+    class Opener:
+        def open(self, req, timeout):
+            return Response(blob)
+    raw, sha, received = snapshot.fetch(snapshot.DEFAULT_URL, KEY, opener=Opener(),
+                                         now=later, require_fresh=False, return_blob=True)
+    assert (raw, sha, received) == (RAW, SHA, blob)
+    meta = snapshot.snapshot_status(received, "remote", now=later)
+    assert meta["authenticated"] and not meta["authenticated_and_fresh"]
+    assert meta["age_seconds"] == 86400 * 7
+    with pytest.raises(auto.bridge.QuoteBridgeError, match="expired"):
+        snapshot.fetch(snapshot.DEFAULT_URL, KEY, opener=Opener(), now=later)
+    with pytest.raises(auto.bridge.QuoteBridgeError, match="expired"):
+        snapshot.unseal(blob, KEY, now=NOW - 61, require_fresh=False)
+    with pytest.raises(auto.bridge.QuoteBridgeError, match="authentication_failed"):
+        snapshot.unseal(blob, "b"*64, now=later, require_fresh=False)
+
+
+def test_authenticated_preparation_cache_and_strict_publication(tmp_path, monkeypatch):
+    import time
+    project = tmp_path / "project"
+    project.mkdir(mode=0o700)
+    env = {"WIKIDEBIA_QUOTE_RECEIPTS_KEY": KEY}
+    old = snapshot.seal(RAW, SHA, KEY, now=int(time.time()) - 86400)
+    calls = []
+    def receive(*args, **kw):
+        calls.append(args[3:5])
+        return {"entries": 1}
+    monkeypatch.setattr(auto, "import_received", receive)
+    def fetch(*args, require_fresh, return_blob):
+        assert return_blob
+        if require_fresh:
+            raise auto.bridge.QuoteBridgeError("encrypted_receipt_snapshot_expired_or_clock_invalid")
+        return RAW, SHA, old
+    monkeypatch.setattr(snapshot, "fetch", fetch)
+    settings = auto._configured_registry(project, env)
+    assert settings[2] == "prepared"
+    assert settings[3]["snapshot_status"]["source"] == "remote"
+    assert not settings[3]["snapshot_status"]["authenticated_and_fresh"]
+    cached = list(settings[1].glob("authenticated-snapshot-*.enc"))
+    assert len(cached) == 1 and cached[0].read_bytes() == old
+    assert cached[0].stat().st_mode & 0o077 == 0
+    with pytest.raises(auto.bridge.QuoteBridgeError, match="expired"):
+        auto._configured_registry(project, env, require_fresh=True)
+    def unavailable(*a, **kw):
+        raise snapshot.SnapshotUnavailable("encrypted_receipt_snapshot_unavailable")
+    monkeypatch.setattr(snapshot, "fetch", unavailable)
+    settings = auto._configured_registry(project, env)
+    assert settings[2] == "prepared"
+    assert settings[3]["snapshot_status"]["source"] == "cache_unavailable"
+    with pytest.raises(snapshot.SnapshotUnavailable):
+        auto._configured_registry(project, env, require_fresh=True)
+    assert calls == [(RAW, SHA), (RAW, SHA)]
+    def invalid(*a, **kw):
+        raise auto.bridge.QuoteBridgeError("encrypted_receipt_authentication_failed")
+    monkeypatch.setattr(snapshot, "fetch", invalid)
+    with pytest.raises(auto.bridge.QuoteBridgeError, match="authentication_failed"):
+        auto._configured_registry(project, env)
+    assert len(calls) == 2
+
+
+def test_newer_authenticated_cache_prevents_remote_rollback(tmp_path, monkeypatch):
+    import time
+    project = tmp_path / "project"
+    project.mkdir(mode=0o700)
+    env = {"WIKIDEBIA_QUOTE_RECEIPTS_KEY": KEY}
+    now = int(time.time())
+    newer_raw, newer_sha = enriched()
+    newer = snapshot.seal(newer_raw, newer_sha, KEY, now=now)
+    older = snapshot.seal(RAW, SHA, KEY, now=now - 10)
+    calls = []
+    def receive(*args, **kw):
+        calls.append(args[3:5])
+        return {"entries": 1, "attestations": 1}
+    monkeypatch.setattr(auto, "import_received", receive)
+    monkeypatch.setattr(snapshot, "fetch", lambda *a, **kw: (newer_raw, newer_sha, newer))
+    assert auto._configured_registry(project, env)[2] == "integrated"
+    monkeypatch.setattr(snapshot, "fetch", lambda *a, **kw: (RAW, SHA, older))
+    settings = auto._configured_registry(project, env)
+    assert settings[2] == "prepared"
+    assert settings[3]["snapshot_status"]["source"] == "cache_newer"
+    with pytest.raises(auto.bridge.QuoteBridgeError, match="rollback_refused"):
+        auto._configured_registry(project, env, require_fresh=True)
+    assert calls == [(newer_raw, newer_sha), (newer_raw, newer_sha)]
+
+
+def test_old_snapshot_sync_cli_reports_age_without_claiming_freshness(tmp_path, monkeypatch, capsys):
+    import time
+    old = snapshot.seal(RAW, SHA, KEY, now=int(time.time()) - 86400)
+    monkeypatch.setenv("WIKIDEBIA_QUOTE_RECEIPTS_KEY", KEY)
+    monkeypatch.delenv("WIKIDEBIA_QUOTE_RESOLVER_STATE", raising=False)
+    monkeypatch.delenv("WIKIDEBIA_QUOTE_RESOLVER_ROOT", raising=False)
+    monkeypatch.setattr(snapshot, "fetch", lambda *a, **kw: (RAW, SHA, old))
+    monkeypatch.setattr(auto, "import_received", lambda *a, **kw: {"entries": 1})
+    assert snapshot.main(["sync", "--project-root", str(tmp_path)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["authenticated"] and not result["authenticated_and_fresh"]
+    assert result["age_seconds"] >= 86400 and not result["publication_authorized"]

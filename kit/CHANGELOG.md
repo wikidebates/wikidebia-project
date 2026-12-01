@@ -1,3 +1,9 @@
+## Préparation durable des citations — 1er décembre 2026
+
+- Accepte les instantanés chiffrés authentifiés anciens pour la préparation et la reprise documentaire, avec âge et provenance explicites ; aucun changement des preuves documentaires, des droits ou des verrous.
+- Cache chiffré privé par URL et clé, refus de réimporter un instantané plus ancien connu, repli uniquement sur indisponibilité de transport ; aucun mode intégré sur une vue non récente.
+- Maintient la synchronisation distante récente et le contrôle des révocations avant les écritures anglaises ; les commandes check/sync offrent --require-fresh pour le diagnostic. Aucun accès SSH nécessaire pour exploiter un ancien instantané.
+
 ## Transfert statique chiffré des reçus — 29 novembre 2026
 
 - Transport recommandé par fichier AES-GCM actualisé périodiquement, sans reverse proxy ni processus HTTP permanent ; vérification d'intégrité et d'âge avant import.
