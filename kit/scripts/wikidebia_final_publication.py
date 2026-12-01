@@ -593,7 +593,8 @@ def _remote_snapshot_for_update(adapter: Any, plan: Mapping[str, Any], languages
     return rows
 
 
-def _remote_snapshot_for_english(adapter: Any, plan: Mapping[str, Any], expected_user: str) -> list[dict[str, Any]]:
+def _remote_snapshot_for_english(adapter: Any, plan: Mapping[str, Any], expected_user: str, *,
+                                 selected_reuse: Mapping[str, Mapping] | None = None) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     adapter.open_language("en", expected_user)
     try:
@@ -609,6 +610,7 @@ def _remote_snapshot_for_english(adapter: Any, plan: Mapping[str, Any], expected
         actions = list(plan.get("actions") or [])
         observed = _read_preflight_pages(
             adapter, [str(action.get("title") or "") for action in actions]
+            + [r["english_title"] for r in (selected_reuse or {}).values()]
         )
         for action in actions:
             exists, revision_id, text = observed[str(action.get("title") or "")]
@@ -624,6 +626,15 @@ def _remote_snapshot_for_english(adapter: Any, plan: Mapping[str, Any], expected
                 "language": "en", "page_id": action.get("page_id"), "title": action.get("title"),
                 "operation": operation, "exists": bool(exists), "revision_id": revision_id, "remote_sha256": digest,
             })
+        for pid, row in sorted((selected_reuse or {}).items()):
+            title = row["english_title"]
+            exists, revision, text = observed[title]
+            if (not exists or revision != row["english_revision_id"]
+                    or sha_text(text) != row["english_sha256"]):
+                raise FinalPublicationError(f"Page anglaise réutilisée modifiée depuis sa vérification : {title}")
+            rows.append({"language": "en", "page_id": pid, "title": title,
+                         "operation": "reuse_existing", "exists": True,
+                         "revision_id": revision, "remote_sha256": sha_text(text)})
     finally:
         adapter.close_language()
     return rows
@@ -682,6 +693,7 @@ def _load_or_build_plans(
     state_dir: Path,
     preserved: bool = False,
 ) -> dict[str, Any]:
+    selected = _selected_population(release_copy)
     # Initial safety plan: full bilingual update semantics against Work baseline.
     safety_config_path, safety_config = _update_config(
         project_root, debate_id, release_copy, state_dir, ["en"] if preserved else ["fr", "en"], "safety-update-config.json"
@@ -717,7 +729,7 @@ def _load_or_build_plans(
     fr_plan = RemoteUpdatePlanner(fr_config, fr_adapter, fr_config_path).build_plan(mode="no_delete")
 
     en_config_path, en_config = _english_config(project_root, debate_id, release_copy, state_dir)
-    late_reuse = None if preserved else _discover_late_existing_english_reuse(
+    late_reuse = None if preserved or selected is not None else _discover_late_existing_english_reuse(
         project_root, release_copy, state_dir, fr_plan, en_config
     )
     if late_reuse:
@@ -753,6 +765,9 @@ def _load_or_build_plans(
     en_plan = _reorder_english_plan(en_publisher.build_plan())
     _assert_safe_english_plan(en_plan, approved_updates)
     write_json(state_dir / "english-publication-plan.json", en_plan)
+    if selected is not None:
+        from wikidebia_selected_publication import verify_selected_pair
+        verify_selected_pair(release_copy, selected, safety_plan, en_plan, fr_plan)
 
     return {
         "safety_config_path": safety_config_path, "safety_config": safety_config, "safety_plan": safety_plan,
@@ -789,7 +804,17 @@ def _observe_preflight(project_root: Path, plans: Mapping[str, Any]) -> dict[str
     settings = _settings(project_root)
     users = settings.get("expected_users") or {"fr": "ChatGPT", "en": "ChatGPT"}
     snapshots = []
-    snapshots.extend(_remote_snapshot_for_english(en_adapter, plans["en_plan"], str(users.get("en") or "ChatGPT")))
+    selected_reuse = None
+    if (plans["safety_plan"].get("state_source") or {}).get("translation_scope"):
+        from wikidebia_selected_publication import verify_selected_pair
+        root = Path(plans["en_config"]["corpus_root"])
+        population = _selected_population(root)
+        if population is None:
+            raise FinalPublicationError("Périmètre du plan de sécurité absent")
+        selected_reuse = verify_selected_pair(root, population, plans["safety_plan"], plans["en_plan"], plans["fr_plan"])
+    english_rows = _remote_snapshot_for_english(en_adapter, plans["en_plan"], str(users.get("en") or "ChatGPT"),
+                                                **({"selected_reuse": selected_reuse} if selected_reuse is not None else {}))
+    snapshots.extend(row for row in english_rows if row["operation"] != "reuse_existing")
     snapshots.extend(_remote_snapshot_for_french(fr_adapter, plans["fr_plan"], str(users.get("fr") or "ChatGPT")))
     preflight = {
         "schema": PREFLIGHT_SCHEMA,
@@ -803,6 +828,9 @@ def _observe_preflight(project_root: Path, plans: Mapping[str, Any]) -> dict[str
         "remote_write_performed": False,
         "remote_write_authorized": False,
     }
+    if selected_reuse is not None:
+        preflight["selected_reuse_snapshots"] = [row for row in english_rows if row["operation"] == "reuse_existing"]
+        preflight["translation_scope"] = plans["safety_plan"]["state_source"]["translation_scope"]
     preflight["preflight_sha256"] = _canonical(preflight, "preflight_sha256")
     return preflight
 
@@ -820,6 +848,9 @@ def _verify_preserved_preflight(
     manifest = load_json(release_copy / "manifest.json", "manifeste de release")
     snapshots = preflight["remote_snapshots"]
     expected_french = {row["page_id"]: row for row in baseline["fr"]["pages"]}
+    selected = _selected_population(release_copy)
+    if selected is not None:
+        expected_french = {pid: row for pid, row in expected_french.items() if pid in selected["publication_ids"]["fr"]}
     expected_english = {row["page_id"] for row in manifest["pages"] if row["language"] == "en"}
     french = [row for row in snapshots if row["language"] == "fr"]
     english = [row for row in snapshots if row["language"] == "en"]
@@ -834,6 +865,8 @@ def _verify_preserved_preflight(
             or row["remote_sha256"] != expected["content_sha256"]):
             raise FinalPublicationError(f"Révision française différente de l'import préservé : {row['title']}")
     for row in english:
+        if selected is not None and row["operation"] == "skip" and row["exists"]:
+            continue  # Exact content match was bound by verify_selected_pair.
         if row["exists"] or row["operation"] != "create":
             raise FinalPublicationError(f"Titre anglais déjà occupé : {row['title']}")
 
@@ -1329,6 +1362,14 @@ def _authorization(
     return value
 
 
+def _selected_population(release_copy: Path):
+    from wikidebia_translation_scope import publication_population
+    path = release_copy / "manifest.json"
+    if not path.is_file():
+        return None
+    return publication_population(release_copy, load_json(path))
+
+
 def _require_selective_publication_available(release_copy: Path) -> None:
     from wikidebia_translation_scope import APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH
     path = release_copy / "manifest.json"
@@ -1344,7 +1385,7 @@ def prepare_final_release(
     *, allow_preserved: bool = False,
 ) -> dict[str, Any]:
     """Prepare and attest all three signed plans, without granting write access."""
-    _require_selective_publication_available(release_copy)
+    selected = _selected_population(release_copy)
     project_root = project_root.resolve()
     release_copy = release_copy.resolve()
     state_dir = _state_dir(project_root, debate_id, work_id)
@@ -1371,6 +1412,9 @@ def prepare_final_release(
                        for key in ("en", "fr", "safety"))
                 or full_tree_sha256(release_copy) != existing.get("release_copy_tree_sha256")):
             raise FinalPublicationError("Préparation de publication devenue incohérente")
+        if selected is not None:
+            from wikidebia_selected_publication import verify_selected_pair
+            verify_selected_pair(release_copy, selected, plans["safety_plan"], plans["en_plan"], plans["fr_plan"])
         if preflight["preflight_sha256"] == existing["preflight_sha256"]:
             return existing
         # Older kits could overwrite the approved preflight and stop before
@@ -1442,7 +1486,9 @@ def _verify_prepared_publication(
     # Keep the approved preflight immutable. Only the authorization commits the
     # successful revalidation, so an interruption here leaves a retryable approval.
     fresh = _observe_preflight(project_root, plans)
-    if fresh.get("remote_snapshots") != old.get("remote_snapshots"):
+    if (fresh.get("remote_snapshots") != old.get("remote_snapshots")
+            or fresh.get("selected_reuse_snapshots") != old.get("selected_reuse_snapshots")
+            or fresh.get("translation_scope") != old.get("translation_scope")):
         raise FinalPublicationError("État distant changé depuis le préflight signé : nouvelle préparation nécessaire")
     return baseline, plans, old, fresh
 
