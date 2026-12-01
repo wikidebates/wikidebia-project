@@ -219,6 +219,70 @@ def test_requires_existing_attested_parent_and_no_generic_profile_bypass(setup):
         run(preflight["preflight_sha256"])
 
 
+def test_resume_after_kit_upgrade_preserves_exact_approved_plan(setup, monkeypatch):
+    root, _, directory, _, prior, latest, _, _, adapter, run = setup
+    preflight = run()
+    # Interrupt after the remote mutation, before recording the new state.
+    read = publication._read_pages
+    monkeypatch.setattr(publication, "_read_pages",
+                        lambda *args: (_ for _ in ()).throw(PublicationError("Interrupted")))
+    with pytest.raises(PublicationError, match="Interrupted"):
+        run(preflight["preflight_sha256"])
+    assert len(adapter.writes) == 1 and _read(latest) == prior
+    filenames = ("authorization.json", "baseline.json", "english-publication-config.json",
+                 "english-publication-plan.json", "preflight.json")
+    saved = {name: (directory / name).read_bytes() for name in filenames}
+    monkeypatch.setattr(publication, "_read_pages", read)
+    # Simulate both a producer version change and implementation fingerprint
+    # changes, while keeping the same stable operation and packet.
+    (root / "validator/version.txt").write_text("new validator")
+    make_config = publication._config
+
+    def upgraded(*args):
+        return {**make_config(*args), "kit_version": "999.0.0"}
+
+    monkeypatch.setattr(publication, "_config", upgraded)
+    fingerprint = publication.ExistingInsertionPublisher._package_fingerprints
+
+    def upgraded_fingerprints(self):
+        return {**fingerprint(self), "kit_script_sha256": "9" * 64,
+                "occurrence_publication_sha256": "8" * 64}
+
+    monkeypatch.setattr(publication.ExistingInsertionPublisher, "_package_fingerprints", upgraded_fingerprints)
+    result = run(preflight["preflight_sha256"])
+    assert result["public_verified"] and len(adapter.writes) == 1
+    assert {name: (directory / name).read_bytes() for name in filenames} == saved
+
+
+def test_new_implementation_cannot_reinterpret_historical_action(setup, monkeypatch):
+    _, _, directory, _, prior, latest, _, _, adapter, run = setup
+    preflight = run()
+    original = publication.ExistingInsertionPublisher._plan_row
+
+    def changed(self, *args, **kwargs):
+        from dataclasses import replace
+        return replace(original(self, *args, **kwargs), classification="different_semantics")
+
+    monkeypatch.setattr(publication.ExistingInsertionPublisher, "_plan_row", changed)
+    with pytest.raises(PublicationError, match="no longer matches"):
+        run(preflight["preflight_sha256"])
+    assert _read(latest) == prior and adapter.writes == []
+    assert not (directory / "authorization.json").exists()
+
+
+def test_upgrade_does_not_allow_operational_config_or_source_change(setup, monkeypatch):
+    root, _, directory, _, prior, latest, _, _, adapter, run = setup
+    preflight = run()
+    settings = root / "config/wikidebia.local.json"
+    changed = _read(settings)
+    changed["expected_users"] = {"en": "OtherUser"}
+    write_json(settings, changed)
+    with pytest.raises(PublicationError, match="Unexpected occurrence publication configuration"):
+        run(preflight["preflight_sha256"])
+    assert _read(latest) == prior and adapter.writes == []
+    assert not (directory / "authorization.json").exists()
+
+
 def test_management_publication_dispatch(tmp_path, monkeypatch):
     import wikidebia_manage as manage
     calls = []
