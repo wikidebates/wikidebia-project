@@ -583,8 +583,8 @@ def _mapped_warning_list(source_value: str, mapping: dict[str,str]) -> str | Non
         out.append(target)
     return ', '.join(out)
 
-def _prepare_source_authoritative_translation(ctx: PackageContext, spec: dict[str, Any], tmpl: Template, page_type: str, rel: str, page_manifest: dict[str, Any]) -> bool:
-    source = _translated_english_source_template(ctx, page_manifest)
+def _prepare_source_authoritative_translation(ctx: PackageContext, spec: dict[str, Any], tmpl: Template, page_type: str, rel: str, page_manifest: dict[str, Any], *, source_template: Template | None = None) -> bool:
+    source = source_template if source_template is not None else _translated_english_source_template(ctx, page_manifest)
     if source is None:
         return False
     source_params=dict(source.params)
@@ -813,7 +813,7 @@ def _protected_page_parameters_for_manifest(ctx: PackageContext, lang: str, page
     return tuple(protected)
 
 
-def _apply_page_lifecycle_contract(ctx: PackageContext, spec: dict[str, Any], tmpl: Template, lang: str, page_type: str, rel: str, page_manifest: dict[str, Any] | None) -> None:
+def _apply_page_lifecycle_contract(ctx: PackageContext, spec: dict[str, Any], tmpl: Template, lang: str, page_type: str, rel: str, page_manifest: dict[str, Any] | None, *, source_template: Template | None = None) -> None:
     if not isinstance(page_manifest, dict):
         ctx.report.error('WDV-MWK-023', 'Manifeste de page absent pour le contrôle création/modification', path=rel)
         return
@@ -830,7 +830,7 @@ def _apply_page_lifecycle_contract(ctx: PackageContext, spec: dict[str, Any], tm
     if origin == 'new':
         if preserved:
             ctx.report.error('WDV-MWK-023', 'Une page nouvelle ne doit pas déclarer de paramètres préservés', path=rel)
-        translated_english = bool(lang == 'en' and _translated_english_source_template(ctx, page_manifest) is not None)
+        translated_english = bool(lang == 'en' and (source_template is not None or _translated_english_source_template(ctx, page_manifest) is not None))
         if page_type == 'debate' and not translated_english:
             related = 'débats-connexes' if lang == 'fr' else 'related-debates'
             if related not in spec['forbidden_generated']:
@@ -940,7 +940,13 @@ def _preserved_schemeless_citation_link(
     return False
 
 
-def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page_type: str, rel: str, page_manifest: dict[str, Any] | None=None) -> None:
+def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page_type: str, rel: str, page_manifest: dict[str, Any] | None=None, *, source_template: Template | None = None) -> None:
+    # Only independently authenticated preview callers supply a source before
+    # a publishable bilingual manifest exists. Ordinary validation still
+    # derives source authority from the manifest and preservation receipt.
+    if source_template is not None and (lang != "en" or not isinstance(page_manifest, dict)
+            or source_template.name != ("Débat" if page_type == "debate" else "Argument")):
+        raise WikiParseError("Invalid authoritative translation source")
     base_spec = _top_spec_for_context(ctx, lang, page_type)
     if not _current_template_parameter_contract(ctx):
         pair = _renamed_parameter_names(lang, page_type)
@@ -989,9 +995,11 @@ def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page
         discovery = _argument_name_discovery(ctx, str(page_manifest.get('page_id') or ''), lang)
         if isinstance(discovery, dict) and discovery.get('outcome') == 'known_name' and (assigned_parameter in spec['forbidden_generated']):
             spec['forbidden_generated'].remove(assigned_parameter)
-    translated_english = bool(lang == 'en' and isinstance(page_manifest, dict) and _translated_english_source_template(ctx, page_manifest) is not None)
+    translated_english = bool(lang == 'en' and isinstance(page_manifest, dict) and
+                              (source_template is not None or _translated_english_source_template(ctx, page_manifest) is not None))
     if translated_english:
-        _prepare_source_authoritative_translation(ctx, spec, tmpl, page_type, rel, page_manifest)
+        _prepare_source_authoritative_translation(ctx, spec, tmpl, page_type, rel, page_manifest,
+                                                  source_template=source_template)
     if page_type == 'argument' and page_manifest is not None:
         summary_parameter = 'résumé' if lang == 'fr' else 'summary'
         page_key = (page_manifest.get('page_id'), lang)
@@ -1010,7 +1018,8 @@ def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page
         and 'introduction' in spec['required']
     ):
         spec['required'].remove('introduction')
-    _apply_page_lifecycle_contract(ctx, spec, tmpl, lang, page_type, rel, page_manifest)
+    _apply_page_lifecycle_contract(ctx, spec, tmpl, lang, page_type, rel, page_manifest,
+                                   source_template=source_template)
     if (
         lang == 'fr'
         and page_type == 'argument'
