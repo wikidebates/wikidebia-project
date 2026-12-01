@@ -265,7 +265,16 @@ def test_management_cli_dispatches_preview(tmp_path, monkeypatch):
     assert manage.main(args + ["--page-id", "C"]) == 2
     assert calls[0] == (tmp_path, "test", {"work_id": "WORK-TEST", "page_id": "C", "review": None,
                                           "page_ids": None, "occurrence_id": None,
-                                          "confirm_preview_sha256": None})
+                                          "confirm_preview_sha256": None,
+                                          "previous_scope_sha256": None,
+                                          "revision_reason": None,
+                                          "confirm_revision_sha256": None})
+    assert manage.main(args + ["--review", "review.json", "--previous-scope-sha256", "a" * 64,
+                               "--revision-reason", "Reconsider scope",
+                               "--confirm-revision-sha256", "b" * 64]) == 2
+    assert calls[-1][2]["previous_scope_sha256"] == "a" * 64
+    assert calls[-1][2]["revision_reason"] == "Reconsider scope"
+    assert calls[-1][2]["confirm_revision_sha256"] == "b" * 64
     with pytest.raises(SystemExit):
         manage.main(args + ["--page-id", "C", "--review", "review.json"])
 
