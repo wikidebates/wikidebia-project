@@ -839,3 +839,60 @@ def test_english_graph_view_is_ephemeral_and_uses_relocated_relations():
         (r["parent_node_id"], r["child_node_id"], r["relation"]) for r in view["graph"]["edges"]}
     assert "C" not in {r["node_id"] for r in view["graph"]["occurrences"]}
     assert inputs == before
+
+def test_selected_render_generates_only_selected_english_pages_and_protects_reused_parents(tmp_path):
+    from wikidebia_corpus_build import write_json, full_tree_sha256
+    from wikidebia_selected_render import build_pages
+    from wikidebia_translation_scope import APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, target_label_identities
+
+    registry, metadata, content = fixture()
+    registry["debate"]["pages"]["en"] = {"canonical_title": "English debate"}
+    for node in registry["graph"]["nodes"]:
+        nid = node["id"]
+        node["en"] = {"canonical_title": "English " + nid, "displayed_title": "Label " + nid,
+                      "sections": ["Society"], "keywords": ["society"]}
+    review = review_for((registry, metadata, content))
+    omit(review, "O6")
+    candidate = preview(registry, metadata, content, review)
+    assert candidate["status"] == "candidate"
+    scope = {"preview": candidate}
+    application = {"selected_page_ids": list("ABCD"), "translated_page_ids": list("ABD"),
+                   "reused_page_ids": ["C"], "omitted_page_ids": ["E"]}
+    labels = [{"id": key, "source_page_id": parent, "target_node_id": child,
+               "relation": relation, "translated_text": "Context " + child}
+              for key, (parent, child, relation) in target_label_identities(scope).items()]
+    en_debate = {"topic": "Test", "complete_topic": "Test proposition",
+                 "relation_labels": [r for r in labels if r["source_page_id"] == "debate"],
+                 "documentation": {}, "wikipedia_articles": ["Test"]}
+    en_args = [{"id": nid, "summary": "Translated " + nid, "citations": [],
+                "relation_labels": [r for r in labels if r["source_page_id"] == nid]}
+               for nid in application["translated_page_ids"]]
+    for path, obj in (
+        (APPLICATION_PATH, application), (SCOPE_PATH, scope),
+        (TARGET_GRAPH_PATH, {"graph": candidate["target_graph"]}),
+        ("reviews/en/translation_review.json", {"final_values": {"selected_scope": {"target_relation_labels": labels}}}),
+        ("data/registre_debat.json", registry), ("data/fr_content_lock.json", content),
+        ("data/en_content_lock.json", {"debate": en_debate, "arguments": en_args}),
+        ("data/en_page_metadata_lock.json", {"debate": {"sections": ["Society"], "keywords": ["society"]}}),
+        ("data/sources.json", {"sources": []}),
+    ):
+        write_json(tmp_path / path, obj)
+    baseline = {"debate": "{{Débat\n|introduction=Texte conservé\n}}\n".encode()}
+    baseline.update({nid: ("{{Argument\n|résumé=Texte " + nid + "\n}}\n").encode() for nid in "ABCDE"})
+    baseline["E"] = b"{{Argument\n|interlangue={{Lien interlangue|langue=en|page=Existing excluded page}}\n}}\n"
+    baseline["C"] = b"{{Argument\n|interlangue={{Lien interlangue|langue=en|page=English C}}\n}}\n"
+    before = full_tree_sha256(tmp_path)
+    rows, files, obligations = build_pages(tmp_path, baseline)
+    assert len(rows) == 10
+    assert files["fr/arguments/E.wiki"] == baseline["E"]
+    assert files["fr/arguments/C.wiki"] == baseline["C"]
+    assert b"page=English A" in files["fr/arguments/A.wiki"]
+    assert "en/arguments/E.wiki" not in files and "en/arguments/C.wiki" not in files
+    assert b"page=English C" in files["en/arguments/A.wiki"]
+    assert b"page=English E" not in files["en/arguments/A.wiki"]
+    assert b"displayed-title=Context C" in files["en/arguments/B.wiki"]
+    assert obligations == [{"page_id": "C", "title": "English C", "required_relations": [
+        {"relation": "justification", "target_title": "English D", "displayed_title": "Context D", "edge_id": "E3"}],
+        "verify_existing_page": True, "replace_relation_lists": False,
+        "remove_other_relations": False, "write_authorized": False}]
+    assert full_tree_sha256(tmp_path) == before
