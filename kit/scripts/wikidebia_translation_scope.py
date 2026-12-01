@@ -3,7 +3,7 @@
 This is a fail-closed bridge while selective rendering/publication is being
 implemented. A sealed exhaustive scope can use the existing translation path.
 Selective scopes can prepare local English drafts and documentary work only.
-Finalization, rendering and publication remain fail-closed for partial scopes.
+Local review sealing is supported; application, rendering and publication remain fail-closed.
 """
 from __future__ import annotations
 
@@ -248,7 +248,7 @@ def require_legacy_compatible_scope(project_root: Path, workspace: Path,
     if receipt is not None and receipt["scope"] != "exhaustive":
         raise RelevanceError(
             "Périmètre anglais " + receipt["scope"] +
-            " scellé : finalisation sélective pas encore activée. "
+            " scellé : application et publication sélectives pas encore activées. "
             "Ne pas lancer une traduction intégrale ni une recherche documentaire hors périmètre."
         )
     return receipt
@@ -357,3 +357,68 @@ def verify_draft_scope(project_root: Path, workspace: Path, meta: Mapping[str, A
     receipt = require_draft_scope(project_root, workspace, meta, source)
     assert_draft_coverage(review, receipt)
     return receipt
+
+
+def validate_selected_review(review: Mapping[str, Any], receipt: Mapping[str, Any],
+                             vocabulary: Mapping[str, Any], registry: Mapping[str, Any],
+                             source: Path) -> tuple[dict, list[dict]]:
+    """Validate exact, source-bound vocabulary and labels without redoing page checks."""
+    assert_draft_coverage(review, receipt)
+    scoped = scoped_vocabulary(vocabulary, receipt)
+    # A translated keyword cannot change its source usage or smuggle an omitted
+    # page back into the target. Preserve the authoritative concept identifiers.
+    def terms(rows):
+        return {r["fr"]: {k: r.get(k) for k in ("concept_id", "kind", "capitalization_policy", "usages")}
+                for r in rows}
+    if terms(review.get("vocabulary") or []) != terms(scoped.get("entries") or []):
+        raise RelevanceError("Selected vocabulary no longer matches the authoritative French usages")
+    expected = scoped_relation_labels(source, registry, receipt)
+    by_id = {r["id"]: r for r in review["relation_labels"]}
+    verified = []
+    for original in expected:
+        row = by_id[original["id"]]
+        for field in ("id", "source_page_id", "target_node_id", "relation", "source_text"):
+            if row.get(field) != original[field]:
+                raise RelevanceError("Source of selected contextual label changed: " + original["id"])
+        if (not isinstance(row.get("translated_text"), str) or not row["translated_text"].strip()
+                or row.get("equivalent_to_french") is not True
+                or len(str(row.get("review_note") or "").strip()) < 12):
+            raise RelevanceError("Selected contextual label not reviewed: " + original["id"])
+        verified.append(copy.deepcopy(row))
+    return scoped, verified
+
+
+def assert_selected_documentary_usages(rows: list[dict], receipt: Mapping[str, Any]) -> None:
+    allowed = {receipt["debate_id"], *receipt["execution_plan"]["argument_translation_ids"]}
+    for row in rows:
+        for usage in row.get("usage") or []:
+            if usage.get("page_id") not in allowed:
+                raise RelevanceError("English documentary usage outside selected translation scope: "
+                                     + str(usage.get("page_id")))
+
+
+def selected_final_binding(receipt: Mapping[str, Any], labels: list[dict]) -> dict:
+    """Bind all target relations, even labels on a reused English parent."""
+    return {"scope_receipt_sha256": receipt["receipt_sha256"],
+            "preview_sha256": receipt["preview"]["preview_sha256"],
+            "target_graph_sha256": _digest(receipt["preview"]["target_graph"]),
+            "target_relation_labels": copy.deepcopy(labels)}
+
+
+def verify_selected_final_binding(review: Mapping[str, Any], receipt: Mapping[str, Any],
+                                  registry: Mapping[str, Any], vocabulary: Mapping[str, Any],
+                                  source: Path) -> None:
+    _, labels = validate_selected_review(review, receipt, vocabulary, registry, source)
+    final = review.get("final_values") or {}
+    if final.get("selected_scope") != selected_final_binding(receipt, labels):
+        raise RelevanceError("Finalized review has a divergent selected graph binding")
+    ids = [row["id"] for row in final.get("arguments") or []]
+    wanted = receipt["execution_plan"]["argument_translation_ids"]
+    if sorted(ids) != sorted(wanted):
+        raise RelevanceError("Finalized review has a divergent selected argument population")
+    if final["debate"].get("relation_labels") != [r for r in labels if r["source_page_id"] == "debate"]:
+        raise RelevanceError("Finalized debate has divergent selected root labels")
+    for row in final.get("arguments") or []:
+        if row.get("relation_labels") != [r for r in labels if r["source_page_id"] == row["id"]]:
+            raise RelevanceError("Finalized argument has divergent selected labels")
+    assert_selected_documentary_usages(final.get("sources") or [], receipt)
