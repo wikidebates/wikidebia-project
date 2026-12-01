@@ -603,7 +603,8 @@ def publication_population(root: Path, manifest: Mapping[str, Any]) -> dict | No
     debate_id = manifest["debate_id"]
     graph = scope["preview"]["target_graph"]
     graph_sha = _digest(graph)
-    if (scope.get("schema") != SCHEMA or scope.get("scope") != "selective"
+    standalone = scope.get("scope") == "standalone"
+    if (scope.get("schema") != SCHEMA or scope.get("scope") not in {"selective", "standalone"}
             or scope.get("receipt_sha256") != _digest({k:v for k,v in scope.items() if k != "receipt_sha256"})
             or scope.get("publication_authorized") is not False
             or application.get("publication_authorized") is not False
@@ -634,14 +635,17 @@ def publication_population(root: Path, manifest: Mapping[str, Any]) -> dict | No
     selected = translated | reused
     active = {r["id"] for r in registry["graph"]["nodes"] if r["status"] == "active"}
     if (translated & reused or selected & omitted or active != selected | omitted
-            or selected != set(graph["node_ids"])
+            or plan.get("debate_selected") is not (not standalone)
+            or (standalone and (not translated or graph != {"node_ids": [], "occurrences": [], "relations": []}))
+            or (not standalone and selected != set(graph["node_ids"]))
             or registry["graph"]["edges"] != original["graph"]["edges"]
             or registry["graph"]["occurrences"] != original["graph"]["occurrences"]
             or any(application[key] != sorted(values) for key, values in (
                 ("selected_page_ids", selected), ("translated_page_ids", translated),
                 ("reused_page_ids", reused), ("omitted_page_ids", omitted)))):
         raise RelevanceError("Inconsistent selected publication population")
-    expected = {("fr", pid) for pid in active | {debate_id}} | {("en", pid) for pid in translated | {debate_id}}
+    debate_ids = set() if standalone else {debate_id}
+    expected = {("fr", pid) for pid in active | {debate_id}} | {("en", pid) for pid in translated | debate_ids}
     pages = {(r["language"], r["page_id"]): r for r in manifest.get("pages") or []}
     rendered = {(r["language"], debate_id if r["page_id"] == "debate" else r["page_id"]): r
                 for r in render["pages"]}
@@ -669,7 +673,7 @@ def publication_population(root: Path, manifest: Mapping[str, Any]) -> dict | No
         "translated_ids": translated,
         "reused_ids": reused,
         "omitted_ids": omitted,
-        "publication_ids": {"fr": selected | {debate_id}, "en": translated | {debate_id}},
+        "publication_ids": {"fr": selected | debate_ids, "en": translated | debate_ids},
         "reused_page_obligations": obligations,
     }
 
