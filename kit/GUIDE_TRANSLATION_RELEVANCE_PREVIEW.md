@@ -967,3 +967,44 @@ ne représente pas un inventaire de débat. Un rattachement déjà identique
 ne déclenche aucune écriture. Si l'enfant n'a pas encore d'équivalent anglais
 publié, ce parcours bloque : la traduction doit d'abord être préparée et
 validée, et la demande être actualisée avec les révisions correspondantes.
+
+## Raccordement d'une demande directe à la traduction canonique
+
+Lorsqu'un Work français réellement normalisé est disponible, une demande
+ponctuelle dont une ou plusieurs pages restent à traduire peut être reliée
+au parcours autonome sans recréer un graphe ni relire les documents hors
+périmètre :
+
+```sh
+./wikidebia translation-continue --request DEMANDE.json --work DEBAT WORK
+./wikidebia translation-continue --request DEMANDE.json --work DEBAT WORK --confirm-handoff-sha256 SHA_APPROUVE
+```
+
+La première commande compare les révisions et empreintes des pages demandées
+aux preuves françaises du Work et propose exclusivement les pages encore à
+traduire. Pour une insertion, seul l'enfant entre dans ce périmètre ; le
+parent et les pages déjà traduites restent hors travail documentaire. La
+seconde commande vérifie l'empreinte complète, scelle le périmètre canonique
+et appelle la préparation ordinaire de traduction, y compris les mécanismes
+de réutilisation configurés pour les citations anglaises. Une divergence de
+source ou un autre périmètre déjà scellé bloque. Aucun document ni lien n'est
+recherché avant la confirmation du périmètre, aucune publication n'est
+accordée. Poursuivre les revues, la convergence, le rendu et la publication
+canonique existants. Un Work normalisé réel demeure nécessaire pour cette
+étape : ne pas fabriquer de débat ou de verrou de source pour la contourner.
+
+Après publication de la traduction de l'enfant, reprendre la demande initiale
+sans réextraire le débat :
+
+```sh
+./wikidebia translation-continue --request DEMANDE.json --resume-insertion > DEMANDE_ACTUALISEE.json
+./wikidebia translation-insertion-review --request DEMANDE_ACTUALISEE.json
+```
+
+Si le lien interlangue français n'existe pas, préciser éventuellement
+`--translated-child "Titre EN"`. La reprise n'accepte que le parent et la
+relation d'origine inchangés, un enfant anglais direct publiquement présent
+et une source française de l'enfant inchangée ou enrichie du seul lien
+interlangue exact. Elle ne déduit pas d'équivalence de la seule présence de
+la page : la revue contextuelle ordinaire et le préflight de l'insertion
+restent nécessaires. Aucun ajout n'est publié par la reprise elle-même.

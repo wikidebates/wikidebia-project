@@ -3322,6 +3322,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Publier après confirmation une seule insertion anglaise autonome",
     ))
 
+    from wikidebia_translation_continuation import add_arguments as add_translation_continuation_arguments
+    add_translation_continuation_arguments(sub.add_parser(
+        "translation-continue",
+        help="Raccorder une demande directe à une traduction autonome ou reprendre son insertion",
+    ))
+
     relevance_parser = sub.add_parser(
         "corpus-workspace-translation-relevance",
         help="Préparer, sceller ou réviser localement un périmètre de traduction sélective",
@@ -3921,6 +3927,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "translation-insertion-publication":
         from wikidebia_direct_insertion_publication import run as direct_insertion_publication_run
         return direct_insertion_publication_run(root, args)
+
+    if args.command == "translation-continue":
+        from wikidebia_translation_continuation import run as translation_continuation_run
+        return translation_continuation_run(root, args)
 
     if args.command == "corpus-workspace-translation-relevance":
         return corpus_workspace_translation_relevance(

@@ -117,7 +117,7 @@ def _receipt_path(workspace: Path) -> Path:
 
 
 def seal_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
-               confirm_preview_sha256: str) -> dict:
+               confirm_preview_sha256: str, *, expected_receipt_sha256: str | None = None) -> dict:
     project_root = project_root.expanduser().resolve()
     debate_id = validate_debate_id(debate_id)
     work_id = validate_work_id(work_id)
@@ -132,6 +132,8 @@ def seal_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
                 or (workspace / "translated-copy").exists()):
             raise RelevanceError("Existing English work must not be overwritten")
         receipt = build_receipt(inputs, normalization, work_id, review, confirm_preview_sha256)
+        if expected_receipt_sha256 is not None and receipt["receipt_sha256"] != expected_receipt_sha256:
+            raise RelevanceError("Confirmed handoff no longer matches the complete French Work binding")
         if meta.get(REQUIRED_MARKER) not in (None, receipt["preview"]["source_sha256"]):
             raise RelevanceError("Required relevance scope no longer matches the French source")
         path = _receipt_path(workspace)
