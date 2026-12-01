@@ -648,10 +648,37 @@ de confirmer un ancien aperçu. Le reçu adressé par empreinte se trouve
 dans `reviews/en/occurrence-insertions/`. Il conserve les textes
 avant/après, les empreintes et les observations. Il n'autorise aucune
 écriture distante et ne modifie ni les verrous, ni le graphe du Work,
-ni la mémoire de pertinence. Le raccordement au plan de mise à jour
-anglaise explicitement approuvé, la revalidation au moment de publier,
-les transclusions indirectes et l'insertion d'un argument pas encore
-traduit restent à traiter.
+ni la mémoire de pertinence.
+
+Pour une addition effective, le résultat de scellement fournit
+`adoption_candidate` : identité du parent, révision et empreinte
+initiales, empreinte du texte proposé et référence `occurrence_insertion`.
+Cette référence complète la décision `existing_english_update` du
+contrat de publication finale existant. Elle ne contient aucune
+autorisation propriétaire. Une approbation explicite distincte,
+liée à la révision initiale, reste obligatoire.
+
+Le paquet doit conserver le reçu exact sous
+`reviews/en/occurrence-insertions/<preview_sha256>.json` et le fichier
+anglais égal octet pour octet au résultat de l'insertion revue. Le
+validateur de la décision et le moteur de publication ordinaire
+refusent une référence altérée, un autre parent ou Work, une
+création, un changement de polarité, une substitution de contenu
+ou une révision successeure non revue. Lors de la préparation
+du plan puis avant l'écriture, les contrôles du Work, des révisions,
+des backlinks et du graphe descendant sont rejoués. La reprise
+d'une écriture déjà effectuée exige la preuve de son prédécesseur,
+auteur, résumé, balises et contenu exact, et n'écrit pas deux fois.
+La vérification distribuée des dépendances n'est pas atomique avec
+l'édition distante ; la révision de base du parent reste obligatoire.
+
+**Frontière actuelle :** ce raccordement apporte les gardes au circuit
+existant des mises à jour anglaises explicitement approuvées. Il ne
+produit pas encore automatiquement le paquet canonique d'insertion,
+et ne relâche pas la règle création/réutilisation seule de la première
+publication sélective. Le parcours de préparation locale ne peut donc
+pas être utilisé seul pour publier. Restent également à traiter les
+transclusions indirectes et l'insertion d'un argument pas encore traduit.
 
 ## Raccordements restant à réaliser avant activation
 
@@ -667,7 +694,7 @@ traduit restent à traiter.
   Les déplacements et re-sélections primaires sont déjà représentés et
   vérifiés dans la projection expérimentale.
 - Revoir le contrat des relations de page réutilisée et la protection des
-  pages déjà publiées. La traduction autonome est raccordée au rendu canonique, à la release et aux contrôles de publication signée pour les sélections comportant de nouvelles traductions ; confirmer un essai de publication intégral simulé ; l'aperçu et le scellement locaux d'une insertion indépendante sont raccordés, leur publication signée reste à traiter.
+  pages déjà publiées. La traduction autonome est raccordée au rendu canonique, à la release et aux contrôles de publication signée pour les sélections comportant de nouvelles traductions ; confirmer un essai de publication intégral simulé ; l'aperçu et le scellement locaux d'une insertion indépendante sont raccordés, les gardes du plan signé existant sont raccordées, mais la construction du paquet canonique d'insertion reste à traiter.
 - La finalisation locale, les passes de convergence et les verrous appliqués
   sont liés au graphe approuvé. La capacité de manifeste et la vérification
   bilingue pré-rendu sont déclarées. Le même moteur de pages alimente
