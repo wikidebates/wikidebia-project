@@ -1292,6 +1292,28 @@ def _assert_selected_scope(project_root: Path, workspace: Path, meta: Mapping[st
         raise TranslationReviewError(str(exc)) from exc
 
 
+def _write_translation_inventory(workspace: Path, source: Path, review: Mapping[str, Any],
+                                 selection: Mapping[str, Any] | None, reused_count: int,
+                                 now: str) -> None:
+    debate_id, work_id = review["debate_id"], review["work_id"]
+    write_json(workspace / "audits/en_translation_inventory.json", {
+        "schema": "wikidebia-en-translation-inventory-1.0",
+        "debate_id": debate_id, "work_id": work_id, "generated_at": now,
+        "arguments": len(review["arguments"]),
+        "reused_existing_arguments": reused_count,
+        **({"excluded_arguments": len(selection["execution_plan"]["excluded_page_ids"]), "scope_receipt_sha256": selection["receipt_sha256"]} if selection else {}),
+        "vocabulary_entries": len(review["vocabulary"]),
+        "review_units": len(review["review_units"]),
+        "risk_levels": dict(collections.Counter(item["review_risk"]["level"] for item in review["arguments"])),
+        "french_sources": len((load_json(source / "data/sources.json", "sources françaises").get("sources") or [])),
+        "boundaries": {"automatic_translation": False, "final_pages_generated": False, "remote_access": True, "remote_write": False},
+    })
+    (workspace / "audits/en_translation_inventory.md").write_text(
+        "\n".join(["# English translation inventory", "", f"- Debate: `{debate_id}`", f"- Arguments to translate: {len(review['arguments'])}", f"- Existing English arguments reused: {reused_count}", f"- Controlled terms: {len(review['vocabulary'])}", "", "No automatic translation or final page generation was performed.", ""]),
+        encoding="utf-8", newline="\n",
+    )
+
+
 def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrite: bool = False) -> dict[str, Any]:
     workspace, meta = _load_workspace(project_root, debate_id, work_id)
     if meta.get("status") not in {"fr_content_applied", "fr_source_preserved", "en_translation_review_ready"}:
@@ -1431,22 +1453,7 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
         "prepared_at": now,
         "sources": [],
     })
-    write_json(workspace / "audits/en_translation_inventory.json", {
-        "schema": "wikidebia-en-translation-inventory-1.0",
-        "debate_id": debate_id, "work_id": work_id, "generated_at": now,
-        "arguments": len(translation_ids),
-        "reused_existing_arguments": reused_count,
-        **({"excluded_arguments": len(omitted_ids), "scope_receipt_sha256": selection["receipt_sha256"]} if selection else {}),
-        "vocabulary_entries": len(review["vocabulary"]),
-        "review_units": len(review["review_units"]),
-        "risk_levels": dict(collections.Counter(item["review_risk"]["level"] for item in review["arguments"])),
-        "french_sources": len((load_json(source / "data/sources.json", "sources françaises").get("sources") or [])),
-        "boundaries": {"automatic_translation": False, "final_pages_generated": False, "remote_access": True, "remote_write": False},
-    })
-    (workspace / "audits/en_translation_inventory.md").write_text(
-        "\n".join(["# English translation inventory", "", f"- Debate: `{debate_id}`", f"- Arguments to translate: {len(translation_ids)}", f"- Existing English arguments reused: {reused_count}", f"- Controlled terms: {len(review['vocabulary'])}", "", "No automatic translation or final page generation was performed.", ""]),
-        encoding="utf-8", newline="\n",
-    )
+    _write_translation_inventory(workspace, source, review, selection, reused_count, now)
     meta = copy.deepcopy(meta)
     meta["kit_version"] = KIT_VERSION
     meta["status"] = "en_translation_review_ready"
