@@ -210,9 +210,15 @@ def write_resume_capsule(
             )
 
     if review.get("translation_scope_receipt_sha256") and review.get("status") == "approved":
-        next_action = ("await_selective_application_support" if (meta.get("semantic_convergence") or {}).get("status") == "converged"
-                       else "record_two_semantic_convergence_passes")
         next_command, edit_path = None, None
+        if meta.get("status") == "en_translation_applied":
+            next_action = "await_selective_canonical_render"
+        elif (meta.get("semantic_convergence") or {}).get("status") == "converged":
+            next_action = "apply_selected_translation"
+            next_command = (f"./wikidebia corpus-workspace-translation {debate_id} --work-id {work_id} "
+                            f"--apply --confirm-review-sha256 {review['review_sha256']}")
+        else:
+            next_action = "record_two_semantic_convergence_passes"
     capsule: dict[str, Any] = {
         "schema": "wikidebia-translation-resume-capsule-1.0",
         "debate_id": debate_id,
