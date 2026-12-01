@@ -368,6 +368,10 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
                             command = _command("corpus-workspace-translation", debate_id, work_id, "--apply", "--confirm-review-sha256", str((meta.get("english_translation_review") or {})["review_sha256"]))
                     if receipt["scope"] == "selective" and status == "en_translation_applied":
                         action, command = "await_selective_canonical_render", None
+                        if not (workspace / "selective-render-preview/render-preview.json").is_file():
+                            action = "render_selected_preview"
+                            command = _command("corpus-workspace-render", debate_id, work_id, "--preview-selection",
+                                               "--confirm-translation-sha256", str((meta.get("english_translation_review") or {})["review_sha256"]))
                     next_step = {"action": action, "command": command,
                                  "remote_read_possible": action == "prepare_selective_draft",
                                  "remote_write_possible": False,
