@@ -1891,7 +1891,14 @@ class GenericPublisher:
         if ((self.manifest.get("editorial_controls") or {}).get("translation_scope_application")
                 or any((self.root / rel).exists() or (self.root / rel).is_symlink()
                        for rel in (APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH))):
-            raise PublicationError("Publication sélective : autorisation bilingue complète encore indisponible")
+            from wikidebia_selected_publication import verify_selected_transaction
+            try:
+                self._selected_transaction = verify_selected_transaction(
+                    self.project_root, self.root, self.config_path, self.config, plan, language="en")
+                if self._selected_transaction is None:
+                    raise ValueError("Missing selected scope")
+            except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                raise PublicationError("Autorisation bilingue sélective invalide : " + str(exc)) from exc
         copy = dict(plan)
         claimed = copy.pop("plan_sha256", None)
         if not claimed or claimed != sha_object(copy) or confirmation != claimed:
@@ -2350,6 +2357,7 @@ class GenericPublisher:
         base = self._resolve(base_value) / str(self.config["debate_id"]) / language
         latest = base / "latest.json"
         previous_pages: dict[str, dict[str, Any]] = {}
+        previous = None
         if latest.is_file():
             try:
                 previous = json.loads(latest.read_text(encoding="utf-8"))
@@ -2412,7 +2420,14 @@ class GenericPublisher:
                 "status": "published",
             }
         now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-        pages = sorted(previous_pages.values(), key=lambda row: (row.get("page_type", ""), row.get("page_id", "")))
+        if getattr(self, "_selected_transaction", None) is not None:
+            from wikidebia_selected_publication import preserve_prior_inventory
+            selected_ids = self._selected_transaction["population"]["publication_ids"][language]
+            pages = preserve_prior_inventory(previous, [previous_pages[pid] for pid in selected_ids],
+                                             debate_id=self.config["debate_id"], language=language,
+                                             selected_ids=selected_ids)
+        else:
+            pages = sorted(previous_pages.values(), key=lambda row: (row.get("page_type", ""), row.get("page_id", "")))
         receipt: dict[str, Any] = {
             "receipt_version": "wikidebia-publication-state-receipt-1.0",
             "kit_version": KIT_VERSION,
@@ -2458,6 +2473,8 @@ class GenericPublisher:
         _progress: dict[tuple[str, str], str] | None = None,
     ) -> dict[str, int]:
         self._verify_plan(plan, confirmation)
+        if getattr(self, "_selected_transaction", None) is not None and any(x is not None for x in (language, page_id, page_type)):
+            raise PublicationError("Une publication sélective autorisée ne peut pas être filtrée")
         self._verify_debate_test_receipt(plan, debate_test_receipt)
         self._validate_local()
         self._prepare_logging()
