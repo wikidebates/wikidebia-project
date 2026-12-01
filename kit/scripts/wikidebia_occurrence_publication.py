@@ -6,6 +6,7 @@ The owner's separate preflight confirmation authorizes that exact edit only.
 """
 from __future__ import annotations
 
+from dataclasses import asdict
 from pathlib import Path
 import re
 
@@ -21,7 +22,7 @@ from wikidebia_occurrence_adoption import (
 from wikidebia_occurrence_insertion import _read_pages, _title_key
 from wikidebia_occurrence_packet import PACKET_NAME, _verify_packet
 from wikidebia_publish import GenericPublisher, PublicationError, RevisionConflict, sha_text
-from wikidebia_release_info import KIT_VERSION
+from wikidebia_release_info import KIT_VERSION, publication_plan_is_compatible
 from wikidebia_selected_publication import preserve_prior_inventory
 from wikidebia_translation_relevance import _digest, _read
 from wikidebia_update import build_adapter
@@ -223,6 +224,16 @@ def _config(root, packet_root, transaction, packet, receipt):
     return config
 
 
+def _check_config(saved, expected):
+    # The producer's version is provenance; every operational setting,
+    # identity, path, tag and scope remains exactly bound to the saved plan.
+    _require(isinstance(saved, dict) and isinstance(saved.get("kit_version"), str)
+             and bool(saved["kit_version"])
+             and {k:v for k,v in saved.items() if k != "kit_version"}
+                 == {k:v for k,v in expected.items() if k != "kit_version"},
+             "Unexpected occurrence publication configuration")
+
+
 class ExistingInsertionPublisher(GenericPublisher):
     """Reuse the ordinary plan, write, progress and revision-replay engine.
 
@@ -252,9 +263,10 @@ class ExistingInsertionPublisher(GenericPublisher):
 
     def _validate_configuration(self):
         expected = _config(self.project_root, self.packet_root, self.transaction, self.packet, self.insertion_receipt)
-        _require(self.config == expected and self.root == self.packet_root
+        _check_config(self.config, expected)
+        _require(self.root == self.packet_root
                  and self.config_path == self.transaction / "english-publication-config.json"
-                 and _load(self.transaction, self.config_path.name) == expected,
+                 and _load(self.transaction, self.config_path.name) == self.config,
                  "Unexpected occurrence publication configuration")
 
     def _validate_local(self):
@@ -285,6 +297,27 @@ class ExistingInsertionPublisher(GenericPublisher):
             result[name] = sha256_file(Path(__file__).with_name(name))
         return result
 
+    def _verify_package_fingerprints(self, plan):
+        """Revalidate stable semantics instead of re-signing a historical edit.
+
+        Only the known implementation fingerprints may differ. The exact
+        packet, selected source bytes and configuration remain immutable.
+        The current independent validator is run again by _packet/_validate_local;
+        the saved action is reconstructed with the current publisher.
+        """
+        current = self._package_fingerprints()
+        saved = plan.get("package_fingerprints")
+        implementation = {
+            "validator_fingerprint", "kit_script_sha256", "title_structure_rules_sha256",
+            "occurrence_publication_sha256", "wikidebia_occurrence_adoption.py",
+            "wikidebia_occurrence_insertion.py", "wikidebia_occurrence_packet.py",
+        }
+        _require(isinstance(saved, dict) and set(saved) == set(current)
+                 and all(_hex(v) for v in saved.values())
+                 and all(saved[key] == value for key, value in current.items() if key not in implementation),
+                 "Occurrence packet, source or configuration changed after preflight")
+        self._verify_occurrence_insertion_plan(plan)
+
     def _occurrence_insertion_receipt(self, action):
         verify_action(self.insertion_receipt, action, source_path="after.wiki")
         _require(action["operation_id"] == OPERATION and action["change_tags"] == ["chatgpt"]
@@ -297,6 +330,27 @@ class ExistingInsertionPublisher(GenericPublisher):
         _require(isinstance(rows, list) and len(rows) == 1 and not plan.get("blockers"),
                  "Occurrence transaction must update exactly one existing English page")
         self._occurrence_insertion_receipt(rows[0])
+        # Do not let a valid digest turn a historical plan into an opaque
+        # executable object. Reconstruct the one action with the current
+        # implementation, from the exact sealed original revision, even if
+        # the remote edit has already been made and we are resuming.
+        receipt = self.insertion_receipt["preview"]
+        selected = self._selected_pages()
+        _require(len(selected) == 1, "Occurrence transaction has an unexpected page population")
+        expected = asdict(self._plan_row(
+            selected[0], remote_snapshot=(True, receipt["parent_observation"]["revision_id"], receipt["before_text"])))
+        _require(rows == [expected] and publication_plan_is_compatible(plan)
+                 and plan.get("publication_profile") == PROFILE
+                 and plan.get("operation_id") == OPERATION and plan.get("operation_kind") == "full_page"
+                 and plan.get("debate_id") == self.packet["debate_id"]
+                 and plan.get("edit_summaries") == self.operation["edit_summaries"]
+                 and plan.get("change_tags") == ["chatgpt"]
+                 and plan.get("translation_change_tag") == self.translation_tag
+                 and plan.get("counts") == {"en": {"create": 0, "update": 1, "skip": 0, "block": 0, "total": 1}}
+                 and plan.get("validator_report_sha256") == _digest({
+                     "status": "verified_occurrence_packet", "packet_sha256": self.packet["packet_sha256"],
+                     "pages": 1, "publication_authorized": False, "installable_corpus": False}),
+                 "Historical occurrence plan no longer matches the current exact insertion contract")
         if fresh:
             verify_fresh_insertion(self.project_root, self.insertion_receipt, client=self.public_reader)
 
@@ -347,7 +401,7 @@ class ExistingInsertionPublisher(GenericPublisher):
             timestamp = now_iso()
         receipt = _seal({
             "receipt_version": "wikidebia-publication-state-receipt-1.0",
-            "kit_version": KIT_VERSION, "debate_id": self.packet["debate_id"], "language": "en",
+            "kit_version": plan["kit_version"], "debate_id": self.packet["debate_id"], "language": "en",
             "corpus_version": previous.get("corpus_version"), "published_at": timestamp,
             "plan_sha256": plan["plan_sha256"], "pages": pages,
             "occurrence_packet_sha256": self.packet["packet_sha256"],
@@ -379,9 +433,7 @@ def _prepared(publisher):
     preflight = _load(directory, "preflight.json", "preflight_sha256")
     _require(preflight == _preflight_record(publisher, baseline, plan),
              "Existing occurrence preflight differs")
-    publisher._verify_occurrence_insertion_plan(plan)
-    _require(plan["package_fingerprints"] == publisher._package_fingerprints(),
-             "Kit, validator or packet changed after preflight")
+    publisher._verify_package_fingerprints(plan)
     return baseline, preflight, plan
 
 
@@ -422,8 +474,14 @@ def run_publication(project_root, debate_id, work_id, preview_sha256, *,
         _require(packet["debate_id"] == debate_id and packet["work_id"] == work_id
                  and packet["occurrence_insertion"]["preview_sha256"] == preview_sha256,
                  "Insertion packet belongs to another Work")
-        config = _config(root, packet_root, directory, packet, receipt)
-        _once(directory / "english-publication-config.json", config)
+        expected_config = _config(root, packet_root, directory, packet, receipt)
+        config_path = directory / "english-publication-config.json"
+        if config_path.exists() or config_path.is_symlink():
+            config = _load(directory, config_path.name)
+            _check_config(config, expected_config)
+        else:
+            config = expected_config
+            _once(config_path, config)
         publisher = ExistingInsertionPublisher(root, packet_root, directory, config,
                                                adapter if adapter is not None else build_adapter(config, root), client=client)
         if confirm_preflight_sha256 is None:
