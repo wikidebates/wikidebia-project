@@ -1752,7 +1752,8 @@ class GenericPublisher:
             verify_action, verify_execution_config, verify_package_insertion,
         )
         try:
-            receipt = verify_package_insertion(self.root, self.manifest, row)
+            receipt = verify_package_insertion(self.root, self.manifest, row,
+                                               work_id=self.config_path.parent.name)
             verify_execution_config(self.config, row, receipt)
             verify_action(receipt, action, source_path=row["file_path"])
             return receipt
