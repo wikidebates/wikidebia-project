@@ -5,7 +5,7 @@ from typing import Any
 
 from .graph import state_at_least, structural_sha256
 from .package import PackageContext
-from .translation import english_translation_deferred
+from .translation import english_translation_deferred, selected_english_population
 from .wikicode import WikiParseError, parse_template
 
 
@@ -70,12 +70,15 @@ def validate_coherence(ctx: PackageContext) -> None:
         for lang in ("fr", "en"):
             title_by_key[(node.get("id"), lang)] = (node.get(lang) or {}).get("canonical_title")
     deferred = english_translation_deferred(manifest)
+    selection = selected_english_population(ctx)
     registry_nodes = {n.get("id"): n for n in (registry.get("graph") or {}).get("nodes", [])}
     for page in manifest.get("pages", []):
         key = (page.get("page_id"), page.get("language"))
         if key not in title_by_key:
             ctx.report.error("WDV-FS-006", f"Manifeste de page sans objet correspondant dans le registre : {key}")
             continue
+        if page.get("language") == "en" and selection is not None and key[0] != debate_id and key[0] not in selection["translated"]:
+            ctx.report.error("WDV-FS-006", f"Page anglaise hors périmètre de génération : {key[0]}", path="manifest.json")
         if page.get("language") == "en" and deferred:
             if page.get("page_id") == debate_id:
                 english_record = (((debate.get("pages") or {}).get("en") or {}))
