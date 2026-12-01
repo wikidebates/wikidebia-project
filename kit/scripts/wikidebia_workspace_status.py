@@ -361,6 +361,18 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
                     scope_limited = True
                     action = "translation_deferred" if receipt["scope"] == "deferred" else "prepare_selective_draft"
                     command = None if receipt["scope"] == "deferred" else _command("corpus-workspace-translation", debate_id, work_id, "--prepare")
+                    if receipt["scope"] == "standalone":
+                        action = "prepare_standalone_draft"
+                        if status == "en_translation_review_ready":
+                            action = "review_standalone_draft_units"
+                            command = _command("corpus-workspace-translation-worklist", debate_id, work_id)
+                        elif status == "en_translation_review_finalized":
+                            command = None
+                            action = ("await_standalone_publication_support"
+                                      if (meta.get("semantic_convergence") or {}).get("status") == "converged"
+                                      else "record_two_semantic_convergence_passes")
+                        elif status not in {"fr_content_applied", "fr_source_preserved"}:
+                            raise WorkspaceStatusError("Statut incompatible avec la traduction autonome")
                     if receipt["scope"] == "selective" and status == "en_translation_review_ready":
                         action = "review_selective_draft_units"
                         command = _command("corpus-workspace-translation-worklist", debate_id, work_id)
@@ -385,9 +397,9 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
                     if receipt["scope"] == "selective" and status in {"remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}:
                         action, command = "await_selective_publication_support", None
                     next_step = {"action": action, "command": command,
-                                 "remote_read_possible": action in {"prepare_selective_draft", "compare_selected_release"},
+                                 "remote_read_possible": action in {"prepare_selective_draft", "prepare_standalone_draft", "compare_selected_release"},
                                  "remote_write_possible": False,
-                                 "note": "La publication exige le préflight final bilingue et sa confirmation."}
+                                 "note": ("La publication autonome n’est pas encore raccordée." if receipt["scope"] == "standalone"\n                                          else "La publication exige le préflight final bilingue et sa confirmation.")}
         except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
             scope_limited = True
             next_step = {"action": "repair_translation_scope_evidence", "command": None,
