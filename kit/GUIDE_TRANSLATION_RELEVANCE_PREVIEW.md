@@ -717,9 +717,16 @@ Préparer d'abord le préflight en lecture seule :
 ```
 
 La commande exige un état anglais publié et scellé dans
-`.state/published/DEBAT/en/latest.json`, contenant exactement
-l'identité et la révision initiale du parent à modifier. Elle vérifie
-à nouveau le paquet, les dépendances publiques, la révision du parent,
+`.state/published/DEBAT/en/latest.json`. Si le parent est déjà
+inventorié, son identité, sa révision et son empreinte doivent être
+strictement celles de la revue. Un parent anglais réutilisé qui manque
+dans cet inventaire peut être adopté à partir de son équivalence
+verrouillée et de sa révision publique, déjà vérifiées dans le paquet.
+Le préflight expose alors explicitement `parent_adoption`. Aucune
+entrée n'est ajoutée à l'inventaire avant la vérification publique de
+l'insertion publiée ; un conflit d'identifiant, de titre ou de révision
+est bloquant. La commande vérifie à nouveau le paquet, les dépendances
+publiques, la révision du parent,
 l'identité MediaWiki, les droits et la balise. Elle prépare un unique
 plan de mise à jour (pas de création, de suppression ou d'écriture
 française) et restitue un `preflight_sha256`.
@@ -752,15 +759,27 @@ installé restent inchangés. Reprendre avec la même confirmation en cas
 d'interruption : une écriture déjà effectuée doit être attestée et
 n'est pas répétée.
 
-**Frontière actuelle :** le parcours exige un état anglais signé
-contenant le parent et un Work français verrouillé. Il ne couvre pas
-les parents sans état publié local, ni les transclusions indirectes
-ou l'insertion d'un argument pas encore traduit. Les révisions des
-dépendances distantes ne peuvent pas être vérifiées atomiquement avec
-l'édition MediaWiki. La migration des plans autorisés après changement
-de version du kit reste à raccorder ; une modification de leurs
-empreintes bloque la reprise. La validation CI de ce parcours est
-à confirmer avant activation.
+**Reprise après actualisation du kit :** le plan, son préflight, la
+configuration opérationnelle et l'autorisation restent inchangés.
+Le validateur indépendant courant contrôle de nouveau le paquet ; le
+moteur reconstruit l'action historique à partir du texte original et
+de la révision scellée, puis exige l'égalité de l'action, des compteurs,
+du résumé, des balises et du contrat de validation. Les seules
+empreintes susceptibles de différer sont celles des implémentations
+du kit et du validateur. La version productrice de la configuration
+est conservée comme provenance. Un changement de contenu, d'identité,
+de configuration opérationnelle, de contrat ou de résultat calculé
+reste bloquant. Les gardes du parcours de première publication ne
+sont pas modifiées.
+
+**Frontière actuelle :** le parcours exige encore un inventaire anglais
+publié et un Work français verrouillé. Il accepte l'adoption d'une page
+absente d'un inventaire existant, mais ne fabrique pas un inventaire
+complet lorsque tout état publié local manque. Restent les transclusions
+indirectes, l'entrée hors Work et l'insertion d'un argument pas encore
+traduit. Les révisions des dépendances distantes ne peuvent pas être
+vérifiées atomiquement avec l'édition MediaWiki. Les nouveaux tests
+de reprise et d'adoption restent à confirmer par la CI.
 
 ## Raccordements restant à réaliser avant activation
 
