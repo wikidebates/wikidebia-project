@@ -5,7 +5,7 @@ from typing import Any
 
 from .graph import STATE_ORDER, state_at_least
 from .package import PackageContext
-from .translation import english_translation_deferred, english_translation_status, reuses_existing_english_page
+from .translation import english_translation_deferred, english_translation_status, reuses_existing_english_page, selected_english_population
 
 
 VALIDATION_FOR_STATE = {
@@ -63,6 +63,7 @@ def validate_workflow(ctx: PackageContext, previous_status: str | None = None) -
         return
     status = manifest.get("global_status")
     english_deferred = english_translation_deferred(manifest)
+    selection = selected_english_population(ctx)
     if previous_status and not allowed_transition(previous_status, status):
         ctx.report.error("WDV-WF-002", f"Transition interdite : {previous_status} -> {status}", path="manifest.json")
     try:
@@ -94,6 +95,8 @@ def validate_workflow(ctx: PackageContext, previous_status: str | None = None) -
                 ctx.report.error("WDV-WF-005", f"Titre français non verrouillé à l'état {status} : {n.get('id')}")
     if state_at_least(status, "en_titles_locked") and not english_deferred:
         for n in nodes:
+            if selection is not None and n.get("id") not in selection["selected"]:
+                continue
             if (n.get("en") or {}).get("title_status") != "locked":
                 ctx.report.error("WDV-WF-005", f"Titre anglais non verrouillé à l'état {status} : {n.get('id')}")
 
@@ -106,8 +109,12 @@ def validate_workflow(ctx: PackageContext, previous_status: str | None = None) -
             if lang == "en"
             else nodes
         )
+        if lang == "en" and selection is not None:
+            language_nodes = [n for n in nodes if n.get("id") in selection["translated"]]
         expected_ids = {(registry.get("debate") or {}).get("id")} | {n.get("id") for n in language_nodes}
         lang_pages = {p.get("page_id"): p for p in pages if p.get("language") == lang}
+        if lang == "en" and selection is not None and set(lang_pages) - expected_ids:
+            ctx.report.error("WDV-WF-001", "Pages anglaises hors périmètre", details={"page_ids": sorted(set(lang_pages) - expected_ids)})
         if state_at_least(status, content_state):
             missing = sorted(expected_ids - set(lang_pages))
             if missing:
@@ -126,6 +133,8 @@ def validate_workflow(ctx: PackageContext, previous_status: str | None = None) -
         if debate_en.get("title_status") != "locked" or not debate_en.get("canonical_title"):
             ctx.report.error("WDV-WF-005", "Le titre anglais du débat doit être verrouillé avant la création des pages françaises", path=ctx.core_paths()["registry"])
         for n in nodes:
+            if selection is not None and n.get("id") not in selection["selected"]:
+                continue
             en = n.get("en") or {}
             if en.get("title_status") != "locked" or not en.get("canonical_title"):
                 ctx.report.error("WDV-WF-005", f"Titre anglais non verrouillé avant production française : {n.get('id')}", path=ctx.core_paths()["registry"])
