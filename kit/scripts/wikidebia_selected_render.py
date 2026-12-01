@@ -13,6 +13,8 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 from typing import Mapping
 
@@ -168,6 +170,29 @@ def build_pages(applied: Path, french_baselines: Mapping[str, bytes]) -> tuple[l
     return rows, files, obligations
 
 
+def _verify_preview(project_root: Path, applied: Path, preview: Path, expected_sha: str) -> None:
+    validator = project_root / "validator" / "src"
+    module = validator / "wikidebia_validator/selected_render.py"
+    if not module.is_file():
+        raise RenderError("Independent selective render validator missing")
+    python = project_root / ".venv/bin/python"
+    if not python.is_file():
+        python = Path(sys.executable)
+    # Isolated execution prevents another checkout on PYTHONPATH from
+    # satisfying the check using a different validator.
+    runner = "import sys,runpy; sys.path.insert(0,sys.argv.pop(1)); runpy.run_module('wikidebia_validator.selected_render',run_name='__main__')"
+    result = subprocess.run([str(python), "-I", "-B", "-c", runner, str(validator),
+                             "--applied", str(applied), "--preview", str(preview)],
+                            capture_output=True, text=True, check=False)
+    if result.returncode:
+        raise RenderError("Independent selective render validation failed: " + result.stderr[-2500:])
+    verified = json.loads(result.stdout)
+    if (verified.get("status") != "verified_selected_render_preview"
+            or verified.get("preview_sha256") != expected_sha
+            or verified.get("publication_authorized") is not False):
+        raise RenderError("Independent render validator returned an unexpected result")
+
+
 def render_preview(project_root: Path, debate_id: str, work_id: str,
                    confirm_review_sha256: str) -> dict:
     project_root = project_root.expanduser().resolve()
@@ -212,6 +237,7 @@ def render_preview(project_root: Path, debate_id: str, work_id: str,
             for rel, raw in {**files, **{"baseline/" + _page_path("fr", pid): raw for pid, raw in baselines.items()}}.items():
                 if (target / rel).read_bytes() != raw:
                     raise RenderError("Existing render preview has changed")
+            _verify_preview(project_root, applied, target, plan["preview_sha256"])
         else:
             temp = Path(tempfile.mkdtemp(prefix=".selective-render-preview-", dir=workspace))
             try:
@@ -220,6 +246,7 @@ def render_preview(project_root: Path, debate_id: str, work_id: str,
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(raw)
                 write_json(temp / PLAN_NAME, plan)
+                _verify_preview(project_root, applied, temp, plan["preview_sha256"])
                 if full_tree_sha256(applied) != tree:
                     raise RenderError("Applied translation changed during preview")
                 os.replace(temp, target)
@@ -230,7 +257,8 @@ def render_preview(project_root: Path, debate_id: str, work_id: str,
         return {"status": "selected_render_preview", "path": relative_to_project(target, project_root),
                 "preview_sha256": plan["preview_sha256"], "pages": len(rows),
                 "french_links_added": sum(r["action"] == "interlanguage_only" for r in rows),
-                "reused_english_pages": len(obligations), "publication_authorized": False}
+                "reused_english_pages": len(obligations), "independent_validation": "passed",
+                "publication_authorized": False}
 
 
 def main(argv=None):
