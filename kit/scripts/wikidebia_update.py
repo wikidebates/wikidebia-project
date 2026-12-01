@@ -4832,8 +4832,12 @@ class PlanExecutor:
         if not has_mutation and not allow_no_changes:
             raise PlanConflict("Écriture de l’état publié interdite : aucune opération exécutable n’a été appliquée")
 
+        from wikidebia_translation_scope import publication_population
+        selected = publication_population(self.corpus_root, self.manifest)
         previous_state: dict[tuple[str, str], StatePage] = {}
-        if preserve_pending_deletes:
+        if selected is not None and any(operations.get(k) for k in ("delete", "redirect", "move", "create")):
+            raise PlanConflict("Inventaire sélectif : opération hors ajout interlangue")
+        if preserve_pending_deletes and selected is None:
             inventory_root = self.config.get("state_inventory_root")
             resolved_inventory_root = self._resolve(inventory_root) if inventory_root else None
             previous_state, _ = StateResolver(
@@ -4857,7 +4861,7 @@ class PlanExecutor:
                 pending = [
                     (page_id, prior)
                     for (prior_language, page_id), prior in previous_state.items()
-                    if preserve_pending_deletes
+                    if preserve_pending_deletes and selected is None
                     and prior_language == language
                     and page_id not in active_ids
                     and (language, page_id) in pending_delete_ids
@@ -4899,7 +4903,7 @@ class PlanExecutor:
                         "status": "published",
                     })
 
-                if preserve_pending_deletes:
+                if preserve_pending_deletes and selected is None:
                     for page_id, prior in pending:
                         exists, revision_id, remote_text = observed[prior.title]
                         if not exists or revision_id is None or sha_text(remote_text) != prior.content_sha256:
@@ -4913,6 +4917,14 @@ class PlanExecutor:
                             "status": "pending_delete",
                         })
 
+                if selected is not None:
+                    from wikidebia_selected_publication import preserve_prior_inventory
+                    prior_path = self.state_dir / self.debate_id / language / "latest.json"
+                    if prior_path.is_symlink():
+                        raise PlanConflict("Inventaire publié antérieur non sûr")
+                    prior = load_json(prior_path) if prior_path.is_file() else None
+                    pages = preserve_prior_inventory(prior, pages, debate_id=self.debate_id,
+                                                     language=language, selected_ids=selected["publication_ids"][language])
                 state: dict[str, Any] = {
                     "state_version": STATE_VERSION,
                     "debate_id": self.debate_id,
