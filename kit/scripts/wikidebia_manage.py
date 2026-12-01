@@ -2048,7 +2048,16 @@ def workflow_reconcile(root: Path, debate_id: str, *, work_id: str | None = None
 
 def corpus_workspace_render(
     root: Path, debate_id: str, *, work_id: str, confirm_translation_sha256: str,
+    preview_selection: bool = False,
 ) -> int:
+    if preview_selection:
+        script = root / "kit" / "scripts" / "wikidebia_selected_render.py"
+        if not script.is_file():
+            raise ManagementError("Outil de prévisualisation sélective absent du kit")
+        command = [python_command(root), str(script), "--project-root", str(root),
+                   "--debate-id", debate_id, "--work-id", work_id,
+                   "--confirm-review-sha256", confirm_translation_sha256]
+        return run(command, cwd=root, check=False).returncode
     script = root / "kit" / "scripts" / "wikidebia_render.py"
     if not script.is_file():
         raise ManagementError("Outil de rendu bilingue déterministe absent du kit")
@@ -3077,6 +3086,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Empreinte exacte de la revue de traduction verrouillée",
     )
 
+    corpus_render_parser.add_argument("--preview-selection", action="store_true",
+        help="Produire uniquement les pages du périmètre anglais sélectionné, sans corpus publiable")
+
     corpus_release_parser = sub.add_parser(
         "corpus-workspace-release",
         help="Sceller le rendu bilingue en corpus local installable sans accès distant",
@@ -3661,9 +3673,10 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if args.command == "corpus-workspace-render":
+        options = {"preview_selection": True} if args.preview_selection else {}
         return corpus_workspace_render(
             root, args.debate_id, work_id=args.work_id,
-            confirm_translation_sha256=args.confirm_translation_sha256,
+            confirm_translation_sha256=args.confirm_translation_sha256, **options,
         )
 
     if args.command == "corpus-workspace-release":
