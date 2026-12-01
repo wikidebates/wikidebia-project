@@ -443,6 +443,43 @@ jusqu'à la revue explicite ; l'empreinte du nouvel aperçu doit toujours
 être confirmée. Aucune mémoire n'autorise une traduction, un déplacement,
 une suppression, un lien interlangue ou une publication.
 
+## Révision explicite d'un périmètre scellé (avant préparation anglaise)
+
+Un périmètre différé, sélectif ou exhaustif peut être révisé sans refaire
+les revues françaises. Partir de la revue courante dans
+`reviews/en/translation_scope_receipt.json` (champ `review`), la copier
+dans un fichier indépendant et modifier les décisions nécessaires.
+La commande suivante produit le différentiel et son empreinte, sans
+modifier le Work ni solliciter les wikis :
+
+```sh
+./wikidebia corpus-workspace-translation-relevance DEBAT --work-id WORK \
+  --review NOUVELLE_REVUE.json --previous-scope-sha256 EMPREINTE_SCOPE_ACTIF \
+  --revision-reason "Intérêt comparatif réévalué"
+```
+
+Le résultat distingue les pages, occurrences, relations et unités à
+traduire ajoutées, retirées ou conservées. Pour appliquer, reprendre
+exactement cette commande en ajoutant
+`--confirm-revision-sha256 EMPREINTE_REVISION`. Un changement de revue,
+de motif ou de périmètre actif invalide la confirmation.
+
+L'ancien et le nouveau reçu sont conservés dans
+`reviews/en/history/scope-revision.<empreinte>.json`. La chaîne complète
+est vérifiée lors de la reprise du périmètre. Une interruption après
+l'installation du marqueur de révision en cours interdit toute préparation
+anglaise ; rejouer la même commande confirmée pour achever l'opération.
+Aucune révision ne retire des pages ou liens distants. La mémoire de
+pertinence conserve les décisions successives comme observations, avec
+signalement des divergences.
+
+Cette première procédure est limitée aux Works avant préparation anglaise.
+Si un brouillon anglais, une preuve documentaire en cours de traitement,
+une copie appliquée ou un plan de publication existe, elle ne le régénère
+pas et ne le supprime pas. La révision différentielle après démarrage
+anglais nécessite un raccordement complémentaire préservant les preuves,
+les travaux approuvés et les barrières de publication.
+
 ## Raccordements restant à réaliser avant activation
 
 - Le chemin CLI expérimental réutilise les vérifications existantes du
@@ -453,7 +490,7 @@ une suppression, un lien interlangue ou une publication.
   `prepare_review` et les recherches de citations. Le plan sélectif alimente
   maintenant le brouillon local, les unités, le vocabulaire, la mémoire et
   les instantanés du résolveur. Raccorder les autres modes de revue et
-  prévoir la révision explicite du périmètre avant finalisation.
+  prévoir la révision différentielle du périmètre après préparation anglaise ; la révision avant préparation est raccordée.
   Les déplacements et re-sélections primaires sont déjà représentés et
   vérifiés dans la projection expérimentale.
 - Revoir le contrat des relations de page réutilisée et la protection des
