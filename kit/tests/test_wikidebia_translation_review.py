@@ -1866,7 +1866,8 @@ def test_standalone_argument_review_and_convergence_use_real_french_checkpoint(t
     listing = worklist.build_worklist(project, "debat_test", work_id)
     assert listing["debate"] is None
     assert listing["counts"]["arguments_total"] == 1
-    assert not listing["publication_supported"]
+    assert listing["publication_supported"]
+    assert listing["publication_requires_paired_authorization"]
     payload = packet.build_packet(project, "debat_test", work_id, draft["review_units"][0]["id"])
     assert [row["id"] for row in payload["arguments"]] == ["A0001"]
     assert payload["relation_labels"] == []
@@ -1927,7 +1928,7 @@ def test_standalone_argument_review_and_convergence_use_real_french_checkpoint(t
     monkeypatch.setattr(renderer, "_verify_preview", verify_preview)
     monkeypatch.setattr(comparison, "_verify_preview", verify_preview)
     status = workspace_status.summarize_workspace(project, "debat_test", work_id)
-    assert status["next_action"] == "render_standalone_preview"
+    assert status["next_action"] == "render_standalone_canonical"
     rendered = renderer.render_preview(project, "debat_test", work_id, sealed["review_sha256"])
     assert rendered["pages"] == 3 and not rendered["publication_authorized"]
     assert renderer.render_preview(project, "debat_test", work_id, sealed["review_sha256"]) == rendered
@@ -1938,7 +1939,7 @@ def test_standalone_argument_review_and_convergence_use_real_french_checkpoint(t
     assert [row["page_id"] for row in plan["reused_page_obligations"]] == ["A0004"]
     assert plan["reused_page_obligations"][0]["required_relations"] == []
     status = workspace_status.summarize_workspace(project, "debat_test", work_id)
-    assert status["next_action"] == "compare_standalone_preview"
+    assert status["next_action"] == "render_standalone_canonical"
     reads = []
 
     class Client:
@@ -1958,14 +1959,67 @@ def test_standalone_argument_review_and_convergence_use_real_french_checkpoint(t
         ("en", {row["title"] for row in plan["pages"] if row["language"] == "en"} | {"Existing English argument"}),
         ("fr", {row["title"] for row in plan["pages"] if row["language"] == "fr"}),
     ]
-    import wikidebia_render as canonical
-    with pytest.raises(canonical.RenderError, match="Standalone canonical release is not enabled"):
-        canonical.render_workspace(project, "debat_test", work_id, sealed["review_sha256"])
-    assert not (workspace / "rendered-copy").exists()
-    assert common.full_tree_sha256(source) == before
     # Even a recomputed plan digest cannot conceal an extra debate.
-    plan["pages"].append({**plan["pages"][0], "page_id": "debate"})
-    plan["preview_sha256"] = _digest({k:v for k,v in plan.items() if k != "preview_sha256"})
-    common.write_json(preview_dir / renderer.PLAN_NAME, plan)
+    forged = json.loads(json.dumps(plan))
+    forged["pages"].append({**plan["pages"][0], "page_id": "debate"})
+    forged["preview_sha256"] = _digest({k:v for k,v in forged.items() if k != "preview_sha256"})
+    common.write_json(preview_dir / renderer.PLAN_NAME, forged)
     with pytest.raises(RelevanceValidationError, match="incorrect rendered page coverage"):
         validate_render_preview(context(), preview_dir)
+    common.write_json(preview_dir / renderer.PLAN_NAME, plan)
+
+    # Reuse the canonical package and release engine; full French output is
+    # archival, not a population of remote publication candidates.
+    from test_wikidebia_render import approve_fixture_placements
+    from test_wikidebia_release import writing_validator
+    from wikidebia_validator.selected_render import verify_canonical_render
+    from wikidebia_validator.batches import validate_batches
+    from wikidebia_validator.files import validate_files
+    from wikidebia_validator.workflow import validate_workflow
+    import wikidebia_render as canonical
+    import wikidebia_release as releaser
+    approve_fixture_placements(workspace)
+    monkeypatch.setattr(canonical, "_run_validator", writing_validator)
+    monkeypatch.setattr(releaser, "_run_validator", writing_validator)
+    canonical_result = canonical.render_workspace(project, "debat_test", work_id, sealed["review_sha256"])
+    assert canonical_result["status"] == "bilingual_rendered"
+    rendered_copy = workspace / "rendered-copy"
+    assert canonical_result["pages"] == 6
+    assert not (rendered_copy / "output/en/debate").exists()
+    checked = PackageContext(rendered_copy, Report("test", str(rendered_copy), ["all"]))
+    assert verify_canonical_render(checked)["status"] == "verified_selected_canonical_render"
+    validate_batches(checked)
+    validate_files(checked)
+    validate_workflow(checked)
+    assert checked.report.errors == 0, [finding.message for finding in checked.report.findings]
+    for pid in ("debate", "A0002", "A0003"):
+        path = "debate/debate.wiki" if pid == "debate" else f"arguments/{pid}.wiki"
+        assert (rendered_copy / "output/fr" / path).read_bytes() == (
+            rendered_copy / "provenance/fr-selected-render" / path).read_bytes()
+    assert common.full_tree_sha256(source) == before
+    status = workspace_status.summarize_workspace(project, "debat_test", work_id)
+    assert status["next_action"] == "release_selected_canonical"
+    released = releaser.release_workspace(project, "debat_test", work_id, canonical_result["rendered_copy_tree_sha256"])
+    assert released["status"] == "release_ready" and not released["publication_started"]
+    release_copy = workspace / "release-copy"
+    manifest = common.load_json(release_copy / "manifest.json")
+    population = scope.publication_population(release_copy, manifest)
+    assert population["publication_ids"] == {"fr": {"A0001", "A0004"}, "en": {"A0001"}}
+    assert population["reused_ids"] == {"A0004"}
+    remote_input = common.load_json(release_copy / "release/remote_comparison_input.json")
+    assert remote_input["translation_scope"] == scope.publication_binding(population)
+    assert {(p["language"], p["page_id"]) for p in remote_input["pages"]} == {
+        ("fr", "A0001"), ("fr", "A0004"), ("en", "A0001")}
+    assert manifest["publication_gate"]["remote_write_authorized"] is False
+    assert verify_canonical_render(PackageContext(release_copy, Report("test", str(release_copy), ["all"])))["status"] == "verified_selected_canonical_render"
+    from wikidebia_final_publication import publish_final_release, FinalPublicationError
+    with pytest.raises(FinalPublicationError, match="préflight signé obligatoire"):
+        publish_final_release(project, "debat_test", work_id, release_copy)
+    from wikidebia_selected_publication import verify_selected_transaction, SelectedPublicationError
+    with pytest.raises(SelectedPublicationError, match="paired final configuration"):
+        verify_selected_transaction(project, release_copy, project / "generic-config.json", {}, {}, language="en")
+    # Archiving the French Debate must not authorize its publication.
+    remote_input["pages"].append(next(p for p in manifest["pages"] if p["page_type"] == "debate"))
+    common.write_json(release_copy / "release/remote_comparison_input.json", remote_input)
+    with pytest.raises(RelevanceValidationError, match="remote candidates differ"):
+        verify_canonical_render(PackageContext(release_copy, Report("test", str(release_copy), ["all"])))
