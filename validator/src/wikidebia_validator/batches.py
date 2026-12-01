@@ -5,7 +5,7 @@ from typing import Any
 
 from .graph import state_at_least, structural_sha256
 from .package import PackageContext
-from .translation import english_translation_deferred, reuses_existing_english_page
+from .translation import english_translation_deferred, reuses_existing_english_page, selected_english_population
 
 
 def collect_batches(ctx: PackageContext) -> dict[str, dict[str, Any]]:
@@ -85,10 +85,27 @@ def validate_batches(ctx: PackageContext) -> None:
             if actual != aggregate_hash:
                 ctx.report.error("WDV-FS-003", f"Empreinte de l'agrégat incorrecte pour {bid}", path=aggregate, details={"declared": aggregate_hash, "computed": actual})
 
+    selection = selected_english_population(ctx)
     english_deferred = english_translation_deferred(manifest)
     for lang in ("fr", "en"):
         if lang == "en" and english_deferred:
             continue
+        if lang == "en" and selection is not None:
+            extra = sorted(set(ownership[lang]) - selection["translated"])
+            if extra:
+                ctx.report.error("WDV-BAT-003", "Lots anglais hors périmètre approuvé", details={"node_ids": extra})
+            target = ctx.load_json("data/en_argument_graph.json", required=True)["graph"]
+            roots = {r["node_id"] for r in target["occurrences"] if r["parent_occurrence_id"] is None}
+            for bid, batch in batches.items():
+                if batch.get("language") != "en" or batch.get("status") in {"obsolete", "failed"}:
+                    continue
+                owned = set(batch.get("node_ids") or [])
+                if set(batch.get("root_node_ids") or []) != owned & roots:
+                    ctx.report.error("WDV-BAT-004", f"Racines anglaises divergentes pour {bid}")
+                if not set(batch.get("dependency_node_ids") or []) <= selection["selected"] - owned:
+                    ctx.report.error("WDV-BAT-004", f"Dépendance anglaise hors périmètre pour {bid}")
+                if (batch.get("inputs") or {}).get("structural_sha256") != (ctx.load_json("data/en_argument_graph.json") or {}).get("graph_sha256"):
+                    ctx.report.error("WDV-BAT-005", f"Empreinte du graphe anglais divergente pour {bid}")
         for nid, owners in ownership[lang].items():
             if len(owners) > 1:
                 ctx.report.error("WDV-BAT-002", f"Le nœud {nid} appartient à plusieurs lots {lang}", details={"batches": owners})
@@ -98,6 +115,8 @@ def validate_batches(ctx: PackageContext) -> None:
                 nid for nid, node in nodes.items()
                 if lang != "en" or not reuses_existing_english_page(node)
             }
+            if lang == "en" and selection is not None:
+                expected_nodes = set(selection["translated"])
             missing = sorted(expected_nodes - set(ownership[lang]))
             if missing:
                 ctx.report.error("WDV-BAT-003", f"Nœuds actifs non couverts par les lots {lang}", details={"node_ids": missing})
