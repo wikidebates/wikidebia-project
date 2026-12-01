@@ -510,6 +510,59 @@ copie appliquée bloque cette procédure. Les mises à jour de pages déjà
 publiées et les autres révisions différentielles exigent un traitement
 distinct.
 
+## Traduction autonome d'une ou plusieurs pages Argument
+
+Pour demander des traductions de pages sans traduction du débat source
+ni insertion de leurs occurrences, utiliser les identifiants des pages
+dans un Work français déjà verrouillé et normalisé :
+
+```sh
+./wikidebia corpus-workspace-translation-relevance DEBAT --work-id WORK \
+  --standalone-page-ids A0003 A0017
+```
+
+Le débat est ici une identité de provenance, non un objet à traduire.
+L'aperçu liste les pages à traduire et les équivalences déjà connues,
+les occurrences françaises et les relations sortantes non reprises.
+Il ne crée ni racine artificielle, ni relation anglaise, ni décision
+d'exclusion éditoriale des autres pages. Copier le champ `review` dans
+un fichier JSON, passer `reviewed_all` à vrai après vérification de la
+sélection, puis utiliser le même circuit `--review` et
+`--confirm-preview-sha256` que pour la sélection d'un débat.
+
+Le reçu est lié aux mêmes verrous français et preuves de normalisation.
+Les pages anglaises attestées équivalentes restent en réutilisation
+seule ; une identité anglaise connue mais insuffisamment attestée est
+bloquante. Aucune réécriture de page déjà publiée n'est autorisée.
+
+La préparation ordinaire (`corpus-workspace-translation --prepare`)
+vérifie publiquement les seules révisions françaises demandées, avec
+un cache distinct de celui du débat entier. Le brouillon ne comporte
+aucun objet Debate ; ses unités, termes et recherches documentaires
+portent seulement sur les arguments à traduire. La mémoire de traduction
+et les preuves de citations sont réutilisables par les mécanismes
+ordinaires. Les demandes autonomes ne fabriquent pas de décisions de
+pertinence dans la mémoire inter-chantiers.
+
+Les validations ordinaires des arguments, du vocabulaire et des sources,
+de même que les deux passes sémantiques, sont réutilisées. Le contrôle
+statistique portant sur les jeux de mots-clés d'un débat entier n'est
+pas calculé sur un lot autonome. Les contrôles par page restent requis.
+
+**Frontière actuelle :** la finalisation et la convergence locales sont
+raccordées, pas encore l'application, le rendu et la publication
+autonomes. Le kit refuse l'application comme débat bilingue. La reprise
+n'incite pas à publier un débat fictif. Une reprise orchestrée exige
+des checkpoints français déjà enregistrés ; elle ne doit pas republier
+le débat pour satisfaire la demande autonome. Les relations sortantes
+ou les insertions dans un débat anglais doivent faire l'objet d'une
+revue distincte avant publication. Aucun lien interlangue n'est écrit
+par ce parcours.
+
+Ce premier mode requiert un Work source français existant, même si
+aucune autre page de ce Work n'est traduite. L'entrée directe à partir
+de titres de pages françaises hors Work reste à raccorder.
+
 ## Raccordements restant à réaliser avant activation
 
 - Le chemin CLI expérimental réutilise les vérifications existantes du
@@ -524,8 +577,7 @@ distinct.
   Les déplacements et re-sélections primaires sont déjà représentés et
   vérifiés dans la projection expérimentale.
 - Revoir le contrat des relations de page réutilisée et la protection des
-  pages déjà publiées. Prévoir la traduction autonome d'une ou plusieurs pages
-  et l'insertion indépendante d'une relation dans une page anglaise existante.
+  pages déjà publiées. La traduction autonome locale est raccordée jusqu'à la convergence ; compléter son application, son rendu et sa publication, ainsi que l'insertion indépendante d'une relation dans une page anglaise existante.
 - La finalisation locale, les passes de convergence et les verrous appliqués
   sont liés au graphe approuvé. La capacité de manifeste et la vérification
   bilingue pré-rendu sont déclarées. Le même moteur de pages alimente
