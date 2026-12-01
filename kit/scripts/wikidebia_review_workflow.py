@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import collections
 import datetime as dt
 import hashlib
 import json
@@ -1683,7 +1684,7 @@ def _documentary_plan(workspace, state, review, preparation):
     if not PORTABLE_ACTIVE or not preparation:
         return None
     known = preparation.get("known_correspondence_hashes") or {}
-    if "portable_reuse" not in preparation and not known:
+    if "portable_reuse" not in preparation and "documentary_candidate_hashes" not in preparation and not known:
         return None
     _, rows = _documentary_draft_rows(review)
     withdrawn = {r.get("citation_id") for r in review.get("published_quote_withdrawals") or []}
@@ -1985,6 +1986,13 @@ def _merge_expanded_quote_preparation(previous, fresh):
     # Keep both exact reports and their proof hashes; this summary is only
     # a documentary allowlist, never a new evidence or publication receipt.
     combined["candidates"] = len(combined["candidate_hashes"])
+    for key in ("eligible_occurrences", "receipt_lookup_occurrences",
+                "correspondence_search_requested_occurrences", "revalidated_candidates",
+                "fresh_audit_requests", "retrieval_requests"):
+        if key in previous or key in fresh:
+            combined[key] = previous.get(key, 0) + fresh.get(key, 0)
+    combined["states"] = dict(collections.Counter(previous.get("states") or {})
+                              + collections.Counter(fresh.get("states") or {}))
     combined["expansion_waves"] = [*(previous.get("expansion_waves") or []), copy.deepcopy(fresh)]
     return combined
 
