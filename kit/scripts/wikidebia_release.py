@@ -84,6 +84,11 @@ def _assert_rendered_copy(workspace: Path, meta: Mapping[str, Any], confirmed: s
     if render_lock.get("status") != "rendered_and_validated":
         raise ReleaseError("Le verrou de rendu n’atteste pas un rendu validé")
     manifest = load_json(path / "manifest.json", "manifest du rendu")
+    from wikidebia_translation_scope import APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH
+    if ((manifest.get("editorial_controls") or {}).get("translation_scope_application")
+            or any((path / rel).exists() for rel in (APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH,
+                                                       "data/en_selected_render.json"))):
+        raise ReleaseError("La publication canonique sélective n’est pas encore activée")
     if manifest.get("global_status") != "bilingual_validated":
         raise ReleaseError("Le rendu source n’est pas bilingual_validated")
     final_report = load_json(path / "reports/final_validation.json", "validation finale du rendu")
