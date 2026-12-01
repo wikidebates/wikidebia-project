@@ -1228,6 +1228,17 @@ def _translation_risk_profile(fr_meta: Mapping[str, Any], fr_content: Mapping[st
     return {"score": score, "level": level, "recommended_unit_size": unit, "factors": factors}
 
 
+def _blank_vocabulary_entry(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "concept_id": row.get("concept_id"), "fr": row.get("fr"), "en": row.get("en") or "", "definition_en": "",
+        "kind": row.get("kind"), "capitalization_policy": row.get("capitalization_policy"),
+        "capitalization_verified": False, "capitalization_rationale_en": "",
+        "status": "pending", "idiomatic_equivalent": False, "same_concept": False,
+        "reviewer": "", "reviewed_at": None, "note": "",
+        "usages": copy.deepcopy(row.get("usages") or []),
+    }
+
+
 def _build_translation_review_units(argument_rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     units: list[dict[str, Any]] = []
     current: list[dict[str, Any]] = []
@@ -1370,17 +1381,7 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
         "french_metadata_review_sha256": metadata_lock.get("review_sha256"),
         "french_content_review_sha256": content_lock.get("review_sha256"),
         "section_mapping": copy.deepcopy(SECTION_MAP),
-        "vocabulary": [
-            {
-                "concept_id": row.get("concept_id"), "fr": row.get("fr"), "en": row.get("en") or "", "definition_en": "",
-                "kind": row.get("kind"), "capitalization_policy": row.get("capitalization_policy"),
-                "capitalization_verified": False, "capitalization_rationale_en": "",
-                "status": "pending", "idiomatic_equivalent": False, "same_concept": False,
-                "reviewer": "", "reviewed_at": None, "note": "",
-                "usages": copy.deepcopy(row.get("usages") or []),
-            }
-            for row in vocabulary.get("entries") or []
-        ],
+        "vocabulary": [_blank_vocabulary_entry(row) for row in vocabulary.get("entries") or []],
         "debate": _blank_debate(metadata_lock.get("debate") or {}, content_lock.get("debate") or {}),
         "arguments": [],
         "review_units": [],
