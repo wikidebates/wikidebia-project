@@ -414,6 +414,35 @@ les libellés, les collisions de titres, les usages documentaires et les
 empreintes du périmètre. Elle ne remplace pas les contrôles de fidélité du
 contenu ou les deux passes sémantiques.
 
+## Mémoire de pertinence entre chantiers
+
+Le scellement du périmètre enregistre localement les décisions explicites,
+ainsi que l'inclusion par défaut des pages et occurrences retenues.
+Une exclusion d'occurrence ou de débat ne fabrique jamais une exclusion
+intrinsèque de page. Les empreintes de page ne dépendent pas des identifiants
+locaux de noeud ou de Work ; celles des occurrences lient aussi le débat,
+le chemin des parents, les relations, la fratrie, les enfants et les autres
+placements de la même page. Un changement des valeurs françaises pertinentes
+ou du contexte fait manquer la correspondance. Les empreintes documentaires
+sont volontairement conservatrices.
+
+La mémoire reste dans `.state/translation-relevance-memory/v1/`, hors Git
+et hors corpus publiable. Les décisions sont conservées sous forme d'objets
+immuables adressés par empreinte, sans écrasement par une décision ultérieure.
+Une divergence entre décisions retrouvées est signalée et ne donne lieu à
+aucune présélection automatique. Une mémoire endommagée ne dispense d'aucune
+revue et ne bloque pas une sélection autrement valide.
+
+Le handoff ordinaire indique `memory_hints_path`, qui pointe sur
+`audits/en_relevance_memory.json`. Les correspondances exactes peuvent
+préremplir un nouveau brouillon si leur combinaison respecte les invariants
+du graphe. En cas d'incompatibilité, les propositions restent consultables
+dans ce rapport, sans modifier le brouillon. Une reprise ne relit pas la
+mémoire et n'écrase pas les choix déjà saisis. `reviewed_all` reste faux
+jusqu'à la revue explicite ; l'empreinte du nouvel aperçu doit toujours
+être confirmée. Aucune mémoire n'autorise une traduction, un déplacement,
+une suppression, un lien interlangue ou une publication.
+
 ## Raccordements restant à réaliser avant activation
 
 - Le chemin CLI expérimental réutilise les vérifications existantes du
