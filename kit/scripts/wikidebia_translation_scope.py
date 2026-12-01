@@ -239,21 +239,22 @@ def prepare_scope_handoff(project_root: Path, debate_id: str, work_id: str) -> d
             write_json(workspace / "workspace.json", meta)
         if not context_path.exists():
             write_json(context_path, envelope["context"])
-        from wikidebia_relevance_memory import hints, seed_review
-        try:
-            memory_hints = hints(project_root, inputs)
-            memory_hints["status"] = "available"
-            draft = seed_review(envelope["review"], memory_hints, inputs)
-        except (OSError, ValueError, KeyError, TypeError, RuntimeError, AttributeError) as exc:
-            memory_hints = {"status": "unavailable", "reason": str(exc),
-                            "review_required": True, "publication_authorized": False}
-            draft = envelope["review"]
-        # Never overwrite a partially reviewed draft when reopening a handoff.
-        memory_hints["prefilled_new_draft"] = (not review_path.exists() and draft != envelope["review"])
+        # Reopening an existing handoff does not rescan the cache, change its
+        # recorded suggestions, or overwrite the editor's draft.
         if not memory_path.exists() or not review_path.exists():
+            from wikidebia_relevance_memory import hints, seed_review
+            try:
+                memory_hints = hints(project_root, inputs)
+                memory_hints["status"] = "available"
+                draft = seed_review(envelope["review"], memory_hints, inputs)
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError, AttributeError) as exc:
+                memory_hints = {"status": "unavailable", "reason": str(exc),
+                                "review_required": True, "publication_authorized": False}
+                draft = envelope["review"]
+            memory_hints["prefilled_new_draft"] = (not review_path.exists() and draft != envelope["review"])
             write_json(memory_path, memory_hints)
-        if not review_path.exists():
-            write_json(review_path, draft)
+            if not review_path.exists():
+                write_json(review_path, draft)
         review_relative = review_path.relative_to(project_root).as_posix()
         command = f"./wikidebia corpus-workspace-translation-relevance {debate_id} --work-id {work_id}"
         # Quote the local path in case the project/workspace path includes spaces.
