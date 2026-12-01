@@ -700,16 +700,67 @@ pas un paquet déjà matérialisé et ne produit aucun fichier français à
 publier. Ce contrôle hors ligne vérifie la cohérence des preuves
 archivées, non leur authenticité distante actuelle.
 
-**Frontière actuelle :** le paquet d'insertion n'est pas un corpus
-installable ni une release autorisée. La publication finale bilingue
-exige encore une baseline anglaise vide avant première publication.
-Elle ne peut donc pas servir telle quelle à une mise à jour ultérieure
-d'une page déjà publiée. Il faut raccorder le paquet au traitement
-d'une baseline anglaise existante, avec approbation explicite et
-conservation de l'état publié antérieur, sans simuler une nouvelle
-traduction ni affaiblir les gardes de première publication. Restent
-également à traiter les transclusions indirectes et l'insertion
-d'un argument pas encore traduit.
+### Publication sur un état anglais déjà attesté
+
+Le paquet d'insertion ne constitue toujours pas un corpus installable.
+Il est pris en charge par une transaction de mise à jour ciblée qui
+réutilise le moteur `GenericPublisher`, son plan, ses contrôles
+d'identité, de révision et de balises, son journal et sa reprise.
+Les gardes du premier parcours bilingue et l'interdiction des
+mutations anglaises par reprise générique restent inchangées.
+
+Préparer d'abord le préflight en lecture seule :
+
+```sh
+./wikidebia corpus-workspace-occurrence-insertion DEBAT --work-id WORK \
+  --publication-from-preview-sha256 EMPREINTE_APERCU
+```
+
+La commande exige un état anglais publié et scellé dans
+`.state/published/DEBAT/en/latest.json`, contenant exactement
+l'identité et la révision initiale du parent à modifier. Elle vérifie
+à nouveau le paquet, les dépendances publiques, la révision du parent,
+l'identité MediaWiki, les droits et la balise. Elle prépare un unique
+plan de mise à jour (pas de création, de suppression ou d'écriture
+française) et restitue un `preflight_sha256`.
+
+Après approbation explicite de cette modification précise par le
+propriétaire, exécuter :
+
+```sh
+./wikidebia corpus-workspace-occurrence-insertion DEBAT --work-id WORK \
+  --publication-from-preview-sha256 EMPREINTE_APERCU \
+  --confirm-preflight-sha256 EMPREINTE_PREFLIGHT
+```
+
+L'approbation du premier aperçu n'est pas une autorisation d'écriture.
+La seconde confirmation porte sur le plan exact et l'état anglais
+initial ; la commande ne fabrique pas d'autorisation avant celle-ci.
+La transaction conserve ses preuves dans
+`.state/occurrence-publication/DEBAT/WORK/EMPREINTE_APERCU/`.
+Le moteur existant vérifie les empreintes, refait les contrôles du
+graphe et écrit avec la révision de base du parent. Le résumé précise
+l'addition effectuée ; seule la balise `chatgpt` est appliquée, la
+page n'étant pas une nouvelle traduction.
+
+Le reçu final est produit après vérification de la révision et
+de son prédécesseur, de l'auteur, du résumé et de la balise, puis
+observation anonyme de la page (API et HTML). L'état anglais est
+avancé pour ce seul parent, en préservant les anciennes attestations
+hors périmètre et leur provenance ; l'état français et le corpus
+installé restent inchangés. Reprendre avec la même confirmation en cas
+d'interruption : une écriture déjà effectuée doit être attestée et
+n'est pas répétée.
+
+**Frontière actuelle :** le parcours exige un état anglais signé
+contenant le parent et un Work français verrouillé. Il ne couvre pas
+les parents sans état publié local, ni les transclusions indirectes
+ou l'insertion d'un argument pas encore traduit. Les révisions des
+dépendances distantes ne peuvent pas être vérifiées atomiquement avec
+l'édition MediaWiki. La migration des plans autorisés après changement
+de version du kit reste à raccorder ; une modification de leurs
+empreintes bloque la reprise. La validation CI de ce parcours est
+à confirmer avant activation.
 
 ## Raccordements restant à réaliser avant activation
 
@@ -725,7 +776,7 @@ d'un argument pas encore traduit.
   Les déplacements et re-sélections primaires sont déjà représentés et
   vérifiés dans la projection expérimentale.
 - Revoir le contrat des relations de page réutilisée et la protection des
-  pages déjà publiées. La traduction autonome est raccordée au rendu canonique, à la release et aux contrôles de publication signée pour les sélections comportant de nouvelles traductions ; confirmer un essai de publication intégral simulé ; l'aperçu et le scellement locaux d'une insertion indépendante sont raccordés, le paquet d'insertion local est matérialisé et les gardes du plan signé existant sont raccordées ; la baseline anglaise déjà publiée et la transaction de mise à jour correspondante restent à traiter.
+  pages déjà publiées. La traduction autonome est raccordée au rendu canonique, à la release et aux contrôles de publication signée pour les sélections comportant de nouvelles traductions ; confirmer un essai de publication intégral simulé ; l'aperçu et le scellement locaux d'une insertion indépendante sont raccordés, le paquet d'insertion et la transaction de mise à jour sur état anglais déjà publié sont raccordés au moteur existant ; confirmer les tests et compléter les autres modes d'entrée.
 - La finalisation locale, les passes de convergence et les verrous appliqués
   sont liés au graphe approuvé. La capacité de manifeste et la vérification
   bilingue pré-rendu sont déclarées. Le même moteur de pages alimente
