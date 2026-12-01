@@ -2147,6 +2147,9 @@ def render_workspace(project_root: Path, debate_id: str, work_id: str, confirm_t
     workspace, meta = _load_workspace(project_root, debate_id, work_id)
     _assert_source_unchanged(project_root, debate_id, meta)
     source = _assert_translated_copy(workspace, meta)
+    from wikidebia_translation_scope import SCOPE_PATH
+    if (source / SCOPE_PATH).is_file() and load_json(source / SCOPE_PATH).get("scope") == "standalone":
+        raise RenderError("Standalone canonical release is not enabled; use the local preview")
     translation_lock = load_json(source / "data/en_translation_lock.json", "verrou de traduction")
     expected_review = str(translation_lock.get("review_sha256") or "")
     if not expected_review or confirm_translation_sha256 != expected_review:
