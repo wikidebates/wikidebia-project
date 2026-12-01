@@ -207,13 +207,12 @@ les verrous de contenu et de métadonnées, les deux passes de convergence,
 la normalisation française, les omissions et les liens préservés.
 
 Le manifeste déclare explicitement cette capacité et conserve
-translation_status.en=pending. Le rendu canonique et la publication
-restent bloqués pour les périmètres sélectifs. Une copie de contenu
+translation_status.en=pending jusqu'au rendu. Une copie de contenu
 sélectif verrouillée n'est pas un corpus bilingue prêt à publier.
 
 ## Rendu local du périmètre sélectionné
 
-Après application, utiliser le générateur déterministe en mode aperçu :
+Après application, le générateur déterministe peut produire un aperçu facultatif :
 
 ```sh
 ./wikidebia corpus-workspace-render DEBAT --work-id WORK --preview-selection --confirm-translation-sha256 EMPREINTE
@@ -244,21 +243,56 @@ PYTHONPATH=validator/src python -m wikidebia_validator.selected_render \
 ```
 
 Cet aperçu ne crée pas de manifeste publiable, de lots canoniques ou de
-plan distant. Les obligations concernant les parents anglais réutilisés
-restent à vérifier. Le rendu canonique refuse toujours ce profil jusqu'à
-adaptation de ses consommateurs et des contrôles de publication. Le plan du reçu conserve execute=false : il ne
-constitue pas une autorisation d'exécution ou de publication complète.
+plan distant. Il n'est pas nécessaire de le produire avant le rendu canonique.
+
+## Rendu canonique local
+
+La commande habituelle utilise désormais le même plan de pages sélectionnées :
+
+```sh
+./wikidebia corpus-workspace-render DEBAT --work-id WORK --confirm-translation-sha256 EMPREINTE
+```
+
+Elle construit `rendered-copy/` par le générateur habituel, sans modifier
+`translated-copy/`. Les manifestes, fichiers individuels, agrégats et lots
+français couvrent toujours le corpus français intégral. Les lots anglais
+possèdent uniquement les pages à générer ; leurs racines et leur empreinte
+proviennent du graphe anglais approuvé. Si toutes les pages d'arguments
+retenues sont réutilisées, aucun lot anglais vide n'est créé.
+
+Le fichier `data/en_selected_render.json` lie le plan de pages, le verrou
+de rendu, les deux graphes et les obligations des parents réutilisés.
+Les baselines françaises sont conservées sous `provenance/fr-selected-render/`.
+Seuls les états mécaniques de génération des pages françaises peuvent changer
+dans le registre ; le contenu et les liens historiques exclus restent intacts.
+Les contrôles des fichiers, lots, titres, métadonnées et revues éditoriales
+utilisent la population anglaise vérifiée par le validateur indépendant,
+sans considérer les pages absentes comme des exclusions implicites.
+
+Le statut local bilingue validé est réservé à une réussite des contrôles
+canoniques habituels. Le validateur peut aussi vérifier séparément ce rendu :
+
+```sh
+PYTHONPATH=validator/src python -m wikidebia_validator.selected_render \
+  --canonical --applied CHEMIN_RENDERED_COPY --preview CHEMIN_RENDERED_COPY
+```
+
+La création de release-copy et la publication restent explicitement bloquées.
+Le plan du reçu conserve execute=false : il ne constitue pas une autorisation
+de publication complète.
 Ne pas utiliser cette option sur un chantier de production nécessitant
 immédiatement une publication sélective, ni contourner les verrous.
 L'option n'est pas activée par défaut.
 
-## Comparaison distante de l'aperçu sélectif
+## Comparaison distante du rendu sélectif
 
 ```sh
 ./wikidebia corpus-workspace-remote-compare-selection DEBAT --work-id WORK --confirm-preview-sha256 EMPREINTE_APERCU
 ```
 
-La commande vérifie l'aperçu et les verrous, puis consulte exclusivement
+La commande accepte aussi le rendu canonique avec l'empreinte preview_sha256
+de data/en_selected_render.json, sans refaire un aperçu. Elle vérifie le rendu
+et les verrous, puis consulte exclusivement
 les titres anglais retenus (y compris les pages réutilisées) et les pages
 françaises correspondantes. Elle emploie le lecteur public anonyme existant,
 par lots de 50 titres maximum. Elle n'interroge pas les pages exclues et
@@ -330,11 +364,11 @@ contenu ou les deux passes sémantiques.
   et l'insertion indépendante d'une relation dans une page anglaise existante.
 - La finalisation locale, les passes de convergence et les verrous appliqués
   sont liés au graphe approuvé. La capacité de manifeste et la vérification
-  bilingue pré-rendu sont déclarées. Le rendu local sélectif est implémenté
-  sous forme d'aperçu non publiable. Raccorder le même moteur de pages aux
-  lots, manifestes canoniques et contrôles post-rendu. Les obligations de
-  vérification des parents réutilisés doivent être traitées avant publication. Ne pas filtrer seulement la liste de traduction : cela créerait
-  des incohérences à la publication.
+  bilingue pré-rendu sont déclarées. Le même moteur de pages alimente
+  désormais le rendu canonique, les lots et les manifestes. Confirmer la
+  validation intégrale des corpus représentatifs. La comparaison en lecture
+  seule contrôle les obligations des parents réutilisés ; raccorder ces
+  preuves au plan de publication signé avant toute écriture.
 - Adapter la comparaison et le plan de publication pour qu'une omission
   ne puisse jamais générer de suppression, retrait de lien ou écrasement.
 - Aligner les normes et métadonnées de release, puis exécuter les tests
