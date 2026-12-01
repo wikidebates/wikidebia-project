@@ -20,6 +20,7 @@ from wikidebia_translation_scope import (
 
 REVISION_SCHEMA = "wikidebia-translation-scope-revision-1.0"
 REVISION_MARKER = "translation_scope_revision_sha256"
+PENDING_MARKER = "translation_scope_revision_pending_sha256"
 
 
 def _sha(value):
@@ -93,11 +94,17 @@ def _load_revision(workspace: Path, digest: str) -> dict:
 
 
 def verify_revision_binding(workspace: Path, meta: Mapping, current: dict) -> None:
-    if REVISION_MARKER not in meta:
-        return
-    record = _load_revision(workspace, meta[REVISION_MARKER])
-    if record["successor_receipt"] != current:
-        raise RelevanceError("Active scope diverges from its revision history")
+    digest = meta.get(REVISION_MARKER)
+    seen = set()
+    while digest is not None:
+        if digest in seen:
+            raise RelevanceError("Cyclic scope revision history")
+        seen.add(digest)
+        record = _load_revision(workspace, digest)
+        if record["successor_receipt"] != current:
+            raise RelevanceError("Active scope diverges from its revision history")
+        current = record["previous_receipt"]
+        digest = record["previous_revision_sha256"]
 
 
 def _before_english(workspace: Path, meta: Mapping) -> None:
@@ -141,6 +148,9 @@ def revise_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
         path = _receipt_path(workspace)
         marker = meta.get(SCOPE_MARKER)
         previous_revision = meta.get(REVISION_MARKER)
+        pending = meta.get(PENDING_MARKER)
+        if pending is not None and pending != confirm_revision_sha256:
+            raise RelevanceError("Interrupted scope revision; replay its exact confirmation")
         if not path.is_file() or not _sha(marker):
             raise RelevanceError("No active sealed scope to revise")
         active = _read(path)
@@ -159,7 +169,7 @@ def revise_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
                     or expected != existing
                     or previous != _rebuild(inputs, normalization, work_id, previous)):
                 raise RelevanceError("Confirmed scope revision no longer matches")
-            if marker == successor["receipt_sha256"] and previous_revision == confirm_revision_sha256:
+            if marker == successor["receipt_sha256"] and previous_revision == confirm_revision_sha256 and pending is None:
                 if active != successor:
                     raise RelevanceError("Active successor receipt changed")
                 verify_revision_binding(workspace, meta, active)
@@ -172,6 +182,8 @@ def revise_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
             verify_revision_binding(workspace, meta, previous)
             record = existing
         else:
+            if pending is not None:
+                raise RelevanceError("Pending scope revision journal is missing")
             if marker != previous_scope_sha256:
                 raise RelevanceError("Stale previous scope fingerprint")
             previous = verify_scope(project_root, workspace, meta,
@@ -185,6 +197,13 @@ def revise_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
             raise RelevanceError("Scope revision preview confirmation differs")
         if existing is None:
             write_json(_history_path(workspace, confirm_revision_sha256), record)
+        if pending is None:
+            # The journal alone is an uncommitted immutable proposal. Once the
+            # pending pointer is installed, every ordinary scope reader blocks.
+            pending_meta = dict(meta)
+            pending_meta[PENDING_MARKER] = confirm_revision_sha256
+            pending_meta["workspace_sha256"] = workspace_receipt_hash(pending_meta)
+            write_json(workspace / "workspace.json", pending_meta)
         if active != successor:
             write_json(path, successor)
         # A crash after the previous write leaves a mismatch that verify_scope
@@ -192,6 +211,7 @@ def revise_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
         updated = dict(meta)
         updated[SCOPE_MARKER] = successor["receipt_sha256"]
         updated[REVISION_MARKER] = confirm_revision_sha256
+        updated.pop(PENDING_MARKER, None)
         updated["workspace_sha256"] = workspace_receipt_hash(updated)
         write_json(workspace / "workspace.json", updated)
         _remember_scope(project_root, inputs, successor)
