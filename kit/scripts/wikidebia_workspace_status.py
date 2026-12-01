@@ -301,7 +301,7 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
     project_root = project_root.expanduser().resolve()
     debate_id = validate_debate_id(debate_id)
     work_id = validate_work_id(work_id)
-    _, meta = _load_workspace(project_root, debate_id, work_id)
+    workspace, meta = _load_workspace(project_root, debate_id, work_id)
     status = str(meta.get("status") or "")
     if not status:
         raise WorkspaceStatusError("Statut du workspace absent")
@@ -343,6 +343,30 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
         if (meta.get(key) or {}).get(field)
     }
     next_step = _next_step(meta, debate_id, work_id)
+    from wikidebia_translation_scope import SCOPE_MARKER, REQUIRED_MARKER, SCOPE_PATH, verify_scope
+    if meta.get(SCOPE_MARKER) or meta.get(REQUIRED_MARKER) or (workspace / SCOPE_PATH).exists():
+        from wikidebia_translation_review import _assert_content_copy
+        try:
+            if meta.get(REQUIRED_MARKER) and not meta.get(SCOPE_MARKER) and not (workspace / SCOPE_PATH).exists():
+                next_step = {"action": "complete_translation_relevance_review", "command": None,
+                             "remote_read_possible": False, "remote_write_possible": False,
+                             "note": "Confirmer le périmètre anglais avant toute traduction."}
+            else:
+                receipt = verify_scope(project_root, workspace, meta, _assert_content_copy(workspace, meta))
+                if receipt and receipt["scope"] != "exhaustive":
+                    action = "translation_deferred" if receipt["scope"] == "deferred" else "prepare_selective_draft"
+                    command = None if receipt["scope"] == "deferred" else _command("corpus-workspace-translation", debate_id, work_id, "--prepare")
+                    if receipt["scope"] == "selective" and status == "en_translation_review_ready":
+                        action = "review_selective_draft_units"
+                        command = _command("corpus-workspace-translation-worklist", debate_id, work_id)
+                    next_step = {"action": action, "command": command,
+                                 "remote_read_possible": action == "prepare_selective_draft",
+                                 "remote_write_possible": False,
+                                 "note": "La finalisation sélective et la publication ne sont pas encore activées."}
+        except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
+            next_step = {"action": "repair_translation_scope_evidence", "command": None,
+                         "remote_read_possible": False, "remote_write_possible": False,
+                         "note": str(exc)}
     phase = _phase(status)
     preserved = (meta.get("source_preservation") or {}).get("policy") == PRESERVED_IMPORT_POLICY
     migration_step = _interrupted_migration_step(project_root, debate_id, work_id) if status == "release_ready" else None
