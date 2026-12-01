@@ -71,7 +71,8 @@ def validate_files(ctx: PackageContext) -> None:
         file_rec = rec.get("file") or {}
         page = page_map.get(key)
         generated = generation.get("status") in {"generated", "validated"} or file_rec.get("status") in {"present", "validated"}
-        if key[1] == "en" and selection is not None and key[0] != debate_id and key[0] not in selection["translated"]:
+        if key[1] == "en" and selection is not None and (
+                key[0] not in selection["translated"] and (key[0] != debate_id or selection.get("standalone"))):
             if page:
                 ctx.report.error("WDV-FS-006", f"Page anglaise exclue ou réutilisée générée : {key[0]}", path="manifest.json")
             continue
