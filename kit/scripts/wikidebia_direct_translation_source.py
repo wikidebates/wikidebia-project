@@ -172,7 +172,7 @@ def _verify_review(payload, review):
              "French keyword review coverage differs")
     for row, expected in zip(review["vocabulary"], blank["vocabulary"]):
         _require(isinstance(row, dict) and set(row) == set(expected)
-                 and row["fr"] == expected["fr"] and row["kind"] in KINDS
+                 and row["fr"] == expected["fr"] and isinstance(row["kind"], str) and row["kind"] in KINDS
                  and row["capitalization_policy"] == KINDS[row["kind"]]
                  and row["lexical_form_reviewed"] is True
                  and isinstance(row["note"], str) and row["note"].strip(),
