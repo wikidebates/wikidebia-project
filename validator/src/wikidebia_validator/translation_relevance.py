@@ -416,16 +416,23 @@ def validate_applied_scope(ctx) -> dict | None:
         _require(actual is not None, "missing applied documentary source")
         _require(all(actual.get(key) == row.get(key) for key in ("language", "type", "document_kind")),
                  "incompatible applied documentary source")
-        # A remapped source must denote the same canonical resource.  Different
-        # normalized URL spellings are checked by the existing resource registry.
         if dest != sid:
             _require(sid not in actual_sources, "remapped source still duplicated")
-            original_key = str(row.get("deduplication_key") or "").casefold()
-            actual_key = str(actual.get("deduplication_key") or "").casefold()
-            original_link = (row.get("metadata") or {}).get("link")
-            actual_link = (actual.get("metadata") or {}).get("link")
-            _require((original_key and original_key == actual_key)
-                     or (original_link and original_link == actual_link),
+            from .resource_registry import normalize_doi, normalize_url
+
+            def resource_identity(source):
+                link = (source.get("metadata") or {}).get("link")
+                doi = normalize_doi(link) or normalize_doi(source.get("deduplication_key"))
+                if doi:
+                    return ("doi", doi)
+                url = normalize_url(link)
+                if url:
+                    return ("url", url)
+                key = str(source.get("deduplication_key") or "").strip().casefold()
+                return ("dedup", key) if key else None
+
+            identity = resource_identity(row)
+            _require(identity is not None and identity == resource_identity(actual),
                      "unproved documentary identity remap")
     effective = _remapped_content(reviewed, remap)
     expected_args = _index(effective["arguments"])
