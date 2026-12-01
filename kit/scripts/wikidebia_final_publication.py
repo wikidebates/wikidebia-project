@@ -179,6 +179,14 @@ def _approved_english_updates(corpus_root: Path) -> dict[str, dict[str, Any]]:
             normalized["observed_revision_id"] = successor["observed_revision_id"]
             normalized["observed_sha256"] = successor["observed_sha256"]
         source = corpus_root / row["file_path"]
+        if "occurrence_insertion" in decision:
+            from wikidebia_occurrence_adoption import verify_package_insertion
+            try:
+                if successor is not None:
+                    raise ValueError("Insertion additive : nouvelle revue requise après changement de révision")
+                verify_package_insertion(corpus_root, manifest, row)
+            except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                raise FinalPublicationError("Preuve d'insertion anglaise invalide : " + str(exc)) from exc
         approved[str(row["page_id"])] = {**normalized, "proposed_sha256": sha_text(source.read_text(encoding="utf-8"))}
     if successors:
         raise FinalPublicationError("Révision successeure sans page anglaise adoptée")
