@@ -1311,7 +1311,13 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
         current["french_normalization_receipt_sha256"] = normalization_sha
         write_json(workspace / FRENCH_NORMALIZATION_RECEIPT, normalization)
         write_json(review_path, current)
-        return {"status": "en_translation_review_ready", "debate_id": debate_id, "work_id": work_id, "arguments": len(current.get("arguments") or []), "idempotent": True}
+        return {"status": "en_translation_review_ready", "debate_id": debate_id, "work_id": work_id,
+                "arguments": len(current.get("arguments") or []), "idempotent": True,
+                **({"scope_receipt_sha256": selection["receipt_sha256"],
+                    "selective_draft_only": True,
+                    "excluded_arguments": len(selection["execution_plan"]["excluded_page_ids"]),
+                    "reused_existing_arguments": len(selection["execution_plan"]["reuse_existing_english_ids"])}
+                   if selection else {})}
     if overwrite and (workspace / "translated-copy").exists():
         raise TranslationReviewError("Impossible de régénérer une traduction déjà appliquée")
     if overwrite and review_path.is_file():
