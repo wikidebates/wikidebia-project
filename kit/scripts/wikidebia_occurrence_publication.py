@@ -6,7 +6,6 @@ The owner's separate preflight confirmation authorizes that exact edit only.
 """
 from __future__ import annotations
 
-import copy
 from pathlib import Path
 import re
 
@@ -234,6 +233,11 @@ class ExistingInsertionPublisher(GenericPublisher):
         self.packet_root = packet_root
         self.transaction = transaction
         self.packet, self.insertion_receipt = _packet(root, packet_root)
+        expected_packet, expected_transaction = _paths(
+            root, validate_debate_id(self.packet["debate_id"]), validate_work_id(self.packet["work_id"]),
+            self.packet["occurrence_insertion"]["preview_sha256"])
+        _require(packet_root == expected_packet and transaction == expected_transaction,
+                 "Occurrence publication must use its canonical Work and transaction directories")
         self.public_reader = client if client is not None else _public_client()
         super().__init__(config, adapter, transaction / "english-publication-config.json")
 
@@ -308,6 +312,12 @@ class ExistingInsertionPublisher(GenericPublisher):
                  "Exact existing-English preflight authorization required")
         verify_current_state(self.project_root, self.packet, baseline, plan=plan)
 
+    def _execute_action(self, action, user, summary):
+        baseline, _, plan = _prepared(self)
+        verify_current_state(self.project_root, self.packet, baseline, plan=plan)
+        _require("edit" in self.adapter.user_rights(), "Missing English edit right")
+        return super()._execute_action(action, user, summary)
+
     def _save_published_state(self, language, actions, plan):
         _require(language == "en" and len(actions) == 1, "Unexpected occurrence publication scope")
         baseline, _, _ = _prepared(self)
@@ -322,6 +332,7 @@ class ExistingInsertionPublisher(GenericPublisher):
         public = _read_pages(self.public_reader, "en", [action["title"]])[action["title"]]
         _require(public["revision_id"] == revision and public["text"] == text,
                  "Anonymous public insertion verification differs")
+        self.public_reader.html("en", action["title"])
         if completed:
             _require(_parent_row(current, self.packet)["revision_id"] == revision,
                      "Attested successor revision changed")
