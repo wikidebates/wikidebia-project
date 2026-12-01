@@ -913,6 +913,30 @@ doit restituer exactement les octets français initiaux après retrait de
 la seule insertion. Un lien différent, un commentaire qui serait perdu ou
 une révision modifiée bloque. Aucune page anglaise n'est proposée à l'écriture.
 
-Cet aperçu reste non exécutable. Il ne constitue pas un préflight autorisé,
-un corpus bilingue ni une attestation de publication ; le raccordement au
-publieur et la vérification publique après écriture restent nécessaires.
+Cet aperçu reste non exécutable à lui seul. Il ne constitue pas un préflight
+autorisé, un corpus bilingue ni une attestation de publication. Utiliser le
+parcours distinct de publication ci-dessous.
+
+## Publication autonome des seuls liens interlangues
+
+Après revue des équivalences et génération d'un aperçu exact, préparer le
+préflight de publication avec le même moteur de plans et d'écritures que
+les autres opérations :
+
+```sh
+./wikidebia translation-link-publication --request DEMANDE.json --preview APERCU.json
+./wikidebia translation-link-publication --request DEMANDE.json --preview APERCU.json --confirm-preflight-sha256 SHA_APPROUVE
+```
+
+La première commande ne modifie aucune page. La seconde exige l'autorisation
+explicite du propriétaire portant sur cette empreinte, et vérifie à nouveau
+les révisions avant de la sceller. Le plan ne contient que des pages françaises
+existantes (ajout ou absence de changement) ; le profil ne peut ni créer une
+page, ni écrire en anglais, ni être exécuté par le publieur générique seul.
+Les révisions anglaises et l'accessibilité publique sont contrôlées avant
+chaque opération. La reprise reconnaît une écriture uniquement si son texte,
+sa révision parente, son auteur, son résumé et sa balise correspondent à
+l'action approuvée. Le reçu final exige les révisions authentifiées et publiques
+ainsi que la visibilité du lien dans le HTML français. Il reste dans
+`.state/direct-link-publication/<preview_sha256>/final-receipt.json` : aucun
+inventaire de débat ou état global de corpus n'est créé ou remplacé.

@@ -144,12 +144,19 @@ def preview_links(saved, review, *, client=None):
         client.headers["Cache-Control"] = "no-cache"
     fresh = verify_request(saved, client=client)
     _verify_review(fresh, review)
+    # The API is not the whole public visibility proof. Direct HTML
+    # accessibility is also required, before any future link write.
+    for page in fresh["pages"]:
+        client.html("en", page["candidate_english_title"])
+    return _build_preview(fresh, review)
+
+
+def _build_preview(fresh, review):
+    """Deterministic local delta, separate from observing public visibility."""
+    _verify_review(fresh, review)
     rows = []
     for page in fresh["pages"]:
         title_en = page["candidate_english_title"]
-        # The API is not the whole public visibility proof. Direct HTML
-        # accessibility is also required, before any future link write.
-        client.html("en", title_en)
         before = page["french"]["text"]
         delta = link_delta(before, page["page_type"], title_en)
         after = delta["text"]
@@ -182,6 +189,41 @@ def verify_preview(saved, preview, *, client=None):
     fresh = preview_links(saved, preview["review"], client=client)
     _require(preview == fresh, "Link-only preview changed since review")
     return fresh
+
+
+class _ArchivedPages:
+    """Replay the original observations, never claim they are fresh."""
+    def __init__(self, saved):
+        self.data = {"fr": {}, "en": {}}
+        for row in saved["pages"]:
+            for language, title, observed in (
+                ("fr", row["title_fr"], row["french"]),
+                ("en", row["candidate_english_title"], row["english"]),
+            ):
+                _require(title and title not in self.data[language]
+                         and observed["status"] == "present",
+                         "Invalid archived page identity")
+                self.data[language][title] = {
+                    "exists": True, "redirect": False, "canonical_title": title,
+                    "revision_id": observed["revision_id"], "text": observed["text"],
+                }
+
+    def pages(self, language, titles):
+        return {title: self.data[language][title] for title in titles}
+
+
+def verify_archived_preview(saved, preview):
+    """Verify local semantics after an authorized FR addition changed the source.
+
+    A real public revalidation is still mandatory before authorization, at
+    each write, and at completion. This helper supplies none of those proofs.
+    """
+    _signed(preview, "preview_sha256")
+    _request_pairs(saved)
+    source = verify_request(saved, client=_ArchivedPages(saved))
+    _require(preview == _build_preview(source, preview["review"]),
+             "Archived link-only preview differs from deterministic delta")
+    return preview
 
 
 def add_arguments(parser):
