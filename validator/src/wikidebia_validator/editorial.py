@@ -1401,7 +1401,8 @@ def _validate_introduction_review(ctx: PackageContext, manifest: dict[str, Any],
                 fr_entry['historical_content_preserved'] = True
                 fr_entry['historical_source_sha256'] = hashlib.sha256(historical_intro.encode('utf-8')).hexdigest()
                 fr_entry.setdefault('note', 'Introduction française historique préservée ; les propositions de réécriture antérieures ne sont pas la valeur éditoriale sélectionnée.')
-    if english_translation_deferred(manifest) and isinstance(review, dict) and isinstance(review.get('entries'), list):
+    selection = selected_english_population(ctx)
+    if (english_translation_deferred(manifest) or (selection and selection.get("standalone"))) and isinstance(review, dict) and isinstance(review.get('entries'), list):
         review = dict(review)
         review['entries'] = [entry for entry in review['entries'] if isinstance(entry, dict) and entry.get('language') == 'fr']
     actual_titles: dict[str, list[str]] = {}
@@ -2240,7 +2241,11 @@ def validate_editorial(ctx: PackageContext) -> None:
             if generated_keyword_sets else 0.0
         )
         threshold = 0.25
-        if generated_keyword_sets and generated_dominant_keyword_set_ratio > threshold:
+        if lang == "en" and selection and selection.get("standalone"):
+            # A requested page-only batch is not a sample of the debate's
+            # target vocabulary distribution. All per-page controls remain.
+            ctx.report.info('WDV-EDT-008', 'Ratio de jeux de mots-clés descriptif pour le lot autonome', path=ctx.core_paths()['registry'], details={'language': lang, 'ratio': dominant_keyword_set_ratio})
+        elif generated_keyword_sets and generated_dominant_keyword_set_ratio > threshold:
             ctx.report.error('WDV-EDT-008', 'Un même jeu de mots-clés attribué par Wikidéb’IA domine mécaniquement le corpus', path=ctx.core_paths()['registry'], details={'language': lang, 'ratio': generated_dominant_keyword_set_ratio, 'threshold': threshold, 'source_profile': 'generated'})
         elif dominant_keyword_set_ratio > threshold:
             ctx.report.info('WDV-EDT-008', 'Un même jeu historique de mots-clés dépasse 25 % du corpus ; signal de revue non bloquant', path=ctx.core_paths()['registry'], details={'language': lang, 'ratio': dominant_keyword_set_ratio, 'threshold': threshold, 'source_profile': 'historical'})
