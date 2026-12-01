@@ -209,7 +209,12 @@ def write_resume_capsule(
                 f"--apply --confirm-fragment-sha256 {fragment_sha256}"
             )
 
-    if review.get("translation_scope_receipt_sha256") and review.get("status") == "approved":
+    if review.get("review_mode") == "standalone" and review.get("status") == "approved":
+        next_command, edit_path = None, None
+        next_action = ("await_standalone_publication_support"
+                       if (meta.get("semantic_convergence") or {}).get("status") == "converged"
+                       else "record_two_semantic_convergence_passes")
+    elif review.get("translation_scope_receipt_sha256") and review.get("status") == "approved":
         next_command, edit_path = None, None
         if meta.get("status") in {"release_ready", "remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}:
             from wikidebia_workspace_status import summarize_workspace
