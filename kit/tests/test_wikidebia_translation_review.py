@@ -413,6 +413,9 @@ def complete_translation_review(workspace: Path, *, stage_quote_index: bool = Tr
         "no_final_pages_generated": True, "remote_access_not_used": True,
         "blocking_issues": [], "note": "The English projection is complete, equivalent and ready to be locked without rendering pages.",
     }
+    if review.get("translation_scope_receipt_sha256"):
+        review["global_review"].pop("relations_and_occurrences_unchanged")
+        review["global_review"]["selected_relations_and_occurrences_reviewed"] = True
     common.write_json(path, review)
     if stage_quote_index and any((item.get("translation") or {}).get("citations") for item in review["arguments"]):
         stage_fixture_quote_index(workspace)
@@ -426,7 +429,7 @@ def complete_translation_review(workspace: Path, *, stage_quote_index: bool = Tr
     for sid, stype in (("S10001", "bibliography"), ("S10002", "bibliography"), ("S10003", "webliography"), ("S10004", "webliography"), ("S10005", "videography"), ("S10006", "videography")):
         usages = [{"page_id": "debat_test", "language": "en", "role": source_roles[sid], "language_fit": "native", "preferred_equivalent_source_id": None, "documentary_scope": "broad_synthesis", "selection_reason": "This verified English source documents the orientation assigned to it."}]
         if sid == "S10001":
-            usages.extend({"page_id": nid, "language": "en", "role": "supports_summary", "argument_development_verified": True, "also_develops_objections": False, "objection_coverage_note": None, "language_fit": "native", "preferred_equivalent_source_id": None, "documentary_scope": "narrow_argument", "selection_reason": "This English source directly supports the mechanism stated in the argument summary."} for nid in titles)
+            usages.extend({"page_id": nid, "language": "en", "role": "supports_summary", "argument_development_verified": True, "also_develops_objections": False, "objection_coverage_note": None, "language_fit": "native", "preferred_equivalent_source_id": None, "documentary_scope": "narrow_argument", "selection_reason": "This English source directly supports the mechanism stated in the argument summary."} for nid in (translated_by_id if review.get("translation_scope_receipt_sha256") else titles))
         sources.append(en_source(sid, stype, usages))
     common.write_json(workspace / "data/sources_en_working.json", {"schema": translation.EN_SOURCES_WORKING_SCHEMA, "source_registry_version": "1.0", "debate_id": "debat_test", "work_id": review["work_id"], "status": "draft", "prepared_at": review["prepared_at"], "sources": sources})
 
@@ -1611,3 +1614,58 @@ def test_local_file_override_requires_structured_evidence_and_equal_hashes():
         translation._citation_documentary_overrides(row, source, "C1")
     item["target_file_sha256"] = item["source_file_sha256"]
     assert translation._citation_documentary_overrides(row, source, "C1")["lien"]["source_file_sha256"] == "a" * 64
+
+
+def test_finalize_selective_review_with_real_french_locks_and_convergence(tmp_path):
+    import wikidebia_translation_scope as scope
+    import wikidebia_translation_relevance as relevance
+    from french_normalization_fixture import fixture_french_wiki, fake_wiki, complete_fixture_french_normalization
+
+    project, workspace, work_id = make_french_locked(tmp_path)
+    source = workspace / "content-reviewed-copy"
+    _, revisions = fixture_french_wiki(project, "debat_test", work_id)
+    with fake_wiki(revisions):
+        translation.prepare_french_normalization(project, "debat_test", work_id)
+        complete_fixture_french_normalization(workspace)
+        inputs = translation._source_snapshot(source)[:3]
+        # Select a removable leaf while keeping both root orientations.
+        draft = None
+        for node in inputs[0]["graph"]["nodes"]:
+            nid = node["id"]
+            candidate = relevance.prepare(*inputs)["review"]
+            candidate["reviewed_all"] = True
+            for row in inputs[0]["graph"]["occurrences"]:
+                if row["node_id"] == nid:
+                    candidate["occurrences"][row["id"]] = {
+                        "decision": "exclude", "reason": "A strictly local example in the French debate"}
+            projected = relevance.preview(*inputs, candidate)
+            if projected["status"] == "candidate" and projected["omitted_page_ids"] == [nid]:
+                draft = candidate
+                break
+        assert draft is not None
+        preview = relevance.preview(*inputs, draft)
+        receipt = scope.seal_scope(project, "debat_test", work_id, draft, preview["preview_sha256"])
+        result = translation.prepare_review(project, "debat_test", work_id)
+    assert result["arguments"] == 3 and result["excluded_arguments"] == 1
+    complete_translation_review(workspace)
+    before = common.full_tree_sha256(source)
+    path = workspace / "reviews/en/translation_review.json"
+    approved = common.load_json(path, "draft")
+    damaged = json.loads(json.dumps(approved))
+    damaged["relation_labels"][0]["source_text"] = "Unapproved source label"
+    common.write_json(path, damaged)
+    with pytest.raises(translation.TranslationReviewError, match="contextual label changed"):
+        translation.finalize_review(project, "debat_test", work_id)
+    common.write_json(path, approved)
+    result = translation.finalize_review(project, "debat_test", work_id)
+    assert result["arguments"] == 3
+    assert result["selective_review_only"] and not result["publication_authorized"]
+    sealed = common.load_json(path, "sealed review")
+    assert sealed["final_values"]["selected_scope"]["scope_receipt_sha256"] == receipt["receipt_sha256"]
+    assert {row["id"] for row in sealed["final_values"]["arguments"]} == set(preview["selected_page_ids"])
+    assert translation.finalize_review(project, "debat_test", work_id)["idempotent"]
+    complete_semantic_convergence(project, work_id)
+    with pytest.raises(translation.TranslationReviewError, match="application et publication sélectives"):
+        translation.apply_review(project, "debat_test", work_id, result["review_sha256"])
+    assert common.full_tree_sha256(source) == before
+    assert not (workspace / "translated-copy").exists()
