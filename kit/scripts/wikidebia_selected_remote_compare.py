@@ -201,7 +201,11 @@ def compare_pages(applied: Path, preview: Path, plan: Mapping, normalization: Ma
     application = load_json(applied / APPLICATION_PATH)
     registry = load_json(applied / "data/registre_debat.json")
     nodes = {r["id"]: r for r in registry["graph"]["nodes"]}
-    selected = {"debate", *application["selected_page_ids"]}
+    from wikidebia_translation_scope import SCOPE_PATH
+    scope = load_json(applied / SCOPE_PATH)
+    selected = set(application["selected_page_ids"])
+    if scope["scope"] != "standalone":
+        selected.add("debate")
     english = [r for r in plan["pages"] if r["language"] == "en"]
     french = [r for r in plan["pages"] if r["language"] == "fr" and r["page_id"] in selected]
     obligations = plan["reused_page_obligations"]
