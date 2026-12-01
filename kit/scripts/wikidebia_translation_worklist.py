@@ -300,7 +300,7 @@ def build_worklist(project_root: Path, debate_id: str, work_id: str) -> dict[str
         "current_content_reviewed_copy_sha256": (meta.get("content_reviewed_copy") or {}).get("tree_sha256"),
         "complete": complete,
         **({"selective_draft_complete": complete,
-            "finalization_supported": True, "application_supported": True, "canonical_render_supported": False,
+            "finalization_supported": True, "application_supported": True, "canonical_render_supported": True, "publication_supported": False,
             "translation_scope_receipt_sha256": selection["receipt_sha256"]} if selection else {}),
         "counts": {
             "arguments_total": len(expected_ids),
