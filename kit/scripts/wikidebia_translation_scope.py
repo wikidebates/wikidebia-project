@@ -57,7 +57,7 @@ def _execution_plan(inputs: tuple, candidate: dict) -> dict:
     reused = [nid for nid in selected if _reuses_existing_english_page(nodes[nid])]
     to_translate = [nid for nid in selected if nid not in reused]
     return {
-        "debate_selected": candidate["status"] != "deferred",
+        "debate_selected": candidate["status"] != "deferred" and "standalone_page_ids" not in candidate,
         "argument_translation_ids": to_translate,
         "reuse_existing_english_ids": reused,
         "excluded_page_ids": candidate["omitted_page_ids"],
@@ -78,7 +78,9 @@ def build_receipt(inputs: tuple, normalization: Mapping[str, Any], work_id: str,
         raise RelevanceError("Resolve the blocking relevance findings before sealing")
     if candidate["preview_sha256"] != confirm_preview_sha256:
         raise RelevanceError("Confirmed preview does not match the reviewed source and decision")
-    if candidate["status"] == "deferred":
+    if "standalone_page_ids" in candidate:
+        scope = "standalone"
+    elif candidate["status"] == "deferred":
         scope = "deferred"
     elif (candidate["omitted_occurrence_ids"] or candidate["omitted_page_ids"]
           or candidate["omitted_edge_ids"] or review.get("relocations")
@@ -159,6 +161,10 @@ def seal_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
 def _remember_scope(project_root: Path, inputs: tuple, receipt: dict) -> None:
     # Memory is an optimization, not part of the authority chain. A damaged
     # cache must not invalidate an otherwise properly sealed editorial scope.
+    if receipt["scope"] == "standalone":
+        # A page-only request is not a relevance exclusion of the surrounding
+        # debate or its other placements.
+        return
     from wikidebia_relevance_memory import remember
     import sys
     try:
@@ -307,14 +313,14 @@ def require_draft_scope(project_root: Path, workspace: Path, meta: Mapping[str, 
     receipt = verify_scope(project_root, workspace, meta, source, normalization)
     if receipt is not None and receipt["scope"] == "deferred":
         raise RelevanceError("Périmètre anglais différé : aucun brouillon ni travail documentaire autorisé")
-    return receipt if receipt is not None and receipt["scope"] == "selective" else None
+    return receipt if receipt is not None and receipt["scope"] in {"selective", "standalone"} else None
 
 
 def _usage_selected(usage: Mapping[str, Any], receipt: Mapping[str, Any]) -> bool:
     selected = receipt["execution_plan"]["argument_translation_ids"]
     identity = usage.get("entity_id") or usage.get("page_id")
-    return (usage.get("entity_type") == "debate" or identity in {"debate", receipt["debate_id"]}
-            or identity in selected)
+    is_debate = usage.get("entity_type") == "debate" or identity in {"debate", receipt["debate_id"]}
+    return (receipt["execution_plan"]["debate_selected"] if is_debate else identity in selected)
 
 
 def scoped_vocabulary(vocabulary: Mapping[str, Any], receipt: Mapping[str, Any]) -> dict:
@@ -377,6 +383,12 @@ def assert_draft_coverage(review: Mapping[str, Any], receipt: Mapping[str, Any] 
         return
     if binding != receipt["receipt_sha256"]:
         raise RelevanceError("English draft belongs to another selected scope")
+    if receipt["scope"] == "standalone":
+        if ("debate" in review or review.get("standalone_page_ids") != receipt["preview"]["standalone_page_ids"]
+                or review.get("review_mode") != "standalone"):
+            raise RelevanceError("Standalone draft must contain only explicitly selected argument pages")
+    elif "standalone_page_ids" in review or review.get("review_mode") == "standalone":
+        raise RelevanceError("Standalone draft without standalone scope")
     wanted = set(receipt["execution_plan"]["argument_translation_ids"])
     ids = [row["id"] for row in review.get("arguments") or []]
     if set(ids) != wanted or len(ids) != len(wanted):
@@ -437,7 +449,9 @@ def validate_selected_review(review: Mapping[str, Any], receipt: Mapping[str, An
 
 
 def assert_selected_documentary_usages(rows: list[dict], receipt: Mapping[str, Any]) -> None:
-    allowed = {receipt["debate_id"], *receipt["execution_plan"]["argument_translation_ids"]}
+    allowed = set(receipt["execution_plan"]["argument_translation_ids"])
+    if receipt["execution_plan"]["debate_selected"]:
+        allowed.add(receipt["debate_id"])
     for row in rows:
         for usage in row.get("usage") or []:
             if usage.get("page_id") not in allowed:
