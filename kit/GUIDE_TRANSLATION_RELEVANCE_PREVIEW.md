@@ -473,12 +473,42 @@ Aucune révision ne retire des pages ou liens distants. La mémoire de
 pertinence conserve les décisions successives comme observations, avec
 signalement des divergences.
 
-Cette première procédure est limitée aux Works avant préparation anglaise.
-Si un brouillon anglais, une preuve documentaire en cours de traitement,
-une copie appliquée ou un plan de publication existe, elle ne le régénère
-pas et ne le supprime pas. La révision différentielle après démarrage
-anglais nécessite un raccordement complémentaire préservant les preuves,
-les travaux approuvés et les barrières de publication.
+## Élargissement différentiel d'un brouillon anglais ouvert
+
+La même commande peut proposer et confirmer un élargissement d'un
+périmètre sélectif déjà en cours de traduction. Elle conserve les lignes
+d'arguments, les identifiants et les attestations des unités existantes,
+les libellés contextualisés inchangés, les citations et leurs preuves,
+ainsi que le registre documentaire anglais à l'identique. Seuls les
+arguments à traduire nouvellement retenus reçoivent des unités
+supplémentaires. Les nouveaux concepts et libellés sont ajoutés ; une
+nouvelle utilisation d'un concept conserve son texte anglais mais demande
+une revue ciblée. Les attestations globales de couverture doivent être
+renouvelées, puis les deux passes sémantiques ordinaires réalisées.
+
+L'aperçu différentiel comprend les empreintes des brouillons avant/après,
+du registre documentaire et les nouvelles unités, concepts et libellés.
+Toute édition intermédiaire invalide la confirmation. Le journal conserve
+les brouillons exacts séparément, sous
+`reviews/en/history/scope-draft-expansion.<empreinte>.json`.
+Une interruption reste bloquante jusqu'au rejeu exact de la confirmation.
+
+Au prochain passage par le workflow qui avait préparé le brouillon
+sélectif, le kit calcule les pages ajoutées depuis son dernier périmètre,
+y compris après plusieurs élargissements successifs. Le résolveur ne
+reçoit que les citations de ces pages. Les rapports des vagues antérieures
+restent conservés et les candidats documentaires sont cumulés sans
+réécrire les preuves déjà intégrées. Les vérifications ordinaires des
+preuves et de la publication restent obligatoires.
+
+Limites : après ouverture du brouillon, seul un élargissement de sélectif
+à sélectif est accepté à ce stade. Aucun retrait, déplacement d'une
+occurrence existante, changement de rôle primaire, passage au mode
+exhaustif historique ou écrasement de revue déjà finalisée n'est implicite.
+Un paquet de revue externe en attente, une convergence déjà engagée ou une
+copie appliquée bloque cette procédure. Les mises à jour de pages déjà
+publiées et les autres révisions différentielles exigent un traitement
+distinct.
 
 ## Raccordements restant à réaliser avant activation
 
@@ -490,7 +520,7 @@ les travaux approuvés et les barrières de publication.
   `prepare_review` et les recherches de citations. Le plan sélectif alimente
   maintenant le brouillon local, les unités, le vocabulaire, la mémoire et
   les instantanés du résolveur. Raccorder les autres modes de revue et
-  prévoir la révision différentielle du périmètre après préparation anglaise ; la révision avant préparation est raccordée.
+  compléter les révisions non additives après préparation anglaise ; la révision avant préparation et l'élargissement additif du brouillon sélectif sont raccordés.
   Les déplacements et re-sélections primaires sont déjà représentés et
   vérifiés dans la projection expérimentale.
 - Revoir le contrat des relations de page réutilisée et la protection des
