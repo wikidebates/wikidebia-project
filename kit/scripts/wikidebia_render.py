@@ -1652,6 +1652,7 @@ def _build_rendered_copy(
     selection = None
     if any((source / rel).exists() for rel in (APPLICATION_PATH, TARGET_GRAPH_PATH, SCOPE_PATH)):
         selection = load_json(source / APPLICATION_PATH)
+    standalone = selection is not None and load_json(source / SCOPE_PATH)["scope"] == "standalone"
     shutil.copytree(source, target, symlinks=False, copy_function=shutil.copy2)
     assert_no_symlinks(target)
     registry = load_json(target / "data/registre_debat.json", "registre du débat")
@@ -1907,7 +1908,7 @@ def _build_rendered_copy(
     lifecycle = (registry.get("graph") or {}).setdefault("lifecycle", {})
     lifecycle.update({"status": "locked", "locked_at": timestamp, "locked_by_stage": "bilingual_render", "structural_sha256": structural_sha256(registry)})
     debate_pages = (registry.get("debate") or {}).get("pages") or {}
-    for lang in ("fr", "en"):
+    for lang in (("fr",) if standalone else ("fr", "en")):
         debate_pages[lang]["title_status"] = "locked"
     for node in nodes:
         node["fr"]["title_status"] = "locked"
@@ -1989,12 +1990,12 @@ def _build_rendered_copy(
     # Update registry page records.
     batch_by_lang = {"fr": "FR-A-001", "en": "EN-A-001"}
     page_hash_by_key = {(page_id, lang): sha for page_id, lang, _type, _rel, sha in output_paths}
-    for lang in ("fr", "en"):
+    for lang in (("fr",) if standalone else ("fr", "en")):
         rec = debate_pages[lang]
         rec["file"].update({"sha256": page_hash_by_key[(debate_id_actual, lang)], "status": "validated"})
         rec["generation"].pop("creation_date", None)
         rec["generation"].update({"status": "validated", "assigned_batch_id": None, "generated_at": timestamp, "validated_at": timestamp})
-        if lang == "fr" and (selection is None or rec["interlanguage"].get("status") == "ready"):
+        if lang == "fr" and not standalone and (selection is None or rec["interlanguage"].get("status") == "ready"):
             rec["interlanguage"].update({"status": "inserted", "inserted_at": timestamp, "verified_at": None})
     for node in nodes:
         node_id = str(node.get("id"))
@@ -2077,7 +2078,7 @@ def _build_rendered_copy(
     })
     write_json(target / "manifest.json", manifest)
 
-    selected_link_count = 1 + len(selected_ids)
+    selected_link_count = int(not standalone) + len(selected_ids)
     added_link_count = (sum(row["action"] == "interlanguage_only" for row in selected_plan["pages"])
                         if selected_plan is not None else selected_link_count)
     reused_count = len(selected_ids) - len(translated_nodes)
@@ -2097,7 +2098,7 @@ def _build_rendered_copy(
         "schema": RENDER_CHANGESET_SCHEMA, "schema_version": "1.0", "debate_id": debate_id,
         "work_id": work_id, "status": "applied", "rendered_at": timestamp,
         "translation_review_sha256": translation_review_sha256,
-        "pages_generated": len(page_manifests), "french_pages": 1 + len(nodes), "english_pages": 1 + len(translated_nodes),
+        "pages_generated": len(page_manifests), "french_pages": 1 + len(nodes), "english_pages": int(not standalone) + len(translated_nodes),
         "reused_existing_english_pages": reused_count,
         "interlanguage_links_added_to_french_pages": added_link_count,
         "interlanguage_links_added_to_english_pages": 0,
@@ -2148,8 +2149,10 @@ def render_workspace(project_root: Path, debate_id: str, work_id: str, confirm_t
     _assert_source_unchanged(project_root, debate_id, meta)
     source = _assert_translated_copy(workspace, meta)
     from wikidebia_translation_scope import SCOPE_PATH
-    if (source / SCOPE_PATH).is_file() and load_json(source / SCOPE_PATH).get("scope") == "standalone":
-        raise RenderError("Standalone canonical release is not enabled; use the local preview")
+    if (source / SCOPE_PATH).is_file():
+        scope = load_json(source / SCOPE_PATH)
+        if scope.get("scope") == "standalone" and not scope["execution_plan"]["argument_translation_ids"]:
+            raise RenderError("Standalone reuse-only selection requires a separate link-only publication decision")
     translation_lock = load_json(source / "data/en_translation_lock.json", "verrou de traduction")
     expected_review = str(translation_lock.get("review_sha256") or "")
     if not expected_review or confirm_translation_sha256 != expected_review:
