@@ -195,3 +195,20 @@ def verify_prewrite(project_root, receipt, action, revision, remote_text, desire
              and remote_text == plan["before_text"] and desired_text == plan["after_text"],
              "Insertion write differs from the approved parent revision or exact bytes")
     return verify_fresh_insertion(project_root, receipt, client=client)
+
+
+def verify_completed_insertion(receipt, action, revision, remote_text, observed, *, user, summary, tags):
+    """Recognize only a verified execution of this edit, not an equivalent collision."""
+    from wikidebia_publish import mediawiki_summary_matches
+    verify_action(receipt, action)
+    plan = receipt["preview"]
+    old_revision = plan["parent_observation"]["revision_id"]
+    _require(type(revision) is int and revision > old_revision
+             and remote_text == plan["after_text"]
+             and isinstance(observed, Mapping)
+             and observed.get("parent_id") == old_revision
+             and observed.get("user") == user
+             and observed.get("text") == remote_text
+             and mediawiki_summary_matches(summary, str(observed.get("summary") or ""))
+             and all(tag in (observed.get("tags") or []) for tag in tags),
+             "Existing equivalent content is not the attested insertion edit")
