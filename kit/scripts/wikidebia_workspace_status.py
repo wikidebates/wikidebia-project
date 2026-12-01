@@ -344,7 +344,7 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
     }
     next_step = _next_step(meta, debate_id, work_id)
     from wikidebia_translation_scope import SCOPE_MARKER, REQUIRED_MARKER, SCOPE_PATH, verify_scope
-    if (status in {"fr_content_applied", "fr_source_preserved", "en_translation_review_ready", "en_translation_review_finalized", "en_translation_applied", "bilingual_rendered"}
+    if (status in {"fr_content_applied", "fr_source_preserved", "en_translation_review_ready", "en_translation_review_finalized", "en_translation_applied", "bilingual_rendered", "release_ready", "remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}
             and (meta.get(SCOPE_MARKER) or meta.get(REQUIRED_MARKER) or (workspace / SCOPE_PATH).exists())):
         from wikidebia_translation_review import _assert_content_copy
         try:
@@ -371,9 +371,17 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
                         command = _command("corpus-workspace-render", debate_id, work_id,
                                            "--confirm-translation-sha256", str((meta.get("english_translation_review") or {})["review_sha256"]))
                     if receipt["scope"] == "selective" and status == "bilingual_rendered":
+                        action = "release_selected_canonical"
+                        command = _command("corpus-workspace-release", debate_id, work_id, "--confirm-render-sha256",
+                                           str(meta["rendered_copy"]["tree_sha256"]))
+                    if receipt["scope"] == "selective" and status == "release_ready":
+                        action = "compare_selected_release"
+                        command = _command("corpus-workspace-remote-compare", debate_id, work_id, "--confirm-release-sha256",
+                                           str(meta["release_copy"]["tree_sha256"]), "--scope", "all")
+                    if receipt["scope"] == "selective" and status in {"remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}:
                         action, command = "await_selective_publication_support", None
                     next_step = {"action": action, "command": command,
-                                 "remote_read_possible": action == "prepare_selective_draft",
+                                 "remote_read_possible": action in {"prepare_selective_draft", "compare_selected_release"},
                                  "remote_write_possible": False,
                                  "note": "La publication du périmètre sélectif reste bloquée."}
         except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
