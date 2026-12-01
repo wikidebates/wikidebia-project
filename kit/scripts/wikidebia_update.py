@@ -2053,7 +2053,7 @@ class RemoteUpdatePlanner:
             pid = str(row.get("page_id") or "")
             if not pid:
                 raise UpdateError("page_id absent dans le nouveau manifeste")
-            if self.selected_population is not None and pid not in self.selected_population["publication_ids"][language]:
+            if getattr(self, "selected_population", None) is not None and pid not in self.selected_population["publication_ids"][language]:
                 continue
             key = page_key(language, pid)
             if key in result:
@@ -2062,7 +2062,8 @@ class RemoteUpdatePlanner:
             if not source.is_file():
                 raise UpdateError(f"Fichier de page absent : {source}")
             text = source.read_text(encoding="utf-8")
-            if not self.interlanguage_only and set(top_level_parameter_map(text, language, str(row.get("page_type") or "unknown"))[2]) & {"date-création", "creation-date"}:
+            selected_fr = getattr(self, "selected_population", None) is not None and language == "fr"
+            if not self.interlanguage_only and not selected_fr and set(top_level_parameter_map(text, language, str(row.get("page_type") or "unknown"))[2]) & {"date-création", "creation-date"}:
                 raise UpdateError(f"Paramètre de date de création obsolète : {language}/{pid}; reconstruire le corpus")
             proposed = {
                 "language": language,
@@ -2901,6 +2902,8 @@ class RemoteUpdatePlanner:
                     reason = "La sélection de traduction n’autorise ni déplacement, ni redirection, ni suppression"
                 elif lang == "en" and category == "update":
                     reason = "Mise à jour anglaise existante à autoriser séparément"
+                elif lang == "en" and category == "skip" and row.get("remote_sha256") != self.new_pages[(lang, pid)]["content_sha256"]:
+                    reason = "Réutilisation anglaise différente du rendu verrouillé"
                 elif lang == "fr":
                     baseline = baselines["debate" if row["page_type"] == "debate" else pid]
                     revision = row.get("observed_revision_id")
@@ -3003,13 +3006,18 @@ class RemoteUpdatePlanner:
         # Current corpus pages: create, skip, controlled update, move, or review.
         for key, proposed in new.items():
             prior = old.get(key)
+            if getattr(self, "selected_population", None) is not None and prior and prior.title != proposed["title"]:
+                op = self._base_operation(language=language, page_id=proposed["page_id"], page_type=proposed["page_type"],
+                                          title=proposed["title"], justification="Titre historique divergent : aucune migration implicite")
+                buckets["manual_review"].append(op)
+                continue
             if prior and prior.title != proposed["title"] and not self.interlanguage_only:
                 self._plan_move(prior, proposed, buckets, comparisons)
                 handled_old.add(key)
                 continue
             exists, revision_id, remote_text = self._read_planning_page(proposed["title"])
-            if self.interlanguage_only:
-                if not exists:
+            if self.interlanguage_only or (getattr(self, "selected_population", None) is not None and language == "fr"):
+                if not exists and getattr(self, "selected_population", None) is None:
                     imported = self._imported_interlanguage_page(proposed)
                     if imported is not None:
                         proposed, revision_id, remote_text = imported
