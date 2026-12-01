@@ -32,6 +32,10 @@ OPERATION = "workflow_existing_en_occurrence_update"
 BASELINE = "wikidebia-existing-en-occurrence-baseline-1.0"
 PREFLIGHT = "wikidebia-existing-en-occurrence-preflight-1.0"
 RESULT = "wikidebia-existing-en-occurrence-result-1.0"
+SCOPED_STATE = "wikidebia-existing-en-occurrence-scoped-state-1.0"
+SCOPED_RECEIPT = "wikidebia-existing-en-occurrence-scoped-receipt-1.0"
+SCOPED_STATE_NAME = "scoped-published-state.json"
+SCOPED_MODE = "no_prior_local_inventory"
 
 
 def _require(condition, message):
@@ -102,7 +106,23 @@ def _state_path(root, debate_id):
     return _safe_file(root, Path(".state/published") / debate_id / "en/latest.json")
 
 
-def _published_state(root, debate_id):
+def _published_state(root, debate_id, *, allow_missing=False):
+    if allow_missing:
+        # Distinguish genuine absence from a corrupt, redirected, or partially
+        # lost inventory. Never interpret a missing latest pointer with
+        # remaining historical files as an empty baseline.
+        path = root
+        for part in (".state", "published", debate_id, "en"):
+            path = path / part
+            _require(not path.is_symlink(), "Unsafe English inventory directory")
+            if not path.exists():
+                return None
+            _require(path.is_dir(), "Invalid English inventory directory")
+        latest = path / "latest.json"
+        _require(not latest.is_symlink(), "Unsafe English inventory pointer")
+        if not latest.exists():
+            _require(not any(path.iterdir()), "English inventory pointer missing but history exists")
+            return None
     state = _read(_state_path(root, debate_id))
     _signed(state, "state_sha256")
     _require(state.get("state_version") == "wikidebia-published-state-1.0"
@@ -148,13 +168,30 @@ def _baseline_parent(state, packet):
     _require(not any(_title_key(row["canonical_title"]) == _title_key(page["title"])
                      for row in state["pages"]),
              "English parent title is already bound to another published page")
+    return _observed_parent(packet), True
+
+
+def _observed_parent(packet):
+    page = packet["page"]
     return {"page_id": page["page_id"], "page_type": page["page_type"],
             "canonical_title": page["title"], "revision_id": page["observed_revision_id"],
             "content_sha256": page["observed_sha256"], "status": "published",
-            "attestation_origin": "reviewed_public_equivalence"}, True
+            "attestation_origin": "reviewed_public_equivalence"}
 
 
 def _make_baseline(state, packet):
+    if state is None:
+        # An independently verified insertion packet is evidence for one
+        # existing page, not an installed or fully published English corpus.
+        # Preserve the absence of a general inventory as part of the approval.
+        return _seal({
+            "schema": BASELINE, "debate_id": packet["debate_id"], "work_id": packet["work_id"],
+            "packet_sha256": packet["packet_sha256"], "published_state": None,
+            "en": {"mode": SCOPED_MODE, "empty_baseline": True, "state_sha256": None,
+                   "observed_parent": _observed_parent(packet), "packet_sha256": packet["packet_sha256"]},
+            "fr": {"mode": "unchanged", "publication_required": False},
+            "publication_authorized": False,
+        }, "baseline_sha256")
     _signed(state, "state_sha256")
     _require(state.get("debate_id") == packet["debate_id"] and state.get("language") == "en",
              "Occurrence baseline belongs to another transaction")
@@ -173,7 +210,7 @@ def _make_baseline(state, packet):
 
 
 def build_baseline(root, packet):
-    return _make_baseline(_published_state(root, packet["debate_id"]), packet)
+    return _make_baseline(_published_state(root, packet["debate_id"], allow_missing=True), packet)
 
 
 def _verify_baseline(baseline, packet):
@@ -184,18 +221,64 @@ def _verify_baseline(baseline, packet):
 
 def _merged_pages(baseline, packet, revision):
     prior = baseline["published_state"]
-    row, _ = _baseline_parent(prior, packet)
+    row = _observed_parent(packet) if prior is None else _baseline_parent(prior, packet)[0]
     row = dict(row)
     row.update(revision_id=revision, content_sha256=packet["page"]["proposed_sha256"])
     return preserve_prior_inventory(prior, [row], debate_id=packet["debate_id"],
                                     language="en", selected_ids={row["page_id"]})
 
 
+def _scoped_records(root, directory, packet, baseline, plan, revision, timestamp):
+    """The first local attestation covers only the page actually edited."""
+    _require(baseline["published_state"] is None and baseline["en"]["mode"] == SCOPED_MODE
+             and type(revision) is int and revision > packet["page"]["observed_revision_id"]
+             and isinstance(timestamp, str) and bool(timestamp),
+             "Invalid scoped insertion successor")
+    common = {
+        "debate_id": packet["debate_id"], "work_id": packet["work_id"], "language": "en",
+        "scope": "single_reviewed_parent", "complete_inventory": False,
+        "baseline_sha256": baseline["baseline_sha256"], "plan_sha256": plan["plan_sha256"],
+        "occurrence_packet_sha256": packet["packet_sha256"], "previous_state_sha256": None,
+        "pages": _merged_pages(baseline, packet, revision),
+        "freshly_verified_page_ids": [packet["page"]["page_id"]],
+    }
+    receipt = _seal({"receipt_version": SCOPED_RECEIPT, "kit_version": plan["kit_version"],
+                     "published_at": timestamp, **common}, "receipt_sha256")
+    state = _seal({"state_version": SCOPED_STATE, "publication_date": timestamp, **common,
+                   "receipt_path": (directory / "publication-receipt.json").relative_to(root).as_posix(),
+                   "receipt_sha256": receipt["receipt_sha256"]}, "state_sha256")
+    return receipt, state
+
+
+def _verify_scoped_successor(root, packet, baseline, plan):
+    # This operation did not start with a corpus inventory. A newly appearing
+    # one must not be overwritten or silently combined with the old approval.
+    _require(_published_state(root, packet["debate_id"], allow_missing=True) is None,
+             "English inventory appeared after insertion preflight")
+    directory = _control(root, (".state", "occurrence-publication", packet["debate_id"],
+                                packet["work_id"], packet["occurrence_insertion"]["preview_sha256"]))
+    path = directory / SCOPED_STATE_NAME
+    _require(not path.is_symlink(), "Unsafe scoped insertion state")
+    if not path.exists():
+        return None, False
+    _require(plan is not None, "Scoped successor requires the exact insertion plan")
+    state = _load(directory, SCOPED_STATE_NAME, "state_sha256")
+    receipt = _load(directory, "publication-receipt.json", "receipt_sha256")
+    row = _parent_row(state, packet)
+    expected_receipt, expected_state = _scoped_records(
+        root, directory, packet, baseline, plan, row["revision_id"], receipt["published_at"])
+    _require(receipt == expected_receipt and state == expected_state,
+             "Scoped insertion successor or receipt differs")
+    return state, True
+
+
 def verify_current_state(root, packet, baseline, *, plan=None):
     """Allow the exact predecessor or a verified local successor of this edit."""
     _verify_baseline(baseline, packet)
-    current = _published_state(root, packet["debate_id"])
     previous = baseline["published_state"]
+    if previous is None:
+        return _verify_scoped_successor(root, packet, baseline, plan)
+    current = _published_state(root, packet["debate_id"])
     if current == previous:
         return current, False
     _require(plan is not None and current["plan_sha256"] == plan["plan_sha256"]
@@ -412,6 +495,17 @@ class ExistingInsertionPublisher(GenericPublisher):
             timestamp = receipt["published_at"]
         else:
             timestamp = now_iso()
+        if previous is None:
+            receipt, state = _scoped_records(self.project_root, self.transaction, self.packet,
+                                              baseline, plan, revision, timestamp)
+            _once(receipt_path, receipt)
+            # Do not install a fictitious full corpus inventory. Record the
+            # attested one-page successor in this transaction only, after the
+            # same authenticated and anonymous post-write verification.
+            _require(verify_current_state(self.project_root, self.packet, baseline, plan=plan)
+                     == (None, False), "Scoped inventory changed before attestation")
+            _once(self.transaction / SCOPED_STATE_NAME, state)
+            return
         receipt = _seal({
             "receipt_version": "wikidebia-publication-state-receipt-1.0",
             "kit_version": plan["kit_version"], "debate_id": self.packet["debate_id"], "language": "en",
@@ -458,7 +552,9 @@ def _preflight_record(publisher, baseline, plan):
         "page": publisher.packet["page"], "edit_summary": publisher.operation["edit_summaries"]["en"],
         "owner_approval_required": True, "remote_write_authorized": False, "remote_write_performed": False,
         **({"parent_adoption": baseline["en"]["observed_parent"]}
-           if baseline["en"]["mode"] == "existing_published_state_with_observed_parent" else {}),
+           if baseline["en"]["mode"] in {"existing_published_state_with_observed_parent", SCOPED_MODE} else {}),
+        **({"inventory_mode": SCOPED_MODE, "complete_inventory": False}
+           if baseline["en"]["mode"] == SCOPED_MODE else {}),
     }, "preflight_sha256")
 
 
@@ -534,6 +630,8 @@ def run_publication(project_root, debate_id, work_id, preview_sha256, *,
             "published_state_sha256": state["state_sha256"], "page_id": packet["page"]["page_id"],
             "title": packet["page"]["title"], "revision_id": _parent_row(state, packet)["revision_id"],
             "public_verified": True, "french_pages_changed": 0, "freshly_verified_english_pages": 1,
+            **({"inventory_mode": SCOPED_MODE, "complete_inventory": False}
+               if baseline["en"]["mode"] == SCOPED_MODE else {}),
         }, "receipt_sha256")
         _once(directory / "final-receipt.json", result)
         return result

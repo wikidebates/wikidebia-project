@@ -837,3 +837,22 @@ que l'identifiant d'occurrence, sous les mêmes gardes de révision et sans
 publication. Les fichiers de revue et les autorisations restent inchangés.
 Ce raccordement ne crée pas de Work ni de verrou à partir d'une simple page
 publique ; le parcours sans Work préexistant reste distinct.
+
+## Insertion sans inventaire anglais local
+
+Une insertion indépendante d'un argument anglais déjà publié n'exige plus
+un inventaire local complet du débat. La preuve reste le paquet d'insertion
+vérifié indépendamment, l'équivalence revue et les révisions effectivement
+observées. Le préflight indique `inventory_mode=no_prior_local_inventory`
+et `complete_inventory=false` lorsque le pointeur anglais est réellement
+absent et qu'aucun historique ne subsiste à son emplacement.
+
+Ce mode réutilise la même autorisation explicite, le même plan de mise à jour
+d'une page et les mêmes contrôles publics avant/après écriture. Il conserve
+l'absence d'inventaire général : après réussite il écrit seulement
+`scoped-published-state.json` et le reçu associé dans le dossier privé de
+cette transaction. Aucun `.state/published/DEBAT/en/latest.json` fictif
+ni reçu d'un corpus complet n'est créé. Une apparition d'inventaire après
+le préflight, un pointeur altéré ou un historique orphelin bloquent ; la
+reprise exige les mêmes preuves et ne réexécute pas une écriture attestée.
+Les autres pages et l'état français restent inchangés.

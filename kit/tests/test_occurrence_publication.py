@@ -335,3 +335,76 @@ def test_management_publication_dispatch(tmp_path, monkeypatch):
                         "--confirm-preflight-sha256", "b" * 64]) == 0
     assert calls[0]["publication_from_preview_sha256"] == "a" * 64
     assert calls[0]["confirm_preflight_sha256"] == "b" * 64
+
+def test_without_any_inventory_keeps_only_scoped_attestation(setup):
+    _, _, directory, artifact, _, latest, french, client, adapter, run = setup
+    latest.unlink()
+    latest.parent.rmdir()
+    before_fr = french.read_bytes()
+    preflight = run()
+    assert preflight["inventory_mode"] == publication.SCOPED_MODE
+    assert preflight["complete_inventory"] is False
+    assert preflight["parent_adoption"]["revision_id"] == 42
+    assert _read(directory / "baseline.json")["published_state"] is None
+    assert run() == preflight
+    assert not latest.exists() and adapter.writes == []
+    result = run(preflight["preflight_sha256"])
+    assert result["public_verified"] and result["complete_inventory"] is False
+    assert len(adapter.writes) == 1
+    assert not latest.exists() and french.read_bytes() == before_fr
+    state = _read(directory / publication.SCOPED_STATE_NAME)
+    receipt = _read(directory / "publication-receipt.json")
+    assert state["state_version"] == publication.SCOPED_STATE
+    assert state["complete_inventory"] is False and state["previous_state_sha256"] is None
+    assert state["state_sha256"] == result["published_state_sha256"]
+    assert state["receipt_sha256"] == receipt["receipt_sha256"]
+    assert len(state["pages"]) == 1
+    assert state["pages"][0]["page_id"] == "B" and state["pages"][0]["revision_id"] == 43
+    assert state["pages"][0]["content_sha256"] == artifact["page"]["proposed_sha256"]
+    assert run(preflight["preflight_sha256"]) == result
+    assert len(adapter.writes) == 1
+
+
+def test_new_inventory_after_absence_preflight_blocks(setup):
+    _, _, directory, _, prior, latest, _, _, adapter, run = setup
+    latest.unlink()
+    preflight = run()
+    write_json(latest, prior)
+    with pytest.raises(PublicationError, match="inventory appeared"):
+        run(preflight["preflight_sha256"])
+    assert adapter.writes == [] and _read(latest) == prior
+    assert not (directory / "authorization.json").exists()
+
+
+def test_missing_latest_with_history_is_not_an_empty_inventory(setup):
+    _, _, _, _, prior, latest, _, _, adapter, run = setup
+    latest.unlink()
+    write_json(latest.parent / "historical.json", prior)
+    with pytest.raises(PublicationError, match="pointer missing but history exists"):
+        run()
+    assert adapter.writes == []
+
+
+def test_missing_latest_symlink_is_not_absence(setup):
+    _, _, _, _, _, latest, _, _, adapter, run = setup
+    latest.unlink()
+    latest.symlink_to(latest.parent / "missing.json")
+    with pytest.raises(PublicationError, match="Unsafe English inventory pointer"):
+        run()
+    assert adapter.writes == []
+
+
+def test_no_inventory_resume_after_public_verification_interruption(setup, monkeypatch):
+    _, _, directory, _, _, latest, _, _, adapter, run = setup
+    latest.unlink()
+    preflight = run()
+    read = publication._read_pages
+    monkeypatch.setattr(publication, "_read_pages",
+                        lambda *args: (_ for _ in ()).throw(PublicationError("Interrupted")))
+    with pytest.raises(PublicationError, match="Interrupted"):
+        run(preflight["preflight_sha256"])
+    assert len(adapter.writes) == 1 and not latest.exists()
+    assert not (directory / publication.SCOPED_STATE_NAME).exists()
+    monkeypatch.setattr(publication, "_read_pages", read)
+    result = run(preflight["preflight_sha256"])
+    assert result["public_verified"] and len(adapter.writes) == 1 and not latest.exists()
