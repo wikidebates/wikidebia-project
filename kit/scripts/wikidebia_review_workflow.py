@@ -3308,6 +3308,7 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
     if state.get("status") == "blocked" and state.get("phase") == "en_translation_review" and selective_draft:
         if selective_draft.get("status") == "applied":
             print("Verrous anglais sélectifs appliqués ; le rendu canonique et la publication restent désactivés.")
+            print(f"./wikidebia corpus-workspace-render {state['debate_id']} --work-id {state['work_id']} --preview-selection --confirm-translation-sha256 {selective_draft['review_sha256']}")
         elif selective_draft.get("status") == "finalized":
             print("Revue anglaise sélective finalisée ; effectuer les deux passes de convergence avant application.")
         else:
