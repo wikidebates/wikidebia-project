@@ -252,6 +252,39 @@ Ne pas utiliser cette option sur un chantier de production nécessitant
 immédiatement une publication sélective, ni contourner les verrous.
 L'option n'est pas activée par défaut.
 
+## Comparaison distante de l'aperçu sélectif
+
+```sh
+./wikidebia corpus-workspace-remote-compare-selection DEBAT --work-id WORK --confirm-preview-sha256 EMPREINTE_APERCU
+```
+
+La commande vérifie l'aperçu et les verrous, puis consulte exclusivement
+les titres anglais retenus (y compris les pages réutilisées) et les pages
+françaises correspondantes. Elle emploie le lecteur public anonyme existant,
+par lots de 50 titres maximum. Elle n'interroge pas les pages exclues et
+n'utilise ni connexion d'écriture ni plan de publication.
+
+Les pages anglaises directement absentes deviennent candidates à la création,
+les pages identiques sont conservées et les collisions sont bloquées. Un
+parent anglais réutilisé doit correspondre à la révision attestée dans le
+registre et contenir exactement une occurrence de chaque relation requise
+avec son titre affiché approuvé. Les autres relations du parent, y compris
+celles propres à d'autres débats, sont inventoriées mais jamais transformées
+en opérations de suppression. Les ambiguïtés de structure, redirections,
+révisions divergentes et relations requises absentes nécessitent une revue.
+
+Une page française ne devient candidate à un ajout de lien interlangue
+qu'à partir de sa révision normalisée exacte. L'écriture effective doit
+attendre une vérification publique de la cible anglaise. Une réponse
+indisponible ou incomplète bloque la décision pour les titres concernés.
+
+Le reçu `audits/en-selected-remote-comparison.json` contient les empreintes
+du périmètre, de l'aperçu et des observations, ainsi que les opérations
+candidates et les blocages. Il ne contient pas de plan signé exécutable.
+Une nouvelle comparaison est nécessaire si une révision change ; une
+observation de lecture ne vaut ni équivalence sémantique nouvelle ni
+autorisation de publication.
+
 ## Vérification indépendante
 
 Le validateur dispose d'une commande expérimentale distincte :
