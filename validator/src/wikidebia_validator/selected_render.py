@@ -237,7 +237,7 @@ def validate_render_preview(ctx: PackageContext, root: Path, *, canonical=False,
                      "rendered English summary differs from lock: " + pid)
     _require(ctx.report.errors == initial_errors, "selected English page validation failed: " +
              "; ".join(f"{finding.code}: {finding.message} ({finding.path})"
-                       for finding in ctx.report.findings if finding.severity == "error")[:4000])
+                       for finding in ctx.report.findings if finding.level == "ERROR")[:4000])
     if canonical:
         aggregate_paths = {"output/fr/aggregates/arguments_batch_001.wiki"} if nodes else set()
         if translated:
