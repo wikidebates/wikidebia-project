@@ -3509,14 +3509,21 @@ class PlanExecutor:
         return path.resolve() if path.is_absolute() else (self.project_root / path).resolve()
 
     def verify_plan(self, plan: dict[str, Any], confirmation: str) -> None:
-        # Selective read-only plans can now be produced and sealed locally.
-        # Neither the generic executor nor a direct CLI may activate the
-        # selective publication path before its paired authorization exists.
+        # Selected execution is available only through the ordinary paired
+        # final authorization and completed EN receipt, never a generic plan.
+        self._selected_transaction = None
         from wikidebia_translation_scope import APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH
         if ((self.manifest.get("editorial_controls") or {}).get("translation_scope_application")
                 or any((self.corpus_root / rel).exists() or (self.corpus_root / rel).is_symlink()
                        for rel in (APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH))):
-            raise PlanConflict("Publication sélective interdite via un plan générique ; attendre le circuit bilingue signé")
+            from wikidebia_selected_publication import verify_selected_transaction
+            try:
+                self._selected_transaction = verify_selected_transaction(
+                    self.project_root, self.corpus_root, self.config_path, self.config, plan, language="fr")
+                if self._selected_transaction is None:
+                    raise ValueError("Missing selected scope")
+            except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                raise PlanConflict("Publication sélective interdite hors circuit bilingue signé : " + str(exc)) from exc
         unsigned = dict(plan)
         claimed = unsigned.pop("plan_sha256", None)
         if not claimed or claimed != sha_object(unsigned) or confirmation != claimed:
@@ -3814,10 +3821,22 @@ class PlanExecutor:
             finally:
                 self.adapter.close_language()
 
+    def _require_public_english(self) -> None:
+        transaction = getattr(self, "_selected_transaction", None)
+        if transaction is not None:
+            from wikidebia_selected_publication import verify_public_english_before_french
+            try:
+                verify_public_english_before_french(transaction)
+            except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                raise PlanConflict("Cibles anglaises non vérifiées publiquement : " + str(exc)) from exc
+
     def execute(self, plan: dict[str, Any], confirmation: str, *, only_delete: bool = False, no_delete: bool = False) -> dict[str, Any]:
         if only_delete and no_delete:
             raise UpdateError("--only-delete et --no-delete sont incompatibles")
         self.verify_plan(plan, confirmation)
+        if getattr(self, "_selected_transaction", None) is not None and (only_delete or no_delete):
+            raise PlanConflict("Filtrage interdit pour la transaction sélective autorisée")
+        self._require_public_english()
         selected = self._selected_operations(plan, only_delete=only_delete, no_delete=no_delete)
         if not selected:
             raise PlanConflict("Le plan ne contient aucune opération exécutable")
@@ -3927,6 +3946,7 @@ class PlanExecutor:
         operations = plan.get("operations") or {}
         if any(operations.get(name) for name in ("create", "update", "move", "redirect", "delete")):
             raise PlanConflict("L’attestation no_changes exige un plan sans opération mutante")
+        self._require_public_english()
         results: list[dict[str, Any]] = []
         for language in self.languages:
             user = str(self.config["sites"][language]["expected_user"])
@@ -4802,6 +4822,7 @@ class PlanExecutor:
         if receipt.get("execution_mode") != expected_execution_mode:
             return None
         self._verify_completed_receipt(plan, receipt, expected_execution_mode)
+        self._require_public_english()
         lock = self._acquire_lock()
         lock_heartbeat_handle = self._start_lock_heartbeat(lock)
         try:
