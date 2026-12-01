@@ -95,7 +95,7 @@ def _french_baselines(project_root: Path, source: Path, debate_id: str, work_id:
     return result
 
 
-def build_pages(applied: Path, french_baselines: Mapping[str, bytes]) -> tuple[list[dict], dict[str, bytes], list[dict]]:
+def build_pages(applied: Path, french_baselines: Mapping[str, bytes], *, archive_full_french=False) -> tuple[list[dict], dict[str, bytes], list[dict]]:
     """Return exact page plan, bytes and reused-page obligations; no writes."""
     application = load_json(applied / APPLICATION_PATH)
     receipt = load_json(applied / SCOPE_PATH)
@@ -118,7 +118,9 @@ def build_pages(applied: Path, french_baselines: Mapping[str, bytes]) -> tuple[l
     nodes = {r["id"]: r for r in registry["graph"]["nodes"] if r["status"] == "active"}
     fr_args = {r["id"]: r for r in fr_content["arguments"]}
     en_args = {r["id"]: r for r in en_content["arguments"]}
-    expected_baselines = selected if standalone else {"debate", *nodes}
+    # Canonical archives retain the whole immutable French corpus as evidence.
+    # A standalone preview needs only the selected source pages.
+    expected_baselines = selected if standalone and not archive_full_french else {"debate", *nodes}
     if (set(nodes) != selected | omitted or set(fr_args) != set(nodes)
             or set(french_baselines) != expected_baselines or set(en_args) != translated):
         raise RenderError("Selected rendering does not cover the sealed page population")
@@ -194,11 +196,12 @@ def render_inputs(project_root: Path, workspace: Path, meta: Mapping, applied: P
     debate_id, work_id = meta["debate_id"], meta["work_id"]
     scope = load_json(applied / SCOPE_PATH)
     standalone = scope["scope"] == "standalone"
-    if standalone and rendered_at is not None:
-        raise RenderError("Standalone canonical release is not enabled; use the local preview")
+    if standalone and rendered_at is not None and not application["translated_page_ids"]:
+        raise RenderError("Standalone reuse-only selection requires a separate link-only publication decision")
     baselines = _french_baselines(project_root, source, debate_id, work_id, fr, normalization,
-                                 **({"page_ids": set(application["selected_page_ids"])} if standalone else {}))
-    rows, files, obligations = build_pages(applied, baselines)
+                                 **({"page_ids": set(application["selected_page_ids"])}
+                                    if standalone and rendered_at is None else {}))
+    rows, files, obligations = build_pages(applied, baselines, archive_full_french=rendered_at is not None)
     canonical = rendered_at is not None
     plan = {"schema": "wikidebia-selected-render-1.0" if canonical else "wikidebia-selected-render-preview-1.0",
             "debate_id": debate_id, "work_id": work_id, "review_sha256": confirm_review_sha256,
