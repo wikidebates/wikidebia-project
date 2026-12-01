@@ -1616,7 +1616,7 @@ def test_local_file_override_requires_structured_evidence_and_equal_hashes():
     assert translation._citation_documentary_overrides(row, source, "C1")["lien"]["source_file_sha256"] == "a" * 64
 
 
-def test_finalize_selective_review_with_real_french_locks_and_convergence(tmp_path):
+def test_finalize_selective_review_with_real_french_locks_and_convergence(tmp_path, monkeypatch):
     import wikidebia_translation_scope as scope
     import wikidebia_translation_relevance as relevance
     from french_normalization_fixture import fixture_french_wiki, fake_wiki, complete_fixture_french_normalization
@@ -1664,6 +1664,14 @@ def test_finalize_selective_review_with_real_french_locks_and_convergence(tmp_pa
     assert sealed["final_values"]["selected_scope"]["scope_receipt_sha256"] == receipt["receipt_sha256"]
     assert {row["id"] for row in sealed["final_values"]["arguments"]} == set(preview["selected_page_ids"])
     assert translation.finalize_review(project, "debat_test", work_id)["idempotent"]
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "validator" / "src"))
+    from wikidebia_validator.translation_relevance import validate_finalized_scope, RelevanceValidationError
+    assert validate_finalized_scope(*inputs, receipt, sealed)["translated_pages"] == 3
+    forged = json.loads(json.dumps(sealed))
+    forged["final_values"]["selected_scope"]["target_graph_sha256"] = "0" * 64
+    forged["review_sha256"] = translation.translation_review_sha256(forged)
+    with pytest.raises(RelevanceValidationError, match="divergent finalized graph binding"):
+        validate_finalized_scope(*inputs, receipt, forged)
     complete_semantic_convergence(project, work_id)
     with pytest.raises(translation.TranslationReviewError, match="application et publication sélectives"):
         translation.apply_review(project, "debat_test", work_id, result["review_sha256"])
