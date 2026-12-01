@@ -277,8 +277,39 @@ PYTHONPATH=validator/src python -m wikidebia_validator.selected_render \
   --canonical --applied CHEMIN_RENDERED_COPY --preview CHEMIN_RENDERED_COPY
 ```
 
-La création de release-copy et la publication restent explicitement bloquées.
-Le plan du reçu conserve execute=false : il ne constitue pas une autorisation
+## Libération locale et plan standard de comparaison
+
+La libération locale utilise désormais le circuit standard, y compris les
+validations de la copie puis de l'archive réextraite :
+
+```sh
+./wikidebia corpus-workspace-release DEBAT --work-id WORK --confirm-render-sha256 EMPREINTE_RENDU
+```
+
+L'archive conserve toutes les pages françaises et les seules pages anglaises
+à générer. Le fichier `release/remote_comparison_input.json` contient
+uniquement les candidats retenus, liés au reçu de périmètre et au graphe
+anglais. Le validateur indépendant recalcule cette population et refuse
+tout candidat omis, dupliqué ou non attesté.
+
+La comparaison distante standard peut ensuite être utilisée :
+
+```sh
+./wikidebia corpus-workspace-remote-compare DEBAT --work-id WORK --confirm-release-sha256 EMPREINTE_RELEASE --scope all
+```
+
+Le planificateur existant filtre la population avant toute consultation.
+Même en mode all, les anciennes pages omises ne deviennent jamais
+des candidats à une suppression, un déplacement ou une redirection.
+Les obligations des parents anglais réutilisés sont vérifiées dans la
+même lecture groupée et conservées dans le plan signé. Les modifications
+françaises sont limitées à l'ajout du lien sur la révision normalisée.
+Les campagnes externes de suppression ne sont pas rattachées à ce plan.
+Une mise à jour anglaise existante nécessite une autorisation distincte.
+
+Les exécuteurs génériques, la publication finale et la clôture du Work
+restent explicitement bloqués pour ce profil. Le plan du reçu conserve
+execute=false : la release et la comparaison ne sont pas une autorisation
 de publication complète.
 Ne pas utiliser cette option sur un chantier de production nécessitant
 immédiatement une publication sélective, ni contourner les verrous.
@@ -369,8 +400,10 @@ contenu ou les deux passes sémantiques.
   validation intégrale des corpus représentatifs. La comparaison en lecture
   seule contrôle les obligations des parents réutilisés ; raccorder ces
   preuves au plan de publication signé avant toute écriture.
-- Adapter la comparaison et le plan de publication pour qu'une omission
-  ne puisse jamais générer de suppression, retrait de lien ou écrasement.
+- La comparaison standard et la release préservent les omissions et
+  interdisent les opérations implicites de retrait. Raccorder le plan
+  de publication finale signé, les contrôles publics EN avant les liens FR
+  et la conservation des anciens inventaires publiés avant activation.
 - Aligner les normes et métadonnées de release, puis exécuter les tests
   d'intégration et de non-régression avant toute fusion activant la capacité.
 
