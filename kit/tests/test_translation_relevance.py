@@ -866,7 +866,7 @@ def test_selected_render_generates_only_selected_english_pages_and_protects_reus
     omit(review, "O6")
     candidate = preview(registry, metadata, content, review)
     assert candidate["status"] == "candidate"
-    scope = {"preview": candidate}
+    scope = {"scope": "selective", "preview": candidate}
     application = {"selected_page_ids": list("ABCD"), "translated_page_ids": list("ABD"),
                    "reused_page_ids": ["C"], "omitted_page_ids": ["E"]}
     labels = [{"id": key, "source_page_id": parent, "target_node_id": child,
