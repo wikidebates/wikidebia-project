@@ -1966,33 +1966,30 @@ def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, c
     if not correction and (state.get("selective_draft") or {}).get("scope_receipt_sha256") and meta.get("status") in {"en_translation_review_finalized", "en_translation_applied", "bilingual_rendered", "release_ready", "remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}:
         draft = state["selective_draft"]
         review_sha = str((meta.get("english_translation_review") or {}).get("review_sha256") or "")
-        if meta.get("status") in {"remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}:
-            draft["status"] = "compared"
-            draft["next_command"] = None
-            result = {"review_sha256": review_sha}
-        elif meta.get("status") == "release_ready":
+        phase = meta.get("status")
+        if phase in {"release_ready", "remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}:
+            release = workspace / "release-copy"
+            if (not release.is_dir() or full_tree_sha256(release) != (meta.get("release_copy") or {}).get("tree_sha256")):
+                raise WorkflowError("Release sélective scellée absente ou divergente")
+            # The generic comparison is optional, not a second approval or
+            # publication circuit. The usual paired final preflight decides.
+            state["release"] = copy.deepcopy(meta.get("local_release") or {})
+            state.update(phase="release_ready", status="release_ready")
             draft["status"] = "released_locally"
-            draft["next_command"] = (f"./wikidebia corpus-workspace-remote-compare {state['debate_id']} --work-id {state['work_id']} "
-                                     f"--confirm-release-sha256 {meta['release_copy']['tree_sha256']} --scope all")
-            result = {"review_sha256": review_sha}
-        elif meta.get("status") == "bilingual_rendered":
-            draft["status"] = "rendered"
-            draft["next_command"] = (f"./wikidebia corpus-workspace-release {state['debate_id']} --work-id {state['work_id']} "
-                                     f"--confirm-render-sha256 {meta['rendered_copy']['tree_sha256']}")
-            result = {"review_sha256": review_sha}
-        elif meta.get("status") == "en_translation_applied":
-            result = apply_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]), review_sha)
-            draft["status"] = "applied"
-            draft["next_command"] = None
+        elif phase in {"bilingual_rendered", "en_translation_applied"}:
+            state.update(phase="apply_render_release", status="running")
+            draft["status"] = "rendered" if phase == "bilingual_rendered" else "applied"
         else:
             result = finalize_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]))
+            review_sha = result["review_sha256"]
             draft["status"] = "finalized"
-            draft["next_command"] = None
             if (meta.get("semantic_convergence") or {}).get("status") == "converged":
-                result = apply_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]), result["review_sha256"])
-                draft["status"] = "applied"
-        draft["review_sha256"] = result["review_sha256"]
-        state["status"] = "blocked"
+                state.update(phase="apply_render_release", status="running")
+            else:
+                state["status"] = "blocked"
+        draft["review_sha256"] = review_sha
+        draft["next_command"] = None
+        state["updated_at"] = now_iso()
         _save_workflow(project_root, state)
         return state
     if not correction:
@@ -2350,6 +2347,8 @@ def _mechanical_advance(
                 return state
             if state.pop("french_normalization_blocker", None) is not None:
                 _save_workflow(project_root, state)
+            if state.get("phase") in {"apply_render_release", "release_ready"}:
+                continue
             return state
         if phase == "semantic_convergence_1":
             _prepare_semantic_package(project_root, state, 1)
@@ -2410,8 +2409,11 @@ def _mechanical_advance(
                 return state
             state.pop("quote_index_blocker", None)
             review_sha = str(review.get("review_sha256") or "")
-            apply_translation_review(project_root, debate_id, str(state["work_id"]), review_sha)
-            render = render_workspace(project_root, debate_id, str(state["work_id"]), review_sha)
+            if (state.get("selective_draft") or {}).get("scope_receipt_sha256") and meta.get("status") == "bilingual_rendered":
+                render = {"rendered_copy_tree_sha256": meta["rendered_copy"]["tree_sha256"]}
+            else:
+                apply_translation_review(project_root, debate_id, str(state["work_id"]), review_sha)
+                render = render_workspace(project_root, debate_id, str(state["work_id"]), review_sha)
             release = release_workspace(project_root, debate_id, str(state["work_id"]), str(render["rendered_copy_tree_sha256"]))
             state["phase"] = "release_ready"
             state["status"] = "release_ready"
@@ -3321,7 +3323,7 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
     selective_draft = state.get("selective_draft") or {}
     if state.get("status") == "blocked" and state.get("phase") == "en_translation_review" and selective_draft:
         if selective_draft.get("status") == "compared":
-            print("Comparaison signée disponible ; publication sélective encore bloquée.")
+            print("Comparaison signée disponible ; poursuivre par le préflight final bilingue.")
         elif selective_draft.get("status") == "released_locally":
             print("Archive sélective scellée ; utiliser la comparaison distante habituelle en lecture seule.")
         elif selective_draft.get("status") == "rendered":
@@ -3339,7 +3341,7 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
         if selective_draft.get("next_command"):
             print(selective_draft["next_command"])
         else:
-            print("Publication sélective non activée.")
+            print("Poursuivre la revue et les deux passes sémantiques avant le préflight final signé.")
         return
     if state.get("status") == "blocked" and state.get("phase") == "en_translation_review" and relevance:
         if relevance.get("status") == "review_required":
