@@ -301,7 +301,7 @@ def build_worklist(project_root: Path, debate_id: str, work_id: str) -> dict[str
         "current_content_reviewed_copy_sha256": (meta.get("content_reviewed_copy") or {}).get("tree_sha256"),
         "complete": complete,
         **({"selective_draft_complete": complete,
-            "finalization_supported": True, "application_supported": not standalone,
+            "finalization_supported": True, "application_supported": True,
             "canonical_render_supported": not standalone, "publication_supported": not standalone,
             **({"review_mode": "standalone", "standalone_page_ids": selection["preview"]["standalone_page_ids"]}
                if standalone else {}),
