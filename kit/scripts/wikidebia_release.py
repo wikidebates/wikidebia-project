@@ -84,11 +84,14 @@ def _assert_rendered_copy(workspace: Path, meta: Mapping[str, Any], confirmed: s
     if render_lock.get("status") != "rendered_and_validated":
         raise ReleaseError("Le verrou de rendu n’atteste pas un rendu validé")
     manifest = load_json(path / "manifest.json", "manifest du rendu")
-    from wikidebia_translation_scope import APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH
-    if ((manifest.get("editorial_controls") or {}).get("translation_scope_application")
-            or any((path / rel).exists() for rel in (APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH,
-                                                       "data/en_selected_render.json"))):
-        raise ReleaseError("La publication canonique sélective n’est pas encore activée")
+    from wikidebia_translation_scope import publication_population, RelevanceError
+    try:
+        selected = publication_population(path, manifest)
+    except (RelevanceError, OSError, KeyError, TypeError) as exc:
+        raise ReleaseError("Rendu sélectif non libérable : " + str(exc)) from exc
+    if selected is not None and (selected["scope_receipt_sha256"] != meta.get("translation_scope_receipt_sha256")
+                                or selected["work_id"] != meta["work_id"]):
+        raise ReleaseError("Périmètre du rendu sélectif divergent du Work")
     if manifest.get("global_status") != "bilingual_validated":
         raise ReleaseError("Le rendu source n’est pas bilingual_validated")
     final_report = load_json(path / "reports/final_validation.json", "validation finale du rendu")
@@ -117,8 +120,12 @@ def _next_validation_id(manifest: Mapping[str, Any], timestamp: str) -> str:
 
 
 def _remote_input(target: Path, manifest: Mapping[str, Any], timestamp: str) -> dict[str, Any]:
+    from wikidebia_translation_scope import publication_population, publication_binding
+    selected = publication_population(target, manifest)
     pages = []
     for page in manifest.get("pages") or []:
+        if selected is not None and page["page_id"] not in selected["publication_ids"][page["language"]]:
+            continue
         pages.append({
             "page_id": page.get("page_id"),
             "language": page.get("language"),
@@ -143,6 +150,8 @@ def _remote_input(target: Path, manifest: Mapping[str, Any], timestamp: str) -> 
         "plan_created": False,
         "publication_started": False,
     }
+    if selected is not None:
+        value["translation_scope"] = publication_binding(selected)
     write_json(target / "release/remote_comparison_input.json", value)
     return value
 
@@ -340,6 +349,10 @@ def _build_release_copy(project_root: Path, source: Path, target: Path, *, debat
     manifest["global_status"] = "release_ready"
     manifest["updated_at"] = timestamp
     manifest["normative_versions"].update({"consolidated_norm": NORM_VERSION, "validator": VALIDATOR_VERSION})
+    from wikidebia_translation_scope import publication_population
+    selected = publication_population(target, manifest)
+    if selected is not None:
+        gate["blocking_reason"] = "La publication sélective exige le plan bilingue signé et la vérification des relations des pages réutilisées."
     manifest["publication_gate"] = copy.deepcopy(gate)
     manifest["release"] = {
         "release_manifest_path": "release/release_manifest.json",
