@@ -236,9 +236,7 @@ def _french_label(context, client):
     return matches[0]["label"]
 
 
-def _review_context(inputs, normalization, occurrence_id, client):
-    context = _context(inputs, normalization, occurrence_id)
-    parent = context["parent_en"]["title"]
+def _parent_backlink_evidence(client, parent):
     # Direct backlink inventory is evidence of other potential uses, not a
     # claim to enumerate indirect transclusions or all paths through debates.
     titles = client.backlinks("en", parent, max_pages=MAX_BACKLINKS)
@@ -263,6 +261,12 @@ def _review_context(inputs, normalization, occurrence_id, client):
                  "Existing self-relation in shared parent")
         usages.append({"title": title, **_evidence(row), "page_type": structure,
                        "direct_argumentative_uses": direct})
+    return usages
+
+
+def _review_context(inputs, normalization, occurrence_id, client):
+    context = _context(inputs, normalization, occurrence_id)
+    usages = _parent_backlink_evidence(client, context["parent_en"]["title"])
     context["parent_backlinks"] = usages
     context["page_wide_effect"] = context["page_wide_effect"] or bool(usages)
     return context

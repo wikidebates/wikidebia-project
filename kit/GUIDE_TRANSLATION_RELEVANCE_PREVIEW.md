@@ -940,3 +940,30 @@ l'action approuvée. Le reçu final exige les révisions authentifiées et publi
 ainsi que la visibilité du lien dans le HTML français. Il reste dans
 `.state/direct-link-publication/<preview_sha256>/final-receipt.json` : aucun
 inventaire de débat ou état global de corpus n'est créé ou remplacé.
+
+## Insertion autonome entre deux pages anglaises déjà publiées
+
+Le parcours suivant n'exige aucun Work ni inventaire local préalable :
+
+```sh
+./wikidebia translation-request --occurrence-titles "Parent FR" "Argument FR" > DEMANDE.json
+./wikidebia translation-insertion-review --request DEMANDE.json > REVUE.json
+./wikidebia translation-insertion-review --request DEMANDE.json --review REVUE.json > APERCU.json
+./wikidebia translation-insertion-publication --request DEMANDE.json --preview APERCU.json
+./wikidebia translation-insertion-publication --request DEMANDE.json --preview APERCU.json --confirm-preflight-sha256 SHA_APPROUVE
+```
+
+La revue porte sur les deux équivalences réelles, la fonction argumentative
+exacte, le libellé traduit et l'effet sur les autres usages du parent anglais.
+Les révisions publiques, les liens entrants directs et le graphe accessible
+depuis l'enfant sont vérifiés avec les mêmes contrôles que l'insertion dans
+un Work. Les ambiguïtés et cycles bloquent. Le delta est une insertion
+additive exacte et fait l'objet du contrôle indépendant existant du validateur.
+L'unique opération possible est la modification du parent anglais existant ;
+les deux pages françaises et l'enfant anglais ne sont jamais modifiés.
+La publication réutilise le moteur partagé, l'autorisation de préflight et
+les mêmes vérifications de reprise et de visibilité publique. Le reçu privé
+ne représente pas un inventaire de débat. Un rattachement déjà identique
+ne déclenche aucune écriture. Si l'enfant n'a pas encore d'équivalent anglais
+publié, ce parcours bloque : la traduction doit d'abord être préparée et
+validée, et la demande être actualisée avec les révisions correspondantes.
