@@ -210,10 +210,9 @@ def write_resume_capsule(
             )
 
     if review.get("review_mode") == "standalone" and review.get("status") == "approved":
-        next_command, edit_path = None, None
-        next_action = ("await_standalone_publication_support"
-                       if (meta.get("semantic_convergence") or {}).get("status") == "converged"
-                       else "record_two_semantic_convergence_passes")
+        from wikidebia_workspace_status import summarize_workspace
+        status = summarize_workspace(project_root, debate_id, work_id)
+        next_action, next_command, edit_path = status["next_action"], status["next_command"], None
     elif review.get("translation_scope_receipt_sha256") and review.get("status") == "approved":
         next_command, edit_path = None, None
         if meta.get("status") in {"release_ready", "remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}:
