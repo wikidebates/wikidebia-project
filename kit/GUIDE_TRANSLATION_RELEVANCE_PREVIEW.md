@@ -573,13 +573,24 @@ peut être candidate à la création ; une page divergente ou une révision
 française modifiée nécessite une revue. Une page anglaise réutilisée
 doit toujours correspondre à son identité et sa révision attestées.
 
-**Frontière actuelle :** application des verrous, aperçu déterministe
-et comparaison en lecture seule sont raccordés. Le scellement canonique
-autonome et la publication signée restent bloqués. Une reprise orchestrée
-exige des checkpoints français déjà enregistrés ; elle ne doit pas
-republier le débat. Les relations sortantes ou les insertions dans un
-débat anglais doivent faire l'objet d'une revue distincte. Aucun lien
-interlangue distant n'est écrit par ce parcours.
+**Paquet canonique et publication :** le rendu sans `--preview-selection`
+et la release ordinaires sont raccordés lorsqu'au moins un argument
+anglais doit être créé. L'archive conserve le corpus français complet
+comme preuve de référence, sans créer de débat anglais. Seules les pages
+françaises sélectionnées et les nouvelles pages anglaises constituent
+la population des plans distants. La transaction bilingue signée
+existante est requise ; les pages anglaises réutilisées sont contrôlées
+sans réécriture, et toutes les pages anglaises doivent être vérifiées
+publiquement avant les ajouts interlangues français. Le reçu final
+répertorie les URL des arguments plutôt qu'une URL de débat fictive.
+
+Une sélection composée uniquement de pages déjà traduites reste limitée
+à l'aperçu et à la comparaison : une décision distincte d'ajout de liens
+seuls est nécessaire. Une reprise orchestrée exige des checkpoints
+français déjà enregistrés ; elle ne doit pas republier le débat.
+Les insertions dans un débat anglais et les changements de relations
+restent soumis à une revue distincte. La validation CI de ce parcours
+et un essai de publication intégral simulé restent à confirmer.
 
 Ce premier mode requiert un Work source français existant, même si
 aucune autre page de ce Work n'est traduite. L'entrée directe à partir
@@ -599,7 +610,7 @@ de titres de pages françaises hors Work reste à raccorder.
   Les déplacements et re-sélections primaires sont déjà représentés et
   vérifiés dans la projection expérimentale.
 - Revoir le contrat des relations de page réutilisée et la protection des
-  pages déjà publiées. La traduction autonome locale est raccordée jusqu'à l'aperçu et la comparaison en lecture seule ; compléter son rendu canonique et sa publication, ainsi que l'insertion indépendante d'une relation dans une page anglaise existante.
+  pages déjà publiées. La traduction autonome est raccordée au rendu canonique, à la release et aux contrôles de publication signée pour les sélections comportant de nouvelles traductions ; confirmer les tests d'intégration et compléter l'insertion indépendante d'une relation dans une page anglaise existante.
 - La finalisation locale, les passes de convergence et les verrous appliqués
   sont liés au graphe approuvé. La capacité de manifeste et la vérification
   bilingue pré-rendu sont déclarées. Le même moteur de pages alimente
