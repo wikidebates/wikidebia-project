@@ -37,6 +37,8 @@ from wikidebia_french_normalization import verify_normalization
 
 PREVIEW_DIR = "selective-render-preview"
 PLAN_NAME = "render-preview.json"
+CANONICAL_PLAN = "data/en_selected_render.json"
+CANONICAL_BASELINE = "provenance/fr-selected-render"
 
 
 def _sha(raw: bytes) -> str:
@@ -170,6 +172,37 @@ def build_pages(applied: Path, french_baselines: Mapping[str, bytes]) -> tuple[l
     return rows, files, obligations
 
 
+def render_inputs(project_root: Path, workspace: Path, meta: Mapping, applied: Path,
+                  confirm_review_sha256: str, *, rendered_at: str | None = None):
+    """The preview and the canonical renderer consume the very same page plan."""
+    source = _assert_content_copy(workspace, meta)
+    tree = full_tree_sha256(applied)
+    if tree != (meta.get("translated_copy") or {}).get("tree_sha256"):
+        raise RenderError("Applied translation tree has changed")
+    application = load_json(applied / APPLICATION_PATH)
+    if (application.get("review_sha256") != confirm_review_sha256
+            or application.get("scope_receipt_sha256") != meta.get("translation_scope_receipt_sha256")
+            or application.get("scope_receipt_sha256") != (meta.get("translated_copy") or {}).get("translation_scope_receipt_sha256")):
+        raise RenderError("Selected application does not match the confirmed Work")
+    normalization = verify_normalization(project_root, workspace, source, meta)
+    fr = load_json(source / "data/fr_content_lock.json")
+    debate_id, work_id = meta["debate_id"], meta["work_id"]
+    baselines = _french_baselines(project_root, source, debate_id, work_id, fr, normalization)
+    rows, files, obligations = build_pages(applied, baselines)
+    canonical = rendered_at is not None
+    plan = {"schema": "wikidebia-selected-render-1.0" if canonical else "wikidebia-selected-render-preview-1.0",
+            "debate_id": debate_id, "work_id": work_id, "review_sha256": confirm_review_sha256,
+            "applied_tree_sha256": tree, "scope_receipt_sha256": application["scope_receipt_sha256"],
+            "target_graph_sha256": application["target_graph_sha256"],
+            "french_normalization_receipt_sha256": normalization["receipt_sha256"],
+            "pages": rows, "reused_page_obligations": obligations,
+            "canonical_render": canonical, "publication_authorized": False}
+    if canonical:
+        plan["rendered_at"] = rendered_at
+    plan["preview_sha256"] = _digest(plan)
+    return plan, files, baselines
+
+
 def _verify_preview(project_root: Path, applied: Path, preview: Path, expected_sha: str) -> None:
     validator = project_root / "validator" / "src"
     module = validator / "wikidebia_validator/selected_render.py"
@@ -204,26 +237,9 @@ def render_preview(project_root: Path, debate_id: str, work_id: str,
             raise RenderError("Selected rendering requires applied English locks")
         applied = workspace / "translated-copy"
         assert_no_symlinks(applied)
-        tree = full_tree_sha256(applied)
-        if tree != (meta.get("translated_copy") or {}).get("tree_sha256"):
-            raise RenderError("Applied translation tree has changed")
-        application = load_json(applied / APPLICATION_PATH)
-        if (application.get("review_sha256") != confirm_review_sha256
-                or application.get("scope_receipt_sha256") != meta.get("translation_scope_receipt_sha256")
-                or application.get("scope_receipt_sha256") != (meta.get("translated_copy") or {}).get("translation_scope_receipt_sha256")):
-            raise RenderError("Selected application does not match the confirmed Work")
-        normalization = verify_normalization(project_root, workspace, source, meta)
-        fr = load_json(source / "data/fr_content_lock.json")
-        baselines = _french_baselines(project_root, source, debate_id, work_id, fr, normalization)
-        rows, files, obligations = build_pages(applied, baselines)
-        plan = {"schema": "wikidebia-selected-render-preview-1.0", "debate_id": debate_id,
-                "work_id": work_id, "review_sha256": confirm_review_sha256,
-                "applied_tree_sha256": tree, "scope_receipt_sha256": application["scope_receipt_sha256"],
-                "target_graph_sha256": application["target_graph_sha256"],
-                "french_normalization_receipt_sha256": normalization["receipt_sha256"],
-                "pages": rows, "reused_page_obligations": obligations,
-                "canonical_render": False, "publication_authorized": False}
-        plan["preview_sha256"] = _digest(plan)
+        plan, files, baselines = render_inputs(project_root, workspace, meta, applied, confirm_review_sha256)
+        tree = plan["applied_tree_sha256"]
+        rows, obligations = plan["pages"], plan["reused_page_obligations"]
         target = workspace / PREVIEW_DIR
         if target.is_symlink():
             raise RenderError("Unsafe selected preview directory")
