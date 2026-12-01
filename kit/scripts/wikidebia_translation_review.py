@@ -3095,6 +3095,7 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
     write_json(convergence_target, convergence_receipt)
     if selection is not None:
         from wikidebia_translation_scope import prepare_interlanguage, write_selected_application
+    standalone = selection is not None and selection["scope"] == "standalone"
     reviewed_final = review["final_values"]
     french_sources = load_json(target / "data/sources.json", "sources françaises")
     merged_sources, documentary_source_id_remap = _merge_translated_sources_with_existing(
@@ -3104,16 +3105,17 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
     registry = load_json(target / "data/registre_debat.json", "registre du débat")
     old_structural = str((((registry.get("graph") or {}).get("lifecycle") or {}).get("structural_sha256") or ""))
     by_id = {row["id"]: row for row in final["arguments"]}
-    debate_pages = (registry.setdefault("debate", {}).setdefault("pages", {}))
-    en_debate = debate_pages.setdefault("en", {})
-    en_debate["canonical_title"] = final["debate"]["canonical_title"]
-    en_debate["title_status"] = "validated"
-    fr_debate = debate_pages.setdefault("fr", {})
-    if selection is not None:
-        prepare_interlanguage(fr_debate, final["debate"]["canonical_title"])
-    else:
-        fr_debate.setdefault("interlanguage", {})["target_title"] = final["debate"]["canonical_title"]
-        fr_debate["interlanguage"]["status"] = "ready"
+    if not standalone:
+        debate_pages = (registry.setdefault("debate", {}).setdefault("pages", {}))
+        en_debate = debate_pages.setdefault("en", {})
+        en_debate["canonical_title"] = final["debate"]["canonical_title"]
+        en_debate["title_status"] = "validated"
+        fr_debate = debate_pages.setdefault("fr", {})
+        if selection is not None:
+            prepare_interlanguage(fr_debate, final["debate"]["canonical_title"])
+        else:
+            fr_debate.setdefault("interlanguage", {})["target_title"] = final["debate"]["canonical_title"]
+            fr_debate["interlanguage"]["status"] = "ready"
     operations: list[dict[str, Any]] = []
     selected_ids = set(selection["preview"]["selected_page_ids"]) if selection else None
     for node in ((registry.get("graph") or {}).get("nodes") or []):
@@ -3153,14 +3155,14 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
         "kit_version": KIT_VERSION, "debate_id": debate_id, "work_id": work_id, "language": "en",
         "status": "locked_for_generation", "review_sha256": review["review_sha256"], "applied_at": timestamp,
         "old_structural_sha256": old_structural, "new_structural_sha256": new_structural,
-        "debate": {k: copy.deepcopy(final["debate"][k]) for k in (
+        **({"debate": {k: copy.deepcopy(final["debate"][k]) for k in (
             "canonical_title", "topic", "complete_topic", "sections", "keywords", "source_page_origin",
             "canonical_title_semantic_inventory_reviewed", "canonical_title_semantic_inventory_note",
             "topic_semantic_equivalence_reviewed", "complete_topic_semantic_equivalence_reviewed",
             "introduction_claim_inventory_reviewed", "introduction_claim_inventory_note",
             "subsection_structure_equivalence_reviewed", "debate_field_semantic_risks", "debate_field_semantic_risk_reviewed",
             "debate_field_semantic_risk_note", "debate_field_semantic_risk_evidence", "field_sha256", "reviewer", "reviewed_at", "note"
-        )},
+        )}} if not standalone else {}),
         "arguments": [{k: copy.deepcopy(row[k]) for k in (
             "id", "canonical_title", "displayed_title", "sections", "keywords", "source_page_origin",
             "dedicated_debate", "dedicated_debate_equivalence_reviewed", "dedicated_debate_review_note",
@@ -3180,7 +3182,8 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
         "kit_version": KIT_VERSION, "debate_id": debate_id, "work_id": work_id, "language": "en",
         "status": "locked_for_generation", "review_sha256": review["review_sha256"],
         "source_registry_sha256": review["source_registry_sha256"], "applied_at": timestamp,
-        "debate": copy.deepcopy(final["debate"]), "arguments": copy.deepcopy(final["arguments"]),
+        **({"debate": copy.deepcopy(final["debate"])} if not standalone else {}),
+        "arguments": copy.deepcopy(final["arguments"]),
     }
     translation_lock = {
         "schema": TRANSLATION_LOCK_SCHEMA, "schema_version": "1.0", "normative_revision": NORM_VERSION,
@@ -3280,8 +3283,8 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
     changeset = {
         "schema": TRANSLATION_CHANGESET_SCHEMA, "schema_version": "1.0", "debate_id": debate_id,
         "work_id": work_id, "status": "applied", "review_sha256": review["review_sha256"],
-        "applied_at": timestamp, "operation_count": len(operations) + 1,
-        "operations": [{"entity_type": "debate", "entity_id": debate_id, "field": "english_projection", "before": None, "after": copy.deepcopy(final["debate"])}] + operations,
+        "applied_at": timestamp, "operation_count": len(operations) + int(not standalone),
+        "operations": ([] if standalone else [{"entity_type": "debate", "entity_id": debate_id, "field": "english_projection", "before": None, "after": copy.deepcopy(final["debate"])}]) + operations,
         "relations_mutated": False, "occurrences_mutated": False, "french_locks_mutated": False,
         "final_pages_generated": False, "remote_access": False,
     }
@@ -3317,7 +3320,8 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
     write_json(target / "data/keyword_vocabulary_bilingual.json", {"schema": "wikidebia-keyword-vocabulary-bilingual-1.0", "normative_revision": NORM_VERSION, "debate_id": debate_id, "status": "approved_bilingual", "language_status": "bilingual_locked", "review_sha256": review["review_sha256"], "entries": bilingual_entries})
     write_json(target / "changes/en_translation_changeset.json", changeset)
     write_json(target / "reviews/en/translation_review.json", copy.deepcopy(review))
-    _merge_introduction_review(target / "reviews/introduction_review.json", final["debate"])
+    if not standalone:
+        _merge_introduction_review(target / "reviews/introduction_review.json", final["debate"])
     _merge_summary_review(target / "reviews/summary_style_review.json", final["arguments"], debate_id)
     manifest = load_json(target / "manifest.json", "manifest.json")
     manifest.setdefault("translation_status", {})["en"] = "pending" if selection else "ready"
@@ -3361,8 +3365,6 @@ def apply_review(project_root: Path, debate_id: str, work_id: str, confirm_revie
     try:
         selection = verify_draft_scope(project_root, workspace, meta, source, review)
         if selection is not None:
-            if selection["scope"] == "standalone":
-                raise RelevanceError("La publication autonome n'est pas encore raccordée ; conserver la revue et les preuves de convergence")
             registry, _, _, vocabulary = _source_snapshot(source)
             verify_selected_final_binding(review, selection, registry, vocabulary, source)
     except (RelevanceError, OSError, KeyError, TypeError) as exc:
@@ -3426,7 +3428,11 @@ def apply_review(project_root: Path, debate_id: str, work_id: str, confirm_revie
     readiness["english_translation_locked_at"] = applied_at
     for item in readiness.get("items") or []:
         item_id = str(item.get("entity_id") or item.get("id") or item.get("page_id") or "")
-        if (selection is not None and item.get("entity_type") == "argument"
+        if selection is not None and selection["scope"] == "standalone" and (
+                item.get("entity_type") != "argument" or item_id in selection["execution_plan"]["excluded_page_ids"]):
+            item["translation_status"] = "outside_standalone_scope"
+            item["equivalence_review_status"] = "not_applicable_outside_standalone_scope"
+        elif (selection is not None and item.get("entity_type") == "argument"
                 and item_id in selection["execution_plan"]["excluded_page_ids"]):
             item["translation_status"] = "excluded_by_translation_scope"
             item["equivalence_review_status"] = "not_applicable_excluded_by_scope"
