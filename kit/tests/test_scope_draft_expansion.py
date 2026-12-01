@@ -202,3 +202,24 @@ def test_documentary_wave_merge_retains_exact_prior_candidates():
     assert old == {"candidate_hashes": {"A-C1": "a" * 64}, "states": {"old": 1}}
     with pytest.raises(WorkflowError, match="déjà préparée"):
         _merge_expanded_quote_preparation(old, old)
+
+
+def test_workflow_expansion_only_prepares_added_pages_then_resumes_idempotently(open_work, monkeypatch):
+    import wikidebia_review_workflow as workflow
+    import wikidebia_quote_auto as auto
+    project, workspace, _, _, first, _ = open_work
+    plan = propose(open_work)
+    result = propose(open_work, confirm=plan["revision_sha256"])
+    state = {"debate_id": "test", "work_id": "WORK-TEST", "phase": "en_translation_review",
+             "selective_draft": {"scope_receipt_sha256": first["receipt_sha256"]}}
+    calls = []
+    monkeypatch.setattr(workflow, "_current_workspace_meta",
+                        lambda *args: (workspace, load_json(workspace / "workspace.json")))
+    monkeypatch.setattr(workflow, "_save_workflow", lambda *args: None)
+    monkeypatch.setattr(auto, "prepare_configured", lambda *args, **kw: calls.append(kw["page_ids"]))
+    workflow._prepare_translation_package(project, state)
+    assert calls == [["E"]]
+    assert state["selective_draft"]["scope_receipt_sha256"] == result["successor_receipt"]["receipt_sha256"]
+    assert state["selective_draft"]["arguments"] == 5
+    workflow._prepare_translation_package(project, state)
+    assert calls == [["E"]]
