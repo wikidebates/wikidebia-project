@@ -1331,7 +1331,8 @@ def _authorization(
 
 def _require_selective_publication_available(release_copy: Path) -> None:
     from wikidebia_translation_scope import APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH
-    manifest = load_json(release_copy / "manifest.json", "manifest de libération")
+    path = release_copy / "manifest.json"
+    manifest = load_json(path, "manifest de libération") if path.is_file() else {}
     if ((manifest.get("editorial_controls") or {}).get("translation_scope_application")
             or any((release_copy / rel).exists() or (release_copy / rel).is_symlink()
                    for rel in (APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH))):
