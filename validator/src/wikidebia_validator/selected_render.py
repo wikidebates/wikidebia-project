@@ -119,6 +119,8 @@ def validate_render_preview(ctx: PackageContext, root: Path, *, canonical=False,
     plan = _load(root / (CANONICAL_RENDER_PATH if canonical else "render-preview.json"))
     application = ctx.load_json(APPLICATION_PATH, required=True)
     scope = ctx.load_json(SCOPE_PATH, required=True)
+    standalone = scope["scope"] == "standalone"
+    _require(not standalone or not canonical, "standalone canonical release is not enabled")
     graph = ctx.load_json(TARGET_GRAPH_PATH, required=True)["graph"]
     review = ctx.load_json("reviews/en/translation_review.json", required=True)
     normalization = ctx.load_json("reviews/fr/translation_normalization_receipt.json", required=True)
@@ -155,15 +157,22 @@ def validate_render_preview(ctx: PackageContext, root: Path, *, canonical=False,
     selected = set(application["selected_page_ids"])
     translated = set(application["translated_page_ids"])
     reused = set(application["reused_page_ids"])
-    french_titles = {"debate": registry["debate"]["pages"]["fr"]["canonical_title"]}
-    french_titles.update({nid: n["fr"]["canonical_title"] for nid,n in nodes.items()})
-    english_titles = {"debate": registry["debate"]["pages"]["en"]["canonical_title"]}
+    french_titles = {} if standalone else {"debate": registry["debate"]["pages"]["fr"]["canonical_title"]}
+    french_titles.update({nid: n["fr"]["canonical_title"] for nid,n in nodes.items()
+                          if not standalone or nid in selected})
+    english_titles = {} if standalone else {"debate": registry["debate"]["pages"]["en"]["canonical_title"]}
     english_titles.update({nid: nodes[nid]["en"]["canonical_title"] for nid in selected})
-    expected = {("fr", pid) for pid in french_titles} | {("en", pid) for pid in translated | {"debate"}}
+    if standalone:
+        # Page membership is not graph membership. Standalone arguments have
+        # no placements, but the normal argument validator needs their titles.
+        target["graph"]["nodes"] = [nodes[nid] for nid in sorted(selected)]
+    english_ids = translated if standalone else translated | {"debate"}
+    expected = {("fr", pid) for pid in french_titles} | {("en", pid) for pid in english_ids}
     records = {(r["language"], r["page_id"]): r for r in plan["pages"]}
     _require(set(records) == expected and len(records) == len(plan["pages"]), "incorrect rendered page coverage")
     baseline = _index(normalization["pages"], "page_id")
-    _require(set(baseline) == set(french_titles), "incorrect normalized French coverage")
+    _require(set(baseline) == {"debate", *nodes} and set(french_titles) <= set(baseline),
+             "incorrect normalized French coverage")
     en_lock = ctx.load_json("data/en_content_lock.json", required=True)
     en_content = _index(en_lock["arguments"])
     expected_files = {CANONICAL_RENDER_PATH if canonical else "render-preview.json"}
@@ -258,7 +267,7 @@ def validate_render_preview(ctx: PackageContext, root: Path, *, canonical=False,
             "remove_other_relations": False, "write_authorized": False,
         }, "unsafe reused English page obligation")
     return {"status": "verified_selected_canonical_render" if canonical else "verified_selected_render_preview", "preview_sha256": plan["preview_sha256"],
-            "french_pages": len(french_titles), "english_pages": 1 + len(translated),
+            "french_pages": len(french_titles), "english_pages": len(english_ids),
             "reused_pages_needing_remote_check": len(reused), "publication_authorized": False}
 
 
