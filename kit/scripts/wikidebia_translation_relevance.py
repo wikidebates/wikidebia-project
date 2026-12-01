@@ -43,8 +43,20 @@ def _index(rows: Any, label: str, key: str = "id") -> dict[str, dict]:
 def _snapshot(registry: dict, metadata: dict, content: dict) -> dict:
     debate = registry["debate"]
     graph = registry["graph"]
-    if graph.get("lifecycle", {}).get("status") != "locked":
-        raise RelevanceError("French graph must be locked")
+    lifecycle = graph.get("lifecycle") or {}
+    # The real French review freezes a *validated* graph via its structural
+    # fingerprint and the two French locks. The lifecycle only becomes locked
+    # during bilingual rendering, so requiring that later status here would
+    # make the actual workflow impossible.
+    if lifecycle.get("status") not in {"validated", "locked"}:
+        raise RelevanceError("French graph must be validated or locked")
+    if lifecycle.get("status") == "validated" or lifecycle.get("structural_sha256"):
+        from wikidebia_corpus_build import structural_sha256
+        if lifecycle.get("structural_sha256") != structural_sha256(registry):
+            raise RelevanceError("French structural fingerprint differs from the reviewed graph")
+        if (metadata.get("status") != "locked_for_generation"
+                or content.get("status") != "locked_for_translation_and_generation"):
+            raise RelevanceError("French metadata and content must be locked before relevance review")
     debate_id = debate["id"]
     for lock in (metadata, content):
         if lock.get("debate_id") != debate_id:
