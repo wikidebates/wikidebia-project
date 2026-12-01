@@ -121,6 +121,9 @@ def seal_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
     work_id = validate_work_id(work_id)
     with exclusive_lock(project_root, debate_id, "seal_translation_scope"):
         workspace, meta, inputs, normalization = _validated_inputs(project_root, debate_id, work_id)
+        from wikidebia_scope_revision import PENDING_MARKER, REVISION_MARKER, verify_revision_binding
+        if PENDING_MARKER in meta:
+            raise RelevanceError("Interrupted scope revision; replay its exact confirmation")
         if meta.get("status") not in {"fr_content_applied", "fr_source_preserved"}:
             raise RelevanceError("Seal scope before preparing an English draft")
         if ((workspace / "reviews/en/translation_review.json").exists()
@@ -136,7 +139,10 @@ def seal_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
         if path.exists():
             if _read(path) != receipt:
                 raise RelevanceError("A different scope is already sealed; do not overwrite it")
+            verify_revision_binding(workspace, meta, receipt)
         else:
+            if REVISION_MARKER in meta:
+                raise RelevanceError("Revised scope receipt disappeared")
             if marker is not None:
                 raise RelevanceError("Bound scope receipt disappeared; restore the original receipt")
             write_json(path, receipt)
@@ -164,9 +170,14 @@ def _remember_scope(project_root: Path, inputs: tuple, receipt: dict) -> None:
 def verify_scope(project_root: Path, workspace: Path, meta: Mapping[str, Any],
                  source: Path, normalization: Mapping[str, Any] | None = None) -> dict | None:
     """Rebuild the receipt, never trust an edited scope or preview flag."""
+    from wikidebia_scope_revision import PENDING_MARKER, REVISION_MARKER, verify_revision_binding
+    if PENDING_MARKER in meta:
+        raise RelevanceError("Interrupted scope revision; replay its exact confirmation")
     path = _receipt_path(workspace)
     marker = meta.get(SCOPE_MARKER)
     if not path.exists():
+        if REVISION_MARKER in meta:
+            raise RelevanceError("Revised scope receipt disappeared")
         if marker is not None:
             raise RelevanceError("Bound scope receipt disappeared; translation blocked")
         if meta.get(REQUIRED_MARKER) is not None:
@@ -187,6 +198,7 @@ def verify_scope(project_root: Path, workspace: Path, meta: Mapping[str, Any],
             or stored["receipt_sha256"] != marker
             or meta.get(REQUIRED_MARKER) not in (None, stored["preview"]["source_sha256"])):
         raise RelevanceError("Stale or altered translation scope receipt")
+    verify_revision_binding(workspace, meta, stored)
     return stored
 
 
@@ -202,7 +214,9 @@ def prepare_scope_handoff(project_root: Path, debate_id: str, work_id: str) -> d
     with exclusive_lock(project_root, debate_id, "prepare_relevance_handoff"):
         workspace, meta, inputs, normalization = _validated_inputs(project_root, debate_id, work_id)
         scope_path = _receipt_path(workspace)
-        if scope_path.exists() or meta.get(SCOPE_MARKER) is not None:
+        from wikidebia_scope_revision import PENDING_MARKER, REVISION_MARKER
+        if (scope_path.exists() or meta.get(SCOPE_MARKER) is not None
+                or PENDING_MARKER in meta or REVISION_MARKER in meta):
             receipt = verify_scope(project_root, workspace, meta,
                                    workspace / "content-reviewed-copy", normalization)
             _remember_scope(project_root, inputs, receipt)
