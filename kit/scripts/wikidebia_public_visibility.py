@@ -214,6 +214,49 @@ class AnonymousMediaWiki:
     def pages(self, language: str, titles: list[str]) -> dict[str, dict[str, Any]]:
         return self._query_pages(language, titles, metadata_only=False)
 
+    def backlinks(self, language: str, title: str, *, max_pages: int = 100) -> list[str]:
+        """Enumerate bounded direct main-namespace backlinks, or fail closed.
+
+        This deliberately has no REST fallback: absence of this API must not
+        be treated as absence of references to a shared page.
+        """
+        if language not in PUBLIC_DOMAINS or type(max_pages) is not int or not 1 <= max_pages <= 250:
+            raise PublicVisibilityError("Invalid backlink review budget")
+        params = {"action": "query", "format": "json", "formatversion": "2",
+                  "list": "backlinks", "bltitle": title, "blnamespace": "0", "bllimit": "50"}
+        continuation = {}
+        cursors = set()
+        titles, pageids = set(), set()
+        while True:
+            url = "https://" + PUBLIC_DOMAINS[language] + "/w/api.php?" + urlencode({**params, **continuation})
+            try:
+                result = json.loads(self._read(language, url).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise PublicUnavailable("Invalid public backlink response") from exc
+            query = result.get("query") if isinstance(result, dict) else None
+            if not isinstance(query, dict) or not isinstance(query.get("backlinks"), list):
+                raise PublicUnavailable("Incomplete public backlink inventory")
+            for row in query["backlinks"]:
+                if (not isinstance(row, dict) or row.get("ns") != 0
+                        or type(row.get("pageid")) is not int or row["pageid"] <= 0
+                        or not isinstance(row.get("title"), str) or not row["title"]
+                        or row["pageid"] in pageids or row["title"] in titles):
+                    raise PublicUnavailable("Ambiguous public backlink inventory")
+                pageids.add(row["pageid"])
+                titles.add(row["title"])
+                if len(titles) > max_pages:
+                    raise PublicUnavailable("Backlink review budget exceeded")
+            if "continue" not in result:
+                return sorted(titles)
+            continuation = result["continue"]
+            if (not isinstance(continuation, dict) or set(continuation) != {"continue", "blcontinue"}
+                    or not all(isinstance(value, str) and value for value in continuation.values())):
+                raise PublicUnavailable("Invalid backlink continuation")
+            cursor = tuple(sorted(continuation.items()))
+            if cursor in cursors or len(titles) >= max_pages or len(cursors) >= max_pages:
+                raise PublicUnavailable("Incomplete or oversized backlink inventory")
+            cursors.add(cursor)
+
     def revision_metadata(self, language: str, titles: list[str]) -> dict[str, dict[str, Any]]:
         """Read current identity and main-slot hash without downloading wikitext."""
         return self._query_pages(language, titles, metadata_only=True)
