@@ -539,8 +539,29 @@ def main(argv: list[str] | None = None) -> int:
     seal = sub.add_parser("seal")
     seal.add_argument("review", type=Path)
     seal.add_argument("--confirm-preview-sha256", required=True)
+    revise = sub.add_parser("revise")
+    revise.add_argument("review", type=Path)
+    revise.add_argument("--previous-scope-sha256", required=True)
+    revise.add_argument("--reason", required=True)
+    revise.add_argument("--confirm-revision-sha256")
     args = parser.parse_args(argv)
     try:
+        if args.command == "revise":
+            if args.project_root is None or not args.debate_id or not args.work_id:
+                raise RelevanceError("Scope revision requires a verified local Work")
+            from wikidebia_scope_revision import revise_scope
+            result = revise_scope(args.project_root, args.debate_id, args.work_id,
+                                  _read(args.review), args.previous_scope_sha256,
+                                  args.reason, args.confirm_revision_sha256)
+            # Keep the CLI response compact. The full journal is preserved locally
+            # after confirmation; both exact receipts are available there.
+            print(json.dumps({key: value for key, value in result.items()
+                              if key not in {"previous_receipt", "successor_receipt"}}
+                             | {"previous_scope_sha256": result["previous_receipt"]["receipt_sha256"],
+                                "successor_scope_sha256": result["successor_receipt"]["receipt_sha256"],
+                                "successor_scope": result["successor_receipt"]["scope"]},
+                             ensure_ascii=False, indent=2, allow_nan=False))
+            return 0
         if args.command == "seal":
             if args.project_root is None or not args.debate_id or not args.work_id:
                 raise RelevanceError("Sealing requires a verified local Work")
