@@ -1887,6 +1887,11 @@ class GenericPublisher:
         )
 
     def _verify_plan(self, plan: dict[str, Any], confirmation: str) -> None:
+        from wikidebia_translation_scope import APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH
+        if ((self.manifest.get("editorial_controls") or {}).get("translation_scope_application")
+                or any((self.root / rel).exists() or (self.root / rel).is_symlink()
+                       for rel in (APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH))):
+            raise PublicationError("Publication sélective : autorisation bilingue complète encore indisponible")
         copy = dict(plan)
         claimed = copy.pop("plan_sha256", None)
         if not claimed or claimed != sha_object(copy) or confirmation != claimed:
