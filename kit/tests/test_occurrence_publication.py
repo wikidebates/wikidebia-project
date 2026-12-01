@@ -219,6 +219,44 @@ def test_requires_existing_attested_parent_and_no_generic_profile_bypass(setup):
         run(preflight["preflight_sha256"])
 
 
+def test_untracked_reused_parent_adopts_only_one_inventory_row(setup):
+    _, _, directory, artifact, prior, latest, french, client, adapter, run = setup
+    prior["pages"] = [prior["pages"][1]]
+    prior["state_sha256"] = _digest({k:v for k,v in prior.items() if k != "state_sha256"})
+    write_json(latest, prior)
+    before_fr = french.read_bytes()
+    preflight = run()
+    assert preflight["parent_adoption"]["page_id"] == "B"
+    assert preflight["parent_adoption"]["revision_id"] == 42
+    assert preflight["parent_adoption"]["attestation_origin"] == "reviewed_public_equivalence"
+    assert _read(latest) == prior and adapter.writes == []
+    result = run(preflight["preflight_sha256"])
+    assert result["public_verified"] and len(adapter.writes) == 1
+    state = _read(latest)
+    assert state["pages"][1:] == prior["pages"]
+    assert state["pages"][0]["revision_id"] == 43
+    assert state["pages"][0]["content_sha256"] == artifact["page"]["proposed_sha256"]
+    assert state["freshly_verified_page_ids"] == ["B"]
+    assert french.read_bytes() == before_fr
+    assert run(preflight["preflight_sha256"]) == result
+    assert len(adapter.writes) == 1
+
+
+@pytest.mark.parametrize("collision", ["different_id", "stale_revision"])
+def test_parent_adoption_never_overrides_conflicting_inventory(setup, collision):
+    _, _, directory, _, prior, latest, _, _, adapter, run = setup
+    if collision == "different_id":
+        prior["pages"][0]["page_id"] = "other-identity"
+    else:
+        prior["pages"][0]["revision_id"] -= 1
+    prior["state_sha256"] = _digest({k:v for k,v in prior.items() if k != "state_sha256"})
+    write_json(latest, prior)
+    with pytest.raises(PublicationError, match="another published page|differs from sealed"):
+        run()
+    assert _read(latest) == prior and adapter.writes == []
+    assert not (directory / "authorization.json").exists()
+
+
 def test_resume_after_kit_upgrade_preserves_exact_approved_plan(setup, monkeypatch):
     root, _, directory, _, prior, latest, _, _, adapter, run = setup
     preflight = run()
