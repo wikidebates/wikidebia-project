@@ -57,9 +57,83 @@ def _ordered_ids(actual, expected, message):
     _require(actual == sorted(expected), message)
 
 
+def validate_standalone_preview(registry, metadata, content, review, candidate):
+    """Independently reconstruct the exact page-only allowlist and empty graph."""
+    debate_id = registry["debate"]["id"]
+    source_sha = _hash({"registry": registry, "metadata": metadata, "content": content})
+    _require(set(review) == {"schema", "debate_id", "source_sha256", "page_ids", "reviewed_all"}
+             and review["schema"] == "wikidebia-standalone-translation-review-1.0"
+             and review["debate_id"] == debate_id == metadata["debate_id"] == content["debate_id"]
+             and metadata["work_id"] == content["work_id"]
+             and review["source_sha256"] == source_sha
+             and review["reviewed_all"] is True, "invalid standalone review")
+    graph = registry["graph"]
+    lifecycle = graph["lifecycle"]
+    _require(lifecycle["status"] in {"validated", "locked"}, "unvalidated French graph")
+    if lifecycle["status"] == "validated" or lifecycle.get("structural_sha256"):
+        from .graph import structural_sha256
+        _require(lifecycle.get("structural_sha256") == structural_sha256(registry)
+                 and metadata.get("status") == "locked_for_generation"
+                 and content.get("status") == "locked_for_translation_and_generation",
+                 "unlocked French source")
+    nodes = {nid: row for nid, row in _index(graph["nodes"]).items() if row["status"] == "active"}
+    edges = {eid: row for eid, row in _index(graph["edges"]).items() if row["status"] == "active"}
+    occurrences = _index(graph["occurrences"])
+    _require(set(_index(metadata["arguments"], "entity_id")) == set(nodes)
+             and set(_index(content["arguments"])) == set(nodes)
+             and all(row["node_id"] in nodes for row in occurrences.values()),
+             "incomplete standalone French source")
+    ids = review["page_ids"]
+    _require(isinstance(ids, list) and bool(ids)
+             and all(isinstance(nid, str) and nid in nodes for nid in ids)
+             and ids == sorted(set(ids)), "invalid standalone page selection")
+    from .translation import reuses_existing_english_page
+    pages = []
+    for nid in ids:
+        node = nodes[nid]
+        en = node.get("en") or {}
+        wiki = (node.get("pages") or {}).get("en", {}).get("wiki") or {}
+        reuse = reuses_existing_english_page(node)
+        _require(reuse or not (wiki.get("remote_revision_id")
+                  or wiki.get("decision") == "reuse_existing"
+                  or wiki.get("check_status") == "equivalent_existing"),
+                 "unverified existing English identity")
+        pages.append({
+            "page_id": nid, "title_fr": node["fr"]["canonical_title"],
+            "displayed_title_fr": node["fr"].get("displayed_title"),
+            "target": {"title_en": en.get("canonical_title"), "check_status": wiki.get("check_status"),
+                       "decision": wiki.get("decision"), "remote_revision_id": wiki.get("remote_revision_id")},
+            "action": "reuse_only" if reuse else "translate",
+            "source_occurrence_ids": sorted(oid for oid, row in occurrences.items() if row["node_id"] == nid),
+            "unselected_outgoing_relation_ids": sorted(eid for eid, row in edges.items() if row["parent_node_id"] == nid),
+        })
+    expected = {
+        "schema": "wikidebia-standalone-translation-preview-1.0",
+        "debate_id": debate_id, "source_sha256": source_sha, "status": "candidate",
+        "review_sha256": _hash(review),
+        "counts": {"source_pages": len(nodes), "selected_pages": len(ids),
+                   "source_occurrences": len(occurrences), "selected_occurrences": 0},
+        "selected_page_ids": ids, "standalone_page_ids": ids,
+        "selected_occurrence_ids": [], "selected_edge_ids": [],
+        "omitted_page_ids": sorted(set(nodes) - set(ids)),
+        "omitted_occurrence_ids": sorted(occurrences), "omitted_edge_ids": sorted(edges),
+        "target_graph": {"node_ids": [], "occurrences": [], "relations": []},
+        "pages": pages, "blocking_issues": [],
+        "review_warnings": [{"code": "relations_require_independent_review", "page_id": row["page_id"]}
+                            for row in pages if row["unselected_outgoing_relation_ids"]],
+        "translation_authorized": False, "publication_authorized": False,
+    }
+    expected["preview_sha256"] = _hash(expected)
+    _require(candidate == expected, "divergent standalone selection preview")
+    return {"status": "verified_preview", "preview_sha256": expected["preview_sha256"],
+            "publication_authorized": False}
+
+
 def validate_preview(registry: dict, metadata: dict, content: dict,
                      review: dict, candidate: dict) -> dict:
     """Check exact coverage, authorized placement changes and graph integrity."""
+    if review.get("schema") == "wikidebia-standalone-translation-review-1.0":
+        return validate_standalone_preview(registry, metadata, content, review, candidate)
     schema = _load(Path(__file__).parent / "schemas" / "translation_relevance_review.schema.json")
     error = next(Draft202012Validator(schema).iter_errors(review), None)
     if error is not None:
@@ -230,12 +304,15 @@ def validate_finalized_scope(registry: dict, metadata: dict, content: dict,
     translation validation. This verifier never confers publication rights.
     """
     _require(scope.get("schema") == "wikidebia-approved-translation-scope-1.0"
-             and scope.get("scope") == "selective"
+             and scope.get("scope") in {"selective", "standalone"}
              and scope.get("publication_authorized") is False,
              "invalid selected scope receipt")
     _require(scope.get("receipt_sha256") == _hash({k:v for k,v in scope.items()
                                                   if k != "receipt_sha256"}), "invalid scope receipt digest")
+    standalone = scope["scope"] == "standalone"
     candidate = scope["preview"]
+    _require(standalone == (scope["review"].get("schema") == "wikidebia-standalone-translation-review-1.0"),
+             "scope mode differs from review")
     validate_preview(registry, metadata, content, scope["review"], candidate)
     _require(candidate["status"] == "candidate"
              and scope["confirmed_preview_sha256"] == candidate["preview_sha256"],
@@ -266,7 +343,7 @@ def validate_finalized_scope(registry: dict, metadata: dict, content: dict,
     _ordered_ids(plan["reuse_existing_english_ids"], reused_ids, "incorrect reuse page plan")
     _ordered_ids(plan["excluded_page_ids"], candidate["omitted_page_ids"], "incorrect exclusion plan")
     _ordered_ids(plan["documentary_candidate_page_ids"], translated_ids, "incorrect documentary page plan")
-    _require(plan.get("debate_selected") is True and plan.get("execute") is False,
+    _require(plan.get("debate_selected") is (not standalone) and plan.get("execute") is False,
              "invalid selected execution plan")
     final = review["final_values"]
     draft_pages = _index(review["arguments"])
@@ -277,8 +354,15 @@ def validate_finalized_scope(registry: dict, metadata: dict, content: dict,
     for nid, row in draft_pages.items():
         _require(row["translation"]["french"] == {"metadata": source_meta[nid], "content": source_content[nid]},
                  "changed embedded French argument")
-    _require(review["debate"]["french"] == {"metadata": metadata["debate"], "content": content["debate"]},
-             "changed embedded French debate")
+    if standalone:
+        _require("debate" not in review and "debate" not in final
+                 and review.get("review_mode") == "standalone"
+                 and review.get("standalone_page_ids") == candidate["standalone_page_ids"],
+                 "unexpected Debate in standalone review")
+    else:
+        _require("standalone_page_ids" not in review and review.get("review_mode") != "standalone"
+                 and review["debate"]["french"] == {"metadata": metadata["debate"], "content": content["debate"]},
+                 "changed embedded French debate")
     graph = candidate["target_graph"]
     labels = _index(review["relation_labels"])
     expected = {"root:" + r["id"]: ("debate", r["node_id"], r["branch"])
@@ -297,19 +381,31 @@ def validate_finalized_scope(registry: dict, metadata: dict, content: dict,
              and binding["target_graph_sha256"] == _hash(graph)
              and _index(binding["target_relation_labels"]) == labels,
              "divergent finalized graph binding")
-    for parent, row in [("debate", final["debate"]), *target_pages.items()]:
+    if standalone:
+        _require(binding.get("standalone_page_ids") == candidate["standalone_page_ids"],
+                 "divergent standalone final population")
+    else:
+        _require("standalone_page_ids" not in binding, "unexpected standalone final binding")
+    for parent, row in ([("debate", final["debate"])] if not standalone else []) + list(target_pages.items()):
         _require(_index(row.get("relation_labels") or []) ==
                  {key: label for key, label in labels.items() if label["source_page_id"] == parent},
                  "divergent finalized page relations")
     titles = [target_pages[nid]["canonical_title"] for nid in translated_ids]
     titles.extend(nodes[nid]["en"]["canonical_title"] for nid in reused_ids)
-    titles.append(final["debate"]["canonical_title"])
+    if not standalone:
+        titles.append(final["debate"]["canonical_title"])
+    else:
+        outside = {str((node.get("en") or {}).get("canonical_title") or "").casefold()
+                   for nid, node in nodes.items() if nid not in translated_ids}
+        outside.add(str((registry["debate"]["pages"].get("en") or {}).get("canonical_title") or "").casefold())
+        _require(not {target_pages[nid]["canonical_title"].casefold() for nid in translated_ids} & outside,
+                 "standalone title collides with existing English identity")
     _require(all(isinstance(title, str) and title.strip() for title in titles)
              and len({title.casefold() for title in titles}) == len(titles),
              "selected canonical title collision")
     for resource in final["sources"]:
         for usage in resource.get("usage") or []:
-            _require(usage["page_id"] in translated_ids | {scope["debate_id"]},
+            _require(usage["page_id"] in translated_ids | ({scope["debate_id"]} if not standalone else set()),
                      "documentary usage outside selected scope")
     _require(review["global_review"].get("selected_relations_and_occurrences_reviewed") is True,
              "missing selected relation attestation")
@@ -329,7 +425,7 @@ CANONICAL_RENDER_PATH = "data/en_selected_render.json"
 
 def _remapped_content(final, remap):
     effective = copy.deepcopy(final)
-    for ids in effective["debate"]["documentation"].values():
+    for ids in (effective.get("debate") or {}).get("documentation", {}).values():
         ids[:] = [remap.get(sid, sid) for sid in ids]
     for row in effective["arguments"]:
         for ids in row["sources"].values():
@@ -413,6 +509,8 @@ def validate_applied_scope(ctx) -> dict | None:
         )
     ]
     verified = validate_finalized_scope(source_registry, metadata, content, scope, review)
+    standalone = scope["scope"] == "standalone"
+    _require(not standalone or not rendered, "standalone canonical release is not enabled")
     normalization = ctx.load_json("reviews/fr/translation_normalization_receipt.json", required=True)
     _require(normalization["receipt_sha256"] == scope["french_normalization_receipt_sha256"]
              and normalization["receipt_sha256"] == _hash({k:v for k,v in normalization.items() if k != "receipt_sha256"})
@@ -495,11 +593,12 @@ def validate_applied_scope(ctx) -> dict | None:
              and en_translation.get("french_graph_unchanged") is True
              and en_translation.get("argument_count") == len(expected_args),
              "incorrect translation lock scope")
-    _require(en_content["debate"] == effective["debate"]
+    _require((("debate" not in en_content and "debate" not in en_meta) if standalone
+              else en_content["debate"] == effective["debate"])
              and _index(en_content["arguments"]) == expected_args,
              "applied English content differs from sealed review")
-    for row, expected in [(en_meta["debate"], effective["debate"]),
-                          *((row, expected_args[row["id"]]) for row in en_meta["arguments"])]:
+    for row, expected in (([(en_meta["debate"], effective["debate"])] if not standalone else [])
+                          + [(row, expected_args[row["id"]]) for row in en_meta["arguments"]]):
         _require(all(expected.get(key) == value for key, value in row.items()),
                  "applied English metadata differs from sealed review")
     _require(set(_index(en_meta["arguments"])) == set(expected_args), "incorrect applied metadata coverage")
@@ -542,17 +641,18 @@ def validate_applied_scope(ctx) -> dict | None:
         _require(after == expected, ("omitted page was modified: " if nid not in selected
                                     else "unapproved selected page change: ") + nid)
     expected_debate = copy.deepcopy(source_registry["debate"])
-    title = effective["debate"]["canonical_title"]
-    expected_debate["pages"].setdefault("en", {}).update(canonical_title=title, title_status="validated")
-    link = registry["debate"]["pages"]["fr"].get("interlanguage") or {}
-    _check_link(expected_debate["pages"]["fr"].get("interlanguage") or {}, link, title,
-                rendered_at=rendered_at)
-    expected_debate["pages"]["fr"]["interlanguage"] = link
-    if rendered:
-        for language in ("fr", "en"):
-            expected_debate["pages"][language]["title_status"] = "locked"
-            _rendered_record(expected_debate["pages"][language], rendered_pages[language, "debate"],
-                             rendered_at, None)
+    if not standalone:
+        title = effective["debate"]["canonical_title"]
+        expected_debate["pages"].setdefault("en", {}).update(canonical_title=title, title_status="validated")
+        link = registry["debate"]["pages"]["fr"].get("interlanguage") or {}
+        _check_link(expected_debate["pages"]["fr"].get("interlanguage") or {}, link, title,
+                    rendered_at=rendered_at)
+        expected_debate["pages"]["fr"]["interlanguage"] = link
+        if rendered:
+            for language in ("fr", "en"):
+                expected_debate["pages"][language]["title_status"] = "locked"
+                _rendered_record(expected_debate["pages"][language], rendered_pages[language, "debate"],
+                                 rendered_at, None)
     _require(registry["debate"] == expected_debate, "unapproved French debate change")
     vocabulary = ctx.load_json("data/keyword_vocabulary_bilingual.json", required=True)
     expected_terms = _index(reviewed["vocabulary"], "fr")
