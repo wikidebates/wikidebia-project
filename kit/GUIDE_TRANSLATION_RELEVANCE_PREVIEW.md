@@ -165,10 +165,26 @@ documentaire : ne pas les remplacer par une traduction IA. Les vérifications
 des révisions françaises restent intégrales, indépendamment de la sélection
 anglaise.
 
-La finalisation sélective, la convergence bilingue partielle, la génération
-des pages et leur publication ne sont pas encore activées. Même si toutes
-les unités sont traitées, la liste de travail ne recommande pas la
-finalisation intégrale. Le plan du reçu conserve execute=false : il ne
+La finalisation locale du contenu sélectif est maintenant disponible par
+la commande de finalisation existante, après clôture des unités et revue
+globale. Elle conserve les contrôles de traduction des résumés, titres,
+citations, sources et mots-clés. La nouvelle attestation
+`selected_relations_and_occurrences_reviewed` remplace la déclaration
+d'identité intégrale des graphes uniquement pour ce périmètre.
+
+La revue scellée contient les empreintes du reçu de périmètre et du graphe
+cible, ainsi que l'ensemble des labels contextuels approuvés (y compris les
+relations portées par des pages anglaises réutilisées). Deux passes distinctes
+de convergence sont possibles sur cette même empreinte sémantique. Toute
+modification du périmètre ou des relations impose une nouvelle revue.
+
+```sh
+./wikidebia corpus-workspace-translation DEBAT --work-id WORK --finalize
+```
+
+L'application à translated-copy, le rendu et la publication restent
+bloqués pour les périmètres sélectifs. La finalisation locale n'est pas
+une déclaration de corpus bilingue prêt à publier. Le plan du reçu conserve execute=false : il ne
 constitue pas une autorisation d'exécution ou de publication complète.
 Ne pas utiliser cette option sur un chantier de production nécessitant
 immédiatement une publication sélective, ni contourner les verrous.
@@ -189,6 +205,18 @@ non autorisées même si le fichier a été recalculé avec une nouvelle emprein
 Elle ne vérifie pas la qualité sémantique du jugement éditorial, ne confère
 aucun consentement propriétaire et n'active pas la validation bilingue partielle.
 
+La même commande peut auditer une revue de traduction scellée :
+
+```sh
+PYTHONPATH=validator/src python -m wikidebia_validator.translation_relevance \\
+  --source CHEMIN --scope-receipt SCOPE.json --final-review TRANSLATION.json
+```
+
+Elle vérifie indépendamment les identités de pages, la couverture du graphe,
+les libellés, les collisions de titres, les usages documentaires et les
+empreintes du périmètre. Elle ne remplace pas les contrôles de fidélité du
+contenu ou les deux passes sémantiques.
+
 ## Raccordements restant à réaliser avant activation
 
 - Le chemin CLI expérimental réutilise les vérifications existantes du
@@ -205,8 +233,9 @@ aucun consentement propriétaire et n'active pas la validation bilingue partiell
 - Revoir le contrat des relations de page réutilisée et la protection des
   pages déjà publiées. Prévoir la traduction autonome d'une ou plusieurs pages
   et l'insertion indépendante d'une relation dans une page anglaise existante.
-- Étendre les schémas, registres, lots définitifs, verrous anglais, convergence,
-  rendu, manifeste, liens interlangues et validation indépendante au périmètre
+- La finalisation locale et les passes de convergence sont liées au graphe
+  approuvé. Étendre maintenant les schémas, registres, verrous anglais,
+  rendu, manifeste, liens interlangues et validation bilingue au périmètre
   approuvé. Ne pas filtrer seulement la liste de traduction : cela créerait
   des incohérences à la publication.
 - Adapter la comparaison et le plan de publication pour qu'une omission
