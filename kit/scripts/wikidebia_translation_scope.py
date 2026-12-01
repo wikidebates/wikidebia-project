@@ -2,8 +2,8 @@
 
 This is a fail-closed bridge while selective rendering/publication is being
 implemented. A sealed exhaustive scope can use the existing translation path.
-Selective scopes can prepare local English drafts and documentary work only.
-Local review sealing is supported; application, rendering and publication remain fail-closed.
+Selective scopes support local drafting, finalization and application.
+Canonical rendering and publication remain fail-closed until their consumers support the target graph.
 """
 from __future__ import annotations
 
@@ -19,6 +19,10 @@ SCOPE_PATH = "reviews/en/translation_scope_receipt.json"
 SCHEMA = "wikidebia-approved-translation-scope-1.0"
 SCOPE_MARKER = "translation_scope_receipt_sha256"
 REQUIRED_MARKER = "translation_scope_review_required"
+APPLICATION_PROFILE = "selected-en-content-lock-1.0"
+APPLICATION_PATH = "data/en_scope_application.json"
+TARGET_GRAPH_PATH = "data/en_argument_graph.json"
+SOURCE_REGISTRY_PATH = "provenance/fr-translation-scope/registre_debat.json"
 REVIEW_PATH = "reviews/en/relevance_review.json"
 CONTEXT_PATH = "audits/en_relevance_context.json"
 
@@ -422,3 +426,89 @@ def verify_selected_final_binding(review: Mapping[str, Any], receipt: Mapping[st
         if row.get("relation_labels") != [r for r in labels if r["source_page_id"] == row["id"]]:
             raise RelevanceError("Finalized argument has divergent selected labels")
     assert_selected_documentary_usages(final.get("sources") or [], receipt)
+
+
+def prepare_interlanguage(record: dict, target_title: str) -> None:
+    """Prepare a link only when it cannot overwrite a different existing link."""
+    link = record.setdefault("interlanguage", {})
+    previous = link.get("target_title")
+    if previous and previous != target_title:
+        raise RelevanceError("Existing interlanguage target conflicts with selected translation: " + str(previous))
+    if link.get("status") in {"inserted", "verified", "published"}:
+        if previous != target_title:
+            raise RelevanceError("Existing interlanguage link has no matching target")
+        return
+    link.update(target_title=target_title, status="ready")
+
+
+def application_binding(receipt: Mapping[str, Any], review: Mapping[str, Any],
+                        original_registry: Mapping[str, Any], source_id_remap: Mapping[str, str]) -> dict:
+    graph = receipt["preview"]["target_graph"]
+    return {
+        "schema": APPLICATION_PROFILE,
+        "debate_id": receipt["debate_id"], "work_id": receipt["work_id"],
+        "scope_receipt_sha256": receipt["receipt_sha256"],
+        "review_sha256": review["review_sha256"],
+        "target_graph_sha256": _digest(graph),
+        "source_registry_sha256": _digest(original_registry),
+        "documentary_source_id_remap": dict(source_id_remap),
+        "selected_page_ids": receipt["preview"]["selected_page_ids"],
+        "translated_page_ids": receipt["execution_plan"]["argument_translation_ids"],
+        "reused_page_ids": receipt["execution_plan"]["reuse_existing_english_ids"],
+        "omitted_page_ids": receipt["preview"]["omitted_page_ids"],
+        "publication_authorized": False,
+    }
+
+
+def write_selected_application(target: Path, source: Path, receipt: Mapping[str, Any],
+                               review: Mapping[str, Any], source_id_remap: Mapping[str, str]) -> dict:
+    original = _read(source / "data/registre_debat.json")
+    application = application_binding(receipt, review, original, source_id_remap)
+    write_json(target / SOURCE_REGISTRY_PATH, original)
+    write_json(target / SCOPE_PATH, receipt)
+    write_json(target / TARGET_GRAPH_PATH, {
+        "schema": "wikidebia-en-argument-graph-1.0",
+        "scope_receipt_sha256": receipt["receipt_sha256"],
+        "graph_sha256": application["target_graph_sha256"],
+        "graph": receipt["preview"]["target_graph"],
+    })
+    write_json(target / APPLICATION_PATH, application)
+    return application
+
+
+def english_graph_view(registry: Mapping[str, Any], target_graph: Mapping[str, Any]) -> dict:
+    """Materialize an ephemeral graph for English rendering.
+
+    Never use this as a replacement for the canonical French registry.
+    The persisted selected graph retains the source-edge provenance.
+    """
+    result = copy.deepcopy(dict(registry))
+    graph = result["graph"]
+    selected = set(target_graph["node_ids"])
+    nodes = [node for node in graph["nodes"] if node["id"] in selected and node["status"] == "active"]
+    if {node["id"] for node in nodes} != selected:
+        raise RelevanceError("Selected English graph contains missing nodes")
+    original_edges = {row["id"]: row for row in graph["edges"]}
+    relation_orders = {}
+    occurrences = []
+    for row in target_graph["occurrences"]:
+        occurrence = {key: copy.deepcopy(row[key]) for key in
+                      ("id", "node_id", "parent_occurrence_id", "edge_id", "branch", "depth",
+                       "order", "occurrence_role", "render_children")}
+        occurrences.append(occurrence)
+        eid = row["edge_id"]
+        if eid is not None:
+            relation_orders[eid] = min(row["order"], relation_orders.get(eid, row["order"]))
+    edges = []
+    for relation in target_graph["relations"]:
+        eid = relation["id"]
+        edge = copy.deepcopy(original_edges.get(eid, {}))
+        edge.update({key: relation[key] for key in ("id", "parent_node_id", "child_node_id", "relation")})
+        edge.update(status="active", order=relation_orders[eid])
+        edges.append(edge)
+    graph.update(nodes=nodes, edges=edges, occurrences=occurrences)
+    # This view is deliberately not a validated registry: its source-language
+    # derived counts and lifecycle are not claims about the target projection.
+    graph.pop("derived_counts", None)
+    graph.pop("lifecycle", None)
+    return result
