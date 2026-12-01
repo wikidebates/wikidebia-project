@@ -817,7 +817,7 @@ class GenericPublisher:
         self.manifest_path = self.root / str(config.get("manifest_file", "manifest.json"))
         if not self.manifest_path.is_file():
             raise PublicationError(f"Manifest introuvable : {self.manifest_path}")
-        self.manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        self.manifest = self._load_manifest()
         self.operation = dict(config["operation"])
         self.publication_profile = str(config.get("publication_profile") or LEGACY_PROFILE)
         self.languages = tuple(self.operation.get("languages") or config.get("languages") or ())
@@ -831,6 +831,9 @@ class GenericPublisher:
         self._registry_cache: dict[str, Any] | None | bool = False
         self._progress_io_lock = threading.Lock()
         self._validate_configuration()
+
+    def _load_manifest(self) -> dict[str, Any]:
+        return json.loads(self.manifest_path.read_text(encoding="utf-8"))
 
     def _resolve(self, value: str | Path) -> Path:
         path = Path(value).expanduser()
