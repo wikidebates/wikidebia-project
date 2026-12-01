@@ -115,6 +115,10 @@ def build_pages(applied: Path, french_baselines: Mapping[str, bytes]) -> tuple[l
             or set(french_baselines) != {"debate", *nodes} or set(en_args) != translated):
         raise RenderError("Selected rendering does not cover the sealed page population")
     target = english_graph_view(registry, target_graph)
+    # Index once: rendering a large corpus must not scan the full relation list for each page.
+    outgoing_by_parent = {}
+    for relation in target_graph["relations"]:
+        outgoing_by_parent.setdefault(relation["parent_node_id"], []).append(relation)
     titles = {"debate": registry["debate"]["pages"]["en"]["canonical_title"]}
     titles.update({nid: nodes[nid]["en"]["canonical_title"] for nid in selected})
     fr_titles = {"debate": registry["debate"]["pages"]["fr"]["canonical_title"]}
@@ -142,7 +146,7 @@ def build_pages(applied: Path, french_baselines: Mapping[str, bytes]) -> tuple[l
         from wikidebia_render import _optional_preserved_parameter
         dedicated, _ = _optional_preserved_parameter(fr_args[nid], "débat-dédié")
         target_dedicated, _ = _optional_preserved_parameter(en_args[nid], "dedicated-debate")
-        outgoing = [r for r in target_graph["relations"] if r["parent_node_id"] == nid]
+        outgoing = outgoing_by_parent.get(nid, [])
         if (dedicated or target_dedicated) and outgoing:
             raise RenderError("Selected relation would be hidden by a dedicated debate: " + nid)
         text = _render_argument(lang="en", node=nodes[nid], content=en_args[nid],
@@ -156,7 +160,7 @@ def build_pages(applied: Path, french_baselines: Mapping[str, bytes]) -> tuple[l
         relations = [
             {"relation": e["relation"], "target_title": titles[e["child_node_id"]],
              "displayed_title": labels["edge:" + e["id"]], "edge_id": e["id"]}
-            for e in target_graph["relations"] if e["parent_node_id"] == nid
+            for e in outgoing_by_parent.get(nid, [])
         ]
         obligations.append({"page_id": nid, "title": titles[nid], "required_relations": relations,
                             "verify_existing_page": True, "replace_relation_lists": False,
