@@ -344,7 +344,7 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
     }
     next_step = _next_step(meta, debate_id, work_id)
     from wikidebia_translation_scope import SCOPE_MARKER, REQUIRED_MARKER, SCOPE_PATH, verify_scope
-    if (status in {"fr_content_applied", "fr_source_preserved", "en_translation_review_ready", "en_translation_review_finalized", "en_translation_applied"}
+    if (status in {"fr_content_applied", "fr_source_preserved", "en_translation_review_ready", "en_translation_review_finalized", "en_translation_applied", "bilingual_rendered"}
             and (meta.get(SCOPE_MARKER) or meta.get(REQUIRED_MARKER) or (workspace / SCOPE_PATH).exists())):
         from wikidebia_translation_review import _assert_content_copy
         try:
@@ -367,15 +367,15 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
                             action = "apply_selected_translation"
                             command = _command("corpus-workspace-translation", debate_id, work_id, "--apply", "--confirm-review-sha256", str((meta.get("english_translation_review") or {})["review_sha256"]))
                     if receipt["scope"] == "selective" and status == "en_translation_applied":
-                        action, command = "await_selective_canonical_render", None
-                        if not (workspace / "selective-render-preview/render-preview.json").is_file():
-                            action = "render_selected_preview"
-                            command = _command("corpus-workspace-render", debate_id, work_id, "--preview-selection",
-                                               "--confirm-translation-sha256", str((meta.get("english_translation_review") or {})["review_sha256"]))
+                        action = "render_selected_canonical"
+                        command = _command("corpus-workspace-render", debate_id, work_id,
+                                           "--confirm-translation-sha256", str((meta.get("english_translation_review") or {})["review_sha256"]))
+                    if receipt["scope"] == "selective" and status == "bilingual_rendered":
+                        action, command = "await_selective_publication_support", None
                     next_step = {"action": action, "command": command,
                                  "remote_read_possible": action == "prepare_selective_draft",
                                  "remote_write_possible": False,
-                                 "note": "Le rendu canonique et la publication du périmètre sélectif ne sont pas encore activés."}
+                                 "note": "La publication du périmètre sélectif reste bloquée."}
         except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
             next_step = {"action": "repair_translation_scope_evidence", "command": None,
                          "remote_read_possible": False, "remote_write_possible": False,
