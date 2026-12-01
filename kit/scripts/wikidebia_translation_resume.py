@@ -213,6 +213,10 @@ def write_resume_capsule(
         next_command, edit_path = None, None
         if meta.get("status") == "en_translation_applied":
             next_action = "await_selective_canonical_render"
+            if not (workspace / "selective-render-preview/render-preview.json").is_file():
+                next_action = "render_selected_preview"
+                next_command = (f"./wikidebia corpus-workspace-render {debate_id} --work-id {work_id} "
+                                f"--preview-selection --confirm-translation-sha256 {review['review_sha256']}")
         elif (meta.get("semantic_convergence") or {}).get("status") == "converged":
             next_action = "apply_selected_translation"
             next_command = (f"./wikidebia corpus-workspace-translation {debate_id} --work-id {work_id} "
