@@ -25,6 +25,7 @@ TARGET_GRAPH_PATH = "data/en_argument_graph.json"
 SOURCE_REGISTRY_PATH = "provenance/fr-translation-scope/registre_debat.json"
 REVIEW_PATH = "reviews/en/relevance_review.json"
 CONTEXT_PATH = "audits/en_relevance_context.json"
+MEMORY_HINTS_PATH = "audits/en_relevance_memory.json"
 
 
 def _validated_inputs(project_root: Path, debate_id: str, work_id: str):
@@ -145,7 +146,19 @@ def seal_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
             meta[SCOPE_MARKER] = receipt["receipt_sha256"]
             meta["workspace_sha256"] = workspace_receipt_hash(meta)
             write_json(workspace / "workspace.json", meta)
+        _remember_scope(project_root, inputs, receipt)
         return receipt
+
+
+def _remember_scope(project_root: Path, inputs: tuple, receipt: dict) -> None:
+    # Memory is an optimization, not part of the authority chain. A damaged
+    # cache must not invalidate an otherwise properly sealed editorial scope.
+    from wikidebia_relevance_memory import remember
+    import sys
+    try:
+        remember(project_root, inputs, receipt)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, AttributeError) as exc:
+        print(f"Mémoire de pertinence non enregistrée : {exc}", file=sys.stderr)
 
 
 def verify_scope(project_root: Path, workspace: Path, meta: Mapping[str, Any],
@@ -192,6 +205,7 @@ def prepare_scope_handoff(project_root: Path, debate_id: str, work_id: str) -> d
         if scope_path.exists() or meta.get(SCOPE_MARKER) is not None:
             receipt = verify_scope(project_root, workspace, meta,
                                    workspace / "content-reviewed-copy", normalization)
+            _remember_scope(project_root, inputs, receipt)
             return {"status": "sealed", "scope": receipt["scope"],
                     "receipt_sha256": receipt["receipt_sha256"],
                     "counts": receipt["preview"]["counts"],
@@ -203,7 +217,8 @@ def prepare_scope_handoff(project_root: Path, debate_id: str, work_id: str) -> d
             raise RelevanceError("Do not start relevance review over existing English work")
         envelope = prepare(*inputs)
         context_path, review_path = workspace / CONTEXT_PATH, workspace / REVIEW_PATH
-        for path in (context_path, review_path):
+        memory_path = workspace / MEMORY_HINTS_PATH
+        for path in (context_path, review_path, memory_path):
             if any(p.is_symlink() for p in (path, path.parent, path.parent.parent)):
                 raise RelevanceError("Unsafe relevance handoff path")
         if context_path.exists() and _read(context_path) != envelope["context"]:
@@ -224,8 +239,21 @@ def prepare_scope_handoff(project_root: Path, debate_id: str, work_id: str) -> d
             write_json(workspace / "workspace.json", meta)
         if not context_path.exists():
             write_json(context_path, envelope["context"])
+        from wikidebia_relevance_memory import hints, seed_review
+        try:
+            memory_hints = hints(project_root, inputs)
+            memory_hints["status"] = "available"
+            draft = seed_review(envelope["review"], memory_hints, inputs)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, AttributeError) as exc:
+            memory_hints = {"status": "unavailable", "reason": str(exc),
+                            "review_required": True, "publication_authorized": False}
+            draft = envelope["review"]
+        # Never overwrite a partially reviewed draft when reopening a handoff.
+        memory_hints["prefilled_new_draft"] = (not review_path.exists() and draft != envelope["review"])
+        if not memory_path.exists() or not review_path.exists():
+            write_json(memory_path, memory_hints)
         if not review_path.exists():
-            write_json(review_path, envelope["review"])
+            write_json(review_path, draft)
         review_relative = review_path.relative_to(project_root).as_posix()
         command = f"./wikidebia corpus-workspace-translation-relevance {debate_id} --work-id {work_id}"
         # Quote the local path in case the project/workspace path includes spaces.
@@ -236,6 +264,7 @@ def prepare_scope_handoff(project_root: Path, debate_id: str, work_id: str) -> d
             "source_sha256": marker,
             "context_path": context_path.relative_to(project_root).as_posix(),
             "review_path": review_relative,
+            "memory_hints_path": memory_path.relative_to(project_root).as_posix(),
             "pages": len(envelope["context"]["pages"]),
             "occurrences": len(envelope["context"]["occurrences"]),
             "preview_command": command + " --review " + review_argument,
