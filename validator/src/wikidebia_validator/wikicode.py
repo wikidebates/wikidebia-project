@@ -2304,13 +2304,34 @@ def validate_wikicode(ctx: PackageContext) -> None:
     if not manifest or not registry:
         return
     pages = manifest.get('pages', [])
+    selected_render = ctx.exists("data/en_selected_render.json")
+    if selected_render:
+        from .selected_render import verify_canonical_render
+        try:
+            verify_canonical_render(ctx)
+        except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+            ctx.report.error('WDV-MWK-008', 'Rendu sélectif invalide : ' + str(exc), path='data/en_selected_render.json')
+            return
     declared_paths: set[str] = set()
     parsed_by_key: dict[tuple[str, str], Template] = {}
     for page in pages:
         path = page.get('file_path')
         if path:
             declared_paths.add(path)
-        tmpl = validate_page(ctx, page)
+        if selected_render:
+            # The independent selected renderer check covers the same EN page
+            # shape, citations, contextual relations and exact FR baseline.
+            # Keep downstream historical and frontier audits on the FR graph.
+            try:
+                raw = ctx.read_bytes(path, required=True)
+                tmpl = parse_template(raw.decode("utf-8")) if raw is not None else None
+                if tmpl is not None and page.get('language') == 'fr':
+                    _validate_french_title_ligatures(ctx, tmpl, path, page)
+            except (WikiParseError, UnicodeDecodeError) as exc:
+                ctx.report.error('WDV-MWK-001', str(exc), path=path)
+                tmpl = None
+        else:
+            tmpl = validate_page(ctx, page)
         if tmpl:
             parsed_by_key[page.get('page_id'), page.get('language')] = tmpl
     _validate_legacy_content_preservation(ctx, parsed_by_key)
