@@ -182,9 +182,34 @@ modification du périmètre ou des relations impose une nouvelle revue.
 ./wikidebia corpus-workspace-translation DEBAT --work-id WORK --finalize
 ```
 
-L'application à translated-copy, le rendu et la publication restent
-bloqués pour les périmètres sélectifs. La finalisation locale n'est pas
-une déclaration de corpus bilingue prêt à publier. Le plan du reçu conserve execute=false : il ne
+Après les deux passes de convergence, l'application du contenu anglais
+sélectif est disponible avec la commande habituelle et l'empreinte exacte
+de la revue. Le workflow peut également reprendre cette étape mécanique.
+
+```sh
+./wikidebia corpus-workspace-translation DEBAT --work-id WORK --apply --confirm-review-sha256 EMPREINTE
+```
+
+La copie `translated-copy` conserve le registre français intégral, les
+relations et occurrences françaises, les imports, les verrous français et
+le vocabulaire français. Les pages exclues restent inchangées, y compris
+leurs éventuels titres et liens anglais historiques. Les pages anglaises
+réutilisées ne sont pas réécrites. Pour une page retenue, un lien
+interlangue existant différent bloque l'application ; un lien déjà inséré
+ou vérifié vers le bon titre est conservé.
+
+Le reçu de périmètre et le registre source sont conservés comme preuves.
+`data/en_argument_graph.json` contient la projection anglaise exacte ;
+`data/en_scope_application.json` lie cette projection aux verrous anglais,
+à la revue, aux pages retenues et à la réconciliation documentaire.
+La portée bilingue du validateur contrôle indépendamment ces éléments,
+les verrous de contenu et de métadonnées, les deux passes de convergence,
+la normalisation française, les omissions et les liens préservés.
+
+Le manifeste déclare explicitement cette capacité et conserve
+translation_status.en=pending. Le rendu canonique et la publication
+restent bloqués pour les périmètres sélectifs. Une copie de contenu
+sélectif verrouillée n'est pas un corpus bilingue prêt à publier. Le plan du reçu conserve execute=false : il ne
 constitue pas une autorisation d'exécution ou de publication complète.
 Ne pas utiliser cette option sur un chantier de production nécessitant
 immédiatement une publication sélective, ni contourner les verrous.
@@ -233,10 +258,12 @@ contenu ou les deux passes sémantiques.
 - Revoir le contrat des relations de page réutilisée et la protection des
   pages déjà publiées. Prévoir la traduction autonome d'une ou plusieurs pages
   et l'insertion indépendante d'une relation dans une page anglaise existante.
-- La finalisation locale et les passes de convergence sont liées au graphe
-  approuvé. Étendre maintenant les schémas, registres, verrous anglais,
-  rendu, manifeste, liens interlangues et validation bilingue au périmètre
-  approuvé. Ne pas filtrer seulement la liste de traduction : cela créerait
+- La finalisation locale, les passes de convergence et les verrous appliqués
+  sont liés au graphe approuvé. La capacité de manifeste et la vérification
+  bilingue pré-rendu sont déclarées. Raccorder le graphe anglais au rendu,
+  aux lots, aux manifestes de pages et à tous les contrôles post-rendu.
+  Les relations des parents anglais réutilisés exigent une vérification
+  distante spécifique, sans suppression implicite. Ne pas filtrer seulement la liste de traduction : cela créerait
   des incohérences à la publication.
 - Adapter la comparaison et le plan de publication pour qu'une omission
   ne puisse jamais générer de suppression, retrait de lien ou écrasement.
