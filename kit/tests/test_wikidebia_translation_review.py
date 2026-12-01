@@ -1624,6 +1624,27 @@ def test_finalize_selective_review_with_real_french_locks_and_convergence(tmp_pa
     project, workspace, work_id = make_french_locked(tmp_path)
     source = workspace / "content-reviewed-copy"
     _, revisions = fixture_french_wiki(project, "debat_test", work_id)
+    # Materialize the attested French checkpoint for the real selected renderer.
+    checkpoint_dir = project / ".state/fr-publication/debat_test" / work_id / "content"
+    checkpoint_tree = checkpoint_dir / "checkpoint-corpus"
+    state = common.load_json(project / ".state/published/debat_test/fr/latest.json")
+    for row in state["pages"]:
+        suffix = ("debate/debate.wiki" if row["page_type"] == "debate"
+                  else f"arguments/{row['page_id']}.wiki")
+        page_path = checkpoint_tree / "output/fr" / suffix
+        page_path.parent.mkdir(parents=True, exist_ok=True)
+        page_path.write_text(revisions[row["canonical_title"]]["text"], encoding="utf-8")
+    checkpoint_sha = common.full_tree_sha256(checkpoint_tree)
+    record = common.load_json(checkpoint_dir / "checkpoint.json")
+    record.update(checkpoint_tree_sha256=checkpoint_sha,
+                  source_content_review_sha256=common.load_json(source / "data/fr_content_lock.json")["review_sha256"])
+    publication = common.load_json(checkpoint_dir / "publication-receipt.json")
+    publication["checkpoint_tree_sha256"] = checkpoint_sha
+    from wikidebia_french_normalization import sha_object
+    for name, value in (("checkpoint.json", record), ("publication-receipt.json", publication)):
+        value.pop("receipt_sha256")
+        value["receipt_sha256"] = sha_object(value)
+        common.write_json(checkpoint_dir / name, value)
     with fake_wiki(revisions):
         translation.prepare_french_normalization(project, "debat_test", work_id)
         complete_fixture_french_normalization(workspace)
@@ -1697,10 +1718,43 @@ def test_finalize_selective_review_with_real_french_locks_and_convergence(tmp_pa
         return PackageContext(target, Report("test", str(target), ["bilingual"]))
     assert validate_applied_scope(context())["status"] == "verified_selected_application"
     assert translation.apply_review(project, "debat_test", work_id, result["review_sha256"])["idempotent"]
-    from wikidebia_render import render_workspace, RenderError
-    with pytest.raises(RenderError, match="rendu canonique"):
-        render_workspace(project, "debat_test", work_id, result["review_sha256"])
-    assert not (workspace / "rendered-copy").exists()
+    from test_wikidebia_render import approve_fixture_placements
+    approve_fixture_placements(workspace)
+    import wikidebia_render as renderer
+    monkeypatch.setattr(renderer, "_run_validator", fake_validator)
+    translated_before = common.full_tree_sha256(target)
+    rendered = renderer.render_workspace(project, "debat_test", work_id, result["review_sha256"])
+    assert rendered["status"] == "bilingual_rendered"
+    rendered_copy = workspace / "rendered-copy"
+    assert rendered["pages"] == 9
+    assert common.full_tree_sha256(target) == translated_before
+    from wikidebia_validator.selected_render import verify_canonical_render
+    from wikidebia_validator.batches import validate_batches
+    from wikidebia_validator.files import validate_files
+    from wikidebia_validator.workflow import validate_workflow
+    def rendered_context():
+        return PackageContext(rendered_copy, Report("test", str(rendered_copy), ["all"]))
+    checked = rendered_context()
+    assert verify_canonical_render(checked)["status"] == "verified_selected_canonical_render"
+    validate_batches(checked)
+    validate_files(checked)
+    validate_workflow(checked)
+    assert checked.report.errors == 0, [f.message for f in checked.report.findings]
+    for nid in preview["omitted_page_ids"]:
+        assert not (rendered_copy / f"output/en/arguments/{nid}.wiki").exists()
+        assert (rendered_copy / f"output/fr/arguments/{nid}.wiki").read_bytes() == (
+            checkpoint_tree / f"output/fr/arguments/{nid}.wiki").read_bytes()
+    assert renderer.render_workspace(project, "debat_test", work_id, result["review_sha256"])["idempotent"]
+    from wikidebia_release import release_workspace, ReleaseError
+    with pytest.raises(ReleaseError, match="publication canonique sélective"):
+        release_workspace(project, "debat_test", work_id, rendered["rendered_copy_tree_sha256"])
+    assert not (workspace / "release-copy").exists()
+    # Resealing only the local file inventory is not enough to conceal a changed page.
+    omitted = preview["omitted_page_ids"][0]
+    french_file = rendered_copy / f"output/fr/arguments/{omitted}.wiki"
+    french_file.write_bytes(french_file.read_bytes() + b"\n")
+    with pytest.raises(RelevanceValidationError, match="incorrect page identity or digest"):
+        verify_canonical_render(rendered_context())
     graph_path = target / scope.TARGET_GRAPH_PATH
     stored_graph = common.load_json(graph_path, "graph")
     stored_graph["graph"]["occurrences"][0]["branch"] = "invalid"
