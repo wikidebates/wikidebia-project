@@ -690,14 +690,18 @@ def test_real_preparation_worklist_and_unit_packet_use_selected_scope(tmp_path, 
     assert translation.prepare_review(tmp_path, "test", "WORK-TEST")["idempotent"]
     listing = worklist.build_worklist(tmp_path, "test", "WORK-TEST")
     assert listing["counts"]["arguments_total"] == 3
-    assert listing["finalization_supported"] is False
+    assert listing["finalization_supported"] is True
+    assert listing["application_supported"] is False
     unit = draft["review_units"][0]["id"]
     payload = packet.build_packet(tmp_path, "test", "WORK-TEST", unit)
     assert {r["id"] for r in payload["arguments"]} == {"A", "B", "D"}
     assert "Excluded French quote" not in json.dumps(payload)
     assert [r["concept_id"] for r in payload["vocabulary"]] == ["K1"]
-    with pytest.raises(translation.TranslationReviewError, match="finalisation sélective"):
-        translation.finalize_review(tmp_path, "test", "WORK-TEST")
+    finalized_meta = load_workspace()[1]
+    finalized_meta["status"] = "en_translation_review_finalized"
+    write_json(workspace / "workspace.json", finalized_meta)
+    with pytest.raises(translation.TranslationReviewError, match="application et publication sélectives"):
+        translation.apply_review(tmp_path, "test", "WORK-TEST", "0" * 64)
     forged = deepcopy(draft)
     forged["arguments"].append({"id": "E"})
     write_json(draft_path, forged)
@@ -784,3 +788,23 @@ def test_selective_workflow_prepares_local_draft_without_exhaustive_zip(tmp_path
     assert state["status"] == "blocked"
     workflow._prepare_translation_package(tmp_path, state)
     assert calls == ["draft", "quotes", "draft"]
+
+
+def test_selected_final_scope_includes_labels_of_reused_parent_and_hashes():
+    import wikidebia_translation_scope as scope
+    import wikidebia_translation_review as translation
+    inputs, normalization, review = _scope_fixture()
+    omit(review, "O6")
+    receipt = scope.build_receipt(inputs, normalization, "WORK-TEST", review,
+                                  preview(*inputs, review)["preview_sha256"])
+    labels = [{"id": key, "source_page_id": parent, "target_node_id": child,
+               "relation": relation, "translated_text": "Label " + key}
+              for key, (parent, child, relation) in scope.target_label_identities(receipt).items()]
+    binding = scope.selected_final_binding(receipt, labels)
+    final = {"final_values": {"selected_scope": binding}}
+    original = translation.semantic_content_sha256(final)
+    final["final_values"]["selected_scope"]["target_relation_labels"][0]["translated_text"] = "changed"
+    assert translation.semantic_content_sha256(final) != original
+    with pytest.raises(RelevanceError, match="outside selected"):
+        scope.assert_selected_documentary_usages([{"usage": [{"page_id": "E"}]}], receipt)
+    scope.assert_selected_documentary_usages([{"usage": [{"page_id": "A"}, {"page_id": "test"}]}], receipt)
