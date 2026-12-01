@@ -1334,7 +1334,14 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
         selection = require_draft_scope(project_root, workspace, meta, source, normalization)
     except (RelevanceError, OSError, KeyError, TypeError) as exc:
         raise TranslationReviewError(str(exc)) from exc
-    verify_live_pages(normalization["pages"], receipt_path=workspace / LIVE_PAGES_RECEIPT_PATH)
+    standalone = selection is not None and selection["scope"] == "standalone"
+    live_pages = normalization["pages"]
+    if standalone:
+        wanted = set(selection["preview"]["standalone_page_ids"])
+        live_pages = [row for row in live_pages if row["page_id"] in wanted]
+        if {row["page_id"] for row in live_pages} != wanted or len(live_pages) != len(wanted):
+            raise TranslationReviewError("Révisions françaises autonomes incomplètes")
+    verify_live_pages(live_pages, receipt_path=workspace / LIVE_PAGES_RECEIPT_PATH)
     normalization_sha = normalization["receipt_sha256"]
     if review_path.exists() and not overwrite:
         current = load_json(review_path, "revue anglaise")
@@ -1348,11 +1355,14 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
         write_json(review_path, current)
         return {"status": "en_translation_review_ready", "debate_id": debate_id, "work_id": work_id,
                 "arguments": len(current.get("arguments") or []), "idempotent": True,
+                **({"standalone_draft_only": True, "publication_authorized": False} if standalone else {}),
                 **({"scope_receipt_sha256": selection["receipt_sha256"],
                     "selective_draft_only": True,
                     "excluded_arguments": len(selection["execution_plan"]["excluded_page_ids"]),
                     "reused_existing_arguments": len(selection["execution_plan"]["reuse_existing_english_ids"])}
                    if selection else {})}
+    if standalone and overwrite and review_path.exists():
+        raise TranslationReviewError("Conserver le brouillon autonome existant ; aucune régénération implicite")
     if overwrite and (workspace / "translated-copy").exists():
         raise TranslationReviewError("Impossible de régénérer une traduction déjà appliquée")
     if overwrite and review_path.is_file():
@@ -1404,7 +1414,8 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
         "french_content_review_sha256": content_lock.get("review_sha256"),
         "section_mapping": copy.deepcopy(SECTION_MAP),
         "vocabulary": [_blank_vocabulary_entry(row) for row in vocabulary.get("entries") or []],
-        "debate": _blank_debate(metadata_lock.get("debate") or {}, content_lock.get("debate") or {}),
+        **({"review_mode": "standalone", "standalone_page_ids": selection["preview"]["standalone_page_ids"]}
+           if standalone else {"debate": _blank_debate(metadata_lock.get("debate") or {}, content_lock.get("debate") or {})}),
         "arguments": [],
         "review_units": [],
         "global_review": {
@@ -1470,12 +1481,13 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
     for item in readiness.get("items") or []:
         item_id = str(item.get("entity_id") or item.get("id") or item.get("page_id") or "")
         item["translation_status"] = (
-            "excluded_by_translation_scope" if item.get("entity_type") == "argument" and item_id in omitted_ids
+            "outside_standalone_scope" if standalone and (item.get("entity_type") != "argument" or item_id in omitted_ids)
+            else "excluded_by_translation_scope" if item.get("entity_type") == "argument" and item_id in omitted_ids
             else "reuse_existing_english_page" if item.get("entity_type") == "argument" and item_id not in set(translation_ids)
             else "translation_review_in_progress"
         )
     write_json(workspace / "reviews/en/translation_readiness.json", readiness)
-    return {"status": "en_translation_review_ready", "debate_id": debate_id, "work_id": work_id, "review_path": relative_to_project(review_path, project_root), "sources_path": relative_to_project(sources_path, project_root), "arguments": len(translation_ids), "reused_existing_arguments": reused_count, **({"excluded_arguments": len(omitted_ids), "scope_receipt_sha256": selection["receipt_sha256"], "selective_draft_only": True} if selection else {}), "automatic_translation": False, "final_pages_generated": False}
+    return {"status": "en_translation_review_ready", "debate_id": debate_id, "work_id": work_id, "review_path": relative_to_project(review_path, project_root), "sources_path": relative_to_project(sources_path, project_root), "arguments": len(translation_ids), "reused_existing_arguments": reused_count, **({"excluded_arguments": len(omitted_ids), "scope_receipt_sha256": selection["receipt_sha256"], "selective_draft_only": True} if selection else {}), **({"standalone_draft_only": True, "publication_authorized": False} if standalone else {}), "automatic_translation": False, "final_pages_generated": False}
 
 
 LEGACY_SOURCE_VERIFICATION_KEYS = {"checked_at", "method", "note"}
