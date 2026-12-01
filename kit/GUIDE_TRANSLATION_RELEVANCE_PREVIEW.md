@@ -549,15 +549,37 @@ de même que les deux passes sémantiques, sont réutilisées. Le contrôle
 statistique portant sur les jeux de mots-clés d'un débat entier n'est
 pas calculé sur un lot autonome. Les contrôles par page restent requis.
 
-**Frontière actuelle :** la finalisation et la convergence locales sont
-raccordées, pas encore l'application, le rendu et la publication
-autonomes. Le kit refuse l'application comme débat bilingue. La reprise
-n'incite pas à publier un débat fictif. Une reprise orchestrée exige
-des checkpoints français déjà enregistrés ; elle ne doit pas republier
-le débat pour satisfaire la demande autonome. Les relations sortantes
-ou les insertions dans un débat anglais doivent faire l'objet d'une
-revue distincte avant publication. Aucun lien interlangue n'est écrit
-par ce parcours.
+Après les deux passes convergentes, appliquer la revue avec la commande
+ordinaire `corpus-workspace-translation --apply --confirm-review-sha256`.
+Les verrous anglais ne comportent pas de Debate ; le registre du débat
+français et ses relations restent inchangés. Le validateur indépendant
+reconstruit l'autorisation de sélection et les populations exactes, puis
+contrôle les verrous, les références et la convergence.
+
+Pour obtenir un aperçu local non publiable :
+
+```sh
+./wikidebia corpus-workspace-render DEBAT --work-id WORK \
+  --preview-selection --confirm-translation-sha256 EMPREINTE_REVUE
+```
+
+Le rendu couvre uniquement les pages françaises sélectionnées, avec le
+lien interlangue proposé, et les nouvelles pages Argument anglaises.
+Les pages anglaises réutilisées ne sont pas rendues : elles donnent lieu
+à des obligations de vérification. La comparaison en lecture seule
+`corpus-workspace-remote-compare-selection --confirm-preview-sha256`
+vérifie ces seules identités et révisions. Une page anglaise absente
+peut être candidate à la création ; une page divergente ou une révision
+française modifiée nécessite une revue. Une page anglaise réutilisée
+doit toujours correspondre à son identité et sa révision attestées.
+
+**Frontière actuelle :** application des verrous, aperçu déterministe
+et comparaison en lecture seule sont raccordés. Le scellement canonique
+autonome et la publication signée restent bloqués. Une reprise orchestrée
+exige des checkpoints français déjà enregistrés ; elle ne doit pas
+republier le débat. Les relations sortantes ou les insertions dans un
+débat anglais doivent faire l'objet d'une revue distincte. Aucun lien
+interlangue distant n'est écrit par ce parcours.
 
 Ce premier mode requiert un Work source français existant, même si
 aucune autre page de ce Work n'est traduite. L'entrée directe à partir
@@ -577,7 +599,7 @@ de titres de pages françaises hors Work reste à raccorder.
   Les déplacements et re-sélections primaires sont déjà représentés et
   vérifiés dans la projection expérimentale.
 - Revoir le contrat des relations de page réutilisée et la protection des
-  pages déjà publiées. La traduction autonome locale est raccordée jusqu'à la convergence ; compléter son application, son rendu et sa publication, ainsi que l'insertion indépendante d'une relation dans une page anglaise existante.
+  pages déjà publiées. La traduction autonome locale est raccordée jusqu'à l'aperçu et la comparaison en lecture seule ; compléter son rendu canonique et sa publication, ainsi que l'insertion indépendante d'une relation dans une page anglaise existante.
 - La finalisation locale, les passes de convergence et les verrous appliqués
   sont liés au graphe approuvé. La capacité de manifeste et la vérification
   bilingue pré-rendu sont déclarées. Le même moteur de pages alimente
