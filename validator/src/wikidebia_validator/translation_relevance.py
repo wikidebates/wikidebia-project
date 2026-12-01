@@ -6,6 +6,7 @@ or publish. The production bilingual contract is unchanged until full adoption.
 from __future__ import annotations
 
 import argparse
+import copy
 from collections import defaultdict
 from hashlib import sha256
 import json
@@ -316,6 +317,177 @@ def validate_finalized_scope(registry: dict, metadata: dict, content: dict,
             "scope_receipt_sha256": scope["receipt_sha256"],
             "selected_pages": len(selected), "translated_pages": len(translated_ids),
             "publication_authorized": False}
+
+
+APPLICATION_PATH = "data/en_scope_application.json"
+TARGET_GRAPH_PATH = "data/en_argument_graph.json"
+SOURCE_REGISTRY_PATH = "provenance/fr-translation-scope/registre_debat.json"
+SCOPE_PATH = "reviews/en/translation_scope_receipt.json"
+REVIEW_PATH = "reviews/en/translation_review.json"
+
+
+def _remapped_content(final, remap):
+    effective = copy.deepcopy(final)
+    for ids in effective["debate"]["documentation"].values():
+        ids[:] = [remap.get(sid, sid) for sid in ids]
+    for row in effective["arguments"]:
+        for ids in row["sources"].values():
+            ids[:] = [remap.get(sid, sid) for sid in ids]
+    return effective
+
+
+def _check_link(before, after, title):
+    original = copy.deepcopy(before)
+    previous = original.get("target_title")
+    _require(not previous or previous == title, "existing interlanguage conflict")
+    if original.get("status") in {"inserted", "verified", "published"}:
+        _require(previous == title and after == original, "published interlanguage changed")
+    else:
+        original.update(target_title=title, status="ready")
+        _require(after == original, "incorrect selected interlanguage proposal")
+
+
+def validate_applied_scope(ctx) -> dict | None:
+    """Verify local selective application without trusting generated coverage flags.
+
+    The legacy FR registry remains complete.  The English graph is a separately
+    authenticated projection.  Until canonical rendering supports it, an applied
+    selective package must remain pre-render and non-publishable.
+    """
+    manifest = ctx.manifest()
+    control = (manifest.get("editorial_controls") or {}).get("translation_scope_application")
+    paths = (APPLICATION_PATH, TARGET_GRAPH_PATH, SOURCE_REGISTRY_PATH, SCOPE_PATH)
+    if control is None and not any(ctx.exists(path) for path in paths):
+        return None
+    _require(isinstance(control, dict) and control.get("profile") == "selected-en-content-lock-1.0",
+             "missing selective application capability")
+    _require((manifest.get("translation_status") or {}).get("en") == "pending"
+             and not manifest.get("pages") and not manifest.get("batches"),
+             "selective package must remain pre-render")
+    _require(manifest.get("global_status") not in {"bilingual_validated", "interlanguage_prepared",
+             "release_ready", "published", "interlanguage_applied", "released", "archived"},
+             "selective publication not activated")
+    _require(not any(p.is_file() for p in ctx.iter_files("output/**/*")), "unexpected rendered files")
+    source_registry, metadata, content, scope, review, application, target_graph = [
+        ctx.load_json(path, required=True) for path in (
+            SOURCE_REGISTRY_PATH, "data/fr_page_metadata_lock.json", "data/fr_content_lock.json",
+            SCOPE_PATH, REVIEW_PATH, APPLICATION_PATH, TARGET_GRAPH_PATH,
+        )
+    ]
+    verified = validate_finalized_scope(source_registry, metadata, content, scope, review)
+    graph = scope["preview"]["target_graph"]
+    graph_sha = _hash(graph)
+    plan = scope["execution_plan"]
+    _require(application.get("schema") == control["profile"]
+             and application.get("scope_receipt_sha256") == control["receipt_sha256"] == scope["receipt_sha256"]
+             and application.get("target_graph_sha256") == control["target_graph_sha256"] == graph_sha
+             and application.get("source_registry_sha256") == _hash(source_registry)
+             and application.get("review_sha256") == review["review_sha256"]
+             and application.get("work_id") == scope["work_id"]
+             and application.get("debate_id") == scope["debate_id"]
+             and application.get("publication_authorized") is False,
+             "unbound selective application")
+    _require(target_graph == {"schema": "wikidebia-en-argument-graph-1.0",
+                             "scope_receipt_sha256": scope["receipt_sha256"],
+                             "graph_sha256": graph_sha, "graph": graph},
+             "applied English graph differs from approved projection")
+    for field, expected in (
+        ("selected_page_ids", scope["preview"]["selected_page_ids"]),
+        ("omitted_page_ids", scope["preview"]["omitted_page_ids"]),
+        ("translated_page_ids", plan["argument_translation_ids"]),
+        ("reused_page_ids", plan["reuse_existing_english_ids"]),
+    ):
+        _require(application[field] == expected, "incorrect applied page coverage: " + field)
+    remap = application["documentary_source_id_remap"]
+    reviewed = review["final_values"]
+    reviewed_sources = _index(reviewed["sources"])
+    actual_sources = _index(ctx.sources()["sources"])
+    _require(isinstance(remap, dict) and set(remap) <= set(reviewed_sources),
+             "unknown documentary remap origin")
+    for sid, row in reviewed_sources.items():
+        dest = remap.get(sid, sid)
+        actual = actual_sources.get(dest)
+        _require(actual is not None, "missing applied documentary source")
+        _require(all(actual.get(key) == row.get(key) for key in ("language", "type", "document_kind")),
+                 "incompatible applied documentary source")
+        # A remapped source must denote the same canonical resource.  Different
+        # normalized URL spellings are checked by the existing resource registry.
+        if dest != sid:
+            _require(sid not in actual_sources, "remapped source still duplicated")
+            original_key = str(row.get("deduplication_key") or "").casefold()
+            actual_key = str(actual.get("deduplication_key") or "").casefold()
+            original_link = (row.get("metadata") or {}).get("link")
+            actual_link = (actual.get("metadata") or {}).get("link")
+            _require((original_key and original_key == actual_key)
+                     or (original_link and original_link == actual_link),
+                     "unproved documentary identity remap")
+    effective = _remapped_content(reviewed, remap)
+    expected_args = _index(effective["arguments"])
+    en_meta, en_content, en_translation = [
+        ctx.load_json(path, required=True) for path in (
+            "data/en_page_metadata_lock.json", "data/en_content_lock.json", "data/en_translation_lock.json")
+    ]
+    for lock in (en_meta, en_content, en_translation):
+        _require(lock["translation_scope_receipt_sha256"] == scope["receipt_sha256"]
+                 and lock["target_graph_sha256"] == graph_sha
+                 and lock["review_sha256"] == review["review_sha256"]
+                 and lock["debate_id"] == scope["debate_id"] and lock["work_id"] == scope["work_id"],
+                 "English lock belongs to another selected scope")
+    _require(en_translation.get("relations_and_occurrences_unchanged") is False
+             and en_translation.get("french_graph_unchanged") is True
+             and en_translation.get("argument_count") == len(expected_args),
+             "incorrect translation lock scope")
+    _require(en_content["debate"] == effective["debate"]
+             and _index(en_content["arguments"]) == expected_args,
+             "applied English content differs from sealed review")
+    for row, expected in [(en_meta["debate"], effective["debate"]),
+                          *((row, expected_args[row["id"]]) for row in en_meta["arguments"])]:
+        _require(all(expected.get(key) == value for key, value in row.items()),
+                 "applied English metadata differs from sealed review")
+    _require(set(_index(en_meta["arguments"])) == set(expected_args), "incorrect applied metadata coverage")
+
+    registry = ctx.registry()
+    old_graph = source_registry["graph"]
+    current_graph = registry["graph"]
+    _require({k:v for k,v in old_graph.items() if k != "nodes"} ==
+             {k:v for k,v in current_graph.items() if k != "nodes"}, "French graph was modified")
+    old_nodes, nodes = _index(old_graph["nodes"]), _index(current_graph["nodes"])
+    _require(set(old_nodes) == set(nodes), "French node population changed")
+    selected = set(application["selected_page_ids"])
+    for nid, before in old_nodes.items():
+        after = nodes[nid]
+        if nid not in selected:
+            _require(before == after, "omitted page was modified: " + nid)
+            continue
+        expected = copy.deepcopy(before)
+        if nid in expected_args:
+            final = expected_args[nid]
+            expected.setdefault("en", {}).update({key: final[key] for key in
+                                                  ("canonical_title", "displayed_title", "sections", "keywords")},
+                                                 title_status="validated")
+            expected.setdefault("sources", {}).setdefault("en", {}).update(final["sources"])
+        title = expected["en"]["canonical_title"]
+        original_link = expected["pages"]["fr"].get("interlanguage") or {}
+        link = after["pages"]["fr"].get("interlanguage") or {}
+        _check_link(original_link, link, title)
+        expected["pages"]["fr"]["interlanguage"] = link
+        _require(after == expected, "unapproved selected page change: " + nid)
+    expected_debate = copy.deepcopy(source_registry["debate"])
+    title = effective["debate"]["canonical_title"]
+    expected_debate["pages"].setdefault("en", {}).update(canonical_title=title, title_status="validated")
+    link = registry["debate"]["pages"]["fr"].get("interlanguage") or {}
+    _check_link(expected_debate["pages"]["fr"].get("interlanguage") or {}, link, title)
+    expected_debate["pages"]["fr"]["interlanguage"] = link
+    _require(registry["debate"] == expected_debate, "unapproved French debate change")
+    vocabulary = ctx.load_json("data/keyword_vocabulary_bilingual.json", required=True)
+    expected_terms = _index(reviewed["vocabulary"], "fr")
+    actual_terms = _index(vocabulary["entries"], "fr")
+    _require(set(actual_terms) == set(expected_terms), "incorrect bilingual vocabulary coverage")
+    for fr, row in expected_terms.items():
+        _require(all(actual_terms[fr].get(key) == row.get(key)
+                     for key in ("concept_id", "en", "definition_en", "usages")),
+                 "unapproved bilingual vocabulary change")
+    return {**verified, "status": "verified_selected_application"}
 
 
 def main(argv=None):
