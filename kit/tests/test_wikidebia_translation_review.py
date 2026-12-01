@@ -1745,10 +1745,40 @@ def test_finalize_selective_review_with_real_french_locks_and_convergence(tmp_pa
         assert (rendered_copy / f"output/fr/arguments/{nid}.wiki").read_bytes() == (
             checkpoint_tree / f"output/fr/arguments/{nid}.wiki").read_bytes()
     assert renderer.render_workspace(project, "debat_test", work_id, result["review_sha256"])["idempotent"]
-    from wikidebia_release import release_workspace, ReleaseError
-    with pytest.raises(ReleaseError, match="publication canonique sélective"):
-        release_workspace(project, "debat_test", work_id, rendered["rendered_copy_tree_sha256"])
-    assert not (workspace / "release-copy").exists()
+    import wikidebia_release as releaser
+    from test_wikidebia_release import writing_validator
+    monkeypatch.setattr(releaser, "_run_validator", writing_validator)
+    rendered_before = common.full_tree_sha256(rendered_copy)
+    released = releaser.release_workspace(project, "debat_test", work_id, rendered["rendered_copy_tree_sha256"])
+    release_copy = workspace / "release-copy"
+    assert released["status"] == "release_ready" and not released["publication_started"]
+    assert (project / released["archive"]).is_file()
+    assert common.full_tree_sha256(rendered_copy) == rendered_before
+    manifest = common.load_json(release_copy / "manifest.json")
+    population = scope.publication_population(release_copy, manifest)
+    assert population["omitted_ids"] == set(preview["omitted_page_ids"])
+    assert manifest["publication_gate"]["remote_write_authorized"] is False
+    remote_input = common.load_json(release_copy / "release/remote_comparison_input.json")
+    assert remote_input["translation_scope"] == scope.publication_binding(population)
+    assert remote_input["page_count"] == 8
+    assert {row["page_id"] for row in remote_input["pages"] if row["language"] == "fr"} == (
+        set(preview["selected_page_ids"]) | {"debat_test"})
+    assert len(manifest["pages"]) == 9
+    released_ctx = PackageContext(release_copy, Report("test", str(release_copy), ["all"]))
+    assert verify_canonical_render(released_ctx)["status"] == "verified_selected_canonical_render"
+    assert releaser.release_workspace(project, "debat_test", work_id, rendered["rendered_copy_tree_sha256"])["idempotent"]
+    from wikidebia_final_publication import prepare_final_release, publish_final_release, FinalPublicationError
+    with pytest.raises(FinalPublicationError, match="autorisation bilingue finale non activée"):
+        prepare_final_release(project, "debat_test", work_id, release_copy)
+    with pytest.raises(FinalPublicationError, match="autorisation bilingue finale non activée"):
+        publish_final_release(project, "debat_test", work_id, release_copy, confirm_preflight_sha256="0" * 64)
+    comparison_path = release_copy / "release/remote_comparison_input.json"
+    tampered_input = json.loads(json.dumps(remote_input))
+    tampered_input["pages"].append(next(row for row in manifest["pages"] if row["page_id"] in preview["omitted_page_ids"]))
+    common.write_json(comparison_path, tampered_input)
+    with pytest.raises(RelevanceValidationError, match="remote candidates differ"):
+        verify_canonical_render(PackageContext(release_copy, Report("test", str(release_copy), ["all"])))
+    common.write_json(comparison_path, remote_input)
     # Resealing only the local file inventory is not enough to conceal a changed page.
     omitted = preview["omitted_page_ids"][0]
     french_file = rendered_copy / f"output/fr/arguments/{omitted}.wiki"
