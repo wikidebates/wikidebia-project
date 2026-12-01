@@ -1124,9 +1124,6 @@ def _finalize_individual_review(
     *, selection: Mapping[str, Any] | None = None,
 ) -> None:
     omitted = set(selection["omitted_page_ids"]) if selection is not None else set()
-    previous_path = target / "reviews/individual_review.json"
-    previous_entries = ({row["id"]: row for row in load_json(previous_path).get("entries", [])}
-                        if selection is not None and previous_path.is_file() else {})
     fr_by_id = {str(row.get("entity_id")): row for row in fr_meta.get("arguments") or []}
     en_by_id = {str(row.get("id")): row for row in en_meta.get("arguments") or []}
     entries: list[dict[str, Any]] = []
@@ -1137,12 +1134,11 @@ def _finalize_individual_review(
         fr = fr_by_id.get(node_id)
         en = en_by_id.get(node_id)
         if node_id in omitted:
-            # Keep the already approved French-only ledger; never invent an English attestation.
-            previous = previous_entries.get(node_id)
-            if previous is None:
-                raise RenderError(f"Revue individuelle française absente pour {node_id}")
-            entries.append({key: copy.deepcopy(value) for key, value in previous.items() if not key.endswith("_en")})
-            continue
+            if not fr or fr_meta.get("status") != "locked_for_generation":
+                raise RenderError(f"Verrou français absent pour {node_id}")
+            # Build the same French ledger from the sealed metadata decision,
+            # without requiring or fabricating an English review.
+            en = {"source_page_origin": fr.get("page_origin", "new")}
         if en is None and _reuses_existing_english_page(node):
             en = {
                 "canonical_title": (node.get("en") or {}).get("canonical_title"),
@@ -1162,7 +1158,7 @@ def _finalize_individual_review(
         en_canonical = str(en.get("canonical_title") or "")
         en_displayed = str(en.get("displayed_title") or "")
         historical_source = str(en.get("source_page_origin") or "new") == "preexisting"
-        entries.append({
+        entry = {
             "id": node_id,
             "title_decision": title_decision,
             "title_reason": str(fr_rationales.get("displayed_title") or fr_rationales.get("canonical_title") or "Décision déjà approuvée et scellée dans le verrou français des métadonnées."),
@@ -1221,7 +1217,10 @@ def _finalize_individual_review(
             "rubric_decision": rubric_decision,
             "rubric_rationales": ({r: "Rubrique de la source publiée conservée sans reclassement éditorial." for r in fr.get("rubriques") or []}
                 if fr_meta.get("source_preservation_policy") else copy.deepcopy(fr_rationales.get("rubriques") or {})),
-        })
+        }
+        if node_id in omitted:
+            entry = {key: value for key, value in entry.items() if not key.endswith("_en")}
+        entries.append(entry)
     write_json(target / "reviews/individual_review.json", {
         "normative_revision": NORM_VERSION,
         "status": "approved_from_locked_metadata",
@@ -1590,9 +1589,10 @@ def _prepare_final_controls(
     selection: Mapping[str, Any] | None = None,
 ) -> None:
     _copy_active_norm(project_root, target)
-    _finalize_individual_review(target, registry, fr_meta, en_meta, selection=selection)
+    options = {"selection": selection} if selection is not None else {}
+    _finalize_individual_review(target, registry, fr_meta, en_meta, **options)
     _finalize_graph_placement_review(target, registry)
-    _finalize_summary_review(target, debate_id, selection=selection)
+    _finalize_summary_review(target, debate_id, **options)
     _finalize_keyword_vocabulary(target)
     _finalize_introduction_review(target)
 
@@ -1790,7 +1790,9 @@ def _build_rendered_copy(
     nodes = [node for node in (registry.get("graph") or {}).get("nodes") or [] if node.get("status") == "active"]
     nodes.sort(key=lambda node: str(node.get("id")))
     selected_ids = set(selection["selected_page_ids"]) if selection is not None else {n["id"] for n in nodes}
-    translated_nodes = [node for node in nodes if (node["id"] in selection["translated_page_ids"] if selection is not None else not _reuses_existing_english_page(node))]
+    translated_ids = (set(selection["translated_page_ids"]) if selection is not None
+                      else {n["id"] for n in nodes if not _reuses_existing_english_page(n)})
+    translated_nodes = [node for node in nodes if node["id"] in translated_ids]
     fr_args = fr_content_by_id
     en_args = {str(row.get("id")): row for row in en_content.get("arguments") or []}
     french_pages = [fr_content.get("debate") or {}, *fr_args.values()]
@@ -1996,7 +1998,7 @@ def _build_rendered_copy(
             rec["interlanguage"].update({"status": "inserted", "inserted_at": timestamp, "verified_at": None})
     for node in nodes:
         node_id = str(node.get("id"))
-        languages = ("fr",) if (node_id not in selected_ids or _reuses_existing_english_page(node)) else ("fr", "en")
+        languages = ("fr", "en") if node_id in translated_ids else ("fr",)
         for lang in languages:
             rec = node["pages"][lang]
             rec["file"].update({"sha256": page_hash_by_key[(node_id, lang)], "status": "validated"})
@@ -2066,7 +2068,7 @@ def _build_rendered_copy(
     _prepare_final_controls(
         project_root, target, manifest, registry, fr_meta, en_meta,
         debate_id=debate_id, work_id=work_id, timestamp=timestamp,
-        selection=selection,
+        **({"selection": selection} if selection is not None else {}),
     )
     manifest["works"].append({
         "work_id": f"{work_id}-RENDER", "work_type": "bilingual_validation",
