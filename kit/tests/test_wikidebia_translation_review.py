@@ -1620,14 +1620,8 @@ def test_local_file_override_requires_structured_evidence_and_equal_hashes():
     assert translation._citation_documentary_overrides(row, source, "C1")["lien"]["source_file_sha256"] == "a" * 64
 
 
-def test_finalize_selective_review_with_real_french_locks_and_convergence(tmp_path, monkeypatch):
-    import wikidebia_translation_scope as scope
-    import wikidebia_translation_relevance as relevance
-    from french_normalization_fixture import fixture_french_wiki, fake_wiki, complete_fixture_french_normalization
-
-    project, workspace, work_id = make_french_locked(tmp_path)
+def materialize_fixture_checkpoint(project, workspace, work_id, revisions):
     source = workspace / "content-reviewed-copy"
-    _, revisions = fixture_french_wiki(project, "debat_test", work_id)
     # Materialize the attested French checkpoint for the real selected renderer.
     checkpoint_dir = project / ".state/fr-publication/debat_test" / work_id / "content"
     checkpoint_tree = checkpoint_dir / "checkpoint-corpus"
@@ -1649,6 +1643,17 @@ def test_finalize_selective_review_with_real_french_locks_and_convergence(tmp_pa
         value.pop("receipt_sha256")
         value["receipt_sha256"] = sha_object(value)
         common.write_json(checkpoint_dir / name, value)
+
+
+def test_finalize_selective_review_with_real_french_locks_and_convergence(tmp_path, monkeypatch):
+    import wikidebia_translation_scope as scope
+    import wikidebia_translation_relevance as relevance
+    from french_normalization_fixture import fixture_french_wiki, fake_wiki, complete_fixture_french_normalization
+
+    project, workspace, work_id = make_french_locked(tmp_path)
+    source = workspace / "content-reviewed-copy"
+    _, revisions = fixture_french_wiki(project, "debat_test", work_id)
+    materialize_fixture_checkpoint(project, workspace, work_id, revisions)
     with fake_wiki(revisions):
         translation.prepare_french_normalization(project, "debat_test", work_id)
         complete_fixture_french_normalization(workspace)
@@ -1825,6 +1830,7 @@ def test_standalone_argument_review_and_convergence_use_real_french_checkpoint(t
     mark_existing_english_argument(workspace)
     source = workspace / "content-reviewed-copy"
     _, revisions = fixture_french_wiki(project, "debat_test", work_id)
+    materialize_fixture_checkpoint(project, workspace, work_id, revisions)
     with fake_wiki(revisions):
         translation.prepare_french_normalization(project, "debat_test", work_id)
         complete_fixture_french_normalization(workspace)
@@ -1872,11 +1878,93 @@ def test_standalone_argument_review_and_convergence_use_real_french_checkpoint(t
     assert approved["final_values"]["selected_scope"]["standalone_page_ids"] == ["A0001", "A0004"]
     assert "debate" not in translation.semantic_content_payload(approved)
     assert translation.finalize_review(project, "debat_test", work_id)["idempotent"]
-    complete_semantic_convergence(project, work_id)
-    with pytest.raises(translation.TranslationReviewError, match="publication autonome"):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "validator" / "src"))
+    from wikidebia_validator.translation_relevance import validate_finalized_scope, validate_applied_scope, RelevanceValidationError
+    from wikidebia_validator.package import PackageContext
+    from wikidebia_validator.report import Report
+    from wikidebia_validator.selected_render import validate_render_preview
+    import wikidebia_selected_render as renderer
+    import wikidebia_selected_remote_compare as comparison
+    from wikidebia_translation_relevance import _digest
+    assert validate_finalized_scope(*inputs, receipt, approved)["translated_pages"] == 1
+    forged = json.loads(json.dumps(approved))
+    forged["final_values"]["debate"] = {"canonical_title": "Unauthorized Debate"}
+    forged["review_sha256"] = translation.translation_review_sha256(forged)
+    with pytest.raises(RelevanceValidationError, match="unexpected Debate"):
+        validate_finalized_scope(*inputs, receipt, forged)
+    with pytest.raises(translation.TranslationReviewError, match="Deux passes"):
         translation.apply_review(project, "debat_test", work_id, sealed["review_sha256"])
-    assert not (workspace / "translated-copy").exists()
-    assert common.full_tree_sha256(source) == before
+    complete_semantic_convergence(project, work_id)
     status = workspace_status.summarize_workspace(project, "debat_test", work_id)
-    assert status["next_action"] == "await_standalone_publication_support"
-    assert status["next_command"] is None
+    assert status["next_action"] == "apply_standalone_translation"
+    applied = translation.apply_review(project, "debat_test", work_id, sealed["review_sha256"])
+    target = workspace / "translated-copy"
+    assert applied["selective_application"] and not applied["publication_authorized"]
+    assert translation.apply_review(project, "debat_test", work_id, sealed["review_sha256"])["idempotent"]
+    registry = common.load_json(target / "data/registre_debat.json")
+    assert registry["debate"] == inputs[0]["debate"]
+    for field in ("edges", "occurrences"):
+        assert registry["graph"][field] == inputs[0]["graph"][field]
+    for node in registry["graph"]["nodes"]:
+        if node["id"] not in {"A0001", "A0004"}:
+            assert node == next(row for row in inputs[0]["graph"]["nodes"] if row["id"] == node["id"])
+    assert "debate" not in common.load_json(target / "data/en_content_lock.json")
+    assert "debate" not in common.load_json(target / "data/en_page_metadata_lock.json")
+
+    def context():
+        return PackageContext(target, Report("test", str(target), ["all"]))
+
+    assert validate_applied_scope(context())["status"] == "verified_selected_application"
+    # Run the real independent verifier directly within the test fixture,
+    # whose project directory is not an installed kit checkout.
+    def verify_preview(project_root, applied, preview_root, expected_sha, *, canonical=False):
+        result = validate_render_preview(context(), preview_root, canonical=canonical)
+        assert result["preview_sha256"] == expected_sha
+        assert result["french_pages"] == 2 and result["english_pages"] == 1
+        assert not result["publication_authorized"]
+
+    monkeypatch.setattr(renderer, "_verify_preview", verify_preview)
+    monkeypatch.setattr(comparison, "_verify_preview", verify_preview)
+    status = workspace_status.summarize_workspace(project, "debat_test", work_id)
+    assert status["next_action"] == "render_standalone_preview"
+    rendered = renderer.render_preview(project, "debat_test", work_id, sealed["review_sha256"])
+    assert rendered["pages"] == 3 and not rendered["publication_authorized"]
+    assert renderer.render_preview(project, "debat_test", work_id, sealed["review_sha256"]) == rendered
+    preview_dir = workspace / renderer.PREVIEW_DIR
+    plan = common.load_json(preview_dir / renderer.PLAN_NAME)
+    assert {(row["language"], row["page_id"]) for row in plan["pages"]} == {
+        ("fr", "A0001"), ("fr", "A0004"), ("en", "A0001")}
+    assert [row["page_id"] for row in plan["reused_page_obligations"]] == ["A0004"]
+    assert plan["reused_page_obligations"][0]["required_relations"] == []
+    status = workspace_status.summarize_workspace(project, "debat_test", work_id)
+    assert status["next_action"] == "compare_standalone_preview"
+    reads = []
+
+    class Client:
+        def pages(self, language, titles):
+            reads.append((language, set(titles)))
+            if language == "fr":
+                return {title: revisions[title] for title in titles}
+            return {title: ({"exists": True, "redirect": False, "canonical_title": title,
+                            "revision_id": 42, "text": "{{Argument|summary=Already published}}"}
+                           if title == "Existing English argument" else {"exists": False})
+                    for title in titles}
+
+    compared = comparison.compare_preview(project, "debat_test", work_id, rendered["preview_sha256"], client=Client())
+    assert compared["checked_pages"] == 4 and compared["remote_writes"] == 0
+    assert compared["blocked_actions"] == 0
+    assert reads == [
+        ("en", {row["title"] for row in plan["pages"] if row["language"] == "en"} | {"Existing English argument"}),
+        ("fr", {row["title"] for row in plan["pages"] if row["language"] == "fr"}),
+    ]
+    import wikidebia_render as canonical
+    with pytest.raises(canonical.RenderError, match="Standalone canonical release is not enabled"):
+        canonical.render_workspace(project, "debat_test", work_id, sealed["review_sha256"])
+    assert not (workspace / "rendered-copy").exists()
+    assert common.full_tree_sha256(source) == before
+    # Even a recomputed plan digest cannot conceal an extra debate.
+    plan["pages"].append({**plan["pages"][0], "page_id": "debate"})
+    plan["preview_sha256"] = _digest({k:v for k,v in plan.items() if k != "preview_sha256"})
+    common.write_json(preview_dir / renderer.PLAN_NAME, plan)
+    with pytest.raises(RelevanceValidationError, match="incorrect rendered page coverage"):
+        validate_render_preview(context(), preview_dir)
