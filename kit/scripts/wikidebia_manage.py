@@ -2088,6 +2088,18 @@ def corpus_workspace_release(
 
 
 
+def corpus_workspace_remote_compare_selection(
+    root: Path, debate_id: str, *, work_id: str, confirm_preview_sha256: str,
+) -> int:
+    script = root / "kit" / "scripts" / "wikidebia_selected_remote_compare.py"
+    if not script.is_file():
+        raise ManagementError("Outil de comparaison sélective absent du kit")
+    command = [python_command(root), str(script), "--project-root", str(root),
+               "--debate-id", debate_id, "--work-id", work_id,
+               "--confirm-preview-sha256", confirm_preview_sha256]
+    return run(command, cwd=root, check=False).returncode
+
+
 def corpus_workspace_remote_compare(
     root: Path, debate_id: str, *, work_id: str, confirm_release_sha256: str,
     scope: str, comparison_id: str | None,
@@ -3113,6 +3125,14 @@ def build_parser() -> argparse.ArgumentParser:
     corpus_remote_compare_parser.add_argument("--scope", choices=("all", "fr", "en"), default="all")
     corpus_remote_compare_parser.add_argument("--comparison-id", help="Identifiant REMOTE-AAAAMMJJ-NNN facultatif")
 
+    selected_compare = sub.add_parser(
+        "corpus-workspace-remote-compare-selection",
+        help="Vérifier un aperçu sélectif sur les wikis, en lecture seule et sans plan publiable",
+    )
+    selected_compare.add_argument("debate_id")
+    selected_compare.add_argument("--work-id", required=True)
+    selected_compare.add_argument("--confirm-preview-sha256", required=True)
+
     corpus_recovery_parser = sub.add_parser(
         "corpus-workspace-recover-interrupted",
         help="Préparer une nouvelle comparaison en lecture seule après audit signé d'une exécution interrompue",
@@ -3683,6 +3703,12 @@ def main(argv: list[str] | None = None) -> int:
         return corpus_workspace_release(
             root, args.debate_id, work_id=args.work_id,
             confirm_render_sha256=args.confirm_render_sha256,
+        )
+
+    if args.command == "corpus-workspace-remote-compare-selection":
+        return corpus_workspace_remote_compare_selection(
+            root, args.debate_id, work_id=args.work_id,
+            confirm_preview_sha256=args.confirm_preview_sha256,
         )
 
     if args.command == "corpus-workspace-remote-compare":
