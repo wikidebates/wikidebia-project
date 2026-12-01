@@ -402,10 +402,25 @@ def run_insertion(project_root, debate_id, work_id, *, occurrence_id=None,
         _require(plan["preview_sha256"] == confirm_preview_sha256,
                  "Insertion preview changed; obtain and review a new preview")
         receipt, file = _archive(root, workspace, plan)
-        return {"status": "insertion_review_sealed", "operation": plan["operation"],
-                "receipt_sha256": receipt["receipt_sha256"],
-                "receipt_path": file.relative_to(root).as_posix(),
-                "publication_authorized": False, "remote_writes": 0}
+        result = {"status": "insertion_review_sealed", "operation": plan["operation"],
+                  "receipt_sha256": receipt["receipt_sha256"],
+                  "receipt_path": file.relative_to(root).as_posix(),
+                  "publication_authorized": False, "remote_writes": 0}
+        if plan["operation"] == "add_relation":
+            # A reference for the existing owner-approved update contract.
+            # Never manufacture owner_approved or an authorization receipt.
+            context = plan["review"]["context"]
+            result["adoption_candidate"] = {
+                "page_id": debate_id if context["parent_page_type"] == "debate" else context["parent_page_id"],
+                "title": context["parent_en"]["title"],
+                "observed_revision_id": plan["parent_observation"]["revision_id"],
+                "observed_sha256": plan["parent_observation"]["content_sha256"],
+                "proposed_sha256": plan["proposed_sha256"],
+                "occurrence_insertion": {"receipt_sha256": receipt["receipt_sha256"],
+                                         "preview_sha256": plan["preview_sha256"]},
+                "owner_approval_required": True,
+            }
+        return result
 
 
 def main(argv=None):
