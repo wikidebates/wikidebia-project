@@ -1643,6 +1643,7 @@ def materialize_fixture_checkpoint(project, workspace, work_id, revisions):
         value.pop("receipt_sha256")
         value["receipt_sha256"] = sha_object(value)
         common.write_json(checkpoint_dir / name, value)
+    return checkpoint_tree
 
 
 def test_finalize_selective_review_with_real_french_locks_and_convergence(tmp_path, monkeypatch):
@@ -1653,7 +1654,7 @@ def test_finalize_selective_review_with_real_french_locks_and_convergence(tmp_pa
     project, workspace, work_id = make_french_locked(tmp_path)
     source = workspace / "content-reviewed-copy"
     _, revisions = fixture_french_wiki(project, "debat_test", work_id)
-    materialize_fixture_checkpoint(project, workspace, work_id, revisions)
+    checkpoint_tree = materialize_fixture_checkpoint(project, workspace, work_id, revisions)
     with fake_wiki(revisions):
         translation.prepare_french_normalization(project, "debat_test", work_id)
         complete_fixture_french_normalization(workspace)
