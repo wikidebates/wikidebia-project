@@ -108,8 +108,11 @@ def _raw_file(root, rel):
 
 
 def validate_render_preview(ctx: PackageContext, root: Path) -> dict:
+    _require(not root.is_symlink() and root.is_dir(), "unsafe selected preview directory")
     root = root.resolve()
     _require(not any(p.is_symlink() for p in root.rglob("*")), "unsafe selected preview path")
+    _require(not ctx.root.is_symlink() and not any(p.is_symlink() for p in ctx.root.rglob("*")),
+             "unsafe applied selected package")
     applied = validate_applied_scope(ctx)
     _require(applied is not None, "no verified selected application")
     plan = _load(root / "render-preview.json")
@@ -122,6 +125,14 @@ def validate_render_preview(ctx: PackageContext, root: Path) -> dict:
              and plan.get("canonical_render") is False and plan.get("publication_authorized") is False
              and plan.get("preview_sha256") == _hash({k:v for k,v in plan.items() if k != "preview_sha256"}),
              "invalid selected render preview")
+    inventory = []
+    for path in sorted((p for p in ctx.root.rglob("*") if p.is_file()),
+                       key=lambda p: p.relative_to(ctx.root).as_posix()):
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        inventory.append({"path": path.relative_to(ctx.root).as_posix(),
+                          "size_bytes": path.stat().st_size, "sha256": digest})
+    _require(plan["applied_tree_sha256"] == _hash(inventory), "applied tree changed since render")
     for field in ("debate_id", "work_id", "review_sha256", "scope_receipt_sha256", "target_graph_sha256"):
         _require(plan[field] == application[field], "unbound render preview: " + field)
     _require(plan["french_normalization_receipt_sha256"] == normalization["receipt_sha256"],
