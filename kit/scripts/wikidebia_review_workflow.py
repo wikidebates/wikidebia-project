@@ -1963,12 +1963,22 @@ def _resume_documentary_translation(project_root, state):
 def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, correction: bool = False) -> dict[str, Any]:
     workspace, meta = _current_workspace_meta(project_root, state)
     quote_preparation = None
-    if not correction and (state.get("selective_draft") or {}).get("scope_receipt_sha256") and meta.get("status") in {"en_translation_review_finalized", "en_translation_applied", "bilingual_rendered"}:
+    if not correction and (state.get("selective_draft") or {}).get("scope_receipt_sha256") and meta.get("status") in {"en_translation_review_finalized", "en_translation_applied", "bilingual_rendered", "release_ready", "remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}:
         draft = state["selective_draft"]
         review_sha = str((meta.get("english_translation_review") or {}).get("review_sha256") or "")
-        if meta.get("status") == "bilingual_rendered":
-            draft["status"] = "rendered"
+        if meta.get("status") in {"remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}:
+            draft["status"] = "compared"
             draft["next_command"] = None
+            result = {"review_sha256": review_sha}
+        elif meta.get("status") == "release_ready":
+            draft["status"] = "released_locally"
+            draft["next_command"] = (f"./wikidebia corpus-workspace-remote-compare {state['debate_id']} --work-id {state['work_id']} "
+                                     f"--confirm-release-sha256 {meta['release_copy']['tree_sha256']} --scope all")
+            result = {"review_sha256": review_sha}
+        elif meta.get("status") == "bilingual_rendered":
+            draft["status"] = "rendered"
+            draft["next_command"] = (f"./wikidebia corpus-workspace-release {state['debate_id']} --work-id {state['work_id']} "
+                                     f"--confirm-render-sha256 {meta['rendered_copy']['tree_sha256']}")
             result = {"review_sha256": review_sha}
         elif meta.get("status") == "en_translation_applied":
             result = apply_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]), review_sha)
@@ -3310,8 +3320,12 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
     relevance = state.get("translation_relevance") or {}
     selective_draft = state.get("selective_draft") or {}
     if state.get("status") == "blocked" and state.get("phase") == "en_translation_review" and selective_draft:
-        if selective_draft.get("status") == "rendered":
-            print("Rendu canonique sélectif terminé ; publication bloquée.")
+        if selective_draft.get("status") == "compared":
+            print("Comparaison signée disponible ; publication sélective encore bloquée.")
+        elif selective_draft.get("status") == "released_locally":
+            print("Archive sélective scellée ; utiliser la comparaison distante habituelle en lecture seule.")
+        elif selective_draft.get("status") == "rendered":
+            print("Rendu canonique sélectif terminé ; libérer localement avec la commande habituelle.")
         elif selective_draft.get("status") == "applied":
             print("Verrous anglais sélectifs appliqués ; utiliser le rendu canonique habituel.")
             print(f"./wikidebia corpus-workspace-render {state['debate_id']} --work-id {state['work_id']} --confirm-translation-sha256 {selective_draft['review_sha256']}")
