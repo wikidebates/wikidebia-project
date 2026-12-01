@@ -307,13 +307,50 @@ françaises sont limitées à l'ajout du lien sur la révision normalisée.
 Les campagnes externes de suppression ne sont pas rattachées à ce plan.
 Une mise à jour anglaise existante nécessite une autorisation distincte.
 
-Les exécuteurs génériques, la publication finale et la clôture du Work
-restent explicitement bloqués pour ce profil. Le plan du reçu conserve
+Les exécuteurs et clôtures génériques ne permettent jamais de publier
+ce profil à partir d'une simple comparaison. Le plan du reçu conserve
 execute=false : la release et la comparaison ne sont pas une autorisation
-de publication complète.
-Ne pas utiliser cette option sur un chantier de production nécessitant
-immédiatement une publication sélective, ni contourner les verrous.
-L'option n'est pas activée par défaut.
+de publication complète. La comparaison autonome est facultative avant
+le préflight final.
+
+## Transaction finale bilingue
+
+La branche expérimentale raccorde le périmètre au circuit normal, sans
+nouveau mécanisme d'écriture. Après les deux passes sémantiques, le workflow
+reprend par le rendu, la release, puis le préflight final. Pour les sources
+préservées, la commande publish-preserved reste la voie habituelle.
+L'autorisation doit toujours désigner l'empreinte du préflight :
+
+```sh
+./wikidebia workflow-publish DEBAT --confirm-preflight-sha256 EMPREINTE
+```
+
+Le préflight lie les trois plans ordinaires au périmètre, aux contenus
+rendus et aux révisions de réutilisation. La population des plans français
+est limitée aux correspondances retenues ; celle du plan anglais ne contient
+que les pages à créer ou à conserver à l'identique. Les relations des parents
+réutilisés sont attestées sur une révision et une empreinte exactes. L'élagage
+tardif automatique est désactivé pour ce profil.
+
+Après l'exécution anglaise et avant tout ajout de lien français, le lecteur
+public indépendant vérifie fraîchement l'existence, le contenu, le titre
+direct et le HTML des pages anglaises, y compris les pages réutilisées.
+Une révision réutilisée différente bloque même si son texte reste identique.
+Le diagnostic distinct public-english-before-french.json ne constitue pas un
+reçu de publication bilingue. Le contrôle final des liens français et des
+pages anglaises demeure nécessaire. Les exécuteurs refusent les configurations
+génériques ou les filtres de pages qui contourneraient la paire signée.
+
+L'inventaire de publication conserve les anciennes lignes signées hors
+périmètre à l'identique, sans les reconsulter ni leur attribuer une nouvelle
+révision. Toute collision entre identités bloque. Une décision d'omission
+n'autorise ni suppression ni retrait d'un lien existant.
+
+Limites actuelles : seules les créations ou réutilisations anglaises exactes
+sont admises ; les mises à jour anglaises et migrations de plan après
+changement de kit exigent une procédure distincte. L'intégration et les
+tests de bout en bout doivent être confirmés avant fusion. Ne pas déployer
+ce profil expérimental en production avant cette validation.
 
 ## Comparaison distante du rendu sélectif
 
@@ -398,12 +435,14 @@ contenu ou les deux passes sémantiques.
   bilingue pré-rendu sont déclarées. Le même moteur de pages alimente
   désormais le rendu canonique, les lots et les manifestes. Confirmer la
   validation intégrale des corpus représentatifs. La comparaison en lecture
-  seule contrôle les obligations des parents réutilisés ; raccorder ces
-  preuves au plan de publication signé avant toute écriture.
-- La comparaison standard et la release préservent les omissions et
-  interdisent les opérations implicites de retrait. Raccorder le plan
-  de publication finale signé, les contrôles publics EN avant les liens FR
-  et la conservation des anciens inventaires publiés avant activation.
+  seule contrôle les obligations des parents réutilisés ; les mêmes preuves
+  sont liées au préflight final signé.
+- La transaction finale, les contrôles publics EN avant les liens FR et
+  la préservation des inventaires sont raccordés dans la branche de travail.
+  Confirmer la réussite des tests d'intégration et de reprise, notamment
+  après interruption entre la publication EN et les liens FR. La reprise
+  après changement de kit et l'extension d'un corpus anglais déjà publié
+  nécessitent encore un traitement explicite.
 - Aligner les normes et métadonnées de release, puis exécuter les tests
   d'intégration et de non-régression avant toute fusion activant la capacité.
 
