@@ -138,6 +138,21 @@ def test_compare_reads_only_selected_titles_and_never_uses_write_client(tmp_path
         ("fr", ["Débat", "Argument A", "Argument C"])]
     assert not any(row["action"] == "manual_review" for row in actions)
 
+    # A canonical rendered-copy has the same sealed plan, with output/ prefix.
+    canonical = tmp_path / "rendered-copy"
+    for row in rows:
+        destination = canonical / "output" / row["path"]
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes((preview / row["path"]).read_bytes())
+    client.calls.clear()
+    canonical_actions = compare_pages(applied, canonical,
+        {"pages": rows, "reused_page_obligations": [OBLIGATION], "canonical_render": True},
+        {"pages": norm}, client)
+    assert canonical_actions == actions
+    assert client.calls == [
+        ("en", ["English debate", "New title", "Shared parent"]),
+        ("fr", ["Débat", "Argument A", "Argument C"])]
+
 
 def test_batches_use_existing_public_limit_and_fail_closed_on_incomplete_response():
     class Reader:
