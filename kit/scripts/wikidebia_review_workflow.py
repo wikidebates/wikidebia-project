@@ -3544,8 +3544,13 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
                 "« publié et vérifié »."
             )
             return
-        print("Workflow Wikidéb’IA terminé : corpus bilingue publié et vérifié publiquement.")
-        print(f"URL publique contrôlée : {final.get('public_debate_url')}")
+        if final.get("publication_scope") == "standalone":
+            print("Workflow Wikidéb’IA terminé : arguments autonomes publiés et vérifiés publiquement.")
+            for url in final.get("public_argument_urls") or []:
+                print(f"URL publique contrôlée : {url}")
+        else:
+            print("Workflow Wikidéb’IA terminé : corpus bilingue publié et vérifié publiquement.")
+            print(f"URL publique contrôlée : {final.get('public_debate_url')}")
         print(f"Pages anglaises vérifiées : {final.get('public_english_pages_verified')}")
         print(f"Liens interlangues français vérifiés : {final.get('public_french_links_verified')}")
         print(f"Archive release_ready conservée : {release.get('archive')}")
