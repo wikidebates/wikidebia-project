@@ -410,6 +410,9 @@ def _target_graph(source: dict, kept: set[str], review: dict, issues: list) -> d
 
 
 def preview(registry: dict, metadata: dict, content: dict, review: dict) -> dict:
+    from wikidebia_standalone_scope import REVIEW_SCHEMA as STANDALONE_REVIEW_SCHEMA, preview_review
+    if review.get("schema") == STANDALONE_REVIEW_SCHEMA:
+        return preview_review(registry, metadata, content, review)
     source = _snapshot(registry, metadata, content)
     required = {"schema", "debate_id", "source_sha256", "reviewed_all", "debate", "pages", "occurrences"}
     if (not required <= set(review) or set(review) - (required | {"relocations", "primary_overrides"})
@@ -528,6 +531,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--work-id")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("prepare")
+    standalone = sub.add_parser("standalone")
+    standalone.add_argument("page_ids", nargs="+")
     context = sub.add_parser("context")
     context.add_argument("page_id")
     group = sub.add_parser("pages-context")
@@ -581,6 +586,11 @@ def main(argv: list[str] | None = None) -> int:
             inputs = [_read(args.source / "data" / name) for name in paths]
         if args.command == "prepare":
             result = prepare(*inputs)
+        elif args.command == "standalone":
+            from wikidebia_standalone_scope import prepare_review
+            review = prepare_review(*inputs, args.page_ids)
+            result = {"review": review, "preview": preview(*inputs, review),
+                      "publication_authorized": False}
         elif args.command == "context":
             result = page_context(*inputs, args.page_id)
         elif args.command == "pages-context":
