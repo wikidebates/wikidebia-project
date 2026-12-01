@@ -1740,8 +1740,44 @@ class GenericPublisher:
             "blockers": blockers,
             "counts": counts,
         }
+        self._verify_occurrence_insertion_plan(plan, fresh=True)
         plan["plan_sha256"] = sha_object(plan)
         return plan
+
+    def _occurrence_insertion_receipt(self, action):
+        row = self._manifest_page(str(action.get("language") or ""), str(action.get("page_id") or ""))
+        if row is None or "occurrence_insertion" not in (row.get("existing_english_update") or {}):
+            return None
+        from wikidebia_occurrence_adoption import (
+            verify_action, verify_execution_config, verify_package_insertion,
+        )
+        try:
+            receipt = verify_package_insertion(self.root, self.manifest, row)
+            verify_execution_config(self.config, row, receipt)
+            verify_action(receipt, action, source_path=row["file_path"])
+            return receipt
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+            raise PublicationError("Preuve d'insertion anglaise invalide : " + str(exc)) from exc
+
+    def _verify_occurrence_insertion_plan(self, plan, *, fresh=False):
+        selected = {
+            (row["language"], row["page_id"]): row for row in self._selected_pages()
+            if "occurrence_insertion" in (row.get("existing_english_update") or {})
+        }
+        if not selected:
+            return
+        from wikidebia_occurrence_adoption import verify_fresh_insertion
+        for key in selected:
+            rows = [action for action in plan.get("actions", [])
+                    if (action.get("language"), action.get("page_id")) == key]
+            if len(rows) != 1:
+                raise PublicationError("Le plan doit contenir exactement une mise à jour pour chaque insertion")
+            receipt = self._occurrence_insertion_receipt(rows[0])
+            if fresh:
+                try:
+                    verify_fresh_insertion(self.project_root, receipt)
+                except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                    raise PublicationError("Revalidation de l'insertion impossible : " + str(exc)) from exc
 
     def _plan_row(
         self, row: dict[str, Any],
@@ -1920,6 +1956,7 @@ class GenericPublisher:
         if any(action.get("publication_creation_date") for action in plan.get("actions", [])):
             raise PublicationError("Plan historique daté non exécutable : reconstruire et autoriser un nouveau plan")
         self._assert_paired_translation_authorization(plan)
+        self._verify_occurrence_insertion_plan(plan)
         if plan.get("edit_summaries") != self.operation.get("edit_summaries"):
             raise PublicationError("Résumés de modification divergents du plan")
         for action in plan.get("actions", []):
@@ -2574,6 +2611,7 @@ class GenericPublisher:
                 heartbeat_handle[1].join(timeout=2)
 
     def _execute_action(self, action: dict[str, Any], user: str, summary: str) -> str:
+        insertion = self._occurrence_insertion_receipt(action)
         action_tags = self._tags_for_action(action)
         exists, revision_id, remote_text = self.adapter.read_page(action["title"])
         if action["operation"] == "create":
@@ -2632,6 +2670,18 @@ class GenericPublisher:
         current_sha = sha_text(remote_text)
         desired_sha = sha_text(desired_text)
         if desired_sha == current_sha:
+            if insertion is not None:
+                # A resumed insertion is not an ordinary content-equivalent
+                # skip: prove that this exact approved edit was performed.
+                from wikidebia_occurrence_adoption import verify_completed_insertion
+                try:
+                    verify_completed_insertion(
+                        insertion, action, revision_id, remote_text,
+                        self.adapter.read_revision(action["title"], revision_id),
+                        user=user, summary=summary, tags=action_tags,
+                    )
+                except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                    raise RevisionConflict("Reprise d'insertion non attestée : " + str(exc)) from exc
             self._log({"event": "skip_equivalent", **self._identity(action), "revision_id": revision_id})
             return "skipped"
         if action["operation"] == "skip":
@@ -2642,6 +2692,12 @@ class GenericPublisher:
             raise RevisionConflict(f"Révision distante divergente depuis le plan : {action['title']}")
         if desired_sha != action["desired_sha256"]:
             raise PublicationError(f"Résultat local divergent du plan : {action['title']}")
+        if insertion is not None:
+            from wikidebia_occurrence_adoption import verify_prewrite
+            try:
+                verify_prewrite(self.project_root, insertion, action, revision_id, remote_text, desired_text)
+            except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                raise RevisionConflict("Insertion devenue divergente : " + str(exc)) from exc
         new_revision = self.adapter.write_page(
             title=action["title"],
             text=desired_text,
