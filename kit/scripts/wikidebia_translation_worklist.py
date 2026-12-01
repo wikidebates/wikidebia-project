@@ -287,7 +287,7 @@ def build_worklist(project_root: Path, debate_id: str, work_id: str) -> dict[str
     complete = not any((debate_row, unit_rows, vocabulary_pending, labels_pending, global_reasons))
     next_command = (
         f"./wikidebia corpus-workspace-translation {debate_id} --work-id {work_id} --finalize"
-        if complete and review_status != "approved" and selection is None else None
+        if complete and review_status != "approved" else None
     )
     value: dict[str, Any] = {
         "schema": "wikidebia-translation-worklist-1.0",
@@ -298,9 +298,9 @@ def build_worklist(project_root: Path, debate_id: str, work_id: str) -> dict[str
         "review_content_sha256": sha256_bytes(canonical_json(review)),
         "prepared_content_reviewed_copy_sha256": review.get("prepared_content_reviewed_copy_sha256"),
         "current_content_reviewed_copy_sha256": (meta.get("content_reviewed_copy") or {}).get("tree_sha256"),
-        "complete": complete if selection is None else False,
+        "complete": complete,
         **({"selective_draft_complete": complete,
-            "finalization_supported": False,
+            "finalization_supported": True, "application_supported": False,
             "translation_scope_receipt_sha256": selection["receipt_sha256"]} if selection else {}),
         "counts": {
             "arguments_total": len(expected_ids),
