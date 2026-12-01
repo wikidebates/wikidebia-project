@@ -1,0 +1,198 @@
+"""Explicit, recoverable revision of a sealed translation scope before English work.
+
+The original scope receipts stay in an immutable local history. A revision
+is not a publication authorization. Do not regenerate an existing English
+draft or invalidate its documentary evidence through this entry point.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Mapping
+
+from wikidebia_corpus_build import exclusive_lock, validate_debate_id, write_json
+from wikidebia_editorial_workspace import validate_work_id, workspace_receipt_hash
+from wikidebia_translation_relevance import RelevanceError, _digest, _read, preview
+from wikidebia_translation_scope import (
+    SCOPE_MARKER, REQUIRED_MARKER, _receipt_path, _remember_scope,
+    _validated_inputs, build_receipt, verify_scope,
+)
+
+REVISION_SCHEMA = "wikidebia-translation-scope-revision-1.0"
+REVISION_MARKER = "translation_scope_revision_sha256"
+
+
+def _sha(value):
+    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+
+
+def _history_path(workspace: Path, digest: str) -> Path:
+    if not _sha(digest):
+        raise RelevanceError("Invalid scope revision fingerprint")
+    history = _receipt_path(workspace).parent / "history"
+    path = history / ("scope-revision." + digest + ".json")
+    if history.is_symlink() or path.is_symlink():
+        raise RelevanceError("Unsafe scope revision history path")
+    return path
+
+
+def _difference(old, new):
+    before, after = set(old), set(new)
+    return {"added": sorted(after - before), "removed": sorted(before - after),
+            "retained": sorted(before & after)}
+
+
+def build_revision(previous: dict, successor: dict, reason: str,
+                   previous_revision_sha256: str | None) -> dict:
+    if not isinstance(reason, str) or not reason.strip():
+        raise RelevanceError("A scope revision requires an explicit reason")
+    if previous_revision_sha256 is not None and not _sha(previous_revision_sha256):
+        raise RelevanceError("Invalid predecessor revision fingerprint")
+    if previous["receipt_sha256"] == successor["receipt_sha256"]:
+        raise RelevanceError("The proposed scope is identical to the current scope")
+    for key in ("debate_id", "work_id", "french_normalization_receipt_sha256",
+                "french_source_tree_sha256"):
+        if previous[key] != successor[key]:
+            raise RelevanceError("Scope revision must keep the same locked French source")
+    before, after = previous["preview"], successor["preview"]
+    delta = {key: _difference(before[key], after[key]) for key in (
+        "selected_page_ids", "selected_occurrence_ids", "selected_edge_ids")}
+    delta["argument_translation_ids"] = _difference(
+        previous["execution_plan"]["argument_translation_ids"],
+        successor["execution_plan"]["argument_translation_ids"])
+    delta["target_graph_changed"] = before["target_graph"] != after["target_graph"]
+    record = {
+        "schema": REVISION_SCHEMA,
+        "debate_id": previous["debate_id"], "work_id": previous["work_id"],
+        "previous_revision_sha256": previous_revision_sha256,
+        "reason": reason.strip(),
+        "previous_receipt": previous, "successor_receipt": successor,
+        "delta": delta,
+        "publication_authorized": False,
+    }
+    record["revision_sha256"] = _digest(record)
+    return record
+
+
+def _load_revision(workspace: Path, digest: str) -> dict:
+    path = _history_path(workspace, digest)
+    if not path.is_file():
+        raise RelevanceError("Scope revision history is missing")
+    record = _read(path)
+    if record.get("schema") != REVISION_SCHEMA or record.get("revision_sha256") != digest:
+        raise RelevanceError("Invalid scope revision history")
+    expected = build_revision(record["previous_receipt"], record["successor_receipt"],
+                              record["reason"], record["previous_revision_sha256"])
+    if record != expected:
+        raise RelevanceError("Altered scope revision history")
+    for receipt in (record["previous_receipt"], record["successor_receipt"]):
+        if receipt["receipt_sha256"] != _digest({
+                key: value for key, value in receipt.items() if key != "receipt_sha256"}):
+            raise RelevanceError("Invalid archived scope receipt")
+    return record
+
+
+def verify_revision_binding(workspace: Path, meta: Mapping, current: dict) -> None:
+    if REVISION_MARKER not in meta:
+        return
+    record = _load_revision(workspace, meta[REVISION_MARKER])
+    if record["successor_receipt"] != current:
+        raise RelevanceError("Active scope diverges from its revision history")
+
+
+def _before_english(workspace: Path, meta: Mapping) -> None:
+    if (meta.get("status") not in {"fr_content_applied", "fr_source_preserved"}
+            or meta.get("english_translation_review")
+            or any((meta.get("boundaries") or {}).get(key) for key in
+                   ("english_translation_started", "final_pages_generated"))):
+        raise RelevanceError("Scope revision requires a Work before English preparation")
+    for relative in (
+        "reviews/en/translation_review.json", "data/sources_en_working.json",
+        "translated-copy", "rendered-copy", "release-copy",
+    ):
+        path = workspace / relative
+        if path.exists() or path.is_symlink():
+            raise RelevanceError("Existing English work must not be overwritten")
+    readiness = workspace / "reviews/en/translation_readiness.json"
+    if readiness.is_symlink():
+        raise RelevanceError("Unsafe English readiness path")
+    if readiness.exists() and _read(readiness).get("status") == "translation_review_in_progress":
+        raise RelevanceError("English review has already started")
+
+
+def _rebuild(inputs, normalization, work_id, receipt):
+    return build_receipt(inputs, normalization, work_id,
+                         receipt["review"], receipt["confirmed_preview_sha256"])
+
+
+def revise_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
+                 previous_scope_sha256: str, reason: str,
+                 confirm_revision_sha256: str | None = None) -> dict:
+    """Preview or commit an exact successor. Replay only the same confirmed revision."""
+    project_root = project_root.expanduser().resolve()
+    debate_id, work_id = validate_debate_id(debate_id), validate_work_id(work_id)
+    if not _sha(previous_scope_sha256):
+        raise RelevanceError("Invalid previous scope fingerprint")
+    with exclusive_lock(project_root, debate_id, "revise_translation_scope"):
+        workspace, meta, inputs, normalization = _validated_inputs(project_root, debate_id, work_id)
+        _before_english(workspace, meta)
+        candidate = preview(*inputs, review)
+        successor = build_receipt(inputs, normalization, work_id, review, candidate["preview_sha256"])
+        path = _receipt_path(workspace)
+        marker = meta.get(SCOPE_MARKER)
+        previous_revision = meta.get(REVISION_MARKER)
+        if not path.is_file() or not _sha(marker):
+            raise RelevanceError("No active sealed scope to revise")
+        active = _read(path)
+        # A confirmed journal exists before either mutable pointer is replaced.
+        # It permits exact replay after an interruption, never a new successor.
+        existing = None
+        if confirm_revision_sha256 is not None:
+            journal = _history_path(workspace, confirm_revision_sha256)
+            if journal.exists():
+                existing = _load_revision(workspace, confirm_revision_sha256)
+        if existing is not None:
+            previous = existing["previous_receipt"]
+            expected = build_revision(previous, successor, reason,
+                                      existing["previous_revision_sha256"])
+            if (previous["receipt_sha256"] != previous_scope_sha256
+                    or expected != existing
+                    or previous != _rebuild(inputs, normalization, work_id, previous)):
+                raise RelevanceError("Confirmed scope revision no longer matches")
+            if marker == successor["receipt_sha256"] and previous_revision == confirm_revision_sha256:
+                if active != successor:
+                    raise RelevanceError("Active successor receipt changed")
+                verify_revision_binding(workspace, meta, active)
+                _remember_scope(project_root, inputs, successor)
+                return {"status": "scope_revised", "idempotent": True, **existing}
+            if (marker != previous_scope_sha256
+                    or previous_revision != existing["previous_revision_sha256"]
+                    or active not in (previous, successor)):
+                raise RelevanceError("Stale scope revision; active scope has changed")
+            verify_revision_binding(workspace, meta, previous)
+            record = existing
+        else:
+            if marker != previous_scope_sha256:
+                raise RelevanceError("Stale previous scope fingerprint")
+            previous = verify_scope(project_root, workspace, meta,
+                                    workspace / "content-reviewed-copy", normalization)
+            record = build_revision(previous, successor, reason, previous_revision)
+        if meta.get(REQUIRED_MARKER) not in (None, successor["preview"]["source_sha256"]):
+            raise RelevanceError("Required relevance scope no longer matches the French source")
+        if confirm_revision_sha256 is None:
+            return {"status": "scope_revision_preview", **record}
+        if record["revision_sha256"] != confirm_revision_sha256:
+            raise RelevanceError("Scope revision preview confirmation differs")
+        if existing is None:
+            write_json(_history_path(workspace, confirm_revision_sha256), record)
+        if active != successor:
+            write_json(path, successor)
+        # A crash after the previous write leaves a mismatch that verify_scope
+        # refuses. Replaying the exact confirmed journal completes this update.
+        updated = dict(meta)
+        updated[SCOPE_MARKER] = successor["receipt_sha256"]
+        updated[REVISION_MARKER] = confirm_revision_sha256
+        updated["workspace_sha256"] = workspace_receipt_hash(updated)
+        write_json(workspace / "workspace.json", updated)
+        _remember_scope(project_root, inputs, successor)
+        return {"status": "scope_revised", "idempotent": False, **record}
