@@ -200,7 +200,7 @@ def publisher_fixture(tmp_path, monkeypatch):
                         lambda *args: (tmp_path, {}, inputs, normalization))
     real_fresh = adoption.verify_fresh_insertion
     monkeypatch.setattr(adoption, "verify_fresh_insertion",
-                        lambda project_root, proof: real_fresh(project_root, proof, client=client))
+                        lambda project_root, proof, **kwargs: real_fresh(project_root, proof, client=client))
     return publisher, action, client, receipt
 
 
