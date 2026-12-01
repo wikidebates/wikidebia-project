@@ -213,17 +213,121 @@ def validate_preview(registry: dict, metadata: dict, content: dict,
             "translation_authorized": False, "publication_authorized": False}
 
 
+def validate_finalized_scope(registry: dict, metadata: dict, content: dict,
+                             scope: dict, review: dict) -> dict:
+    """Independent structural audit of a locally sealed selective translation.
+
+    Page-level language and documentary judgements still require the regular
+    translation validation. This verifier never confers publication rights.
+    """
+    _require(scope.get("schema") == "wikidebia-approved-translation-scope-1.0"
+             and scope.get("scope") == "selective"
+             and scope.get("publication_authorized") is False,
+             "invalid selected scope receipt")
+    _require(scope.get("receipt_sha256") == _hash({k:v for k,v in scope.items()
+                                                  if k != "receipt_sha256"}), "invalid scope receipt digest")
+    candidate = scope["preview"]
+    validate_preview(registry, metadata, content, scope["review"], candidate)
+    _require(candidate["status"] == "candidate"
+             and scope["confirmed_preview_sha256"] == candidate["preview_sha256"],
+             "unconfirmed selected projection")
+    _require(scope["debate_id"] == review["debate_id"] == registry["debate"]["id"]
+             and scope["work_id"] == review["work_id"] == metadata["work_id"] == content["work_id"],
+             "foreign selected review")
+    _require(review.get("status") == "approved"
+             and review.get("review_sha256") == _hash({k:v for k,v in review.items()
+                                                       if k != "review_sha256"}),
+             "unsealed translation review")
+    _require(review.get("translation_scope_receipt_sha256") == scope["receipt_sha256"]
+             and review.get("prepared_content_reviewed_copy_sha256") == scope["french_source_tree_sha256"]
+             and review.get("french_normalization_receipt_sha256") == scope["french_normalization_receipt_sha256"],
+             "unbound selected translation review")
+    nodes = _index(registry["graph"]["nodes"])
+    selected = set(candidate["selected_page_ids"])
+    def reused(node):
+        wiki = (node.get("pages") or {}).get("en", {}).get("wiki") or {}
+        en = node.get("en") or {}
+        return (wiki.get("check_status") == "equivalent_existing"
+                and wiki.get("decision") == "reuse_existing"
+                and bool(en.get("canonical_title")) and en.get("title_status") == "locked")
+    reused_ids = {nid for nid in selected if reused(nodes[nid])}
+    translated_ids = selected - reused_ids
+    plan = scope["execution_plan"]
+    _ordered_ids(plan["argument_translation_ids"], translated_ids, "incorrect translation page plan")
+    _ordered_ids(plan["reuse_existing_english_ids"], reused_ids, "incorrect reuse page plan")
+    _ordered_ids(plan["excluded_page_ids"], candidate["omitted_page_ids"], "incorrect exclusion plan")
+    _ordered_ids(plan["documentary_candidate_page_ids"], translated_ids, "incorrect documentary page plan")
+    _require(plan.get("debate_selected") is True and plan.get("execute") is False,
+             "invalid selected execution plan")
+    final = review["final_values"]
+    draft_pages = _index(review["arguments"])
+    target_pages = _index(final["arguments"])
+    _require(set(draft_pages) == set(target_pages) == translated_ids, "incorrect finalized page coverage")
+    source_meta = _index(metadata["arguments"], "entity_id")
+    source_content = _index(content["arguments"])
+    for nid, row in draft_pages.items():
+        _require(row["translation"]["french"] == {"metadata": source_meta[nid], "content": source_content[nid]},
+                 "changed embedded French argument")
+    _require(review["debate"]["french"] == {"metadata": metadata["debate"], "content": content["debate"]},
+             "changed embedded French debate")
+    graph = candidate["target_graph"]
+    labels = _index(review["relation_labels"])
+    expected = {"root:" + r["id"]: ("debate", r["node_id"], r["branch"])
+                for r in graph["occurrences"] if r["parent_occurrence_id"] is None}
+    expected.update({"edge:" + r["id"]: (r["parent_node_id"], r["child_node_id"], r["relation"])
+                     for r in graph["relations"]})
+    _require(set(labels) == set(expected), "incorrect finalized relation coverage")
+    for identity, (parent, child, relation) in expected.items():
+        row = labels[identity]
+        _require((row["source_page_id"], row["target_node_id"], row["relation"]) == (parent, child, relation)
+                 and row["equivalent_to_french"] is True and bool(row["translated_text"].strip())
+                 and len(row["review_note"].strip()) >= 12, "invalid finalized relation")
+    binding = final["selected_scope"]
+    _require(binding["scope_receipt_sha256"] == scope["receipt_sha256"]
+             and binding["preview_sha256"] == candidate["preview_sha256"]
+             and binding["target_graph_sha256"] == _hash(graph)
+             and _index(binding["target_relation_labels"]) == labels,
+             "divergent finalized graph binding")
+    for parent, row in [("debate", final["debate"]), *target_pages.items()]:
+        _require(_index(row.get("relation_labels") or []) ==
+                 {key: label for key, label in labels.items() if label["source_page_id"] == parent},
+                 "divergent finalized page relations")
+    titles = [target_pages[nid]["canonical_title"] for nid in translated_ids]
+    titles.extend(nodes[nid]["en"]["canonical_title"] for nid in reused_ids)
+    titles.append(final["debate"]["canonical_title"])
+    _require(all(isinstance(title, str) and title.strip() for title in titles)
+             and len({title.casefold() for title in titles}) == len(titles),
+             "selected canonical title collision")
+    for resource in final["sources"]:
+        for usage in resource.get("usage") or []:
+            _require(usage["page_id"] in translated_ids | {scope["debate_id"]},
+                     "documentary usage outside selected scope")
+    _require(review["global_review"].get("selected_relations_and_occurrences_reviewed") is True,
+             "missing selected relation attestation")
+    return {"status": "verified_finalized_scope", "review_sha256": review["review_sha256"],
+            "scope_receipt_sha256": scope["receipt_sha256"],
+            "selected_pages": len(selected), "translated_pages": len(translated_ids),
+            "publication_authorized": False}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
-    parser.add_argument("--review", type=Path, required=True)
-    parser.add_argument("--preview", type=Path, required=True)
+    parser.add_argument("--review", type=Path)
+    parser.add_argument("--preview", type=Path)
+    parser.add_argument("--scope-receipt", type=Path)
+    parser.add_argument("--final-review", type=Path)
     args = parser.parse_args(argv)
     try:
         paths = ["registre_debat.json", "fr_page_metadata_lock.json", "fr_content_lock.json"]
         inputs = [_load(args.source / "data" / name) for name in paths]
-        print(json.dumps(validate_preview(*inputs, _load(args.review), _load(args.preview)),
-                         ensure_ascii=False, sort_keys=True))
+        if args.scope_receipt is not None and args.final_review is not None and args.review is None and args.preview is None:
+            result = validate_finalized_scope(*inputs, _load(args.scope_receipt), _load(args.final_review))
+        elif args.review is not None and args.preview is not None and args.scope_receipt is None and args.final_review is None:
+            result = validate_preview(*inputs, _load(args.review), _load(args.preview))
+        else:
+            raise RelevanceValidationError("Provide either review and preview or scope receipt and final review")
+        print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
         parser.exit(2, f"Relevance validation refused: {exc}\n")
     return 0
