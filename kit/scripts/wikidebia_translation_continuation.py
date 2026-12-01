@@ -86,6 +86,37 @@ def _pending_pages(saved):
     return pending, [row["title_fr"] for row in rows if row["next_action"] == PRESENT]
 
 
+def _matching_scope(root, workspace, meta, normalization, expected_sha, source_sha):
+    """Allow a new scope or exact orphan replay, not an exhaustive fallback.
+
+    The canonical relevance handoff may have installed a required marker
+    before the user switches to a page-only request. The canonical seal
+    already supports that marker and exact orphan replay. Do not treat
+    either as an unselected Work or replace an existing decision.
+    """
+    from wikidebia_scope_revision import PENDING_MARKER, REVISION_MARKER
+    _require(PENDING_MARKER not in meta, "Interrupted scope revision must be resumed first")
+    path = scope._receipt_path(workspace)
+    if meta.get(scope.SCOPE_MARKER) is not None or REVISION_MARKER in meta:
+        existing = scope.verify_scope(root, workspace, meta, workspace / "content-reviewed-copy", normalization)
+        _require(existing is not None and existing["receipt_sha256"] == expected_sha,
+                 "A different scope is already bound to this Work")
+        return existing
+    _require(meta.get(scope.REQUIRED_MARKER) in (None, source_sha),
+             "Required relevance review belongs to a different source")
+    if path.exists():
+        orphan = _read(path)
+        _require(orphan.get("receipt_sha256") == expected_sha
+                 and orphan.get("receipt_sha256") == _digest({
+                     k:v for k,v in orphan.items() if k != "receipt_sha256"}),
+                 "A different unbound scope receipt exists; do not overwrite")
+    _require(meta["status"] in {"fr_content_applied", "fr_source_preserved"}
+             and not (workspace / "reviews/en/translation_review.json").exists()
+             and not (workspace / "translated-copy").exists(),
+             "Existing unscoped English work must not be overwritten")
+    return None
+
+
 def prepare_handoff(project_root, saved, debate_id, work_id, *, client=None):
     """Propose only the pending pages on a real, revision-matching Work."""
     root = project_root.expanduser().resolve()
@@ -126,10 +157,8 @@ def prepare_handoff(project_root, saved, debate_id, work_id, *, client=None):
              and set(receipt["execution_plan"]["documentary_candidate_page_ids"]) == set(ids)
              and not receipt["execution_plan"]["debate_selected"],
              "Unexpected translation or documentary population")
-    existing_receipt = scope.verify_scope(root, workspace, meta,
-                                         workspace / "content-reviewed-copy", normalization)
-    _require(existing_receipt is None or existing_receipt == receipt,
-             "A different scope is already bound to this Work")
+    _matching_scope(root, workspace, meta, normalization, receipt["receipt_sha256"],
+                    candidate["source_sha256"])
     result = {
         "schema": SCHEMA, "status": "scope_confirmation_required",
         "request_sha256": fresh["request_sha256"], "debate_id": debate_id, "work_id": work_id,
@@ -152,7 +181,8 @@ def run_handoff(project_root, saved, debate_id, work_id, *, confirm_handoff_sha2
     _require(confirm_handoff_sha256 == handoff["handoff_sha256"],
              "Confirm the exact direct translation handoff")
     workspace, meta, _, normalization = scope._validated_inputs(root, debate_id, work_id)
-    existing = scope.verify_scope(root, workspace, meta, workspace / "content-reviewed-copy", normalization)
+    existing = _matching_scope(root, workspace, meta, normalization,
+                               handoff["expected_scope_receipt_sha256"], handoff["preview"]["source_sha256"])
     if existing is None:
         existing = scope.seal_scope(root, debate_id, work_id, handoff["review"],
                                     handoff["preview"]["preview_sha256"],
