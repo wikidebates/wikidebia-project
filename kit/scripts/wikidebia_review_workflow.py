@@ -2001,6 +2001,24 @@ def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, c
     workspace, meta = _current_workspace_meta(project_root, state)
     quote_preparation = None
     expanding = False
+    if not correction and meta.get("status") == "en_translation_review_finalized" and meta.get("translation_scope_receipt_sha256"):
+        current = load_json(workspace / EN_REVIEW_PATH, "revue anglaise")
+        if current.get("review_mode") == "standalone":
+            result = finalize_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]))
+            state["selective_draft"] = {
+                "scope_receipt_sha256": current["translation_scope_receipt_sha256"],
+                "review_mode": "standalone",
+                "review_path": _relative(workspace / EN_REVIEW_PATH, project_root),
+                "arguments": len(current["arguments"]), "review_units": len(current["review_units"]),
+                "review_sha256": result["review_sha256"], "next_command": None,
+                "status": ("standalone_converged" if (meta.get("semantic_convergence") or {}).get("status") == "converged"
+                           else "finalized"),
+                "publication_authorized": False,
+            }
+            state["status"] = "blocked"
+            state["updated_at"] = now_iso()
+            _save_workflow(project_root, state)
+            return state
     if not correction and (state.get("selective_draft") or {}).get("scope_receipt_sha256") and meta.get("status") in {"en_translation_review_finalized", "en_translation_applied", "bilingual_rendered", "release_ready", "remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}:
         draft = state["selective_draft"]
         review_sha = str((meta.get("english_translation_review") or {}).get("review_sha256") or "")
@@ -2082,6 +2100,7 @@ def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, c
                 write_json(workspace / QUOTE_DOCUMENTARY_PLAN, plan)
         state["selective_draft"] = {
             "scope_receipt_sha256": review["translation_scope_receipt_sha256"],
+            **({"review_mode": "standalone"} if review.get("review_mode") == "standalone" else {}),
             "review_path": _relative(workspace / EN_REVIEW_PATH, project_root),
             "arguments": len(review.get("arguments") or []),
             "review_units": len(review.get("review_units") or []),
@@ -2356,6 +2375,14 @@ def _mechanical_advance(
         if phase == "en_translation_review":
             if not state.get("work_id"):
                 raise WorkflowError("Work éditorial absent avant les publications françaises")
+            # A standalone request is anchored to already published French
+            # revisions. Never use it to initiate publication of the debate.
+            if not state.get("french_graph_publication") or not state.get("french_content_publication"):
+                from wikidebia_translation_scope import SCOPE_PATH
+                workspace, _ = _current_workspace_meta(project_root, state)
+                scope_path = workspace / SCOPE_PATH
+                if scope_path.is_file() and load_json(scope_path, "périmètre").get("scope") == "standalone":
+                    raise WorkflowError("Traduction autonome : rattacher les checkpoints français existants sans les republier")
             if not state.get("french_graph_publication"):
                 publication = publish_checkpoint(project_root, debate_id, str(state["work_id"]), stage="graph")
                 state["french_graph_publication"] = copy.deepcopy(publication)
@@ -2371,7 +2398,7 @@ def _mechanical_advance(
                     relevance = prepare_scope_handoff(project_root, debate_id, str(state["work_id"]))
                     state["translation_relevance"] = relevance
                     state["updated_at"] = now_iso()
-                    if relevance.get("status") != "sealed" or relevance.get("scope") not in {"exhaustive", "selective"}:
+                    if relevance.get("status") != "sealed" or relevance.get("scope") not in {"exhaustive", "selective", "standalone"}:
                         # Unconfirmed and deferred scopes must never start English work.
                         state["status"] = "blocked"
                         _save_workflow(project_root, state)
@@ -3373,6 +3400,16 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
     relevance = state.get("translation_relevance") or {}
     selective_draft = state.get("selective_draft") or {}
     if state.get("status") == "blocked" and state.get("phase") == "en_translation_review" and selective_draft:
+        if selective_draft.get("review_mode") == "standalone":
+            if selective_draft.get("status") == "standalone_converged":
+                print("Revue autonome convergente : conserver les preuves ; publication autonome non raccordée.")
+            elif selective_draft.get("status") == "finalized":
+                print("Revue autonome finalisée : effectuer les deux passes sémantiques ordinaires.")
+            else:
+                print("Brouillon autonome préparé : traiter uniquement les arguments demandés.")
+            if selective_draft.get("next_command"):
+                print(selective_draft["next_command"])
+            return
         if selective_draft.get("status") == "compared":
             print("Comparaison signée disponible ; poursuivre par le préflight final bilingue.")
         elif selective_draft.get("status") == "released_locally":
