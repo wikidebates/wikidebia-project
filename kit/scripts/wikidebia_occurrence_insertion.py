@@ -431,13 +431,21 @@ def main(argv=None):
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--occurrence-id")
     group.add_argument("--review", type=Path)
+    group.add_argument("--packet-from-preview-sha256",
+                       help="Materialize the exact sealed insertion as a non-publishable packet")
     parser.add_argument("--confirm-preview-sha256")
     args = parser.parse_args(argv)
     try:
-        result = run_insertion(args.project_root, args.debate_id, args.work_id,
-                               occurrence_id=args.occurrence_id,
-                               review=_read(args.review) if args.review else None,
-                               confirm_preview_sha256=args.confirm_preview_sha256)
+        if args.packet_from_preview_sha256 is not None:
+            _require(args.confirm_preview_sha256 is None, "A packet requires an already sealed review")
+            from wikidebia_occurrence_packet import build_packet
+            result = build_packet(args.project_root, args.debate_id, args.work_id,
+                                  args.packet_from_preview_sha256)
+        else:
+            result = run_insertion(args.project_root, args.debate_id, args.work_id,
+                                   occurrence_id=args.occurrence_id,
+                                   review=_read(args.review) if args.review else None,
+                                   confirm_preview_sha256=args.confirm_preview_sha256)
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         return 0
     except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
