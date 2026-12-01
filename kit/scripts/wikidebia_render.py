@@ -315,10 +315,18 @@ def _assert_translated_copy(workspace: Path, meta: Mapping[str, Any]) -> Path:
             raise RenderError(f"Verrou requis absent : {rel}")
     from wikidebia_translation_scope import APPLICATION_PATH, TARGET_GRAPH_PATH, SCOPE_PATH
     translation = load_json(path / "data/en_translation_lock.json", "verrou de traduction")
-    if (translation.get("translation_scope_receipt_sha256") or meta.get("translation_scope_receipt_sha256")
-            and (meta.get("translated_copy") or {}).get("translation_scope_receipt_sha256")
-            or any((path / rel).exists() for rel in (APPLICATION_PATH, TARGET_GRAPH_PATH, SCOPE_PATH))):
-        raise RenderError("Le rendu canonique du graphe anglais sélectif n’est pas encore activé")
+    selected = (translation.get("translation_scope_receipt_sha256")
+                or (meta.get("translated_copy") or {}).get("translation_scope_receipt_sha256")
+                or any((path / rel).exists() for rel in (APPLICATION_PATH, TARGET_GRAPH_PATH, SCOPE_PATH)))
+    population = None
+    if selected:
+        application = load_json(path / APPLICATION_PATH)
+        if (not translation.get("translation_scope_receipt_sha256")
+                or translation["translation_scope_receipt_sha256"] != application.get("scope_receipt_sha256")
+                or application.get("scope_receipt_sha256") != meta.get("translation_scope_receipt_sha256")
+                or application.get("scope_receipt_sha256") != (meta.get("translated_copy") or {}).get("translation_scope_receipt_sha256")):
+            raise RenderError("Périmètre anglais sélectif incomplet ou divergent")
+        population = set(application["translated_page_ids"])
     # Old locks can be hash-valid yet have discarded prose during quote-only import.
     from wikidebia_translation_review import _source_snapshot
     from wikidebia_citation_passages import validate_translations
@@ -327,6 +335,8 @@ def _assert_translated_copy(workspace: Path, meta: Mapping[str, Any]) -> Path:
         english = load_json(path / "data/en_content_lock.json", "verrou anglais du contenu")
         en_by_id = {r["id"]: r for r in english.get("arguments") or []}
         for row in french.get("arguments") or []:
+            if population is not None and row["id"] not in population:
+                continue
             validate_translations(en_by_id.get(row["id"], {}).get("citation_passages", []),
                                   row.get("citation_passages") or [], row["id"])
     except (ValueError, EditorialReviewError) as exc:
@@ -1111,7 +1121,12 @@ def _finalize_individual_review(
     registry: Mapping[str, Any],
     fr_meta: Mapping[str, Any],
     en_meta: Mapping[str, Any],
+    *, selection: Mapping[str, Any] | None = None,
 ) -> None:
+    omitted = set(selection["omitted_page_ids"]) if selection is not None else set()
+    previous_path = target / "reviews/individual_review.json"
+    previous_entries = ({row["id"]: row for row in load_json(previous_path).get("entries", [])}
+                        if selection is not None and previous_path.is_file() else {})
     fr_by_id = {str(row.get("entity_id")): row for row in fr_meta.get("arguments") or []}
     en_by_id = {str(row.get("id")): row for row in en_meta.get("arguments") or []}
     entries: list[dict[str, Any]] = []
@@ -1121,6 +1136,13 @@ def _finalize_individual_review(
         node_id = str(node.get("id"))
         fr = fr_by_id.get(node_id)
         en = en_by_id.get(node_id)
+        if node_id in omitted:
+            # Keep the already approved French-only ledger; never invent an English attestation.
+            previous = previous_entries.get(node_id)
+            if previous is None:
+                raise RenderError(f"Revue individuelle française absente pour {node_id}")
+            entries.append({key: copy.deepcopy(value) for key, value in previous.items() if not key.endswith("_en")})
+            continue
         if en is None and _reuses_existing_english_page(node):
             en = {
                 "canonical_title": (node.get("en") or {}).get("canonical_title"),
@@ -1220,7 +1242,7 @@ def _finalize_graph_placement_review(target: Path, registry: Mapping[str, Any]) 
     write_json(path, review)
 
 
-def _finalize_summary_review(target: Path, debate_id: str) -> None:
+def _finalize_summary_review(target: Path, debate_id: str, *, selection: Mapping[str, Any] | None = None) -> None:
     """Normalize the final summary-review ledger from authoritative locks.
 
     Older translated workspaces can carry a style ledger produced before the
@@ -1252,6 +1274,8 @@ def _finalize_summary_review(target: Path, debate_id: str) -> None:
     }
     fr_rows = {str(row.get("id")): row for row in fr_lock.get("arguments") or [] if isinstance(row, dict) and row.get("id")}
     en_rows = {str(row.get("id")): row for row in en_lock.get("arguments") or [] if isinstance(row, dict) and row.get("id")}
+    if selection is not None:
+        reused_ids |= set(selection["omitted_page_ids"])
     if set(en_rows) != set(fr_rows) - reused_ids:
         raise RenderError("Le verrou anglais ne couvre pas exactement les résumés restant à traduire")
 
@@ -1563,11 +1587,12 @@ def _prepare_final_controls(
     debate_id: str,
     work_id: str,
     timestamp: str,
+    selection: Mapping[str, Any] | None = None,
 ) -> None:
     _copy_active_norm(project_root, target)
-    _finalize_individual_review(target, registry, fr_meta, en_meta)
+    _finalize_individual_review(target, registry, fr_meta, en_meta, selection=selection)
     _finalize_graph_placement_review(target, registry)
-    _finalize_summary_review(target, debate_id)
+    _finalize_summary_review(target, debate_id, selection=selection)
     _finalize_keyword_vocabulary(target)
     _finalize_introduction_review(target)
 
@@ -1624,8 +1649,9 @@ def _build_rendered_copy(
     translation_review_sha256: str,
 ) -> dict[str, Any]:
     from wikidebia_translation_scope import APPLICATION_PATH, TARGET_GRAPH_PATH, SCOPE_PATH
+    selection = None
     if any((source / rel).exists() for rel in (APPLICATION_PATH, TARGET_GRAPH_PATH, SCOPE_PATH)):
-        raise RenderError("Le rendu canonique du graphe anglais sélectif n’est pas encore activé")
+        selection = load_json(source / APPLICATION_PATH)
     shutil.copytree(source, target, symlinks=False, copy_function=shutil.copy2)
     assert_no_symlinks(target)
     registry = load_json(target / "data/registre_debat.json", "registre du débat")
@@ -1661,98 +1687,99 @@ def _build_rendered_copy(
     fr_content_by_id = {
         str(row.get("id")): row for row in fr_content.get("arguments") or []
     }
-    published_french = _published_content_checkpoint(
-        project_root, debate_id, work_id, fr_content,
-    )
-    if published_french is not None:
-        checkpoint_dir = (
-            project_root / ".state/fr-publication" / debate_id / work_id / "content"
+    if selection is None:
+        published_french = _published_content_checkpoint(
+            project_root, debate_id, work_id, fr_content,
         )
-        checkpoint_record = load_json(
-            checkpoint_dir / "checkpoint.json", "checkpoint français publié",
-        )
-        checkpoint_receipt = load_json(
-            checkpoint_dir / "publication-receipt.json",
-            "reçu du checkpoint français publié",
-        )
-        preserved_rows = []
-        checkpoint_pages = [
-            (None, "debate", fr_content.get("debate") or {}, published_french / "debate/debate.wiki"),
-            *[
-                (page_id, "argument", locked_page, published_french / f"arguments/{page_id}.wiki")
-                for page_id, locked_page in sorted(fr_content_by_id.items())
-            ],
-        ]
-        for page_id, page_type, locked_page, source_path in checkpoint_pages:
-            if not isinstance(locked_page, dict):
-                raise RenderError(f"Page française verrouillée absente du checkpoint : {page_id}")
-            if not source_path.is_file() or source_path.is_symlink():
-                raise RenderError(f"Page du checkpoint français absente ou non sûre : {page_id}")
-            relative = (
-                Path("provenance/fr-publication-checkpoint/debate/debate.wiki")
-                if page_type == "debate"
-                else Path(f"provenance/fr-publication-checkpoint/arguments/{page_id}.wiki")
+        if published_french is not None:
+            checkpoint_dir = (
+                project_root / ".state/fr-publication" / debate_id / work_id / "content"
             )
-            expected_sha = sha256_file(source_path)
-            destination = target / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source_path, destination)
-            locked_page["import_path"] = relative.as_posix()
-            locked_page["import_sha256"] = expected_sha
-            preserved_rows.append({
-                "page_id": page_id,
-                "kind": page_type,
-                "import_path": relative.as_posix(),
-                "sha256": expected_sha,
-            })
-        if len(preserved_rows) != 1 + len(fr_content_by_id):
-            raise RenderError("Couverture incomplète du checkpoint de publication française")
-        source_provenance = {
-            "schema": "wikidebia-fr-render-source-provenance-1.0",
-            "debate_id": debate_id,
-            "work_id": work_id,
-            "source_checkpoint_record_sha256": checkpoint_record.get("receipt_sha256"),
-            "source_checkpoint_receipt_sha256": checkpoint_receipt.get("receipt_sha256"),
-            "source_checkpoint_tree_sha256": checkpoint_record.get("checkpoint_tree_sha256"),
-            "pages": preserved_rows,
-        }
-        frontier_count = _published_frontier_relation_count(published_french, registry)
-        if frontier_count is not None:
-            policy = (registry.get("graph") or {}).get("depth_policy") or {}
-            source_provenance["frontier_relation_count_before_checkpoint"] = policy.get("relations_omitted_at_frontier")
-            source_provenance["frontier_relation_count_from_checkpoint"] = frontier_count
-            policy["relations_omitted_at_frontier"] = frontier_count
-        write_json(target / "data/fr_render_source_provenance.json", source_provenance)
-    # Full editorial review locks intentionally omit import paths.  Recover the
-    # immutable page receipts from import_provenance so historical French pages
-    # can still be rendered byte-for-byte instead of being reconstructed.
-    provenance = load_json(target / "data/import_provenance.json", "provenance française")
-    for imported in provenance.get("pages") or []:
-        if imported.get("kind") == "debate":
-            locked_page = fr_content.get("debate") or {}
-        else:
-            locked_page = fr_content_by_id.get(str(imported.get("page_id")))
-        if not isinstance(locked_page, dict):
-            continue
-        locked_page.setdefault("import_path", imported.get("import_path"))
-        locked_page.setdefault("import_sha256", imported.get("sha256"))
-    french_pages = [fr_content.get("debate") or {}, *{
-        str(row.get("id")): row for row in fr_content.get("arguments") or []
-    }.values()]
-    all_french_pages_preexisting = bool(french_pages) and all(
-        page.get("page_origin") == "preexisting" for page in french_pages
-    )
-    all_historical_imports_available = all_french_pages_preexisting and all(
-        bool(page.get("import_path"))
-        and (target / str(page.get("import_path"))).is_file()
-        and sha256_file(target / str(page.get("import_path"))) == page.get("import_sha256")
-        for page in french_pages
-    )
-    preserve_french = (
-        fr_content.get("source_preservation_policy") == POLICY
-        or published_french is not None
-        or all_historical_imports_available
-    )
+            checkpoint_record = load_json(
+                checkpoint_dir / "checkpoint.json", "checkpoint français publié",
+            )
+            checkpoint_receipt = load_json(
+                checkpoint_dir / "publication-receipt.json",
+                "reçu du checkpoint français publié",
+            )
+            preserved_rows = []
+            checkpoint_pages = [
+                (None, "debate", fr_content.get("debate") or {}, published_french / "debate/debate.wiki"),
+                *[
+                    (page_id, "argument", locked_page, published_french / f"arguments/{page_id}.wiki")
+                    for page_id, locked_page in sorted(fr_content_by_id.items())
+                ],
+            ]
+            for page_id, page_type, locked_page, source_path in checkpoint_pages:
+                if not isinstance(locked_page, dict):
+                    raise RenderError(f"Page française verrouillée absente du checkpoint : {page_id}")
+                if not source_path.is_file() or source_path.is_symlink():
+                    raise RenderError(f"Page du checkpoint français absente ou non sûre : {page_id}")
+                relative = (
+                    Path("provenance/fr-publication-checkpoint/debate/debate.wiki")
+                    if page_type == "debate"
+                    else Path(f"provenance/fr-publication-checkpoint/arguments/{page_id}.wiki")
+                )
+                expected_sha = sha256_file(source_path)
+                destination = target / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source_path, destination)
+                locked_page["import_path"] = relative.as_posix()
+                locked_page["import_sha256"] = expected_sha
+                preserved_rows.append({
+                    "page_id": page_id,
+                    "kind": page_type,
+                    "import_path": relative.as_posix(),
+                    "sha256": expected_sha,
+                })
+            if len(preserved_rows) != 1 + len(fr_content_by_id):
+                raise RenderError("Couverture incomplète du checkpoint de publication française")
+            source_provenance = {
+                "schema": "wikidebia-fr-render-source-provenance-1.0",
+                "debate_id": debate_id,
+                "work_id": work_id,
+                "source_checkpoint_record_sha256": checkpoint_record.get("receipt_sha256"),
+                "source_checkpoint_receipt_sha256": checkpoint_receipt.get("receipt_sha256"),
+                "source_checkpoint_tree_sha256": checkpoint_record.get("checkpoint_tree_sha256"),
+                "pages": preserved_rows,
+            }
+            frontier_count = _published_frontier_relation_count(published_french, registry)
+            if frontier_count is not None:
+                policy = (registry.get("graph") or {}).get("depth_policy") or {}
+                source_provenance["frontier_relation_count_before_checkpoint"] = policy.get("relations_omitted_at_frontier")
+                source_provenance["frontier_relation_count_from_checkpoint"] = frontier_count
+                policy["relations_omitted_at_frontier"] = frontier_count
+            write_json(target / "data/fr_render_source_provenance.json", source_provenance)
+        # Full editorial review locks intentionally omit import paths.  Recover the
+        # immutable page receipts from import_provenance so historical French pages
+        # can still be rendered byte-for-byte instead of being reconstructed.
+        provenance = load_json(target / "data/import_provenance.json", "provenance française")
+        for imported in provenance.get("pages") or []:
+            if imported.get("kind") == "debate":
+                locked_page = fr_content.get("debate") or {}
+            else:
+                locked_page = fr_content_by_id.get(str(imported.get("page_id")))
+            if not isinstance(locked_page, dict):
+                continue
+            locked_page.setdefault("import_path", imported.get("import_path"))
+            locked_page.setdefault("import_sha256", imported.get("sha256"))
+        french_pages = [fr_content.get("debate") or {}, *{
+            str(row.get("id")): row for row in fr_content.get("arguments") or []
+        }.values()]
+        all_french_pages_preexisting = bool(french_pages) and all(
+            page.get("page_origin") == "preexisting" for page in french_pages
+        )
+        all_historical_imports_available = all_french_pages_preexisting and all(
+            bool(page.get("import_path"))
+            and (target / str(page.get("import_path"))).is_file()
+            and sha256_file(target / str(page.get("import_path"))) == page.get("import_sha256")
+            for page in french_pages
+        )
+        preserve_french = (
+            fr_content.get("source_preservation_policy") == POLICY
+            or published_french is not None
+            or all_historical_imports_available
+        )
     source_registry = load_json(target / "data/sources.json", "registre documentaire")
     if en_translation.get("review_sha256") != translation_review_sha256:
         raise RenderError("Le verrou anglais ne correspond pas à l’empreinte confirmée")
@@ -1762,11 +1789,12 @@ def _build_rendered_copy(
     source_by_id = {str(row.get("id")): row for row in source_registry.get("sources") or []}
     nodes = [node for node in (registry.get("graph") or {}).get("nodes") or [] if node.get("status") == "active"]
     nodes.sort(key=lambda node: str(node.get("id")))
-    translated_nodes = [node for node in nodes if not _reuses_existing_english_page(node)]
+    selected_ids = set(selection["selected_page_ids"]) if selection is not None else {n["id"] for n in nodes}
+    translated_nodes = [node for node in nodes if (node["id"] in selection["translated_page_ids"] if selection is not None else not _reuses_existing_english_page(node))]
     fr_args = fr_content_by_id
     en_args = {str(row.get("id")): row for row in en_content.get("arguments") or []}
     french_pages = [fr_content.get("debate") or {}, *fr_args.values()]
-    if french_pages and all(page.get("page_origin") == "preexisting" for page in french_pages):
+    if selection is None and french_pages and all(page.get("page_origin") == "preexisting" for page in french_pages):
         from wikidebia_translation_source import relation_labels_from_source
         contextual_labels = relation_labels_from_source(target)
         fr_content["debate"]["relation_labels"] = [
@@ -1776,7 +1804,7 @@ def _build_rendered_copy(
             argument["relation_labels"] = [
                 row for row in contextual_labels if row["source_page_id"] == node_id
             ]
-    if preserve_french and published_french is None:
+    if selection is None and preserve_french and published_french is None:
         # Build an immutable baseline that differs from the attested imports
         # only by reviewed graph-bearing parameters.  The public French output
         # is then this baseline plus its interlanguage link, allowing the
@@ -1847,7 +1875,7 @@ def _build_rendered_copy(
             "derivation": "reviewed_graph_parameters_only",
             "pages": baseline_rows,
         })
-    if preserve_french:
+    if selection is None and preserve_french:
         frozen_meta = {r.get("entity_id", r.get("id")): r for r in fr_meta["arguments"]}
         for node in nodes:
             actual = frozen_meta[node["id"]]
@@ -1859,6 +1887,20 @@ def _build_rendered_copy(
         raise RenderError("Le verrou anglais ne couvre pas exactement les nœuds restant à traduire")
 
     timestamp = now_iso()
+    selected_plan = None
+    if selection is not None:
+        from wikidebia_selected_render import CANONICAL_PLAN, CANONICAL_BASELINE, render_inputs
+        workspace, workspace_meta = _load_workspace(project_root, debate_id, work_id)
+        selected_plan, selected_files, baselines = render_inputs(
+            project_root, workspace, workspace_meta, source, translation_review_sha256,
+            rendered_at=timestamp,
+        )
+        for pid, raw in baselines.items():
+            suffix = "debate/debate.wiki" if pid == "debate" else f"arguments/{pid}.wiki"
+            destination = target / CANONICAL_BASELINE / suffix
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(raw)
+        write_json(target / CANONICAL_PLAN, selected_plan)
     # Lock graph and titles before rendering.  This does not alter structural identity.
     lifecycle = (registry.get("graph") or {}).setdefault("lifecycle", {})
     lifecycle.update({"status": "locked", "locked_at": timestamp, "locked_by_stage": "bilingual_render", "structural_sha256": structural_sha256(registry)})
@@ -1867,57 +1909,75 @@ def _build_rendered_copy(
         debate_pages[lang]["title_status"] = "locked"
     for node in nodes:
         node["fr"]["title_status"] = "locked"
-        node["en"]["title_status"] = "locked"
+        if node["id"] in selected_ids:
+            node["en"]["title_status"] = "locked"
 
     output_paths: list[tuple[str, str, str, str, str]] = []
     debate_id_actual = str((registry.get("debate") or {}).get("id"))
-    for lang, metadata_lock, content_lock in (("fr", fr_meta, fr_content), ("en", en_meta, en_content)):
-        debate_rel = f"output/{lang}/debate/debate.wiki"
-        debate_text = _render_debate(
-            lang=lang, registry=registry, metadata_lock=metadata_lock, content_lock=content_lock,
-            sources=source_by_id,
-            source_content=(fr_content.get("debate") or {}) if lang == "en" else None,
-        )
-        if lang == "fr" and published_french is not None:
-            debate_text = _add_french_interlanguage((published_french / "debate/debate.wiki").read_text(encoding="utf-8"), debate_pages["en"]["canonical_title"])
-        elif lang == "fr" and preserve_french:
-            debate_text = _render_preserved_french(target, fr_content["debate"], debate_pages["en"]["canonical_title"])
-        debate_path = target / debate_rel
-        debate_path.parent.mkdir(parents=True, exist_ok=True)
-        debate_path.write_text(debate_text, encoding="utf-8", newline="\n")
-        output_paths.append((debate_id_actual, lang, "debate", debate_rel, sha256_file(debate_path)))
-        language_nodes = nodes if lang == "fr" else translated_nodes
-        for node in language_nodes:
-            node_id = str(node.get("id"))
-            rel = f"output/{lang}/arguments/{node_id}.wiki"
-            text = _render_argument(
-                lang=lang, node=node, content=(fr_args if lang == "fr" else en_args)[node_id],
-                registry=registry, sources=source_by_id,
-                source_content=fr_args[node_id] if lang == "en" else None,
+    if selected_plan is not None:
+        for row in selected_plan["pages"]:
+            lang, pid, path = row["language"], row["page_id"], row["path"]
+            rel = "output/" + path
+            destination = target / rel
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(selected_files[path])
+            page_type = "debate" if pid == "debate" else "argument"
+            output_paths.append((debate_id_actual if pid == "debate" else pid,
+                                 lang, page_type, rel, row["sha256"]))
+    else:
+        for lang, metadata_lock, content_lock in (("fr", fr_meta, fr_content), ("en", en_meta, en_content)):
+            debate_rel = f"output/{lang}/debate/debate.wiki"
+            debate_text = _render_debate(
+                lang=lang, registry=registry, metadata_lock=metadata_lock, content_lock=content_lock,
+                sources=source_by_id,
+                source_content=(fr_content.get("debate") or {}) if lang == "en" else None,
             )
             if lang == "fr" and published_french is not None:
-                text = _add_french_interlanguage((published_french / f"arguments/{node_id}.wiki").read_text(encoding="utf-8"), node["en"]["canonical_title"])
+                debate_text = _add_french_interlanguage((published_french / "debate/debate.wiki").read_text(encoding="utf-8"), debate_pages["en"]["canonical_title"])
             elif lang == "fr" and preserve_french:
-                text = _render_preserved_french(target, fr_args[node_id], node["en"]["canonical_title"])
-            path = target / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8", newline="\n")
-            output_paths.append((node_id, lang, "argument", rel, sha256_file(path)))
+                debate_text = _render_preserved_french(target, fr_content["debate"], debate_pages["en"]["canonical_title"])
+            debate_path = target / debate_rel
+            debate_path.parent.mkdir(parents=True, exist_ok=True)
+            debate_path.write_text(debate_text, encoding="utf-8", newline="\n")
+            output_paths.append((debate_id_actual, lang, "debate", debate_rel, sha256_file(debate_path)))
+            language_nodes = nodes if lang == "fr" else translated_nodes
+            for node in language_nodes:
+                node_id = str(node.get("id"))
+                rel = f"output/{lang}/arguments/{node_id}.wiki"
+                text = _render_argument(
+                    lang=lang, node=node, content=(fr_args if lang == "fr" else en_args)[node_id],
+                    registry=registry, sources=source_by_id,
+                    source_content=fr_args[node_id] if lang == "en" else None,
+                )
+                if lang == "fr" and published_french is not None:
+                    text = _add_french_interlanguage((published_french / f"arguments/{node_id}.wiki").read_text(encoding="utf-8"), node["en"]["canonical_title"])
+                elif lang == "fr" and preserve_french:
+                    text = _render_preserved_french(target, fr_args[node_id], node["en"]["canonical_title"])
+                path = target / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8", newline="\n")
+                output_paths.append((node_id, lang, "argument", rel, sha256_file(path)))
 
     registry_sha_before_outputs = sha256_file(target / "data/registre_debat.json")
     structural = structural_sha256(registry)
     batches: list[dict[str, Any]] = []
     for lang in ("fr", "en"):
         language_nodes = nodes if lang == "fr" else translated_nodes
+        if selection is not None and lang == "en" and not language_nodes:
+            write_json(target / "data/lots_en.json", {"batch_collection_version": "1.0", "debate_id": debate_id, "language": "en", "batches": []})
+            continue
         aggregate_path, aggregate_sha = _write_aggregate(target, lang, language_nodes)
         batch = _batch(
             debate_id=debate_id, lang=lang, nodes=language_nodes, registry_sha=registry_sha_before_outputs,
-            structural_sha=structural, aggregate_path=aggregate_path, aggregate_sha=aggregate_sha,
+            structural_sha=selection["target_graph_sha256"] if selection is not None and lang == "en" else structural,
+            aggregate_path=aggregate_path, aggregate_sha=aggregate_sha,
             timestamp=timestamp, work_id=work_id,
         )
         language_node_ids = {str(node.get("id")) for node in language_nodes}
+        occurrence_rows = (load_json(source / TARGET_GRAPH_PATH)["graph"]["occurrences"]
+                           if selection is not None and lang == "en" else registry["graph"]["occurrences"])
         batch["root_node_ids"] = sorted({
-            str(occ.get("node_id")) for occ in (registry.get("graph") or {}).get("occurrences") or []
+            str(occ.get("node_id")) for occ in occurrence_rows
             if occ.get("depth") == 1 and str(occ.get("node_id")) in language_node_ids
         })
         batches.append(batch)
@@ -1932,17 +1992,17 @@ def _build_rendered_copy(
         rec["file"].update({"sha256": page_hash_by_key[(debate_id_actual, lang)], "status": "validated"})
         rec["generation"].pop("creation_date", None)
         rec["generation"].update({"status": "validated", "assigned_batch_id": None, "generated_at": timestamp, "validated_at": timestamp})
-        if lang == "fr":
+        if lang == "fr" and (selection is None or rec["interlanguage"].get("status") == "ready"):
             rec["interlanguage"].update({"status": "inserted", "inserted_at": timestamp, "verified_at": None})
     for node in nodes:
         node_id = str(node.get("id"))
-        languages = ("fr",) if _reuses_existing_english_page(node) else ("fr", "en")
+        languages = ("fr",) if (node_id not in selected_ids or _reuses_existing_english_page(node)) else ("fr", "en")
         for lang in languages:
             rec = node["pages"][lang]
             rec["file"].update({"sha256": page_hash_by_key[(node_id, lang)], "status": "validated"})
             rec["generation"].pop("creation_date", None)
             rec["generation"].update({"status": "validated", "assigned_batch_id": batch_by_lang[lang], "generated_at": timestamp, "validated_at": timestamp})
-            if lang == "fr":
+            if lang == "fr" and (selection is None or node_id in selected_ids and rec["interlanguage"].get("status") == "ready"):
                 rec["interlanguage"].update({"status": "inserted", "inserted_at": timestamp, "verified_at": None})
 
     registry["schema"]["validator_version"] = VALIDATOR_VERSION
@@ -2006,6 +2066,7 @@ def _build_rendered_copy(
     _prepare_final_controls(
         project_root, target, manifest, registry, fr_meta, en_meta,
         debate_id=debate_id, work_id=work_id, timestamp=timestamp,
+        selection=selection,
     )
     manifest["works"].append({
         "work_id": f"{work_id}-RENDER", "work_type": "bilingual_validation",
@@ -2014,6 +2075,10 @@ def _build_rendered_copy(
     })
     write_json(target / "manifest.json", manifest)
 
+    selected_link_count = 1 + len(selected_ids)
+    added_link_count = (sum(row["action"] == "interlanguage_only" for row in selected_plan["pages"])
+                        if selected_plan is not None else selected_link_count)
+    reused_count = len(selected_ids) - len(translated_nodes)
     render_lock = {
         "schema": RENDER_LOCK_SCHEMA, "schema_version": "1.0", "normative_revision": NORM_VERSION,
         "validator_version": VALIDATOR_VERSION, "kit_version": KIT_VERSION, "debate_id": debate_id,
@@ -2021,8 +2086,8 @@ def _build_rendered_copy(
         "translation_review_sha256": translation_review_sha256,
         "source_translated_copy_sha256": full_tree_sha256(source),
         "structural_sha256": input_sha, "page_count": len(page_manifests),
-        "french_interlanguage_links": 1 + len(nodes), "english_interlanguage_links": 0,
-        "reused_existing_english_pages": len(nodes) - len(translated_nodes),
+        "french_interlanguage_links": selected_link_count, "english_interlanguage_links": 0,
+        "reused_existing_english_pages": reused_count,
         "citation_policy": copy.deepcopy(en_translation.get("citation_translation_policy")),
         "remote_access": False, "publication_started": False,
     }
@@ -2031,18 +2096,25 @@ def _build_rendered_copy(
         "work_id": work_id, "status": "applied", "rendered_at": timestamp,
         "translation_review_sha256": translation_review_sha256,
         "pages_generated": len(page_manifests), "french_pages": 1 + len(nodes), "english_pages": 1 + len(translated_nodes),
-        "reused_existing_english_pages": len(nodes) - len(translated_nodes),
-        "interlanguage_links_added_to_french_pages": 1 + len(nodes),
+        "reused_existing_english_pages": reused_count,
+        "interlanguage_links_added_to_french_pages": added_link_count,
         "interlanguage_links_added_to_english_pages": 0,
         "relations_mutated": False, "occurrences_mutated": False,
         "source_locks_mutated": False, "remote_access": False,
     }
+    if selected_plan is not None:
+        render_lock.update(translation_scope_receipt_sha256=selection["scope_receipt_sha256"],
+                           target_graph_sha256=selection["target_graph_sha256"],
+                           selected_render_sha256=selected_plan["preview_sha256"])
+        changeset.update(translation_scope_receipt_sha256=selection["scope_receipt_sha256"],
+                         selected_render_sha256=selected_plan["preview_sha256"],
+                         omitted_english_pages=len(selection["omitted_page_ids"]))
     write_json(target / "data/bilingual_render_lock.json", render_lock)
     write_json(target / "changes/bilingual_render_changeset.json", changeset)
     write_json(target / "reports/render_report.json", {
         "schema": "wikidebia-render-report-1.0", "result": "pending_validation",
         "debate_id": debate_id, "work_id": work_id, "page_count": len(page_manifests),
-        "interlanguage": {"french_pages_with_link": 1 + len(nodes), "english_pages_with_link": 0},
+        "interlanguage": {"french_pages_with_link": selected_link_count, "english_pages_with_link": 0},
         "citations": {"fr": sum(len(row.get("citations") or []) for row in fr_args.values()), "en": sum(len(row.get("citations") or []) for row in en_args.values())},
     })
     # Required-report placeholders make the package self-consistent while the
