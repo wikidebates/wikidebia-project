@@ -368,9 +368,27 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
                             command = _command("corpus-workspace-translation-worklist", debate_id, work_id)
                         elif status == "en_translation_review_finalized":
                             command = None
-                            action = ("await_standalone_publication_support"
-                                      if (meta.get("semantic_convergence") or {}).get("status") == "converged"
-                                      else "record_two_semantic_convergence_passes")
+                            action = "record_two_semantic_convergence_passes"
+                            if (meta.get("semantic_convergence") or {}).get("status") == "converged":
+                                action = "apply_standalone_translation"
+                                command = _command("corpus-workspace-translation", debate_id, work_id, "--apply",
+                                                   "--confirm-review-sha256", str(meta["english_translation_review"]["review_sha256"]))
+                        elif status == "en_translation_applied":
+                            from wikidebia_selected_render import PREVIEW_DIR, PLAN_NAME
+                            action = "render_standalone_preview"
+                            command = _command("corpus-workspace-render", debate_id, work_id, "--preview-selection",
+                                               "--confirm-translation-sha256", str(meta["english_translation_review"]["review_sha256"]))
+                            preview_path = workspace / PREVIEW_DIR / PLAN_NAME
+                            if preview_path.is_file():
+                                from wikidebia_translation_relevance import _digest, _read
+                                plan = _read(preview_path)
+                                if (plan.get("scope_receipt_sha256") != receipt["receipt_sha256"]
+                                        or plan.get("applied_tree_sha256") != meta["translated_copy"]["tree_sha256"]
+                                        or plan.get("preview_sha256") != _digest({k:v for k,v in plan.items() if k != "preview_sha256"})):
+                                    raise WorkspaceStatusError("Aperçu autonome divergent")
+                                action = "compare_standalone_preview"
+                                command = _command("corpus-workspace-remote-compare-selection", debate_id, work_id,
+                                                   "--confirm-preview-sha256", plan["preview_sha256"])
                         elif status not in {"fr_content_applied", "fr_source_preserved"}:
                             raise WorkspaceStatusError("Statut incompatible avec la traduction autonome")
                     if receipt["scope"] == "selective" and status == "en_translation_review_ready":
@@ -397,9 +415,9 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
                     if receipt["scope"] == "selective" and status in {"remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}:
                         action, command = "await_selective_publication_support", None
                     next_step = {"action": action, "command": command,
-                                 "remote_read_possible": action in {"prepare_selective_draft", "prepare_standalone_draft", "compare_selected_release"},
+                                 "remote_read_possible": action in {"prepare_selective_draft", "prepare_standalone_draft", "compare_selected_release", "compare_standalone_preview"},
                                  "remote_write_possible": False,
-                                 "note": ("La publication autonome n’est pas encore raccordée." if receipt["scope"] == "standalone"
+                                 "note": ("Aperçu et comparaison autonomes sans autorisation de publication ; scellement canonique non raccordé." if receipt["scope"] == "standalone"
                                           else "La publication exige le préflight final bilingue et sa confirmation.")}
         except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
             scope_limited = True
