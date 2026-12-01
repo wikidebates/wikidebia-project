@@ -1767,11 +1767,12 @@ def test_finalize_selective_review_with_real_french_locks_and_convergence(tmp_pa
     released_ctx = PackageContext(release_copy, Report("test", str(release_copy), ["all"]))
     assert verify_canonical_render(released_ctx)["status"] == "verified_selected_canonical_render"
     assert releaser.release_workspace(project, "debat_test", work_id, rendered["rendered_copy_tree_sha256"])["idempotent"]
-    from wikidebia_final_publication import prepare_final_release, publish_final_release, FinalPublicationError
-    with pytest.raises(FinalPublicationError, match="autorisation bilingue finale non activée"):
-        prepare_final_release(project, "debat_test", work_id, release_copy)
-    with pytest.raises(FinalPublicationError, match="autorisation bilingue finale non activée"):
-        publish_final_release(project, "debat_test", work_id, release_copy, confirm_preflight_sha256="0" * 64)
+    from wikidebia_final_publication import publish_final_release, FinalPublicationError
+    with pytest.raises(FinalPublicationError, match="préflight signé obligatoire"):
+        publish_final_release(project, "debat_test", work_id, release_copy)
+    from wikidebia_selected_publication import verify_selected_transaction, SelectedPublicationError
+    with pytest.raises(SelectedPublicationError, match="paired final configuration"):
+        verify_selected_transaction(project, release_copy, project / "generic-config.json", {}, {}, language="en")
     comparison_path = release_copy / "release/remote_comparison_input.json"
     tampered_input = json.loads(json.dumps(remote_input))
     tampered_input["pages"].append(next(row for row in manifest["pages"] if row["page_id"] in preview["omitted_page_ids"]))
