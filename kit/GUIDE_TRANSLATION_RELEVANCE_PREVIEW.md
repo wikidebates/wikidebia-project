@@ -209,7 +209,44 @@ la normalisation française, les omissions et les liens préservés.
 Le manifeste déclare explicitement cette capacité et conserve
 translation_status.en=pending. Le rendu canonique et la publication
 restent bloqués pour les périmètres sélectifs. Une copie de contenu
-sélectif verrouillée n'est pas un corpus bilingue prêt à publier. Le plan du reçu conserve execute=false : il ne
+sélectif verrouillée n'est pas un corpus bilingue prêt à publier.
+
+## Rendu local du périmètre sélectionné
+
+Après application, utiliser le générateur déterministe en mode aperçu :
+
+```sh
+./wikidebia corpus-workspace-render DEBAT --work-id WORK --preview-selection --confirm-translation-sha256 EMPREINTE
+```
+
+Le répertoire `selective-render-preview/` est distinct de `rendered-copy/`.
+Il contient les pages françaises du checkpoint effectivement publié (ou
+de l'import historique préservé), les seules nouvelles pages anglaises,
+les baselines françaises et un inventaire scellé. Une page française
+omise est reproduite octet pour octet ; pour les pages retenues, seul
+un ajout de lien interlangue est possible. Aucun lien existant n'est
+remplacé. Un parent anglais réutilisé apparaît dans les obligations de
+vérification distante de ses relations retenues, sans proposition
+de remplacement ou de suppression de ses autres relations.
+
+Les fonctions de rendu existantes utilisent la vue anglaise du graphe
+pour générer les listes d'arguments, de justifications et d'objections.
+Une relation retenue ne peut pas disparaître silencieusement derrière
+un paramètre de débat dédié. Le validateur indépendant contrôle le
+périmètre, le lien aux verrous, les fichiers et leurs empreintes, les
+titres et relations anglaises, les citations et les deltas français.
+Il est exécuté automatiquement depuis le composant installé, avant
+installation atomique de l'aperçu. Il peut aussi être appelé séparément :
+
+```sh
+PYTHONPATH=validator/src python -m wikidebia_validator.selected_render \
+  --applied CHEMIN_TRANSLATED_COPY --preview CHEMIN_APERCU
+```
+
+Cet aperçu ne crée pas de manifeste publiable, de lots canoniques ou de
+plan distant. Les obligations concernant les parents anglais réutilisés
+restent à vérifier. Le rendu canonique refuse toujours ce profil jusqu'à
+adaptation de ses consommateurs et des contrôles de publication. Le plan du reçu conserve execute=false : il ne
 constitue pas une autorisation d'exécution ou de publication complète.
 Ne pas utiliser cette option sur un chantier de production nécessitant
 immédiatement une publication sélective, ni contourner les verrous.
@@ -260,10 +297,10 @@ contenu ou les deux passes sémantiques.
   et l'insertion indépendante d'une relation dans une page anglaise existante.
 - La finalisation locale, les passes de convergence et les verrous appliqués
   sont liés au graphe approuvé. La capacité de manifeste et la vérification
-  bilingue pré-rendu sont déclarées. Raccorder le graphe anglais au rendu,
-  aux lots, aux manifestes de pages et à tous les contrôles post-rendu.
-  Les relations des parents anglais réutilisés exigent une vérification
-  distante spécifique, sans suppression implicite. Ne pas filtrer seulement la liste de traduction : cela créerait
+  bilingue pré-rendu sont déclarées. Le rendu local sélectif est implémenté
+  sous forme d'aperçu non publiable. Raccorder le même moteur de pages aux
+  lots, manifestes canoniques et contrôles post-rendu. Les obligations de
+  vérification des parents réutilisés doivent être traitées avant publication. Ne pas filtrer seulement la liste de traduction : cela créerait
   des incohérences à la publication.
 - Adapter la comparaison et le plan de publication pour qu'une omission
   ne puisse jamais générer de suppression, retrait de lien ou écrasement.
