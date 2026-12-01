@@ -3038,7 +3038,7 @@ def _merge_summary_review(path: Path, arguments: Sequence[Mapping[str, Any]], de
     write_json(path, data)
 
 
-def _build_translated_copy(project_root: Path, source: Path, target: Path, review: Mapping[str, Any], debate_id: str, work_id: str) -> dict[str, Any]:
+def _build_translated_copy(project_root: Path, source: Path, target: Path, review: Mapping[str, Any], debate_id: str, work_id: str, *, selection: Mapping[str, Any] | None = None) -> dict[str, Any]:
     shutil.copytree(source, target, symlinks=False, copy_function=shutil.copy2)
     convergence_source = target.parent / "reviews/en/semantic_convergence_review.json"
     if not convergence_source.is_file():
@@ -3048,6 +3048,8 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
     convergence_target = target / "reviews/en/semantic_convergence_review.json"
     convergence_target.parent.mkdir(parents=True, exist_ok=True)
     write_json(convergence_target, convergence_receipt)
+    if selection is not None:
+        from wikidebia_translation_scope import prepare_interlanguage, write_selected_application
     reviewed_final = review["final_values"]
     french_sources = load_json(target / "data/sources.json", "sources françaises")
     merged_sources, documentary_source_id_remap = _merge_translated_sources_with_existing(
@@ -3062,16 +3064,25 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
     en_debate["canonical_title"] = final["debate"]["canonical_title"]
     en_debate["title_status"] = "validated"
     fr_debate = debate_pages.setdefault("fr", {})
-    fr_debate.setdefault("interlanguage", {})["target_title"] = final["debate"]["canonical_title"]
-    fr_debate["interlanguage"]["status"] = "ready"
+    if selection is not None:
+        prepare_interlanguage(fr_debate, final["debate"]["canonical_title"])
+    else:
+        fr_debate.setdefault("interlanguage", {})["target_title"] = final["debate"]["canonical_title"]
+        fr_debate["interlanguage"]["status"] = "ready"
     operations: list[dict[str, Any]] = []
+    selected_ids = set(selection["preview"]["selected_page_ids"]) if selection else None
     for node in ((registry.get("graph") or {}).get("nodes") or []):
         if node.get("status") != "active": continue
+        if selected_ids is not None and node["id"] not in selected_ids:
+            # Keep even existing English titles and links on omitted nodes intact.
+            continue
         if _reuses_existing_english_page(node):
             existing_title = str((node.get("en") or {}).get("canonical_title") or "")
-            node.setdefault("pages", {}).setdefault("fr", {}).setdefault(
-                "interlanguage", {}
-            ).update({"target_title": existing_title, "status": "ready"})
+            fr_record = node.setdefault("pages", {}).setdefault("fr", {})
+            if selection is not None:
+                prepare_interlanguage(fr_record, existing_title)
+            else:
+                fr_record.setdefault("interlanguage", {}).update({"target_title": existing_title, "status": "ready"})
             continue
         row = by_id[str(node.get("id"))]
         en = node.setdefault("en", {})
@@ -3079,8 +3090,11 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
         en.update({"canonical_title": row["canonical_title"], "displayed_title": row["displayed_title"], "sections": copy.deepcopy(row["sections"]), "keywords": copy.deepcopy(row["keywords"]), "title_status": "validated"})
         node.setdefault("sources", {}).setdefault("en", {}).update(copy.deepcopy(row["sources"]))
         pages = node.setdefault("pages", {})
-        pages.setdefault("fr", {}).setdefault("interlanguage", {})["target_title"] = row["canonical_title"]
-        pages["fr"]["interlanguage"]["status"] = "ready"
+        if selection is not None:
+            prepare_interlanguage(pages.setdefault("fr", {}), row["canonical_title"])
+        else:
+            pages.setdefault("fr", {}).setdefault("interlanguage", {})["target_title"] = row["canonical_title"]
+            pages["fr"]["interlanguage"]["status"] = "ready"
         operations.append({"entity_type": "argument", "entity_id": row["id"], "field": "english_projection", "before": before, "after": copy.deepcopy(en)})
     new_structural = structural_sha256(registry)
     lifecycle = (registry.get("graph") or {}).get("lifecycle") or {}
@@ -3133,7 +3147,7 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
         "semantic_convergence_receipt_sha256": convergence_receipt.get("receipt_sha256"),
         "semantic_convergence_pass_count": len(convergence_receipt.get("passes") or []),
         "applied_at": timestamp,
-        "relations_and_occurrences_unchanged": True, "argument_count": len(final["arguments"]),
+        "relations_and_occurrences_unchanged": selection is None, "argument_count": len(final["arguments"]),
         "vocabulary_count": len(final["vocabulary"]), "source_count": len(final["sources"]),
         "citation_count": sum(len(arg.get("citations") or []) for arg in final["arguments"]),
         "citation_translation_policy": {
@@ -3146,6 +3160,12 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
             "warning_separator": ", ",
         },
     }
+    if selection is not None:
+        binding = final["selected_scope"]
+        for lock in (metadata_lock, content_lock, translation_lock):
+            lock.update(translation_scope_receipt_sha256=selection["receipt_sha256"],
+                        target_graph_sha256=binding["target_graph_sha256"])
+        translation_lock["french_graph_unchanged"] = True
     if "citation_place_policy" in review:
         if review["citation_place_policy"] != PLACE_POLICY:
             raise TranslationReviewError("Contrat de localisation du lieu d’édition inconnu")
@@ -3197,12 +3217,18 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
                 multiword_exception=multiword)
             if multiword:
                 entry["multiword_exception_rationale"] = "Locution thématique conservée et relue dans la traduction : " + str(entry["fr"])
-        write_json(target / "data/keyword_vocabulary.json", vocabulary)
+        if selection is None:
+            write_json(target / "data/keyword_vocabulary.json", vocabulary)
     by_fr = {row["fr"]: row for row in final["vocabulary"]}
     bilingual_entries = []
     for row in vocabulary.get("entries") or []:
+        if selection is not None and str(row.get("fr")) not in by_fr:
+            continue
         merged = copy.deepcopy(row)
         translated = by_fr[str(row.get("fr"))]
+        if selection is not None:
+            merged["usages"] = copy.deepcopy(translated["usages"])
+            merged["usage_count_in_debate"] = len(merged["usages"])
         merged.update({"concept_id": translated.get("concept_id") or merged.get("concept_id"), "en": translated["en"], "definition_en": translated["definition_en"], "capitalization_rationale_en": translated.get("capitalization_rationale_en", ""), "status": "approved_bilingual", "english_review": {"reviewer": translated["reviewer"], "reviewed_at": translated["reviewed_at"], "note": translated["note"]}})
         merged.update(_english_keyword_form_metadata(translated["en"], {**row, **translated}))
         bilingual_entries.append(merged)
@@ -3249,8 +3275,15 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
     _merge_introduction_review(target / "reviews/introduction_review.json", final["debate"])
     _merge_summary_review(target / "reviews/summary_style_review.json", final["arguments"], debate_id)
     manifest = load_json(target / "manifest.json", "manifest.json")
-    manifest.setdefault("translation_status", {})["en"] = "ready"
+    manifest.setdefault("translation_status", {})["en"] = "pending" if selection else "ready"
     controls = manifest.setdefault("editorial_controls", {})
+    if selection is not None:
+        application = write_selected_application(target, source, selection, review, documentary_source_id_remap)
+        controls["translation_scope_application"] = {
+            "profile": application["schema"], "receipt_sha256": application["scope_receipt_sha256"],
+            "target_graph_sha256": application["target_graph_sha256"],
+        }
+        write_json(target / FRENCH_NORMALIZATION_RECEIPT, load_json(target.parent / FRENCH_NORMALIZATION_RECEIPT))
     controls["translation_validation_mode"] = "differential"
     controls["translation_semantic_review_schema_version"] = "1.4"
     controls["semantic_marker_engine_version"] = "1.3"
@@ -3276,8 +3309,15 @@ def apply_review(project_root: Path, debate_id: str, work_id: str, confirm_revie
         raise TranslationReviewError(f"Statut incompatible avec l’application anglaise : {meta.get('status')}")
     _assert_source_unchanged(project_root, debate_id, meta)
     source = _assert_content_copy(workspace, meta)
-    _assert_selected_scope(project_root, workspace, meta, source)
+    from wikidebia_translation_scope import verify_draft_scope, verify_selected_final_binding, RelevanceError
     review = load_json(workspace / "reviews/en/translation_review.json", "revue anglaise")
+    try:
+        selection = verify_draft_scope(project_root, workspace, meta, source, review)
+        if selection is not None:
+            registry, _, _, vocabulary = _source_snapshot(source)
+            verify_selected_final_binding(review, selection, registry, vocabulary, source)
+    except (RelevanceError, OSError, KeyError, TypeError) as exc:
+        raise TranslationReviewError(str(exc)) from exc
     if review.get("status") != "approved" or review.get("review_sha256") != translation_review_sha256(review):
         raise TranslationReviewError("La revue anglaise n’est pas finalisée ou son empreinte est invalide")
     if confirm_review_sha256 != review.get("review_sha256"):
@@ -3316,7 +3356,8 @@ def apply_review(project_root: Path, debate_id: str, work_id: str, confirm_revie
     temp = Path(tempfile.mkdtemp(prefix=".translated-copy.tmp-", dir=workspace))
     try:
         shutil.rmtree(temp)
-        result = _build_translated_copy(project_root, source, temp, review, debate_id, work_id)
+        options = {"selection": selection} if selection is not None else {}
+        result = _build_translated_copy(project_root, source, temp, review, debate_id, work_id, **options)
         if has_normalization:
             write_json(temp / FRENCH_NORMALIZATION_RECEIPT, load_json(workspace / FRENCH_NORMALIZATION_RECEIPT))
         for rel in ("imports",):
@@ -3337,7 +3378,9 @@ def apply_review(project_root: Path, debate_id: str, work_id: str, confirm_revie
     readiness["english_translation_review_sha256"] = review["review_sha256"]
     readiness["english_translation_locked_at"] = applied_at
     for item in readiness.get("items") or []:
-        if item.get("translation_status") == "reuse_existing_english_page":
+        if item.get("translation_status") == "excluded_by_translation_scope":
+            item["equivalence_review_status"] = "not_applicable_excluded_by_scope"
+        elif item.get("translation_status") == "reuse_existing_english_page":
             item["equivalence_review_status"] = "not_applicable_existing_page"
         else:
             item["translation_status"] = "translated_and_locked"
@@ -3346,7 +3389,9 @@ def apply_review(project_root: Path, debate_id: str, work_id: str, confirm_revie
     meta = copy.deepcopy(meta)
     meta["kit_version"] = KIT_VERSION
     meta["status"] = "en_translation_applied"
-    meta["translated_copy"] = {"path": "translated-copy", "tree_sha256": tree_hash, "status": "bilingual_content_locked", "review_sha256": review["review_sha256"], "applied_at": applied_at}
+    meta["translated_copy"] = {"path": "translated-copy", "tree_sha256": tree_hash, "status": "selected_content_locked" if selection else "bilingual_content_locked", "review_sha256": review["review_sha256"], "applied_at": applied_at}
+    if selection is not None:
+        meta["translated_copy"]["translation_scope_receipt_sha256"] = selection["receipt_sha256"]
     meta["english_translation_review"]["status"] = "applied"
     meta["english_translation_review"]["applied_at"] = applied_at
     meta["boundaries"]["english_translation_started"] = True
@@ -3355,7 +3400,7 @@ def apply_review(project_root: Path, debate_id: str, work_id: str, confirm_revie
     meta["workspace_sha256"] = None
     meta["workspace_sha256"] = workspace_receipt_hash(meta)
     write_json(workspace / "workspace.json", meta)
-    return {"status": "en_translation_applied", "debate_id": debate_id, "work_id": work_id, "review_sha256": review["review_sha256"], "translated_copy": relative_to_project(target, project_root), "translated_copy_tree_sha256": tree_hash, "arguments": len(review["final_values"]["arguments"]), "sources": len(review["final_values"]["sources"]), "vocabulary_entries": len(review["final_values"]["vocabulary"]), "relations_mutated": False, "occurrences_mutated": False, "french_locks_mutated": False, "final_pages_generated": False, "remote_access": False, "validator_result": result["validator_result"]}
+    return {"status": "en_translation_applied", "debate_id": debate_id, "work_id": work_id, "review_sha256": review["review_sha256"], "translated_copy": relative_to_project(target, project_root), "translated_copy_tree_sha256": tree_hash, "arguments": len(review["final_values"]["arguments"]), "sources": len(review["final_values"]["sources"]), "vocabulary_entries": len(review["final_values"]["vocabulary"]), "relations_mutated": False, "occurrences_mutated": False, "french_locks_mutated": False, "final_pages_generated": False, "remote_access": False, "validator_result": result["validator_result"], **({"selective_application": True, "publication_authorized": False} if selection else {})}
 
 
 def reopen_review(project_root: Path, debate_id: str, work_id: str, *, reviewer: str, note: str) -> dict[str, Any]:
