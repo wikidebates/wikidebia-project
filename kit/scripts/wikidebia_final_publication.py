@@ -618,7 +618,8 @@ def _remote_snapshot_for_english(adapter: Any, plan: Mapping[str, Any], expected
             operation = str(action.get("operation") or "")
             if operation == "create" and exists:
                 raise FinalPublicationError(f"Une page anglaise est apparue depuis le plan : {action.get('title')}")
-            if operation == "skip" and (not exists or digest != action.get("desired_sha256")):
+            if operation == "skip" and (not exists or digest != action.get("desired_sha256")
+                    or selected_reuse is not None and revision_id != action.get("remote_revision_id")):
                 raise FinalPublicationError(f"Une page anglaise équivalente a changé depuis le plan : {action.get('title')}")
             if operation == "update" and (not exists or revision_id != action.get("remote_revision_id") or digest != action.get("remote_sha256")):
                 raise FinalPublicationError(f"Une page anglaise autorisée a changé depuis le plan : {action.get('title')}")
@@ -1365,19 +1366,10 @@ def _authorization(
 def _selected_population(release_copy: Path):
     from wikidebia_translation_scope import publication_population
     path = release_copy / "manifest.json"
-    if not path.is_file():
-        return None
-    return publication_population(release_copy, load_json(path))
-
-
-def _require_selective_publication_available(release_copy: Path) -> None:
-    from wikidebia_translation_scope import APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH
-    path = release_copy / "manifest.json"
-    manifest = load_json(path, "manifest de libération") if path.is_file() else {}
-    if ((manifest.get("editorial_controls") or {}).get("translation_scope_application")
-            or any((release_copy / rel).exists() or (release_copy / rel).is_symlink()
-                   for rel in (APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH))):
-        raise FinalPublicationError("Publication sélective : plans de comparaison disponibles, autorisation bilingue finale non activée")
+    try:
+        return publication_population(release_copy, load_json(path) if path.is_file() else {})
+    except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+        raise FinalPublicationError("Périmètre sélectif de publication invalide : " + str(exc)) from exc
 
 
 def prepare_final_release(
