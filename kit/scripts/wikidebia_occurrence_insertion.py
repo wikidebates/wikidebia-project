@@ -34,6 +34,7 @@ REVIEW_SCHEMA = "wikidebia-occurrence-insertion-review-1.0"
 PLAN_SCHEMA = "wikidebia-occurrence-insertion-preview-1.0"
 RECEIPT_SCHEMA = "wikidebia-occurrence-insertion-receipt-1.0"
 MAX_DESCENDANTS = 250
+MAX_BACKLINKS = 100
 
 
 def _require(condition, message):
@@ -235,8 +236,40 @@ def _french_label(context, client):
     return matches[0]["label"]
 
 
-def prepare_review(inputs, normalization, occurrence_id, client):
+def _review_context(inputs, normalization, occurrence_id, client):
     context = _context(inputs, normalization, occurrence_id)
+    parent = context["parent_en"]["title"]
+    # Direct backlink inventory is evidence of other potential uses, not a
+    # claim to enumerate indirect transclusions or all paths through debates.
+    titles = client.backlinks("en", parent, max_pages=MAX_BACKLINKS)
+    _require(isinstance(titles, list) and len(titles) <= MAX_BACKLINKS
+             and all(isinstance(title, str) and title for title in titles)
+             and len(set(titles)) == len(titles), "Invalid parent backlink inventory")
+    observations = _read_pages(client, "en", sorted(titles))
+    usages = []
+    for title, row in observations.items():
+        direct = []
+        structure = "other_or_unparsed_link"
+        for page_type in ("argument", "debate"):
+            try:
+                relations = _relations(row["text"], page_type, "en")
+            except (ValueError, KeyError, TypeError):
+                continue
+            direct = [{"parameter": entry["parameter"], "label": entry["label"]}
+                      for entry in relations if _title_key(entry["title"]) == _title_key(parent)]
+            structure = page_type
+            break
+        _require(not (direct and _title_key(title) == _title_key(parent)),
+                 "Existing self-relation in shared parent")
+        usages.append({"title": title, **_evidence(row), "page_type": structure,
+                       "direct_argumentative_uses": direct})
+    context["parent_backlinks"] = usages
+    context["page_wide_effect"] = context["page_wide_effect"] or bool(usages)
+    return context
+
+
+def prepare_review(inputs, normalization, occurrence_id, client):
+    context = _review_context(inputs, normalization, occurrence_id, client)
     review = {"schema": REVIEW_SCHEMA, "context": context,
               "source_label": _french_label(context, client), "translated_label": "",
               "same_argumentative_function": False, "page_wide_impact_reviewed": False,
@@ -299,7 +332,7 @@ def preview_review(inputs, normalization, review, client):
              and isinstance(review["reviewer"], str) and review["reviewer"].strip()
              and isinstance(review["reason"], str) and review["reason"].strip(),
              "Explicit contextual editorial review required")
-    context = _context(inputs, normalization, review["context"]["occurrence_id"])
+    context = _review_context(inputs, normalization, review["context"]["occurrence_id"], client)
     _require(review["context"] == context, "Stale occurrence review")
     _require(type(review["page_wide_impact_reviewed"]) is bool and
              (not context["page_wide_effect"] or review["page_wide_impact_reviewed"]),
