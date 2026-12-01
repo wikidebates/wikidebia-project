@@ -399,7 +399,7 @@ def _configured_registry(project, env, *, require_enriched_remote=False, synchro
 
 def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
                        retrieval_budget=300, citation_ids=None, registry_settings=None,
-                       query_documentary=True):
+                       query_documentary=True, page_ids=None):
     """Lookup eligible MIA receipts first; search only exact misses, never failures.
 
     An unconfigured installation retains the explicit manual workflow. No
@@ -415,7 +415,16 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     if registry_settings is None and not configured and not (project / ".state/quote-resolver/works.sqlite3").is_file():
         return None
     workspace, lock, items, owners = bridge.snapshot(project, debate, work)
-    eligible = {item["id"] for item in items if potential_mia_link(item)}
+    if page_ids is not None:
+        selected_pages = set(page_ids)
+        if citation_ids is not None or any(not isinstance(nid, str) or not nid for nid in selected_pages):
+            raise bridge.QuoteBridgeError("invalid_prepared_correspondence_page_selection")
+        # Keep the full locked snapshot for evidence verification; only dispatch
+        # and account for citations owned by newly selected translation pages.
+        scoped_items = [item for item in items if owners[item["id"]] in selected_pages]
+    else:
+        scoped_items = items
+    eligible = {item["id"] for item in scoped_items if potential_mia_link(item)}
     if citation_ids is not None:
         selected = set(citation_ids)
         if not selected or not selected <= eligible:
@@ -445,7 +454,7 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
     missing = set()
     # Retain full occurrence accounting, but do not send unrelated citations
     # to the resolver. These go directly through the ordinary AI route.
-    rows = {item["id"]: "ai_translation_required" for item in items
+    rows = {item["id"]: "ai_translation_required" for item in scoped_items
             if item["id"] not in eligible and citation_ids is None}
     known_correspondences = {}
     candidates = []
