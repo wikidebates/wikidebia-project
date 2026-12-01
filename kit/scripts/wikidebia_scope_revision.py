@@ -89,6 +89,10 @@ def _load_revision(workspace: Path, digest: str) -> dict:
                               record.get("draft_expansion"))
     if record != expected:
         raise RelevanceError("Altered scope revision history")
+    if record.get("draft_expansion") is not None:
+        archive = _expansion_path(workspace, record["draft_expansion"]["payload_sha256"])
+        if not archive.is_file():
+            raise RelevanceError("Scope expansion archive is missing")
     for receipt in (record["previous_receipt"], record["successor_receipt"]):
         if receipt["receipt_sha256"] != _digest({
                 key: value for key, value in receipt.items() if key != "receipt_sha256"}):
@@ -251,6 +255,10 @@ def revise_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
             assert_replay_inputs(workspace, payload, allow_after=pending is not None)
             write_json(workspace / DRAFT_PATH, payload["after_draft"])
             write_json(workspace / READINESS_PATH, payload["after_readiness"])
+            from wikidebia_translation_review import _write_translation_inventory
+            _write_translation_inventory(workspace, source, payload["after_draft"], successor,
+                                         len(successor["execution_plan"]["reuse_existing_english_ids"]),
+                                         payload["after_draft"]["prepared_at"])
         if active != successor:
             write_json(path, successor)
         # A crash after the previous write leaves a mismatch that verify_scope
