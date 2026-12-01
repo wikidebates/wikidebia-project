@@ -263,3 +263,28 @@ def revise_scope(project_root: Path, debate_id: str, work_id: str, review: dict,
         write_json(workspace / "workspace.json", updated)
         _remember_scope(project_root, inputs, successor)
         return {"status": "scope_revised", "idempotent": False, **record}
+
+
+def added_translation_ids_since(workspace: Path, meta: Mapping, old_scope_sha256: str) -> list[str]:
+    """Derive a cumulative additive delta from committed history, never from a hint."""
+    if meta.get(PENDING_MARKER) is not None:
+        raise RelevanceError("Interrupted scope revision; replay its exact confirmation")
+    current = _read(_receipt_path(workspace))
+    if current["receipt_sha256"] != meta.get(SCOPE_MARKER):
+        raise RelevanceError("Active scope receipt differs from workspace")
+    verify_revision_binding(workspace, meta, current)
+    added = set()
+    digest = meta.get(REVISION_MARKER)
+    while current["receipt_sha256"] != old_scope_sha256:
+        if digest is None:
+            raise RelevanceError("Earlier prepared scope is not in the active revision history")
+        record = _load_revision(workspace, digest)
+        if record["successor_receipt"] != current or not record.get("draft_expansion"):
+            raise RelevanceError("Earlier prepared scope cannot be resumed as an additive expansion")
+        delta = record["delta"]["argument_translation_ids"]
+        if delta["removed"] or sorted(delta["added"]) != record["draft_expansion"]["added_argument_ids"]:
+            raise RelevanceError("Scope expansion delta differs from its receipt")
+        added.update(delta["added"])
+        current = record["previous_receipt"]
+        digest = record["previous_revision_sha256"]
+    return sorted(added)
