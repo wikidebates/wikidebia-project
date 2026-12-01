@@ -689,9 +689,18 @@ def compare_workspace(
         inventory = recorder.inventory(debate_id, comparison_id)
         inventory_path = run_dir / "remote-inventory.json"
         write_json(inventory_path, inventory)
-        external_deletions = apply_external_deletions(
-            project_root, debate_id, plan, inventory,
-        )
+        selected = getattr(planner, "selected_population", None)
+        if selected is not None:
+            # External deletion queues are independent campaigns. They must
+            # never be attached to a selective translation plan.
+            external_deletions = {"status": "not_applicable_selected_translation",
+                                  "applied": 0}
+            if any((plan.get("operations") or {}).get(name) for name in ("delete", "redirect", "move")):
+                raise RemoteComparisonError("Migration ou suppression dans un plan de traduction sélective")
+        else:
+            external_deletions = apply_external_deletions(
+                project_root, debate_id, plan, inventory,
+            )
         plan.setdefault("preconditions", []).extend(["read_only_comparison_completed", "plan_not_executed"])
         plan.pop("plan_sha256", None)
         plan["plan_sha256"] = sha_object(plan)
@@ -744,6 +753,9 @@ def compare_workspace(
             "remote_write_performed": False,
             "execution_authorized": False,
         }
+        if selected is not None:
+            receipt["translation_scope"] = plan["state_source"]["translation_scope"]
+            receipt["selected_reuse_observations"] = plan["state_source"]["selected_reuse_observations"]
         receipt["receipt_sha256"] = _canonical_sha(receipt, "receipt_sha256")
         write_json(run_dir / "comparison-receipt.json", receipt)
         meta = release["meta"]
