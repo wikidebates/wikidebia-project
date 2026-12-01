@@ -211,8 +211,16 @@ def write_resume_capsule(
 
     if review.get("translation_scope_receipt_sha256") and review.get("status") == "approved":
         next_command, edit_path = None, None
-        if meta.get("status") == "bilingual_rendered":
+        if meta.get("status") in {"remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}:
             next_action = "await_selective_publication_support"
+        elif meta.get("status") == "release_ready":
+            next_action = "compare_selected_release"
+            next_command = (f"./wikidebia corpus-workspace-remote-compare {debate_id} --work-id {work_id} "
+                            f"--confirm-release-sha256 {meta['release_copy']['tree_sha256']} --scope all")
+        elif meta.get("status") == "bilingual_rendered":
+            next_action = "release_selected_canonical"
+            next_command = (f"./wikidebia corpus-workspace-release {debate_id} --work-id {work_id} "
+                            f"--confirm-render-sha256 {meta['rendered_copy']['tree_sha256']}")
         elif meta.get("status") == "en_translation_applied":
             next_action = "render_selected_canonical"
             next_command = (f"./wikidebia corpus-workspace-render {debate_id} --work-id {work_id} "
