@@ -596,6 +596,63 @@ Ce premier mode requiert un Work source français existant, même si
 aucune autre page de ce Work n'est traduite. L'entrée directe à partir
 de titres de pages françaises hors Work reste à raccorder.
 
+## Insertion indépendante d'une occurrence dans une page anglaise existante
+
+Pour ajouter une occurrence française déterminée à un débat anglais
+existant, ou une justification/objection à un argument anglais existant,
+utiliser un Work français verrouillé et normalisé. Les deux identités
+anglaises doivent déjà être attestées comme équivalences réutilisables,
+avec titre verrouillé et révision distante connue.
+
+```sh
+./wikidebia corpus-workspace-occurrence-insertion DEBAT --work-id WORK \
+  --occurrence-id O0007
+```
+
+La commande lit la relation exacte et son titre affiché dans les deux
+révisions françaises normalisées. Elle recense aussi les backlinks
+directs publics du parent anglais dans l'espace principal et leurs
+révisions, sans inventer des utilisations à partir des liens ordinaires.
+Les relations directes identifiables sont distinguées des autres liens
+ou structures non interprétées. Ce relevé n'est pas une garantie de
+couverture des transclusions indirectes.
+
+Copier le champ `review` dans un fichier JSON. Renseigner
+`translated_label`, `reviewer` et `reason`, attester
+`same_argumentative_function` puis `reviewed_all` après revue.
+Pour un parent Argument ou une page avec backlinks, confirmer également
+`page_wide_impact_reviewed` après examen des utilisations : modifier
+une justification ou objection est une modification globale de la page,
+pas seulement de son occurrence dans le débat source.
+
+```sh
+./wikidebia corpus-workspace-occurrence-insertion DEBAT --work-id WORK \
+  --review REVUE.json
+```
+
+L'aperçu lit les deux pages anglaises attestées, conserve tous les
+octets du parent et propose un unique ajout de modèle relationnel.
+Il refuse un changement de polarité, de titre affiché ou de relation
+existante. Une relation exactement identique est un no-op. Le contrôle
+du graphe parcourt les descendants anglais accessibles depuis l'argument
+ajouté ; une page manquante, redirigée, un cycle, un débat dédié non
+résolu ou une structure ambiguë est bloquant. Les plafonds (100 backlinks,
+250 descendants, lots de 50) bloquent la revue plutôt que d'accepter un
+inventaire tronqué. Un changement des backlinks ou de leurs révisions
+invalide le contexte de revue.
+
+Reprendre la même commande avec `--confirm-preview-sha256 EMPREINTE`
+pour sceller localement l'aperçu exact. Les lectures publiques sont
+refaites ; toute variation de révision, de contenu ou de graphe empêche
+de confirmer un ancien aperçu. Le reçu adressé par empreinte se trouve
+dans `reviews/en/occurrence-insertions/`. Il conserve les textes
+avant/après, les empreintes et les observations. Il n'autorise aucune
+écriture distante et ne modifie ni les verrous, ni le graphe du Work,
+ni la mémoire de pertinence. Le raccordement au plan de mise à jour
+anglaise explicitement approuvé, la revalidation au moment de publier,
+les transclusions indirectes et l'insertion d'un argument pas encore
+traduit restent à traiter.
+
 ## Raccordements restant à réaliser avant activation
 
 - Le chemin CLI expérimental réutilise les vérifications existantes du
@@ -610,7 +667,7 @@ de titres de pages françaises hors Work reste à raccorder.
   Les déplacements et re-sélections primaires sont déjà représentés et
   vérifiés dans la projection expérimentale.
 - Revoir le contrat des relations de page réutilisée et la protection des
-  pages déjà publiées. La traduction autonome est raccordée au rendu canonique, à la release et aux contrôles de publication signée pour les sélections comportant de nouvelles traductions ; confirmer les tests d'intégration et compléter l'insertion indépendante d'une relation dans une page anglaise existante.
+  pages déjà publiées. La traduction autonome est raccordée au rendu canonique, à la release et aux contrôles de publication signée pour les sélections comportant de nouvelles traductions ; confirmer un essai de publication intégral simulé ; l'aperçu et le scellement locaux d'une insertion indépendante sont raccordés, leur publication signée reste à traiter.
 - La finalisation locale, les passes de convergence et les verrous appliqués
   sont liés au graphe approuvé. La capacité de manifeste et la vérification
   bilingue pré-rendu sont déclarées. Le même moteur de pages alimente
