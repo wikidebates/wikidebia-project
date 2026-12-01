@@ -86,6 +86,8 @@ def selected_english_population(ctx) -> dict[str, frozenset[str]] | None:
             "reused": frozenset(plan["reuse_existing_english_ids"]),
             "omitted": frozenset(plan["excluded_page_ids"]),
         }
+        if scope["scope"] == "standalone":
+            values["standalone"] = True
         registry = ctx.registry() or {}
         current = registry["graph"]
         source_graph = original["graph"]
