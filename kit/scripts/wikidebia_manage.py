@@ -2305,15 +2305,25 @@ def corpus_workspace_translation_relevance(
 def corpus_workspace_occurrence_insertion(root: Path, debate_id: str, *, work_id: str,
                                           occurrence_id: str | None = None, review: Path | None = None,
                                           confirm_preview_sha256: str | None = None,
-                                          packet_from_preview_sha256: str | None = None) -> int:
+                                          packet_from_preview_sha256: str | None = None,
+                                          publication_from_preview_sha256: str | None = None,
+                                          confirm_preflight_sha256: str | None = None) -> int:
     script = root / "kit" / "scripts" / "wikidebia_occurrence_insertion.py"
     if not script.is_file():
         raise ManagementError("Outil de revue d'insertion indépendante absent du kit")
     command = [python_command(root), str(script), debate_id, "--project-root", str(root),
                "--work-id", work_id]
-    if sum(value is not None for value in (occurrence_id, review, packet_from_preview_sha256)) != 1:
-        raise ManagementError("Choisir une occurrence, une revue ou un aperçu déjà scellé")
-    if packet_from_preview_sha256 is not None:
+    if sum(value is not None for value in (occurrence_id, review, packet_from_preview_sha256, publication_from_preview_sha256)) != 1:
+        raise ManagementError("Choisir une occurrence, une revue, un aperçu scellé ou un paquet d'insertion")
+    if confirm_preflight_sha256 is not None and publication_from_preview_sha256 is None:
+        raise ManagementError("La confirmation du préflight exige le parcours de publication d'insertion")
+    if publication_from_preview_sha256 is not None:
+        if confirm_preview_sha256 is not None:
+            raise ManagementError("La publication exige un paquet déjà matérialisé")
+        command.extend(["--publication-from-preview-sha256", publication_from_preview_sha256])
+        if confirm_preflight_sha256 is not None:
+            command.extend(["--confirm-preflight-sha256", confirm_preflight_sha256])
+    elif packet_from_preview_sha256 is not None:
         if confirm_preview_sha256 is not None:
             raise ManagementError("Un paquet exige un aperçu déjà scellé")
         command.extend(["--packet-from-preview-sha256", packet_from_preview_sha256])
@@ -3290,7 +3300,9 @@ def build_parser() -> argparse.ArgumentParser:
     insertion_mode.add_argument("--occurrence-id")
     insertion_mode.add_argument("--review", type=Path)
     insertion_mode.add_argument("--packet-from-preview-sha256")
+    insertion_mode.add_argument("--publication-from-preview-sha256")
     insertion_parser.add_argument("--confirm-preview-sha256")
+    insertion_parser.add_argument("--confirm-preflight-sha256")
 
     corpus_worklist_parser = sub.add_parser(
         "corpus-workspace-translation-worklist",
@@ -3854,6 +3866,9 @@ def main(argv: list[str] | None = None) -> int:
             review=args.review, confirm_preview_sha256=args.confirm_preview_sha256,
             **({"packet_from_preview_sha256": args.packet_from_preview_sha256}
                if args.packet_from_preview_sha256 is not None else {}),
+            **({"publication_from_preview_sha256": args.publication_from_preview_sha256,
+                "confirm_preflight_sha256": args.confirm_preflight_sha256}
+               if args.publication_from_preview_sha256 is not None or args.confirm_preflight_sha256 is not None else {}),
         )
 
     if args.command == "corpus-workspace-translation-worklist":
