@@ -1721,7 +1721,8 @@ def test_finalize_selective_review_with_real_french_locks_and_convergence(tmp_pa
     from test_wikidebia_render import approve_fixture_placements
     approve_fixture_placements(workspace)
     import wikidebia_render as renderer
-    monkeypatch.setattr(renderer, "_run_validator", fake_validator)
+    from test_wikidebia_release import writing_validator
+    monkeypatch.setattr(renderer, "_run_validator", writing_validator)
     translated_before = common.full_tree_sha256(target)
     rendered = renderer.render_workspace(project, "debat_test", work_id, result["review_sha256"])
     assert rendered["status"] == "bilingual_rendered"
@@ -1746,7 +1747,6 @@ def test_finalize_selective_review_with_real_french_locks_and_convergence(tmp_pa
             checkpoint_tree / f"output/fr/arguments/{nid}.wiki").read_bytes()
     assert renderer.render_workspace(project, "debat_test", work_id, result["review_sha256"])["idempotent"]
     import wikidebia_release as releaser
-    from test_wikidebia_release import writing_validator
     monkeypatch.setattr(releaser, "_run_validator", writing_validator)
     rendered_before = common.full_tree_sha256(rendered_copy)
     released = releaser.release_workspace(project, "debat_test", work_id, rendered["rendered_copy_tree_sha256"])
