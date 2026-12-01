@@ -3378,7 +3378,10 @@ def apply_review(project_root: Path, debate_id: str, work_id: str, confirm_revie
     readiness["english_translation_review_sha256"] = review["review_sha256"]
     readiness["english_translation_locked_at"] = applied_at
     for item in readiness.get("items") or []:
-        if item.get("translation_status") == "excluded_by_translation_scope":
+        item_id = str(item.get("entity_id") or item.get("id") or item.get("page_id") or "")
+        if (selection is not None and item.get("entity_type") == "argument"
+                and item_id in selection["execution_plan"]["excluded_page_ids"]):
+            item["translation_status"] = "excluded_by_translation_scope"
             item["equivalence_review_status"] = "not_applicable_excluded_by_scope"
         elif item.get("translation_status") == "reuse_existing_english_page":
             item["equivalence_review_status"] = "not_applicable_existing_page"
