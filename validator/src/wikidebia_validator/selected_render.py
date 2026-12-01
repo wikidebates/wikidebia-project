@@ -11,7 +11,7 @@ import re
 from .package import PackageContext
 from .report import Report
 from .translation_relevance import (
-    APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, _hash, _index, _load, _require,
+    APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH, _hash, _index, _load, _require,
     validate_applied_scope,
 )
 from .wikicode import (
@@ -107,32 +107,44 @@ def _raw_file(root, rel):
     return path.read_bytes()
 
 
-def validate_render_preview(ctx: PackageContext, root: Path) -> dict:
+def validate_render_preview(ctx: PackageContext, root: Path, *, canonical=False, applied=None) -> dict:
     _require(not root.is_symlink() and root.is_dir(), "unsafe selected preview directory")
     root = root.resolve()
     _require(not any(p.is_symlink() for p in root.rglob("*")), "unsafe selected preview path")
     _require(not ctx.root.is_symlink() and not any(p.is_symlink() for p in ctx.root.rglob("*")),
              "unsafe applied selected package")
-    applied = validate_applied_scope(ctx)
-    _require(applied is not None, "no verified selected application")
-    plan = _load(root / "render-preview.json")
+    initial_errors = ctx.report.errors
+    applied = validate_applied_scope(ctx) if applied is None else applied
+    _require(applied is not None and applied.get("canonical_render") == canonical, "no verified selected application at this stage")
+    plan = _load(root / (CANONICAL_RENDER_PATH if canonical else "render-preview.json"))
     application = ctx.load_json(APPLICATION_PATH, required=True)
     scope = ctx.load_json(SCOPE_PATH, required=True)
     graph = ctx.load_json(TARGET_GRAPH_PATH, required=True)["graph"]
     review = ctx.load_json("reviews/en/translation_review.json", required=True)
     normalization = ctx.load_json("reviews/fr/translation_normalization_receipt.json", required=True)
-    _require(plan.get("schema") == "wikidebia-selected-render-preview-1.0"
-             and plan.get("canonical_render") is False and plan.get("publication_authorized") is False
+    _require(plan.get("schema") == ("wikidebia-selected-render-1.0" if canonical else "wikidebia-selected-render-preview-1.0")
+             and plan.get("canonical_render") is canonical and plan.get("publication_authorized") is False
              and plan.get("preview_sha256") == _hash({k:v for k,v in plan.items() if k != "preview_sha256"}),
              "invalid selected render preview")
-    inventory = []
-    for path in sorted((p for p in ctx.root.rglob("*") if p.is_file()),
-                       key=lambda p: p.relative_to(ctx.root).as_posix()):
-        with path.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        inventory.append({"path": path.relative_to(ctx.root).as_posix(),
-                          "size_bytes": path.stat().st_size, "sha256": digest})
-    _require(plan["applied_tree_sha256"] == _hash(inventory), "applied tree changed since render")
+    if canonical:
+        lock = ctx.load_json("data/bilingual_render_lock.json", required=True)
+        _require(root == ctx.root.resolve()
+                 and lock["source_translated_copy_sha256"] == plan["applied_tree_sha256"]
+                 and lock["translation_scope_receipt_sha256"] == plan["scope_receipt_sha256"]
+                 and lock["target_graph_sha256"] == plan["target_graph_sha256"]
+                 and lock["selected_render_sha256"] == plan["preview_sha256"]
+                 and lock["translation_review_sha256"] == plan["review_sha256"]
+                 and lock["remote_access"] is False and lock["publication_started"] is False,
+                 "unbound canonical render lock")
+    else:
+        inventory = []
+        for path in sorted((p for p in ctx.root.rglob("*") if p.is_file()),
+                           key=lambda p: p.relative_to(ctx.root).as_posix()):
+            with path.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            inventory.append({"path": path.relative_to(ctx.root).as_posix(),
+                              "size_bytes": path.stat().st_size, "sha256": digest})
+        _require(plan["applied_tree_sha256"] == _hash(inventory), "applied tree changed since render")
     for field in ("debate_id", "work_id", "review_sha256", "scope_receipt_sha256", "target_graph_sha256"):
         _require(plan[field] == application[field], "unbound render preview: " + field)
     _require(plan["french_normalization_receipt_sha256"] == normalization["receipt_sha256"],
@@ -154,17 +166,36 @@ def validate_render_preview(ctx: PackageContext, root: Path) -> dict:
     _require(set(baseline) == set(french_titles), "incorrect normalized French coverage")
     en_lock = ctx.load_json("data/en_content_lock.json", required=True)
     en_content = _index(en_lock["arguments"])
-    expected_files = {"render-preview.json"}
+    expected_files = {CANONICAL_RENDER_PATH if canonical else "render-preview.json"}
+    manifest_pages = {}
+    if canonical:
+        for page in ctx.manifest()["pages"]:
+            key = page["language"], ("debate" if page["page_type"] == "debate" else page["page_id"])
+            _require(key not in manifest_pages, "duplicate canonical page manifest")
+            manifest_pages[key] = page
+        _require(set(manifest_pages) == expected, "canonical manifest differs from selected coverage")
     for language, pid in sorted(expected):
         row = records[language, pid]
         rel = _path(language, pid)
-        expected_files.add(rel)
-        raw = _raw_file(root, rel)
+        rendered_rel = "output/" + rel if canonical else rel
+        expected_files.add(rendered_rel)
+        raw = _raw_file(root, rendered_rel)
         _require(row["path"] == rel and row["sha256"] == _sha(raw)
                  and row["title"] == (french_titles if language == "fr" else english_titles)[pid],
                  "incorrect page identity or digest: " + pid)
+        if canonical:
+            manifest_page = manifest_pages[language, pid]
+            _require(manifest_page["page_id"] == (scope["debate_id"] if pid == "debate" else pid)
+                     and manifest_page["page_type"] == ("debate" if pid == "debate" else "argument")
+                     and manifest_page["canonical_title"] == row["title"]
+                     and manifest_page["file_path"] == rendered_rel
+                     and manifest_page["sha256"] == row["sha256"]
+                     and manifest_page["status"] == "validated"
+                     and manifest_page["batch_id"] == (None if pid == "debate" else language.upper() + "-A-001"),
+                     "canonical page manifest differs from plan: " + pid)
         if language == "fr":
-            old_rel = "baseline/" + rel
+            old_rel = ("provenance/fr-selected-render/" + rel.removeprefix("fr/")
+                       if canonical else "baseline/" + rel)
             expected_files.add(old_rel)
             original = _raw_file(root, old_rel)
             _require(_normalized_sha(original) == baseline[pid]["content_sha256"]
@@ -183,7 +214,9 @@ def validate_render_preview(ctx: PackageContext, root: Path) -> dict:
         tmpl = parse_template(raw.decode("utf-8"))
         validate_template_shape(ctx, tmpl, "en", page_type, rel, page_manifest)
         _check_reference_language_and_typography(ctx, tmpl, rel, "en")
-        _validate_wikipedia_hover_links(ctx, tmpl, rel, "en", page_type)
+        from .wikicode import _protected_historical_summary_keys, _historically_absent_summary_keys, _owner_removed_summary_keys
+        _validate_wikipedia_hover_links(ctx, tmpl, rel, "en", page_type,
+                                       skip_summary=(pid, "en") in (_protected_historical_summary_keys(ctx) | _historically_absent_summary_keys(ctx) | _owner_removed_summary_keys(ctx)))
         if pid == "debate":
             _validate_debate_content(ctx, tmpl, rel, "en", target, page_manifest)
         else:
@@ -193,9 +226,23 @@ def validate_render_preview(ctx: PackageContext, root: Path) -> dict:
         if pid != "debate":
             _require((tmpl.one("summary") or "").strip() == str(content.get("summary") or "").strip(),
                      "rendered English summary differs from lock: " + pid)
-    _require(ctx.report.errors == 0, "selected English page validation failed")
-    _require({p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()} == expected_files,
-             "extra or missing selected render files")
+    _require(ctx.report.errors == initial_errors, "selected English page validation failed")
+    if canonical:
+        aggregate_paths = {"output/fr/aggregates/arguments_batch_001.wiki"} if nodes else set()
+        if translated:
+            aggregate_paths.add("output/en/aggregates/arguments_batch_001.wiki")
+        expected_files |= aggregate_paths
+        actual = {p.relative_to(root).as_posix() for base in ("output", "provenance/fr-selected-render")
+                  for p in (root / base).rglob("*") if p.is_file()} | {CANONICAL_RENDER_PATH}
+        _require(actual == expected_files, "extra or missing canonical selected render files")
+        _require(lock["page_count"] == len(expected)
+                 and lock["french_interlanguage_links"] == 1 + len(selected)
+                 and lock["english_interlanguage_links"] == 0
+                 and lock["reused_existing_english_pages"] == len(reused),
+                 "canonical render counts differ from selected scope")
+    else:
+        _require({p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()} == expected_files,
+                 "extra or missing selected render files")
     labels = _index(review["final_values"]["selected_scope"]["target_relation_labels"])
     obligations = _index(plan["reused_page_obligations"], "page_id")
     _require(set(obligations) == reused, "incorrect reused-page obligations")
@@ -210,9 +257,16 @@ def validate_render_preview(ctx: PackageContext, root: Path) -> dict:
             "verify_existing_page": True, "replace_relation_lists": False,
             "remove_other_relations": False, "write_authorized": False,
         }, "unsafe reused English page obligation")
-    return {"status": "verified_selected_render_preview", "preview_sha256": plan["preview_sha256"],
+    return {"status": "verified_selected_canonical_render" if canonical else "verified_selected_render_preview", "preview_sha256": plan["preview_sha256"],
             "french_pages": len(french_titles), "english_pages": 1 + len(translated),
             "reused_pages_needing_remote_check": len(reused), "publication_authorized": False}
+
+
+def verify_canonical_render(ctx: PackageContext, *, applied=None) -> dict:
+    key = "_verified_selected_canonical_render"
+    if key not in ctx.cache:
+        ctx.cache[key] = validate_render_preview(ctx, ctx.root, canonical=True, applied=applied)
+    return ctx.cache[key]
 
 
 def main(argv=None):
