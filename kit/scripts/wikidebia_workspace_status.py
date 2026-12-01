@@ -343,6 +343,7 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
         if (meta.get(key) or {}).get(field)
     }
     next_step = _next_step(meta, debate_id, work_id)
+    scope_limited = False
     from wikidebia_translation_scope import SCOPE_MARKER, REQUIRED_MARKER, SCOPE_PATH, verify_scope
     if (status in {"fr_content_applied", "fr_source_preserved", "en_translation_review_ready", "en_translation_review_finalized", "en_translation_applied", "bilingual_rendered", "release_ready", "remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}
             and (meta.get(SCOPE_MARKER) or meta.get(REQUIRED_MARKER) or (workspace / SCOPE_PATH).exists())):
@@ -355,6 +356,7 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
             else:
                 receipt = verify_scope(project_root, workspace, meta, _assert_content_copy(workspace, meta))
                 if receipt and receipt["scope"] != "exhaustive":
+                    scope_limited = True
                     action = "translation_deferred" if receipt["scope"] == "deferred" else "prepare_selective_draft"
                     command = None if receipt["scope"] == "deferred" else _command("corpus-workspace-translation", debate_id, work_id, "--prepare")
                     if receipt["scope"] == "selective" and status == "en_translation_review_ready":
@@ -385,16 +387,17 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
                                  "remote_write_possible": False,
                                  "note": "La publication du périmètre sélectif reste bloquée."}
         except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
+            scope_limited = True
             next_step = {"action": "repair_translation_scope_evidence", "command": None,
                          "remote_read_possible": False, "remote_write_possible": False,
                          "note": str(exc)}
     phase = _phase(status)
     preserved = (meta.get("source_preservation") or {}).get("policy") == PRESERVED_IMPORT_POLICY
-    migration_step = _interrupted_migration_step(project_root, debate_id, work_id) if status == "release_ready" else None
+    migration_step = _interrupted_migration_step(project_root, debate_id, work_id) if status == "release_ready" and not scope_limited else None
     if migration_step is not None:
         next_step = migration_step
         status, phase = migration_step["status"], "final_publication"
-    elif status == "release_ready" or (preserved and status == "published"):
+    elif not scope_limited and (status == "release_ready" or (preserved and status == "published")):
         # The workspace status is not the remote publication status: the final
         # receipt is the authority, and this probe never contacts MediaWiki.
         from wikidebia_global_resume import _published_receipt
@@ -420,7 +423,7 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
                     "note": "Préparer le préflight de publication préservée en lecture seule.",
                 }
 
-    if no_change_plan_sha256 and comparison_id:
+    if no_change_plan_sha256 and comparison_id and not scope_limited:
         next_step = {
             "action": "close_workspace_from_signed_no_change_plan",
             "command": _command(
