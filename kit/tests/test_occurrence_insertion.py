@@ -15,6 +15,11 @@ class PublicReader:
     def __init__(self):
         self.data = {"fr": {}, "en": {}}
         self.calls = []
+        self.backlink_titles = {"English B": ["Debate EN"]}
+
+    def backlinks(self, language, title, *, max_pages):
+        assert language == "en"
+        return list(self.backlink_titles.get(title, []))
 
     def add(self, language, title, text, revision=42):
         self.data[language][title] = {"exists": True, "redirect": False,
@@ -106,13 +111,16 @@ def test_secondary_occurrence_does_not_translate_other_placements():
     assert review["context"]["parent_page_id"] == "B"
     assert review["context"]["child_page_id"] == "C"
     assert review["source_label"] == "Dans ce contexte"
+    assert review["context"]["parent_backlinks"][0]["title"] == "Debate EN"
+    assert review["context"]["parent_backlinks"][0]["direct_argumentative_uses"] == [
+        {"parameter": "con-arguments", "label": "Existing opposition"}]
     plan = insertion.preview_review(inputs, normalization, review, client)
     assert plan["operation"] == "add_relation"
     assert plan["review"]["context"]["relation"] == "objection"
     assert plan["before_text"] == client.data["en"]["English B"]["text"]
     assert plan["after_text"].replace("{{Objection\n|page=English C\n|displayed-title=Contextual label\n}}", "") == plan["before_text"]
     assert [row["title"] for row in plan["descendant_observations"]] == ["English C", "English D"]
-    assert {title for lang, batch in client.calls if lang == "en" for title in batch} == {"English B", "English C", "English D"}
+    assert {title for lang, batch in client.calls if lang == "en" for title in batch} == {"Debate EN", "English B", "English C", "English D"}
     assert inputs == before
     assert not plan["publication_authorized"] and plan["remote_writes"] == 0
 
@@ -216,3 +224,47 @@ def test_management_dispatch(tmp_path, monkeypatch):
     assert manage.main(["--root", str(tmp_path), "corpus-workspace-occurrence-insertion",
                         "test", "--work-id", "WORK-TEST", "--occurrence-id", "O4"]) == 0
     assert calls[0][2]["occurrence_id"] == "O4"
+
+
+def test_shared_parent_backlink_revision_change_requires_new_context():
+    inputs, normalization, client = fixture()
+    review = reviewed(inputs, normalization, client)
+    client.data["en"]["Debate EN"]["revision_id"] += 1
+    with pytest.raises(RelevanceError, match="Stale occurrence review"):
+        insertion.preview_review(inputs, normalization, review, client)
+
+
+def test_backlink_inventory_growth_requires_new_context():
+    inputs, normalization, client = fixture()
+    review = reviewed(inputs, normalization, client)
+    client.backlink_titles["English B"].append("English E")
+    with pytest.raises(RelevanceError, match="Stale occurrence review"):
+        insertion.preview_review(inputs, normalization, review, client)
+
+
+def test_anonymous_backlinks_follow_continuation_and_refuse_partial_results(monkeypatch):
+    import json
+    from urllib.parse import parse_qs, urlsplit
+    from wikidebia_public_visibility import AnonymousMediaWiki, PublicUnavailable
+    reader = AnonymousMediaWiki()
+    requests = []
+
+    def read(language, url):
+        params = parse_qs(urlsplit(url).query)
+        requests.append(params)
+        if "blcontinue" not in params:
+            data = {"query": {"backlinks": [{"pageid": 1, "ns": 0, "title": "First"}]},
+                    "continue": {"continue": "-||", "blcontinue": "0|2"}}
+        else:
+            assert params["blcontinue"] == ["0|2"]
+            data = {"query": {"backlinks": [{"pageid": 2, "ns": 0, "title": "Second"}]}}
+        return json.dumps(data).encode()
+
+    monkeypatch.setattr(reader, "_read", read)
+    assert reader.backlinks("en", "Parent") == ["First", "Second"]
+    assert len(requests) == 2 and requests[0]["bltitle"] == ["Parent"]
+    with pytest.raises(PublicUnavailable, match="oversized"):
+        reader.backlinks("en", "Parent", max_pages=1)
+    monkeypatch.setattr(reader, "_read", lambda *args: b'{"query":{}}')
+    with pytest.raises(PublicUnavailable, match="Incomplete"):
+        reader.backlinks("en", "Parent")
