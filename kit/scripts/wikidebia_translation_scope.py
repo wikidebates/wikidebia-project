@@ -350,6 +350,8 @@ def target_label_identities(receipt: Mapping[str, Any]) -> dict:
 
 def scoped_relation_labels(source: Path, registry: Mapping[str, Any],
                            receipt: Mapping[str, Any]) -> list[dict]:
+    if receipt["scope"] == "standalone":
+        return []
     from wikidebia_translation_source import relation_labels_from_source
     original = {row["id"]: row for row in relation_labels_from_source(source)}
     nodes = {row["id"]: row for row in registry["graph"]["nodes"]}
@@ -378,7 +380,7 @@ def assert_draft_coverage(review: Mapping[str, Any], receipt: Mapping[str, Any] 
     """Reject missing, foreign, or duplicate page/unit/label identities before work."""
     binding = review.get("translation_scope_receipt_sha256")
     if receipt is None:
-        if binding is not None:
+        if binding is not None or review.get("review_mode") == "standalone" or "standalone_page_ids" in review:
             raise RelevanceError("Selective draft without verified scope")
         return
     if binding != receipt["receipt_sha256"]:
@@ -464,7 +466,9 @@ def selected_final_binding(receipt: Mapping[str, Any], labels: list[dict]) -> di
     return {"scope_receipt_sha256": receipt["receipt_sha256"],
             "preview_sha256": receipt["preview"]["preview_sha256"],
             "target_graph_sha256": _digest(receipt["preview"]["target_graph"]),
-            "target_relation_labels": copy.deepcopy(labels)}
+            "target_relation_labels": copy.deepcopy(labels),
+            **({"standalone_page_ids": receipt["preview"]["standalone_page_ids"]}
+               if receipt["scope"] == "standalone" else {})}
 
 
 def verify_selected_final_binding(review: Mapping[str, Any], receipt: Mapping[str, Any],
@@ -478,7 +482,10 @@ def verify_selected_final_binding(review: Mapping[str, Any], receipt: Mapping[st
     wanted = receipt["execution_plan"]["argument_translation_ids"]
     if sorted(ids) != sorted(wanted):
         raise RelevanceError("Finalized review has a divergent selected argument population")
-    if final["debate"].get("relation_labels") != [r for r in labels if r["source_page_id"] == "debate"]:
+    if receipt["scope"] == "standalone":
+        if "debate" in final or labels:
+            raise RelevanceError("Standalone final values cannot create a debate or contextual relations")
+    elif final["debate"].get("relation_labels") != [r for r in labels if r["source_page_id"] == "debate"]:
         raise RelevanceError("Finalized debate has divergent selected root labels")
     for row in final.get("arguments") or []:
         if row.get("relation_labels") != [r for r in labels if r["source_page_id"] == row["id"]]:
