@@ -107,7 +107,7 @@ def _validated_entry(path: Path, kind: str, key: str) -> dict:
     claimed = body.pop("entry_sha256", None)
     if (claimed != _digest(body) or body.get("schema") != SCHEMA
             or body.get("kind") != kind or body.get("fingerprint") != key
-            or path.stem != body.get("origin", {}).get("scope_receipt_sha256")
+            or path.stem != _digest({"origin": body.get("origin"), "decision": body.get("decision")})
             or body.get("publication_authorized") is not False):
         raise RelevanceError("Altered relevance memory entry")
     _decision(body.get("decision"), "memory")
@@ -146,7 +146,8 @@ def remember(project_root: Path, inputs: tuple, receipt: Mapping) -> int:
                      "decision": decision, "origin": origin,
                      "publication_authorized": False}
             value["entry_sha256"] = _digest(value)
-            path = _bucket(project_root, kind, key, create=True) / (claimed + ".json")
+            filename = _digest({"origin": origin, "decision": decision}) + ".json"
+            path = _bucket(project_root, kind, key, create=True) / filename
             if path.exists() or path.is_symlink():
                 if _validated_entry(path, kind, key) != value:
                     raise RelevanceError("Conflicting relevance decisions in the same scope")
