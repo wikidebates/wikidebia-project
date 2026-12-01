@@ -65,6 +65,11 @@ class Adapter:
 def setup(tmp_path, monkeypatch):
     inputs, normalization, client, receipt = sealed()
     preview = receipt["preview"]["preview_sha256"]
+
+    def html(language, title):
+        assert language == "en" and title == "English B"
+
+    monkeypatch.setattr(client, "html", html, raising=False)
     workspace = tmp_path / ".state/editorial-workspaces/test/WORK-TEST"
     packet_root = workspace / "occurrence-insertion-packets" / preview
     packet_root.mkdir(parents=True)
