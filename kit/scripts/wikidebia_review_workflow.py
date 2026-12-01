@@ -1963,10 +1963,14 @@ def _resume_documentary_translation(project_root, state):
 def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, correction: bool = False) -> dict[str, Any]:
     workspace, meta = _current_workspace_meta(project_root, state)
     quote_preparation = None
-    if not correction and (state.get("selective_draft") or {}).get("scope_receipt_sha256") and meta.get("status") in {"en_translation_review_finalized", "en_translation_applied"}:
+    if not correction and (state.get("selective_draft") or {}).get("scope_receipt_sha256") and meta.get("status") in {"en_translation_review_finalized", "en_translation_applied", "bilingual_rendered"}:
         draft = state["selective_draft"]
         review_sha = str((meta.get("english_translation_review") or {}).get("review_sha256") or "")
-        if meta.get("status") == "en_translation_applied":
+        if meta.get("status") == "bilingual_rendered":
+            draft["status"] = "rendered"
+            draft["next_command"] = None
+            result = {"review_sha256": review_sha}
+        elif meta.get("status") == "en_translation_applied":
             result = apply_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]), review_sha)
             draft["status"] = "applied"
             draft["next_command"] = None
@@ -3306,9 +3310,11 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
     relevance = state.get("translation_relevance") or {}
     selective_draft = state.get("selective_draft") or {}
     if state.get("status") == "blocked" and state.get("phase") == "en_translation_review" and selective_draft:
-        if selective_draft.get("status") == "applied":
-            print("Verrous anglais sélectifs appliqués ; le rendu canonique et la publication restent désactivés.")
-            print(f"./wikidebia corpus-workspace-render {state['debate_id']} --work-id {state['work_id']} --preview-selection --confirm-translation-sha256 {selective_draft['review_sha256']}")
+        if selective_draft.get("status") == "rendered":
+            print("Rendu canonique sélectif terminé ; publication bloquée.")
+        elif selective_draft.get("status") == "applied":
+            print("Verrous anglais sélectifs appliqués ; utiliser le rendu canonique habituel.")
+            print(f"./wikidebia corpus-workspace-render {state['debate_id']} --work-id {state['work_id']} --confirm-translation-sha256 {selective_draft['review_sha256']}")
         elif selective_draft.get("status") == "finalized":
             print("Revue anglaise sélective finalisée ; effectuer les deux passes de convergence avant application.")
         else:
@@ -3319,7 +3325,7 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
         if selective_draft.get("next_command"):
             print(selective_draft["next_command"])
         else:
-            print("Rendu canonique et publication sélective non activés.")
+            print("Publication sélective non activée.")
         return
     if state.get("status") == "blocked" and state.get("phase") == "en_translation_review" and relevance:
         if relevance.get("status") == "review_required":
