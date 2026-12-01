@@ -344,7 +344,7 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
     }
     next_step = _next_step(meta, debate_id, work_id)
     from wikidebia_translation_scope import SCOPE_MARKER, REQUIRED_MARKER, SCOPE_PATH, verify_scope
-    if (status in {"fr_content_applied", "fr_source_preserved", "en_translation_review_ready", "en_translation_review_finalized"}
+    if (status in {"fr_content_applied", "fr_source_preserved", "en_translation_review_ready", "en_translation_review_finalized", "en_translation_applied"}
             and (meta.get(SCOPE_MARKER) or meta.get(REQUIRED_MARKER) or (workspace / SCOPE_PATH).exists())):
         from wikidebia_translation_review import _assert_content_copy
         try:
@@ -361,13 +361,17 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
                         action = "review_selective_draft_units"
                         command = _command("corpus-workspace-translation-worklist", debate_id, work_id)
                     if receipt["scope"] == "selective" and status == "en_translation_review_finalized":
-                        action = ("await_selective_application_support" if (meta.get("semantic_convergence") or {}).get("status") == "converged"
-                                  else "record_two_semantic_convergence_passes")
+                        action = "record_two_semantic_convergence_passes"
                         command = None
+                        if (meta.get("semantic_convergence") or {}).get("status") == "converged":
+                            action = "apply_selected_translation"
+                            command = _command("corpus-workspace-translation", debate_id, work_id, "--apply", "--confirm-review-sha256", str((meta.get("english_translation_review") or {})["review_sha256"]))
+                    if receipt["scope"] == "selective" and status == "en_translation_applied":
+                        action, command = "await_selective_canonical_render", None
                     next_step = {"action": action, "command": command,
                                  "remote_read_possible": action == "prepare_selective_draft",
                                  "remote_write_possible": False,
-                                 "note": "L’application du périmètre sélectif et la publication ne sont pas encore activées."}
+                                 "note": "Le rendu canonique et la publication du périmètre sélectif ne sont pas encore activés."}
         except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
             next_step = {"action": "repair_translation_scope_evidence", "command": None,
                          "remote_read_possible": False, "remote_write_possible": False,
