@@ -1944,7 +1944,7 @@ def test_standalone_argument_review_and_convergence_use_real_french_checkpoint(t
         def pages(self, language, titles):
             reads.append((language, set(titles)))
             if language == "fr":
-                return {title: revisions[title] for title in titles}
+                return {title: {**revisions[title], "canonical_title": title} for title in titles}
             return {title: ({"exists": True, "redirect": False, "canonical_title": title,
                             "revision_id": 42, "text": "{{Argument|summary=Already published}}"}
                            if title == "Existing English argument" else {"exists": False})
