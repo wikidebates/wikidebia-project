@@ -381,7 +381,7 @@ def validate_applied_scope(ctx) -> dict | None:
         render_lock = ctx.load_json("data/bilingual_render_lock.json", required=True)
         rendered_at = render_plan["rendered_at"]
         _require(isinstance(rendered_at, str) and rendered_at
-                 and manifest.get("global_status") == "bilingual_validated"
+                 and manifest.get("global_status") in {"bilingual_validated", "release_ready"}
                  and (manifest.get("translation_status") or {}).get("en") == "ready"
                  and (manifest.get("publication_gate") or {}).get("remote_write_authorized") is False,
                  "selective publication not activated")
@@ -562,6 +562,38 @@ def validate_applied_scope(ctx) -> dict | None:
         _require(all(actual_terms[fr].get(key) == row.get(key)
                      for key in ("concept_id", "en", "definition_en", "usages")),
                  "unapproved bilingual vocabulary change")
+    if manifest.get("global_status") == "release_ready":
+        _require(rendered, "selected release requires canonical render")
+        comparison = ctx.load_json("release/remote_comparison_input.json", required=True)
+        allowed = {"fr": selected | {scope["debate_id"]},
+                   "en": set(plan["argument_translation_ids"]) | {scope["debate_id"]}}
+        expected_pages = [
+            {"page_id": p["page_id"], "language": p["language"], "page_type": p["page_type"],
+             "canonical_title": p["canonical_title"], "file_path": p["file_path"],
+             "content_sha256": p["sha256"], "local_status": "candidate"}
+            for p in manifest["pages"] if p["page_id"] in allowed[p["language"]]
+        ]
+        expected_pages.sort(key=lambda r: (r["language"], r["page_type"], r["page_id"]))
+        expected_binding = {
+            "scope_receipt_sha256": scope["receipt_sha256"],
+            "target_graph_sha256": graph_sha,
+            "selected_render_sha256": render_plan["preview_sha256"],
+            "work_id": scope["work_id"],
+            "publication_page_ids": {lang: sorted(ids) for lang, ids in allowed.items()},
+            "reused_english_page_ids": sorted(plan["reuse_existing_english_ids"]),
+            "omitted_page_ids": sorted(plan["excluded_page_ids"]),
+            "implicit_retirements_authorized": False,
+            "remote_write_authorized": False,
+        }
+        _require(comparison["translation_scope"] == expected_binding
+                 and comparison["debate_id"] == scope["debate_id"]
+                 and comparison["source_global_status"] == "release_ready"
+                 and comparison["pages"] == expected_pages
+                 and comparison["page_count"] == len(expected_pages)
+                 and comparison["remote_access_performed"] is False
+                 and comparison["plan_created"] is False
+                 and comparison["publication_started"] is False,
+                 "selected release remote candidates differ from approved scope")
     return {**verified, "status": "verified_selected_application", "canonical_render": rendered}
 
 
