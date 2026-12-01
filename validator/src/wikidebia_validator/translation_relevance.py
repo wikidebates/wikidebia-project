@@ -82,7 +82,15 @@ def validate_preview(registry: dict, metadata: dict, content: dict,
     _require(candidate.get("blocking_issues") == [], "blocked candidate")
 
     source = registry["graph"]
-    _require(source["lifecycle"]["status"] == "locked", "unlocked French graph")
+    lifecycle = source["lifecycle"]
+    _require(lifecycle["status"] in {"validated", "locked"}, "unvalidated French graph")
+    if lifecycle["status"] == "validated" or lifecycle.get("structural_sha256"):
+        from .graph import structural_sha256
+        _require(lifecycle.get("structural_sha256") == structural_sha256(registry),
+                 "invalid French structural fingerprint")
+        _require(metadata.get("status") == "locked_for_generation"
+                 and content.get("status") == "locked_for_translation_and_generation",
+                 "unlocked French metadata or content")
     nodes = {key: row for key, row in _index(source["nodes"]).items() if row["status"] == "active"}
     source_edges = {key: row for key, row in _index(source["edges"]).items() if row["status"] == "active"}
     original = _index(source["occurrences"])
