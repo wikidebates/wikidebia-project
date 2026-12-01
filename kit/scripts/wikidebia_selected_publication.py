@@ -200,3 +200,123 @@ def preserve_prior_inventory(previous: Mapping[str, Any] | None, fresh: list[dic
     titles = [r["canonical_title"].replace("_", " ").strip() for r in current.values()]
     _require(len(titles) == len(set(titles)), "Selected inventory conflicts with a historical page title")
     return sorted(current.values(), key=lambda r: (r.get("page_type", ""), r["page_id"]))
+
+
+def verify_selected_transaction(project_root: Path, root: Path, config_path: Path,
+                                config: Mapping[str, Any], plan: Mapping[str, Any],
+                                *, language: str) -> dict | None:
+    """Require the ordinary owner's paired authorization, not a generic plan.
+
+    The caller still enforces its original plan/configuration/rights checks.
+    This gate is also called for all-skip selected plans, so a generic command
+    cannot mark an unexecuted or incomplete translation as published.
+    """
+    from wikidebia_corpus_build import full_tree_sha256, sha256_file
+
+    manifest = load_json(root / "manifest.json")
+    population = publication_population(root, manifest)
+    if population is None:
+        return None
+    debate_id, work_id = manifest["debate_id"], population["work_id"]
+    state_dir = project_root / ".state/final-publication" / debate_id / work_id
+    release = project_root / ".state/editorial-workspaces" / debate_id / work_id / "release-copy"
+    _require(language in {"en", "fr"} and root.resolve() == release.resolve()
+             and not release.is_symlink() and not state_dir.is_symlink(),
+             "Selected transaction must use the sealed Work release")
+    names = {"en": "english-publication", "fr": "french-update", "safety": "safety-update"}
+
+    def read(name):
+        p = state_dir / name
+        _require(p.is_file() and not p.is_symlink(), "Missing selected transaction evidence: " + name)
+        return load_json(p)
+
+    expected_config = state_dir / (names[language] + "-config.json")
+    _require(config_path == expected_config.resolve() and not expected_config.is_symlink()
+             and dict(config) == read(expected_config.name),
+             "Selected publication is not using the paired final configuration")
+    plans = {lang: read(prefix + "-plan.json") for lang, prefix in names.items()}
+    _require(dict(plan) == plans[language], "Selected execution plan differs from the signed pair")
+    for lang in ("fr", "safety"):
+        p = state_dir / (names[lang] + "-config.json")
+        _require(p.is_file() and not p.is_symlink()
+                 and plans[lang]["config_sha256"] == sha256_file(p)
+                 and plans[lang]["new_manifest_sha256"] == sha256_file(root / "manifest.json"),
+                 "Selected update plan has changed configuration or manifest")
+    reused = verify_selected_pair(root, population, plans["safety"], plans["en"], plans["fr"])
+    baseline = read("baseline.json")
+    preflight = read("preflight.json")
+    preparation = read("publication-preparation.json")
+    authorization = read("authorization.json")
+    for value, key in ((baseline, "baseline_sha256"), (preflight, "preflight_sha256"),
+                       (preparation, "preparation_sha256"), (authorization, "authorization_sha256")):
+        _signed(value, key)
+    release_sha = full_tree_sha256(root)
+    _require(baseline["debate_id"] == preparation["debate_id"] == debate_id
+             and baseline["work_id"] == preparation["work_id"] == work_id
+             and baseline["release"]["release_copy_tree_sha256"] == preparation["release_copy_tree_sha256"] == release_sha
+             and preparation.get("status") == "publication_prepared"
+             and preparation.get("remote_write_authorized") is False
+             and preparation.get("remote_write_performed") is False
+             and preparation["baseline_sha256"] == authorization["baseline_sha256"] == baseline["baseline_sha256"]
+             and preparation["preflight_sha256"] == authorization["preflight_sha256"] == preflight["preflight_sha256"]
+             and preflight["status"] == "ready" and preflight["remote_write_authorized"] is False
+             and preflight["remote_write_performed"] is False
+             and authorization["status"] == "authorized"
+             and authorization["remote_write_authorized"] is True
+             and authorization["execution_started"] is True
+             and preflight.get("translation_scope") == publication_binding(population),
+             "Selected authorization is not bound to this release and preflight")
+    for lang, field in (("en", "english"), ("fr", "french"), ("safety", "safety")):
+        _require(preflight[field + "_plan_sha256"] == preparation[lang + "_plan_sha256"] == plans[lang]["plan_sha256"],
+                 "Selected authorization has a different plan: " + lang)
+    expected_reuse = [
+        {"language": "en", "page_id": pid, "title": row["english_title"],
+         "operation": "reuse_existing", "exists": True,
+         "revision_id": row["english_revision_id"], "remote_sha256": row["english_sha256"]}
+        for pid, row in sorted(reused.items())
+    ]
+    _require(preflight.get("selected_reuse_snapshots") == expected_reuse,
+             "Reused English revisions are not bound to the approved preflight")
+    snapshots = _index(preflight["remote_snapshots"], lambda r: (r["language"], r["page_id"]))
+    _require(set(snapshots) == {(lang, pid) for lang, ids in population["publication_ids"].items() for pid in ids},
+             "Selected preflight does not cover the paired plans")
+    for row in plans["en"]["actions"]:
+        actual = snapshots["en", row["page_id"]]
+        op = row["operation"]
+        _require(actual["title"] == row["title"] and actual["operation"] == op
+                 and actual["exists"] is (op == "skip")
+                 and (op != "skip" or actual["remote_sha256"] == row["desired_sha256"]
+                      and actual["revision_id"] == row["remote_revision_id"]),
+                 "English candidate differs from the approved preflight")
+    for op in ("skip", "update"):
+        for row in plans["fr"]["operations"][op]:
+            actual = snapshots["fr", row["page_id"]]
+            _require(actual["title"] == row["title"] and actual["operation"] == op
+                     and actual["exists"] is True and actual["revision_id"] == row["observed_revision_id"]
+                     and actual["remote_sha256"] == row["remote_sha256"],
+                     "French candidate differs from the approved preflight")
+    if language == "fr":
+        receipt = read("english-publication-receipt.json")
+        _signed(receipt, "receipt_sha256")
+        _require(receipt.get("status") == "published" and receipt["plan_sha256"] == plans["en"]["plan_sha256"],
+                 "French publication requires completed English publication")
+    return {"population": population, "plans": plans, "state_dir": state_dir,
+            "debate_id": debate_id, "work_id": work_id, "root": root}
+
+
+def verify_public_english_before_french(transaction: Mapping[str, Any], *, client=None) -> dict:
+    from wikidebia_corpus_build import sha256_file
+    from wikidebia_public_visibility import ENGLISH_VERIFIED, check_or_record
+
+    root, plans = transaction["root"], transaction["plans"]
+    report = check_or_record(
+        transaction["state_dir"], transaction["debate_id"], transaction["work_id"],
+        plans["en"], plans["fr"], release_copy=root,
+        manifest_sha256=sha256_file(root / "manifest.json"),
+        report_filename="public-english-before-french.json",
+        selected_safety_plan=plans["safety"], english_only=True, client=client,
+    )
+    _require(report["status"] == ENGLISH_VERIFIED
+             and report["english_pages_verified"] == len(transaction["population"]["publication_ids"]["fr"]),
+             "English public verification incomplete; no French links may be written")
+    return report
