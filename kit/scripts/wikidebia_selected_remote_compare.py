@@ -27,7 +27,7 @@ from wikidebia_graph_extract import (
 from wikidebia_public_visibility import AnonymousMediaWiki, PublicVisibilityError
 from wikidebia_publish import sha_text
 from wikidebia_render import RenderError
-from wikidebia_selected_render import PREVIEW_DIR, PLAN_NAME, _verify_preview
+from wikidebia_selected_render import PREVIEW_DIR, PLAN_NAME, CANONICAL_PLAN, _verify_preview
 from wikidebia_translation_review import _assert_content_copy
 from wikidebia_translation_scope import APPLICATION_PATH, _digest
 
@@ -214,7 +214,8 @@ def compare_pages(applied: Path, preview: Path, plan: Mapping, normalization: Ma
         return record["pages"]["en"]["wiki"]
 
     def desired(row):
-        raw = (preview / row["path"]).read_bytes()
+        prefix = "output/" if plan.get("canonical_render") else ""
+        raw = (preview / (prefix + row["path"])).read_bytes()
         if hashlib.sha256(raw).hexdigest() != row["sha256"]:
             raise RenderError("Selected rendered page changed")
         return sha_text(raw.decode("utf-8"))
@@ -237,18 +238,23 @@ def compare_preview(project_root: Path, debate_id: str, work_id: str, confirm_pr
         workspace, meta = _load_workspace(project_root, debate_id, work_id)
         _assert_source_unchanged(project_root, debate_id, meta)
         source = _assert_content_copy(workspace, meta)
-        if meta.get("status") != "en_translation_applied":
+        if meta.get("status") not in {"en_translation_applied", "bilingual_rendered"}:
             raise RenderError("Selected comparison requires applied English locks")
-        applied, preview = workspace / "translated-copy", workspace / PREVIEW_DIR
+        canonical = meta.get("status") == "bilingual_rendered"
+        applied = workspace / "translated-copy"
+        preview = workspace / ("rendered-copy" if canonical else PREVIEW_DIR)
         assert_no_symlinks(applied)
         assert_no_symlinks(preview)
         applied_sha, preview_tree = full_tree_sha256(applied), full_tree_sha256(preview)
-        plan = load_json(preview / PLAN_NAME)
-        if (applied_sha != (meta.get("translated_copy") or {}).get("tree_sha256")
+        plan = load_json(preview / (CANONICAL_PLAN if canonical else PLAN_NAME))
+        if (plan.get("canonical_render") is not canonical
+                or plan.get("applied_tree_sha256") != applied_sha
+                or canonical and preview_tree != (meta.get("rendered_copy") or {}).get("tree_sha256")
+                or applied_sha != (meta.get("translated_copy") or {}).get("tree_sha256")
                 or plan.get("preview_sha256") != confirm_preview_sha256
                 or plan.get("scope_receipt_sha256") != meta.get("translation_scope_receipt_sha256")):
             raise RenderError("Selected preview does not match the confirmed Work")
-        _verify_preview(project_root, applied, preview, confirm_preview_sha256)
+        _verify_preview(project_root, applied, preview, confirm_preview_sha256, canonical=canonical)
         normalization = verify_normalization(project_root, workspace, source, meta)
         if normalization["receipt_sha256"] != plan["french_normalization_receipt_sha256"]:
             raise RenderError("French normalization changed since preview")
@@ -264,6 +270,7 @@ def compare_preview(project_root: Path, debate_id: str, work_id: str, confirm_pr
         receipt = {"schema": SCHEMA, "debate_id": debate_id, "work_id": work_id,
                    "scope_receipt_sha256": plan["scope_receipt_sha256"],
                    "preview_sha256": confirm_preview_sha256, "preview_tree_sha256": preview_tree,
+                   "canonical_render": canonical,
                    "applied_tree_sha256": applied_sha, "checked_at": now_iso(),
                    "actions": actions, "blocked_actions": blocked,
                    "status": "review_required" if blocked else "comparison_complete",
