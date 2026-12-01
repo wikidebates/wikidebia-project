@@ -3311,6 +3311,8 @@ def apply_review(project_root: Path, debate_id: str, work_id: str, confirm_revie
     source = _assert_content_copy(workspace, meta)
     from wikidebia_translation_scope import verify_draft_scope, verify_selected_final_binding, RelevanceError
     review = load_json(workspace / "reviews/en/translation_review.json", "revue anglaise")
+    if review.get("status") != "approved" or review.get("review_sha256") != translation_review_sha256(review):
+        raise TranslationReviewError("La revue anglaise n’est pas finalisée ou son empreinte est invalide")
     try:
         selection = verify_draft_scope(project_root, workspace, meta, source, review)
         if selection is not None:
@@ -3318,8 +3320,6 @@ def apply_review(project_root: Path, debate_id: str, work_id: str, confirm_revie
             verify_selected_final_binding(review, selection, registry, vocabulary, source)
     except (RelevanceError, OSError, KeyError, TypeError) as exc:
         raise TranslationReviewError(str(exc)) from exc
-    if review.get("status") != "approved" or review.get("review_sha256") != translation_review_sha256(review):
-        raise TranslationReviewError("La revue anglaise n’est pas finalisée ou son empreinte est invalide")
     if confirm_review_sha256 != review.get("review_sha256"):
         raise TranslationReviewError("L’empreinte confirmée ne correspond pas à la revue anglaise")
     if review.get("prepared_content_reviewed_copy_sha256") != full_tree_sha256(source):
