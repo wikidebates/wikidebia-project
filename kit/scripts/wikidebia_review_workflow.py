@@ -2379,8 +2379,7 @@ def _mechanical_advance(
             # revisions. Never use it to initiate publication of the debate.
             if not state.get("french_graph_publication") or not state.get("french_content_publication"):
                 from wikidebia_translation_scope import SCOPE_PATH
-                workspace, _ = _current_workspace_meta(project_root, state)
-                scope_path = workspace / SCOPE_PATH
+                scope_path = _workspace_path(project_root, debate_id, str(state["work_id"])) / SCOPE_PATH
                 if scope_path.is_file() and load_json(scope_path, "périmètre").get("scope") == "standalone":
                     raise WorkflowError("Traduction autonome : rattacher les checkpoints français existants sans les republier")
             if not state.get("french_graph_publication"):
