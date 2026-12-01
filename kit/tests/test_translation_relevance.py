@@ -691,7 +691,8 @@ def test_real_preparation_worklist_and_unit_packet_use_selected_scope(tmp_path, 
     listing = worklist.build_worklist(tmp_path, "test", "WORK-TEST")
     assert listing["counts"]["arguments_total"] == 3
     assert listing["finalization_supported"] is True
-    assert listing["application_supported"] is False
+    assert listing["application_supported"] is True
+    assert listing["canonical_render_supported"] is False
     unit = draft["review_units"][0]["id"]
     payload = packet.build_packet(tmp_path, "test", "WORK-TEST", unit)
     assert {r["id"] for r in payload["arguments"]} == {"A", "B", "D"}
@@ -700,7 +701,7 @@ def test_real_preparation_worklist_and_unit_packet_use_selected_scope(tmp_path, 
     finalized_meta = load_workspace()[1]
     finalized_meta["status"] = "en_translation_review_finalized"
     write_json(workspace / "workspace.json", finalized_meta)
-    with pytest.raises(translation.TranslationReviewError, match="application et publication sélectives"):
+    with pytest.raises(translation.TranslationReviewError, match="pas finalisée"):
         translation.apply_review(tmp_path, "test", "WORK-TEST", "0" * 64)
     forged = deepcopy(draft)
     forged["arguments"].append({"id": "E"})
@@ -808,3 +809,33 @@ def test_selected_final_scope_includes_labels_of_reused_parent_and_hashes():
     with pytest.raises(RelevanceError, match="outside selected"):
         scope.assert_selected_documentary_usages([{"usage": [{"page_id": "E"}]}], receipt)
     scope.assert_selected_documentary_usages([{"usage": [{"page_id": "A"}, {"page_id": "test"}]}], receipt)
+
+
+def test_selected_interlanguage_preparation_preserves_existing_links():
+    from wikidebia_translation_scope import prepare_interlanguage
+    record = {"interlanguage": {"target_title": "Existing", "status": "verified", "verified_at": "2026-11-30"}}
+    original = deepcopy(record)
+    prepare_interlanguage(record, "Existing")
+    assert record == original
+    with pytest.raises(RelevanceError, match="conflicts"):
+        prepare_interlanguage(record, "Other title")
+    assert record == original
+    pending = {"interlanguage": {"target_title": None, "status": "pending"}}
+    prepare_interlanguage(pending, "New title")
+    assert pending["interlanguage"] == {"target_title": "New title", "status": "ready"}
+
+
+def test_english_graph_view_is_ephemeral_and_uses_relocated_relations():
+    from wikidebia_translation_scope import english_graph_view
+    inputs = fixture()
+    before = deepcopy(inputs)
+    review = review_for(inputs)
+    omit(review, "O3", "O4")
+    review["relocations"]["O5"] = {"parent_occurrence_id": "O1", "reason": "Independent justification"}
+    candidate = preview(*inputs, review)
+    view = english_graph_view(inputs[0], candidate["target_graph"])
+    assert {row["id"] for row in view["graph"]["nodes"]} == {"A", "B", "D", "E"}
+    assert ("A", "D", "justification") in {
+        (r["parent_node_id"], r["child_node_id"], r["relation"]) for r in view["graph"]["edges"]}
+    assert "C" not in {r["node_id"] for r in view["graph"]["occurrences"]}
+    assert inputs == before
