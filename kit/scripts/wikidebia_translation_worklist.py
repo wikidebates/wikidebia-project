@@ -202,22 +202,23 @@ def build_worklist(project_root: Path, debate_id: str, work_id: str) -> dict[str
                     "current_sha256": current_hash,
                 }
 
-    debate_translation = review.get("debate") or {}
-    debate_reasons, debate_prepared, debate_current = _source_reason(
-        debate_translation.get("french"),
-        metadata_lock.get("debate") or {},
-        content_lock.get("debate") or {},
-    )
-    if debate_translation.get("status") != "approved":
-        debate_reasons.append("translation_not_approved")
-    debate_row = (
-        {
-            "reasons": list(dict.fromkeys(debate_reasons)),
-            "prepared_source_sha256": debate_prepared,
-            "current_source_sha256": debate_current,
-        }
-        if debate_reasons else None
-    )
+    standalone = selection is not None and selection["scope"] == "standalone"
+    debate_row = None
+    if not standalone:
+        debate_translation = review.get("debate") or {}
+        debate_reasons, debate_prepared, debate_current = _source_reason(
+            debate_translation.get("french"),
+            metadata_lock.get("debate") or {},
+            content_lock.get("debate") or {},
+        )
+        if debate_translation.get("status") != "approved":
+            debate_reasons.append("translation_not_approved")
+        if debate_reasons:
+            debate_row = {
+                "reasons": list(dict.fromkeys(debate_reasons)),
+                "prepared_source_sha256": debate_prepared,
+                "current_source_sha256": debate_current,
+            }
 
     unit_rows: list[dict[str, Any]] = []
     known_unit_pages: set[str] = set()
@@ -300,7 +301,10 @@ def build_worklist(project_root: Path, debate_id: str, work_id: str) -> dict[str
         "current_content_reviewed_copy_sha256": (meta.get("content_reviewed_copy") or {}).get("tree_sha256"),
         "complete": complete,
         **({"selective_draft_complete": complete,
-            "finalization_supported": True, "application_supported": True, "canonical_render_supported": True, "publication_supported": True,
+            "finalization_supported": True, "application_supported": not standalone,
+            "canonical_render_supported": not standalone, "publication_supported": not standalone,
+            **({"review_mode": "standalone", "standalone_page_ids": selection["preview"]["standalone_page_ids"]}
+               if standalone else {}),
             "publication_requires_paired_authorization": True,
             "translation_scope_receipt_sha256": selection["receipt_sha256"]} if selection else {}),
         "counts": {
