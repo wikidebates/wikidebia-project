@@ -1557,7 +1557,8 @@ def publish_final_release(
             if (original.get("report_sha256") != _canonical(original, "report_sha256")
                     or original.get("report_sha256") != existing["public_visibility_report_sha256"]
                     or original.get("status") != PUBLIC_VERIFIED
-                    or original.get("public_debate_url") != existing.get("public_debate_url")):
+                    or original.get("public_debate_url") != existing.get("public_debate_url")
+                    or original.get("public_argument_urls") != existing.get("public_argument_urls")):
                 raise FinalPublicationError("Preuve publique initiale incompatible avec le reçu final", remote_execution_started=True)
         report = check_or_record(
             state_dir, debate_id, work_id,
@@ -1575,7 +1576,9 @@ def publish_final_release(
                    else "voir public-visibility-report.json"),
                 remote_execution_started=True,
             )
-        if existing.get("public_visibility_report_sha256") and existing.get("public_debate_url") != report.get("public_debate_url"):
+        if existing.get("public_visibility_report_sha256") and (
+                existing.get("public_debate_url") != report.get("public_debate_url")
+                or existing.get("public_argument_urls") != report.get("public_argument_urls")):
             raise FinalPublicationError("URL du débat public incompatible avec le reçu historique", remote_execution_started=True)
         return existing
 
@@ -1728,6 +1731,9 @@ def publish_final_release(
             "status": "published",
             "public_visibility_status": PUBLIC_VERIFIED,
             "public_debate_url": public_report["public_debate_url"],
+            **({"publication_scope": "standalone",
+                "public_argument_urls": public_report["public_argument_urls"]}
+               if public_report.get("publication_scope") == "standalone" else {}),
             "public_visibility_report_sha256": public_report["report_sha256"],
             "public_english_pages_checked": public_report["english_pages_checked"],
             "public_english_pages_verified": public_report["english_pages_verified"],
