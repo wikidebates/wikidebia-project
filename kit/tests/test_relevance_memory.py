@@ -144,3 +144,42 @@ def test_unconfirmed_review_cannot_enter_memory(tmp_path):
     with pytest.raises(RelevanceError, match="sealed"):
         remember(tmp_path, inputs, receipt)
     assert not (tmp_path / ".state").exists()
+
+
+def test_seal_and_new_work_handoff_reuse_memory_without_touching_edited_draft(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    import wikidebia_translation_scope as scope
+    from wikidebia_corpus_build import load_json, write_json
+
+    inputs, normalization, review = _scope_fixture()
+    workspace = tmp_path / "first"
+    workspace.mkdir()
+    meta = {"status": "fr_content_applied", "debate_id": "test", "work_id": "WORK-TEST"}
+    monkeypatch.setattr(scope, "_validated_inputs",
+                        lambda *args: (workspace, meta, inputs, normalization))
+    monkeypatch.setattr(scope, "exclusive_lock", lambda *args: nullcontext())
+    omit(review, "O6")
+    scope.seal_scope(tmp_path, "test", "WORK-TEST", review,
+                     preview(*inputs, review)["preview_sha256"])
+
+    inputs = deepcopy(inputs)
+    inputs[1]["work_id"] = inputs[2]["work_id"] = "WORK-NEXT"
+    normalization = {**normalization, "work_id": "WORK-NEXT"}
+    workspace = tmp_path / "second"
+    workspace.mkdir()
+    meta = {"status": "fr_content_applied", "debate_id": "test", "work_id": "WORK-NEXT"}
+    handoff = scope.prepare_scope_handoff(tmp_path, "test", "WORK-NEXT")
+    assert handoff["status"] == "review_required"
+    report = load_json(tmp_path / handoff["memory_hints_path"])
+    assert report["prefilled_new_draft"]
+    draft_path = workspace / scope.REVIEW_PATH
+    draft = load_json(draft_path)
+    assert draft["occurrences"] == review["occurrences"]
+    assert not draft["reviewed_all"]
+    assert meta.get(scope.REQUIRED_MARKER)
+    assert not meta.get(scope.SCOPE_MARKER)
+    draft["occurrences"] = {}
+    write_json(draft_path, draft)
+    assert scope.prepare_scope_handoff(tmp_path, "test", "WORK-NEXT") == handoff
+    assert load_json(draft_path) == draft
+    assert load_json(tmp_path / handoff["memory_hints_path"]) == report
