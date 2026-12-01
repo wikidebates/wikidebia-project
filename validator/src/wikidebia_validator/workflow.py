@@ -111,7 +111,9 @@ def validate_workflow(ctx: PackageContext, previous_status: str | None = None) -
         )
         if lang == "en" and selection is not None:
             language_nodes = [n for n in nodes if n.get("id") in selection["translated"]]
-        expected_ids = {(registry.get("debate") or {}).get("id")} | {n.get("id") for n in language_nodes}
+        expected_ids = {n.get("id") for n in language_nodes}
+        if not (lang == "en" and selection and selection.get("standalone")):
+            expected_ids.add((registry.get("debate") or {}).get("id"))
         lang_pages = {p.get("page_id"): p for p in pages if p.get("language") == lang}
         if lang == "en" and selection is not None and set(lang_pages) - expected_ids:
             ctx.report.error("WDV-WF-001", "Pages anglaises hors périmètre", details={"page_ids": sorted(set(lang_pages) - expected_ids)})
@@ -130,7 +132,8 @@ def validate_workflow(ctx: PackageContext, previous_status: str | None = None) -
 
     if state_at_least(status, "fr_debate_validated") and not english_deferred:
         debate_en = ((((registry.get("debate") or {}).get("pages") or {}).get("en") or {}))
-        if debate_en.get("title_status") != "locked" or not debate_en.get("canonical_title"):
+        if not (selection and selection.get("standalone")) and (
+                debate_en.get("title_status") != "locked" or not debate_en.get("canonical_title")):
             ctx.report.error("WDV-WF-005", "Le titre anglais du débat doit être verrouillé avant la création des pages françaises", path=ctx.core_paths()["registry"])
         for n in nodes:
             if selection is not None and n.get("id") not in selection["selected"]:
