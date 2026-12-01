@@ -142,7 +142,6 @@ def validate_render_preview(ctx: PackageContext, root: Path, *, canonical=False,
     application = ctx.load_json(APPLICATION_PATH, required=True)
     scope = ctx.load_json(SCOPE_PATH, required=True)
     standalone = scope["scope"] == "standalone"
-    _require(not standalone or not canonical, "standalone canonical release is not enabled")
     graph = ctx.load_json(TARGET_GRAPH_PATH, required=True)["graph"]
     review = ctx.load_json("reviews/en/translation_review.json", required=True)
     normalization = ctx.load_json("reviews/fr/translation_normalization_receipt.json", required=True)
@@ -179,9 +178,9 @@ def validate_render_preview(ctx: PackageContext, root: Path, *, canonical=False,
     selected = set(application["selected_page_ids"])
     translated = set(application["translated_page_ids"])
     reused = set(application["reused_page_ids"])
-    french_titles = {} if standalone else {"debate": registry["debate"]["pages"]["fr"]["canonical_title"]}
+    french_titles = {} if standalone and not canonical else {"debate": registry["debate"]["pages"]["fr"]["canonical_title"]}
     french_titles.update({nid: n["fr"]["canonical_title"] for nid,n in nodes.items()
-                          if not standalone or nid in selected})
+                          if not standalone or canonical or nid in selected})
     english_titles = {} if standalone else {"debate": registry["debate"]["pages"]["en"]["canonical_title"]}
     english_titles.update({nid: nodes[nid]["en"]["canonical_title"] for nid in selected})
     if standalone:
@@ -271,7 +270,7 @@ def validate_render_preview(ctx: PackageContext, root: Path, *, canonical=False,
                   for p in (root / base).rglob("*") if p.is_file()} | {CANONICAL_RENDER_PATH}
         _require(actual == expected_files, "extra or missing canonical selected render files")
         _require(lock["page_count"] == len(expected)
-                 and lock["french_interlanguage_links"] == 1 + len(selected)
+                 and lock["french_interlanguage_links"] == int(not standalone) + len(selected)
                  and lock["english_interlanguage_links"] == 0
                  and lock["reused_existing_english_pages"] == len(reused),
                  "canonical render counts differ from selected scope")
