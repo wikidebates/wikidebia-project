@@ -117,8 +117,9 @@ def _validated_entry(path: Path, kind: str, key: str) -> dict:
 def remember(project_root: Path, inputs: tuple, receipt: Mapping) -> int:
     """Called only after binding the scope to the verified French Work.
 
-    Persist explicit decisions only. A deferred debate or an excluded occurrence
-    does not create an intrinsic exclusion of any argument.
+    Persist explicit decisions and default inclusion of retained pages/placements.
+    A deferred debate or excluded occurrence never creates an intrinsic exclusion
+    of an argument. A later default inclusion conflicts with an older exclusion.
     """
     review = receipt["review"]
     candidate = preview(*inputs, review)
@@ -133,7 +134,12 @@ def remember(project_root: Path, inputs: tuple, receipt: Mapping) -> int:
         raise RelevanceError("Only a sealed, confirmed relevance review can enter memory")
     keys = fingerprints(*inputs)
     decisions = {"debate": {review["debate_id"]: review["debate"]},
-                 "pages": review["pages"], "occurrences": review["occurrences"]}
+                 "pages": dict(review["pages"]), "occurrences": dict(review["occurrences"])}
+    if candidate["status"] != "deferred":
+        for kind, retained in (("pages", "selected_page_ids"),
+                               ("occurrences", "selected_occurrence_ids")):
+            for local_id in candidate[retained]:
+                decisions[kind].setdefault(local_id, {"decision": "include"})
     added = 0
     for kind in KINDS:
         for local_id, decision in decisions[kind].items():
@@ -203,7 +209,8 @@ def seed_review(review: dict, memory_hints: dict, inputs: tuple) -> dict:
     if draft["debate"]["decision"] != "exclude":
         for kind in ("pages", "occurrences"):
             for local_id, row in matches[kind].items():
-                draft[kind][local_id] = deepcopy(row["decision"])
+                if row["decision"] != {"decision": "include"}:
+                    draft[kind][local_id] = deepcopy(row["decision"])
     probe = {**draft, "reviewed_all": True}
     if preview(*inputs, probe)["status"] not in {"candidate", "deferred"}:
         return deepcopy(review)
