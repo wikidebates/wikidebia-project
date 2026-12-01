@@ -302,7 +302,8 @@ def build_worklist(project_root: Path, debate_id: str, work_id: str) -> dict[str
         "complete": complete,
         **({"selective_draft_complete": complete,
             "finalization_supported": True, "application_supported": True,
-            "canonical_render_supported": not standalone, "publication_supported": not standalone,
+            "canonical_render_supported": not standalone or bool(expected_ids),
+            "publication_supported": not standalone or bool(expected_ids),
             **({"review_mode": "standalone", "standalone_page_ids": selection["preview"]["standalone_page_ids"]}
                if standalone else {}),
             "publication_requires_paired_authorization": True,
