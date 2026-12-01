@@ -2,8 +2,8 @@
 
 This is a fail-closed bridge while selective rendering/publication is being
 implemented. A sealed exhaustive scope can use the existing translation path.
-Selective scopes support local drafting, finalization and application.
-Canonical rendering and publication remain fail-closed until their consumers support the target graph.
+Selective scopes support local drafting, finalization, application and canonical rendering.
+The local release and comparison use the same verified page population.
 """
 from __future__ import annotations
 
@@ -512,3 +512,113 @@ def english_graph_view(registry: Mapping[str, Any], target_graph: Mapping[str, A
     graph.pop("derived_counts", None)
     graph.pop("lifecycle", None)
     return result
+
+
+CANONICAL_RENDER_PATH = "data/en_selected_render.json"
+
+
+def publication_population(root: Path, manifest: Mapping[str, Any]) -> dict | None:
+    """Resolve the selected publication population from the sealed corpus.
+
+    This is a mechanical binding check, not a new editorial review and not
+    authorization to write. The normal independent corpus validator must still
+    be run by the release and planning callers.
+    """
+    control = (manifest.get("editorial_controls") or {}).get("translation_scope_application")
+    paths = (APPLICATION_PATH, TARGET_GRAPH_PATH, SOURCE_REGISTRY_PATH, SCOPE_PATH, CANONICAL_RENDER_PATH)
+    if control is None and not any((root / p).exists() or (root / p).is_symlink() for p in paths):
+        return None
+    if not isinstance(control, dict) or control.get("profile") != APPLICATION_PROFILE:
+        raise RelevanceError("Missing selected publication capability")
+    if any(not (root / p).is_file() or (root / p).is_symlink() for p in paths):
+        raise RelevanceError("Incomplete selected publication evidence")
+    application, target, original, scope, render = [_read(root / p) for p in paths]
+    registry = _read(root / "data/registre_debat.json")
+    lock = _read(root / "data/bilingual_render_lock.json")
+    debate_id = manifest["debate_id"]
+    graph = scope["preview"]["target_graph"]
+    graph_sha = _digest(graph)
+    if (scope.get("schema") != SCHEMA or scope.get("scope") != "selective"
+            or scope.get("receipt_sha256") != _digest({k:v for k,v in scope.items() if k != "receipt_sha256"})
+            or scope.get("publication_authorized") is not False
+            or application.get("publication_authorized") is not False
+            or render.get("publication_authorized") is not False
+            or not render.get("canonical_render")
+            or render.get("schema") != "wikidebia-selected-render-1.0"
+            or render.get("preview_sha256") != _digest({k:v for k,v in render.items() if k != "preview_sha256"})
+            or lock.get("selected_render_sha256") != render["preview_sha256"]
+            or lock.get("status") != "rendered_and_validated"
+            or application.get("source_registry_sha256") != _digest(original)
+            or target.get("graph") != graph or target.get("graph_sha256") != graph_sha
+            or not all(v == graph_sha for v in (control.get("target_graph_sha256"),
+                       application.get("target_graph_sha256"), render.get("target_graph_sha256"),
+                       lock.get("target_graph_sha256")))
+            or not all(v == scope["receipt_sha256"] for v in (control.get("receipt_sha256"),
+                       target.get("scope_receipt_sha256"), application.get("scope_receipt_sha256"),
+                       render.get("scope_receipt_sha256"), lock.get("translation_scope_receipt_sha256")))
+            or not all(v == debate_id for v in (scope.get("debate_id"), application.get("debate_id"),
+                       render.get("debate_id"), registry["debate"]["id"], original["debate"]["id"]))
+            or scope["work_id"] != application["work_id"] or scope["work_id"] != render["work_id"]
+            or application["review_sha256"] != render["review_sha256"]
+            or lock.get("translation_review_sha256") != render["review_sha256"]):
+        raise RelevanceError("Divergent selected publication evidence")
+    plan = scope["execution_plan"]
+    translated = set(plan["argument_translation_ids"])
+    reused = set(plan["reuse_existing_english_ids"])
+    omitted = set(plan["excluded_page_ids"])
+    selected = translated | reused
+    active = {r["id"] for r in registry["graph"]["nodes"] if r["status"] == "active"}
+    if (translated & reused or selected & omitted or active != selected | omitted
+            or selected != set(graph["node_ids"])
+            or registry["graph"]["edges"] != original["graph"]["edges"]
+            or registry["graph"]["occurrences"] != original["graph"]["occurrences"]
+            or any(application[key] != sorted(values) for key, values in (
+                ("selected_page_ids", selected), ("translated_page_ids", translated),
+                ("reused_page_ids", reused), ("omitted_page_ids", omitted)))):
+        raise RelevanceError("Inconsistent selected publication population")
+    expected = {("fr", pid) for pid in active | {debate_id}} | {("en", pid) for pid in translated | {debate_id}}
+    pages = {(r["language"], r["page_id"]): r for r in manifest.get("pages") or []}
+    rendered = {(r["language"], debate_id if r["page_id"] == "debate" else r["page_id"]): r
+                for r in render["pages"]}
+    if (set(pages) != expected or set(rendered) != expected
+            or len(pages) != len(manifest["pages"]) or len(rendered) != len(render["pages"])):
+        raise RelevanceError("Manifest differs from selected publication population")
+    from wikidebia_corpus_build import sha256_file
+    for key, page in pages.items():
+        row = rendered[key]
+        rel = "output/" + row["path"]
+        if (page["canonical_title"] != row["title"] or page["file_path"] != rel
+                or page["sha256"] != row["sha256"] or page["status"] != "validated"
+                or not (root / rel).is_file() or (root / rel).is_symlink()
+                or sha256_file(root / rel) != row["sha256"]):
+            raise RelevanceError("Manifest page differs from selected render: " + str(key))
+    obligations = {r["page_id"]: r for r in render["reused_page_obligations"]}
+    if set(obligations) != reused or len(obligations) != len(render["reused_page_obligations"]):
+        raise RelevanceError("Missing selected reused-page obligations")
+    return {
+        "scope_receipt_sha256": scope["receipt_sha256"],
+        "target_graph_sha256": graph_sha,
+        "selected_render_sha256": render["preview_sha256"],
+        "work_id": scope["work_id"],
+        "selected_ids": selected,
+        "translated_ids": translated,
+        "reused_ids": reused,
+        "omitted_ids": omitted,
+        "publication_ids": {"fr": selected | {debate_id}, "en": translated | {debate_id}},
+        "reused_page_obligations": obligations,
+    }
+
+
+def publication_binding(population: Mapping[str, Any]) -> dict:
+    """Portable identity included in the ordinary release and comparison evidence."""
+    return {
+        "scope_receipt_sha256": population["scope_receipt_sha256"],
+        "target_graph_sha256": population["target_graph_sha256"],
+        "selected_render_sha256": population["selected_render_sha256"],
+        "work_id": population["work_id"],
+        "publication_page_ids": {lang: sorted(ids) for lang, ids in population["publication_ids"].items()},
+        "reused_english_page_ids": sorted(population["reused_ids"]),
+        "omitted_page_ids": sorted(population["omitted_ids"]),
+        "implicit_retirements_authorized": False,
+        "remote_write_authorized": False,
+    }
