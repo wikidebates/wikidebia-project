@@ -487,7 +487,7 @@ def test_scope_persistence_is_idempotent_and_missing_receipt_fails_closed(tmp_pa
         scope.verify_scope(tmp_path, workspace, meta, workspace, normalization)
 
 
-def test_partial_scope_blocks_real_translation_before_live_or_documentary_work(tmp_path, monkeypatch):
+def test_deferred_scope_blocks_real_translation_before_live_or_documentary_work(tmp_path, monkeypatch):
     from contextlib import nullcontext
     import wikidebia_translation_scope as scope
     import wikidebia_translation_review as translation
@@ -509,10 +509,10 @@ def test_partial_scope_blocks_real_translation_before_live_or_documentary_work(t
     monkeypatch.setattr(translation, "verify_live_pages",
                         lambda *args, **kwargs: pytest.fail("No network before scope gate"))
     write_json(workspace / "reviews/en/translation_readiness.json", {"status": "ready_for_translation"})
-    omit(review, "O6")
+    review["debate"] = {"decision": "exclude", "reason": "Local controversy"}
     scope.seal_scope(tmp_path, "test", "WORK-TEST", review,
                      preview(*inputs, review)["preview_sha256"])
-    with pytest.raises(translation.TranslationReviewError, match="sélective pas encore activée"):
+    with pytest.raises(translation.TranslationReviewError, match="différé"):
         translation.prepare_review(tmp_path, "test", "WORK-TEST")
     assert not (workspace / "reviews/en/translation_review.json").exists()
     assert not (workspace / "data/sources_en_working.json").exists()
@@ -556,7 +556,7 @@ def test_scope_handoff_preserves_edited_review_and_requires_seal(tmp_path, monke
 
 @pytest.mark.parametrize("handoff,proceed", [
     ({"status": "review_required"}, False),
-    ({"status": "sealed", "scope": "selective"}, False),
+    ({"status": "sealed", "scope": "selective"}, True),
     ({"status": "sealed", "scope": "deferred"}, False),
     ({"status": "sealed", "scope": "exhaustive"}, True),
 ])
@@ -599,3 +599,188 @@ def test_workflow_without_relevance_option_preserves_legacy_path(tmp_path, monke
     monkeypatch.setattr(workflow, "_prepare_translation_package", lambda *args: calls.append("english"))
     assert workflow._mechanical_advance(tmp_path, state) == state
     assert calls == ["english"]
+
+
+def test_real_preparation_worklist_and_unit_packet_use_selected_scope(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    import wikidebia_translation_scope as scope
+    import wikidebia_translation_review as translation
+    import wikidebia_translation_source as source_module
+    import wikidebia_french_normalization as french
+    import wikidebia_translation_worklist as worklist
+    import wikidebia_translation_packet as packet
+    from wikidebia_corpus_build import load_json, write_json
+
+    inputs, normalization, _ = _scope_fixture()
+    normalization["pages"] = []
+    node = inputs[0]["graph"]["nodes"][2]
+    node["en"] = {"canonical_title": "Existing C", "title_status": "locked"}
+    node["pages"] = {"en": {"wiki": {"check_status": "equivalent_existing",
+                                     "decision": "reuse_existing"}}}
+    # This intentionally malformed quote on an excluded page must not be
+    # turned into a citation translation task.
+    inputs[2]["arguments"][-1]["citations"] = [{"text": "Excluded French quote"}]
+    vocabulary = {"entries": [
+        {"concept_id": "K1", "fr": "Commun", "usages": [
+            {"entity_type": "argument", "entity_id": "A"},
+            {"entity_type": "argument", "entity_id": "E"}]},
+        {"concept_id": "K2", "fr": "Local seulement", "usages": [
+            {"entity_type": "argument", "entity_id": "E"}]},
+        {"concept_id": "K3", "fr": "Débat", "usages": [
+            {"entity_type": "debate", "entity_id": "test"}]},
+        {"concept_id": "K4", "fr": "Réutilisé", "usages": [
+            {"entity_type": "argument", "entity_id": "C"}]},
+    ]}
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    source = workspace / "content-reviewed-copy"
+    meta = {"status": "fr_content_applied", "debate_id": "test", "work_id": "WORK-TEST",
+            "boundaries": {}, "content_reviewed_copy": {"tree_sha256": normalization["french_source_tree_sha256"]}}
+    def load_workspace(*args):
+        path = workspace / "workspace.json"
+        return workspace, load_json(path) if path.exists() else meta
+    monkeypatch.setattr(scope, "_validated_inputs",
+                        lambda *args: (workspace, meta, inputs, normalization))
+    monkeypatch.setattr(scope, "exclusive_lock", lambda *args: nullcontext())
+    for module in (translation, worklist, packet):
+        monkeypatch.setattr(module, "_source_snapshot", lambda source: (*inputs, vocabulary))
+        monkeypatch.setattr(module, "_load_workspace", load_workspace)
+        monkeypatch.setattr(module, "_assert_content_copy", lambda *args: source)
+    monkeypatch.setattr(translation, "_assert_source_unchanged", lambda *args: None)
+    monkeypatch.setattr(translation, "verify_normalization", lambda *args: normalization)
+    monkeypatch.setattr(french, "verify_normalization", lambda *args: normalization)
+    monkeypatch.setattr(translation, "verify_live_pages", lambda *args, **kwargs: None)
+    for module in (worklist, packet):
+        monkeypatch.setattr(module, "verify_bound_normalization", lambda *args: None)
+    labels = [
+        {"id": "root:" + row["id"], "source_page_id": "debate", "target_node_id": row["node_id"],
+         "relation": row["branch"], "source_text": "Root " + row["node_id"]}
+        for row in inputs[0]["graph"]["occurrences"] if row["parent_occurrence_id"] is None
+    ] + [
+        {"id": "edge:" + row["id"], "source_page_id": row["parent_node_id"],
+         "target_node_id": row["child_node_id"], "relation": row["relation"],
+         "source_text": "Edge " + row["child_node_id"]}
+        for row in inputs[0]["graph"]["edges"]
+    ]
+    monkeypatch.setattr(source_module, "relation_labels_from_source", lambda *args: labels)
+    write_json(source / "data/sources.json", {"sources": []})
+    write_json(workspace / "reviews/en/translation_readiness.json", {
+        "status": "ready_for_translation", "items": [
+            {"entity_type": "argument", "entity_id": nid} for nid in "ABCDE"]})
+    review = review_for(inputs)
+    omit(review, "O6")
+    receipt = scope.seal_scope(tmp_path, "test", "WORK-TEST", review,
+                               preview(*inputs, review)["preview_sha256"])
+    before = deepcopy(inputs)
+    result = translation.prepare_review(tmp_path, "test", "WORK-TEST")
+    assert result["selective_draft_only"]
+    assert result["arguments"] == 3 and result["excluded_arguments"] == 1
+    draft_path = workspace / "reviews/en/translation_review.json"
+    draft = load_json(draft_path)
+    assert [r["id"] for r in draft["arguments"]] == ["A", "B", "D"]
+    assert [r["concept_id"] for r in draft["vocabulary"]] == ["K1", "K3"]
+    assert draft["vocabulary"][0]["usages"] == [{"entity_type": "argument", "entity_id": "A"}]
+    assert "edge:E4" not in {r["id"] for r in draft["relation_labels"]}
+    assert "Excluded French quote" not in json.dumps(draft)
+    assert draft["translation_scope_receipt_sha256"] == receipt["receipt_sha256"]
+    assert inputs == before
+    readiness = load_json(workspace / "reviews/en/translation_readiness.json")
+    assert readiness["items"][-1]["translation_status"] == "excluded_by_translation_scope"
+    assert readiness["items"][2]["translation_status"] == "reuse_existing_english_page"
+    assert translation.prepare_review(tmp_path, "test", "WORK-TEST")["idempotent"]
+    listing = worklist.build_worklist(tmp_path, "test", "WORK-TEST")
+    assert listing["counts"]["arguments_total"] == 3
+    assert listing["finalization_supported"] is False
+    unit = draft["review_units"][0]["id"]
+    payload = packet.build_packet(tmp_path, "test", "WORK-TEST", unit)
+    assert {r["id"] for r in payload["arguments"]} == {"A", "B", "D"}
+    assert "Excluded French quote" not in json.dumps(payload)
+    assert [r["concept_id"] for r in payload["vocabulary"]] == ["K1"]
+    with pytest.raises(translation.TranslationReviewError, match="finalisation sélective"):
+        translation.finalize_review(tmp_path, "test", "WORK-TEST")
+    forged = deepcopy(draft)
+    forged["arguments"].append({"id": "E"})
+    write_json(draft_path, forged)
+    with pytest.raises(RelevanceError, match="arguments differ"):
+        worklist.build_worklist(tmp_path, "test", "WORK-TEST")
+
+
+def test_quote_snapshot_and_resolver_omit_unselected_pages(tmp_path, monkeypatch):
+    import wikidebia_quote_bridge as bridge
+    import wikidebia_quote_auto as auto
+    import wikidebia_translation_scope as scope
+    from wikidebia_corpus_build import write_json, sha256_file
+
+    inputs, normalization, _ = _scope_fixture()
+    registry, metadata, content = inputs
+    content["status"] = "locked_for_translation_and_generation"
+    registry["graph"]["nodes"][2]["en"] = {"canonical_title": "Existing C", "title_status": "locked"}
+    registry["graph"]["nodes"][2]["pages"] = {"en": {"wiki": {
+        "check_status": "equivalent_existing", "decision": "reuse_existing"}}}
+    source = tmp_path / "workspace" / "content-reviewed-copy"
+    workspace = source.parent
+    provenance = {"pages": []}
+    for row in content["arguments"]:
+        nid = row["id"]
+        path = source / f"imports/fr/{nid}.wiki"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"French {nid}", encoding="utf-8")
+        provenance["pages"].append({"kind": "argument", "page_id": nid,
+            "import_path": f"imports/fr/{nid}.wiki", "canonical_title": f"French {nid}",
+            "revision_id": 1, "sha256": sha256_file(path)})
+        row["citations"] = [{"id": nid + "-C01", "citation": "Quote " + nid,
+                             "source_template": "{{Citation}}", "source_parameters": [
+                                 {"name": "citation", "value": "Quote " + nid}]}]
+    write_json(source / "data/fr_content_lock.json", content)
+    write_json(source / "data/import_provenance.json", provenance)
+    review = review_for(inputs)
+    omit(review, "O6")
+    receipt = scope.build_receipt(inputs, normalization, "WORK-TEST", review,
+                                  preview(*inputs, review)["preview_sha256"])
+    monkeypatch.setattr(bridge, "_load_workspace", lambda *args: (workspace, {"status": "fr_content_applied"}))
+    monkeypatch.setattr(bridge, "_assert_source_unchanged", lambda *args: None)
+    monkeypatch.setattr(bridge, "_assert_content_copy", lambda *args: source)
+    monkeypatch.setattr(bridge, "_source_snapshot", lambda *args: (*inputs, {}))
+    monkeypatch.setattr(scope, "require_draft_scope", lambda *args: receipt)
+    before = deepcopy(inputs)
+    _, lock, items, owners = bridge.snapshot(tmp_path, "test", "WORK-TEST")
+    assert {i["id"] for i in items} == {"A-C01", "B-C01", "D-C01"}
+    assert lock == sha256_file(source / "data/fr_content_lock.json")
+    _, _, duplicates, _, eligible = bridge.duplicate_snapshot(tmp_path, "test", "WORK-TEST")
+    assert {i["id"] for i in duplicates} == {"A-C01", "B-C01", "C-C01", "D-C01"}
+    assert {i["id"] for i in eligible} == set(owners)
+    assert inputs == before
+    # Only the excluded source would have matched MIA. The resolver must
+    # short-circuit before opening any configured registry or sending requests.
+    monkeypatch.setattr(auto, "potential_mia_link", lambda item: item["id"] == "E-C01")
+    monkeypatch.setattr(auto, "_configured_registry", lambda *a, **k: pytest.fail("No quote lookup expected"))
+    assert auto.prepare_configured(tmp_path, "test", "WORK-TEST",
+                                   environ={"WIKIDEBIA_QUOTE_RESOLVER_STATE": "configured"}) is None
+
+
+def test_selective_workflow_prepares_local_draft_without_exhaustive_zip(tmp_path, monkeypatch):
+    import wikidebia_review_workflow as workflow
+    import wikidebia_quote_auto as auto
+    from wikidebia_corpus_build import write_json
+    workspace = tmp_path / "workspace"
+    state = {"debate_id": "test", "work_id": "WORK-TEST", "phase": "en_translation_review"}
+    scope_sha = "b" * 64
+    calls = []
+    def prepare(*args, **kwargs):
+        calls.append("draft")
+        write_json(workspace / "reviews/en/translation_review.json", {
+            "translation_scope_receipt_sha256": scope_sha, "arguments": [{"id": "A"}],
+            "review_units": [{"id": "U001"}]})
+        return {"scope_receipt_sha256": scope_sha}
+    monkeypatch.setattr(workflow, "_current_workspace_meta", lambda *args: (workspace, {}))
+    monkeypatch.setattr(workflow, "_save_workflow", lambda *args: None)
+    monkeypatch.setattr(workflow, "prepare_translation_review", prepare)
+    monkeypatch.setattr(auto, "prepare_configured", lambda *args: calls.append("quotes"))
+    monkeypatch.setattr(workflow, "create_review_package", lambda *a, **k: pytest.fail("No exhaustive ZIP"))
+    workflow._prepare_translation_package(tmp_path, state)
+    assert calls == ["draft", "quotes"]
+    assert state["selective_draft"]["arguments"] == 1
+    assert not state["selective_draft"]["publication_authorized"]
+    assert state["status"] == "blocked"
+    workflow._prepare_translation_package(tmp_path, state)
+    assert calls == ["draft", "quotes", "draft"]
