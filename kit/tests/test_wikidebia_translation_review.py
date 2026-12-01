@@ -1672,8 +1672,39 @@ def test_finalize_selective_review_with_real_french_locks_and_convergence(tmp_pa
     forged["review_sha256"] = translation.translation_review_sha256(forged)
     with pytest.raises(RelevanceValidationError, match="divergent finalized graph binding"):
         validate_finalized_scope(*inputs, receipt, forged)
-    complete_semantic_convergence(project, work_id)
-    with pytest.raises(translation.TranslationReviewError, match="application et publication sélectives"):
+    with pytest.raises(translation.TranslationReviewError, match="Deux passes"):
         translation.apply_review(project, "debat_test", work_id, result["review_sha256"])
+    complete_semantic_convergence(project, work_id)
+    applied = translation.apply_review(project, "debat_test", work_id, result["review_sha256"])
+    assert applied["selective_application"] and not applied["publication_authorized"]
+    target = workspace / "translated-copy"
+    assert target.is_dir()
     assert common.full_tree_sha256(source) == before
-    assert not (workspace / "translated-copy").exists()
+    for rel in ("data/fr_content_lock.json", "data/fr_page_metadata_lock.json", "data/keyword_vocabulary.json"):
+        assert (target / rel).read_bytes() == (source / rel).read_bytes()
+    source_nodes = {r["id"]: r for r in inputs[0]["graph"]["nodes"]}
+    target_registry = common.load_json(target / "data/registre_debat.json", "registry")
+    target_nodes = {r["id"]: r for r in target_registry["graph"]["nodes"]}
+    assert set(target_nodes) == set(source_nodes)
+    assert target_registry["graph"]["edges"] == inputs[0]["graph"]["edges"]
+    assert target_registry["graph"]["occurrences"] == inputs[0]["graph"]["occurrences"]
+    for omitted in preview["omitted_page_ids"]:
+        assert target_nodes[omitted] == source_nodes[omitted]
+    from wikidebia_validator.package import PackageContext
+    from wikidebia_validator.report import Report
+    from wikidebia_validator.translation_relevance import validate_applied_scope
+    def context():
+        return PackageContext(target, Report("test", str(target), ["bilingual"]))
+    assert validate_applied_scope(context())["status"] == "verified_selected_application"
+    assert translation.apply_review(project, "debat_test", work_id, result["review_sha256"])["idempotent"]
+    from wikidebia_render import render_workspace, RenderError
+    with pytest.raises(RenderError, match="rendu canonique"):
+        render_workspace(project, "debat_test", work_id, result["review_sha256"])
+    assert not (workspace / "rendered-copy").exists()
+    graph_path = target / scope.TARGET_GRAPH_PATH
+    stored_graph = common.load_json(graph_path, "graph")
+    stored_graph["graph"]["occurrences"][0]["branch"] = "invalid"
+    common.write_json(graph_path, stored_graph)
+    with pytest.raises(RelevanceValidationError, match="approved projection"):
+        validate_applied_scope(context())
+
