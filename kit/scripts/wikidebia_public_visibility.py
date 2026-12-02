@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import html
 from html.parser import HTMLParser
+from http.client import HTTPException
 import json
 import re
 import sys
@@ -131,8 +132,10 @@ class _RejectRedirect(HTTPRedirectHandler):
 class AnonymousMediaWiki:
     """Separate anonymous urllib opener; never imports an authenticated client."""
 
-    def __init__(self, *, timeout: float = 15.0):
+    def __init__(self, *, timeout: float = 15.0, defer_on_unavailable: bool = False):
         self.timeout = timeout
+        self.defer_on_unavailable = defer_on_unavailable
+        self.deferred_languages: dict[str, str] = {}
         self.opener = build_opener(_RejectRedirect)
         self.headers = {
             "User-Agent": "WikidebiaPublicVisibility/1.0 (anonymous read-only audit)",
@@ -142,8 +145,32 @@ class AnonymousMediaWiki:
         self._next_request = 0.0
         self._request_interval = 0.75
 
+    def _unavailable(self, language: str, reason: str, *, defer: bool = False) -> PublicUnavailable:
+        if self.defer_on_unavailable and defer:
+            # One transport failure is enough for an optional observation round.
+            # Do not keep connecting to this wiki or sleep through Retry-After.
+            # The other language and observations already acquired stay usable.
+            reason += " ; contrôle de ce wiki différé pour cet audit"
+            self.deferred_languages[language] = reason
+        return PublicUnavailable(reason)
+
+    def _http_unavailable(self, language: str, url: str, status: int, headers: Any) -> PublicUnavailable:
+        reason = f"HTTP {status}"
+        if self.defer_on_unavailable:
+            after = str(headers.get("Retry-After") or "").strip() if headers else ""
+            if status in {429, 503} and after:
+                reason += " (Retry-After : " + after[:80] + ")"
+        # Preserve the existing action API 403 -> REST fallback. A denied
+        # HTML or REST request, or a server-wide transport failure, need not
+        # be repeated for every page during a nonessential audit.
+        defer = (status == 429 or 500 <= status < 600 or status == 401
+                 or (status == 403 and urlsplit(url).path != "/w/api.php"))
+        return self._unavailable(language, reason, defer=defer)
+
     def _read(self, language: str, url: str) -> bytes:
         _verify_host(url, language)
+        if language in self.deferred_languages:
+            raise PublicUnavailable(self.deferred_languages[language])
         request = Request(url, headers=self.headers, method="GET")
         retries = 0
         while True:
@@ -158,25 +185,26 @@ class AnonymousMediaWiki:
                     if status == 404:
                         raise PublicMissing("HTTP 404")
                     if status != 200:
-                        raise PublicUnavailable(f"HTTP {status}")
+                        raise self._http_unavailable(language, url, status, getattr(response, "headers", None))
                     # Bounded read prevents pathological HTML/API replies.
                     data = response.read(8_000_001)
                     if len(data) > 8_000_000:
                         raise PublicUnavailable("Réponse publique trop volumineuse")
                     return data
             except HTTPError as exc:
-                if exc.code == 429 and retries < 4:
+                if exc.code == 429 and retries < 4 and not self.defer_on_unavailable:
                     delay = self._rate_limit_delay(exc.headers, retries)
                     exc.close()
                     retries += 1
                     self._request_interval = min(4.0, 2 * self._request_interval)
                     self._next_request = time.monotonic() + delay
                     continue
+                exc.close()
                 if exc.code in {404, 410}:
                     raise PublicMissing(f"HTTP {exc.code}") from exc
-                raise PublicUnavailable(f"HTTP {exc.code}") from exc
-            except (URLError, OSError, TimeoutError) as exc:
-                raise PublicUnavailable(f"Lecture HTTPS impossible : {exc}") from exc
+                raise self._http_unavailable(language, url, exc.code, exc.headers) from exc
+            except (URLError, OSError, HTTPException) as exc:
+                raise self._unavailable(language, f"Lecture HTTPS impossible : {exc}", defer=True) from exc
 
     @staticmethod
     def _rate_limit_delay(headers: Any, retries: int) -> float:
@@ -528,7 +556,10 @@ def verify_public_visibility(
     checkpoint_path: Path | None = None,
 ) -> dict[str, Any]:
     """Observe missing pages independently; preserve the dates of acquired proof."""
-    client = client if client is not None else AnonymousMediaWiki()
+    # The independent post-write audit is resumable and not a prerequisite
+    # for real writes. Keep the original retry policy for other callers such
+    # as mandatory French revision checks.
+    client = client if client is not None else AnonymousMediaWiki(timeout=10.0, defer_on_unavailable=True)
     english, french = _expected_pages(english_plan, french_plan, late_reuse, declared_reuse)
     checkpoint = _VisibilityCheckpoint(checkpoint_path, {
         "debate_id": debate_id, "work_id": work_id, "manifest_sha256": manifest_sha256,
@@ -700,6 +731,9 @@ def verify_public_visibility(
              for entries in checkpoint.observations.values() for entry in entries.values()]
     report["observations_from"] = min(dates).isoformat() if dates else None
     report["observations_to"] = max(dates).isoformat() if dates else None
+    deferred = getattr(client, "deferred_languages", {})
+    if isinstance(deferred, dict) and deferred:
+        report["network_deferred"] = dict(deferred)
     report["report_sha256"] = _sha_object(report)
     return report
 

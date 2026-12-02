@@ -667,3 +667,8 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 
 - Une panne du lecteur anonyme n'empêche plus la clôture ni l'installation locale après les deux reçus d'écriture valides. Le reçu conserve explicitement la visibilité non confirmée ; une anomalie réellement observée reste bloquante.
 - La reprise d'une clôture attestée ne refait plus un audit réseau. L'audit autonome reprend le contrôle incomplet dans un rapport distinct, sans altérer la preuve initiale ni rééditer les pages. `--fresh` redémarre volontairement les observations.
+
+## Continuité opérationnelle : audit public sans attente prolongée — 2 décembre 2026
+
+- Le contrôle public post-écriture et son audit autonome utilisent une politique de report par wiki : une limitation HTTP 429, une panne serveur ou de transport, ou un refus d'accès hors API ne déclenchent plus de tentatives répétitives et d'attentes exponentielles sur chaque page.
+- Les observations acquises et l'autre wiki restent utilisables. Le rapport indique les langues différées et le motif. Les lectures obligatoires conservent leurs vérifications, la validation HTTPS et le repli REST.
