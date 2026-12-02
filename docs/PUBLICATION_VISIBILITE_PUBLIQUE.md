@@ -13,6 +13,8 @@ Après les écritures anglaises et françaises, mais avant l'installation locale
 
 Les pages anglaises réutilisées tardivement sont comprises lorsqu'elles figurent dans le reçu de réutilisation. Les descendants exclus du plan ne sont pas inventés comme des publications.
 
+Les observations positives sont conservées sans expiration temporelle, tant que leur titre, révision, empreinte et date sont valides et que le Work, le plan, le manifeste et l'inventaire attendu n'ont pas changé. Une reprise ne relit que les observations manquantes ou invalides. Le rapport indique les dates extrêmes des observations et le nombre réutilisé : il atteste la visibilité aux dates observées, non l'état instantané de toutes les pages. Un contrôle initial réussi reste conservé à l'identique.
+
 ## Bilan obligatoire
 
 - « publié et vérifié » : la totalité des pages anglaises et des liens français sont vérifiés par lecture publique.
@@ -27,7 +29,7 @@ Le reçu final lie l'URL publique et l'empreinte du rapport. Une reprise de publ
 
     ./.venv/bin/python kit/scripts/wikidebia_public_visibility.py mon_debat --work-id EDIT-20261121-001 --project-root .
 
-Cette commande requiert les plans définitifs et l'accès HTTPS public. Elle ne publie rien et retourne un statut d'échec si toutes les vérifications ne réussissent pas.
+Cette commande requiert les plans définitifs et l'accès HTTPS public. Elle ne publie rien et retourne un statut d'échec si toutes les vérifications ne réussissent pas. Après un contrôle initial réussi, elle utilise un rapport de recontrôle distinct. L'option `--fresh` recommence volontairement un audit indépendant, même si un audit précédent n'était pas terminé.
 
 ## Limites
 

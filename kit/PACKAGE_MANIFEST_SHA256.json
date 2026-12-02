@@ -5,7 +5,7 @@
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
   "declared_file_count": 583,
-  "declared_test_count": 2317,
+  "declared_test_count": 2322,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -218,8 +218,8 @@
     },
     {
       "path": "CHANGELOG.md",
-      "size_bytes": 65372,
-      "sha256": "5547a2dd6576607087345d32084d850eccc657d3008bd0c03bedd7c96753cb12"
+      "size_bytes": 65860,
+      "sha256": "034fbcfc83c5459a7489f4124da6db83690ae96bb62164debbcf5eb32578e041"
     },
     {
       "path": "COMPATIBILITY.json",
@@ -433,8 +433,8 @@
     },
     {
       "path": "GUIDE_TRANSLATION_SOURCE_PRESERVATION.md",
-      "size_bytes": 6821,
-      "sha256": "df8a576953a9e275d7c8d499f3b5ccdcd6320d1b3f0b5d87c3db0aa499e1c174"
+      "size_bytes": 6998,
+      "sha256": "aa022619de0919ae33021d962ee2d88997307fd4eb412d7ed8d8d93d477a399c"
     },
     {
       "path": "GUIDE_TRANSLATION_TOKEN_BUDGET.md",
@@ -1183,8 +1183,8 @@
     },
     {
       "path": "TEST_REPORT.txt",
-      "size_bytes": 11260,
-      "sha256": "2e43afb32868e01129bb130393b209031d8673e7113a9df883ced6482ba6143b"
+      "size_bytes": 11568,
+      "sha256": "a57e733138f29eb0b604c86eab63e2afa4f0d22ae0001711799fdbfaecc19512"
     },
     {
       "path": "VERSIONS.json",
@@ -1928,8 +1928,8 @@
     },
     {
       "path": "scripts/wikidebia_public_visibility.py",
-      "size_bytes": 37203,
-      "sha256": "3272ab39d955191ad3166848942194748995430e5d58f3bdedaf6f5cc7ac2a39"
+      "size_bytes": 40368,
+      "sha256": "83ba3753d233560d2ce7bc9b28dfdbd4392efc2c691445dfe85923fa5d250b00"
     },
     {
       "path": "scripts/wikidebia_publish.py",
@@ -2398,8 +2398,8 @@
     },
     {
       "path": "tests/test_public_visibility_gate.py",
-      "size_bytes": 18695,
-      "sha256": "144eb7ae2bfbaaf6581bc6dba3bedf715dfa811d4b36d9cf31d6ff1632360003"
+      "size_bytes": 21464,
+      "sha256": "19669402045f4b9b2e3a6564a0bf2d01b0ceca247988827f3769bd5805401339"
     },
     {
       "path": "tests/test_publication_recovery_integration.py",

@@ -34,7 +34,6 @@ from wikidebia_graph_extract import iter_templates, normalize_key
 
 REPORT_SCHEMA = "wikidebia-public-visibility-report-1.0"
 CHECKPOINT_SCHEMA = "wikidebia-public-visibility-checkpoint-1.0"
-PUBLIC_OBSERVATION_LIFETIME = timedelta(hours=1)
 CHECKPOINT_FILENAME = "public-visibility-checkpoint.json"
 PUBLIC_DOMAINS = {"en": "en.wikidebates.org", "fr": "fr.wikidebates.org"}
 VERIFIED = "publié et vérifié"
@@ -370,7 +369,8 @@ def _html_links_to_english(document: _PublicDocument, source_url: str, expected_
     return False
 
 
-def _fresh_observation(entry: Any, title: str, now: datetime) -> bool:
+def _valid_observation(entry: Any, title: str, now: datetime) -> bool:
+    """A completed observation is historical evidence, not an expiring lease."""
     if (not isinstance(title, str) or not title or not isinstance(entry, dict) or entry.get("title") != title
             or type(entry.get("revision_id")) is not int or entry["revision_id"] <= 0
             or not re.fullmatch(r"[0-9a-f]{64}", str(entry.get("content_sha256") or ""))):
@@ -379,7 +379,7 @@ def _fresh_observation(entry: Any, title: str, now: datetime) -> bool:
         age = now - datetime.fromisoformat(entry["checked_at"])
     except (KeyError, TypeError, ValueError):
         return False
-    return timedelta() <= age <= PUBLIC_OBSERVATION_LIFETIME
+    return age >= timedelta()
 
 
 def _read_checkpoint(path: Path) -> dict[str, Any]:
@@ -404,7 +404,7 @@ def checkpoint_progress(state_dir: Path, expected_identity: Mapping[str, Any]) -
         return {"en": 0, "fr": 0}
     now = datetime.now(timezone.utc)
     return {
-        language: sum(_fresh_observation(entry, entry.get("title"), now)
+        language: sum(_valid_observation(entry, entry.get("title"), now)
                       for entry in observations[language].values() if isinstance(entry, dict))
         if isinstance(observations.get(language), dict) else 0
         for language in ("en", "fr")
@@ -427,18 +427,18 @@ class _VisibilityCheckpoint:
                 if isinstance(entries, dict):
                     self.observations[language] = {
                         key: entries[key] for key, title in titles.items()
-                        if _fresh_observation(entries.get(key), title, now)
+                        if _valid_observation(entries.get(key), title, now)
                     }
 
     def record(self, language: str, row: Mapping[str, str], public: Mapping[str, Any]) -> None:
-        if self.path is None:
-            return
         entry = {
             "title": row["title"], "revision_id": public["revision_id"],
             "content_sha256": _sha_text(public["text"]),
             "checked_at": datetime.now(timezone.utc).isoformat(),
         }
         self.observations[language][row["page_id"]] = entry
+        if self.path is None:
+            return
         checkpoint = {"schema": CHECKPOINT_SCHEMA, "identity": self.identity,
                       "observations": self.observations}
         checkpoint["checkpoint_sha256"] = _sha_object(checkpoint)
@@ -526,7 +526,7 @@ def verify_public_visibility(
     manifest_sha256: str = "",
     checkpoint_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Perform fresh independent observations; never infer visibility from writes."""
+    """Observe missing pages independently; preserve the dates of acquired proof."""
     client = client if client is not None else AnonymousMediaWiki()
     english, french = _expected_pages(english_plan, french_plan, late_reuse, declared_reuse)
     checkpoint = _VisibilityCheckpoint(checkpoint_path, {
@@ -545,6 +545,8 @@ def verify_public_visibility(
         "english_plan_sha256": english_plan.get("plan_sha256"),
         "french_plan_sha256": french_plan.get("plan_sha256"),
         "manifest_sha256": manifest_sha256,
+        "expected_pages_sha256": checkpoint.identity["expected_pages_sha256"],
+        "observations_reused": {language: len(entries) for language, entries in checkpoint.observations.items()},
         "public_debate_url": _public_url("en", debate["title"]),
         "public_debate_verified": False,
         "english_pages_expected": len(english),
@@ -672,13 +674,13 @@ def verify_public_visibility(
         for row in english:
             key = row["page_id"]
             fr = french[key]
-            if not _fresh_observation(checkpoint.observations["en"].get(key), row["title"], now):
+            if not _valid_observation(checkpoint.observations["en"].get(key), row["title"], now):
                 en_verified.remove(key)
                 report["english_pages_verified"] -= 1
-                record("english_page", row, "Observation publique périmée, à relire", missing=False)
-            if key not in en_verified or not _fresh_observation(checkpoint.observations["fr"].get(key), fr["title"], now):
+                record("english_page", row, "Observation publique invalide, à relire", missing=False)
+            if key not in en_verified or not _valid_observation(checkpoint.observations["fr"].get(key), fr["title"], now):
                 report["french_links_verified"] -= 1
-                record("french_link", fr, "Observation publique périmée, à relire", missing=False)
+                record("french_link", fr, "Observation publique invalide, à relire", missing=False)
         report["public_debate_verified"] = debate["page_id"] in en_verified
 
     if concrete_error:
@@ -692,6 +694,11 @@ def verify_public_visibility(
             report["status"] = UNCONFIRMED
         else:
             report["status"] = VERIFIED
+    # The report's creation date is not the date of every page observation.
+    dates = [datetime.fromisoformat(entry["checked_at"])
+             for entries in checkpoint.observations.values() for entry in entries.values()]
+    report["observations_from"] = min(dates).isoformat() if dates else None
+    report["observations_to"] = max(dates).isoformat() if dates else None
     report["report_sha256"] = _sha_object(report)
     return report
 
@@ -736,7 +743,29 @@ def check_or_record(
         except CorpusBuildError:
             previous = {}
         if previous.get("status") == VERIFIED:
-            checkpoint.unlink(missing_ok=True)
+            if report_filename == "public-visibility-recheck.json":
+                # Explicit rechecks begin a new round only after a completed
+                # round. An interrupted round still resumes its own checkpoint.
+                checkpoint.unlink(missing_ok=True)
+            else:
+                english, french = _expected_pages(english_plan, french_plan, late_reuse, declared_reuse)
+                expected_sha = _sha_object({"english": english, "french": french})
+                digest = previous.get("report_sha256")
+                if (digest and digest == _sha_object({key: value for key, value in previous.items()
+                                                     if key != "report_sha256"})
+                        and previous.get("schema") == REPORT_SCHEMA
+                        and previous.get("debate_id") == debate_id and previous.get("work_id") == work_id
+                        and previous.get("english_plan_sha256") == english_plan.get("plan_sha256")
+                        and previous.get("french_plan_sha256") == french_plan.get("plan_sha256")
+                        and previous.get("manifest_sha256") == manifest_sha256
+                        and previous.get("expected_pages_sha256") == expected_sha
+                        and previous.get("public_debate_verified") is True
+                        and not previous.get("issues")
+                        and previous.get("english_pages_verified") == previous.get("english_pages_expected") == len(english)
+                        and previous.get("french_links_verified") == previous.get("french_links_expected") == len(english)):
+                    # Preserve the exact initial report; a final receipt may
+                    # already refer to its digest.
+                    return previous
     report = verify_public_visibility(
         debate_id, work_id, english_plan, french_plan, late_reuse=late_reuse,
         manifest_sha256=manifest_sha256, client=client, declared_reuse=declared_reuse,
@@ -751,6 +780,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("debate_id")
     parser.add_argument("--work-id", required=True)
     parser.add_argument("--project-root", type=Path, default=Path.cwd())
+    parser.add_argument("--fresh", action="store_true", help="Nouvel audit public sans reprendre les observations précédentes")
     args = parser.parse_args(argv)
     root = args.project_root.expanduser().resolve()
     validate_debate_id(args.debate_id)
@@ -762,9 +792,22 @@ def main(argv: list[str] | None = None) -> int:
     manifest_path = root / ".state/editorial-workspaces" / args.debate_id / args.work_id / "release-copy/manifest.json"
     if not manifest_path.is_file():
         raise PublicVisibilityError("Manifeste de la release du Work introuvable")
+    # A standalone audit must not overwrite the initial proof of a completed
+    # publication. An unfinished initial audit remains resumable by default.
+    initial_path = state / "public-visibility-report.json"
+    initial_complete = False
+    if initial_path.is_file():
+        try:
+            initial_complete = load_json(initial_path).get("status") == VERIFIED
+        except CorpusBuildError:
+            pass
+    recheck = args.fresh or initial_complete or (state / "publication-receipt.json").is_file()
+    if args.fresh:
+        (state / "public-visibility-recheck-checkpoint.json").unlink(missing_ok=True)
     report = check_or_record(
         state, args.debate_id, args.work_id, en_plan, fr_plan,
         late_reuse=reuse, release_copy=manifest_path.parent, manifest_sha256=sha256_file(manifest_path),
+        report_filename="public-visibility-recheck.json" if recheck else "public-visibility-report.json",
     )
     print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
     return 0 if report["status"] == VERIFIED else 2
