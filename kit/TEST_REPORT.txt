@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.55 — rapport de tests
 
-Tests pytest : 2407 réussis
+Tests pytest : 2413 réussis
 Norme : 1.2.95
 Validateur : 0.4.113
 
@@ -111,3 +111,5 @@ Reprise documentaire incrémentale : cinq cas nouveaux sur la compatibilité des
 Un cas supplémentaire vérifie les compteurs résiduels et le diagnostic sans attente obligatoire hors Codex.
 
 Candidat : sept cas nouveaux pour les sources directes, le lot local, le rendu et la reprise de réservations sans producteur. Compteur à confirmer en CI ; aucune publication réelle.
+
+Candidat : six cas supplémentaires pour distinguer les répétitions héritées, les nouveaux doublons et les collisions publiques lors d'une reprise ; CI à confirmer. Aucune publication réelle.
