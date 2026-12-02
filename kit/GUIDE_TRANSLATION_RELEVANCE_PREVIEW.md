@@ -1080,3 +1080,22 @@ occurrence sortante. Seules des créations anglaises et des ajouts exacts de
 liens français sont proposés. L'aperçu reste privé, sans autorité de
 publication. L'étape suivante doit faire vérifier le rendu par le validateur
 indépendant et publier EN puis FR sous une autorisation du plan exact.
+
+## Validation indépendante du rendu autonome
+
+```sh
+./wikidebia translation-direct-review REQUEST_SHA256 --validate-render PREVIEW_SHA256
+```
+
+Cette commande reconstitue le rendu canonique depuis la revue finalisée et
+sa convergence, puis soumet un paquet borné au validateur indépendant, dans
+un processus isolé. Le paquet conserve les octets exacts de la source, du
+brouillon, de la revue, du rendu et, le cas échéant, de l'index historique
+de citations. Le validateur ne charge aucun code du kit. Il contrôle la
+population, les imports et leurs révisions, la conservation française hors
+lien interlangue, les valeurs anglaises approuvées, les citations et leurs
+preuves, l'audit d'unicité et les deux passes sémantiques. Il ne prétend pas
+revérifier les sources historiques ni établir la visibilité publique.
+Le paquet reste local, non installable comme corpus, et sans autorité de
+publication. Les contrôles distants frais restent obligatoires avant toute
+écriture sur le wiki.

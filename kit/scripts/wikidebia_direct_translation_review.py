@@ -425,6 +425,7 @@ def add_arguments(parser):
     modes.add_argument("--finalize", action="store_true")
     modes.add_argument("--convergence", metavar="FINALIZATION_ID")
     modes.add_argument("--render", metavar="FINALIZATION_ID")
+    modes.add_argument("--validate-render", metavar="PREVIEW_SHA256")
     modes.add_argument("--select-quote-evidence", nargs="+", type=Path)
     modes.add_argument("--collect-quote-index", type=Path, metavar="RESOLVER_ROOT")
     parser.add_argument("--method-family")
@@ -449,6 +450,9 @@ def run(root, args):
                 result = finalize(root, request)
             elif args.render is not None:
                 result = render_preview(root, request, args.render)
+            elif args.validate_render is not None:
+                from wikidebia_direct_translation_packet import build_packet
+                result = build_packet(root, request, args.validate_render)
             elif args.select_quote_evidence is not None:
                 result = select_quotes(root, request, args.select_quote_evidence)
             else:
