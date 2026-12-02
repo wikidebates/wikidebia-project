@@ -1645,3 +1645,67 @@ def test_finalization_lists_all_blocked_pages_and_citations_in_one_pass(tmp_path
     common.write_json(path, original)
     assert translation.finalize_review(project, "debat_test", work_id)["status"] == "en_translation_review_finalized"
     assert not report_path.exists()
+
+
+@pytest.mark.parametrize("case", ["debate_only", "mixed"])
+def test_documentary_failures_do_not_prevent_independent_argument_checks(tmp_path, case):
+    project, workspace, work_id = make_french_locked(tmp_path)
+    prepare_fixture_translation(project, "debat_test", work_id)
+    complete_translation_review(workspace)
+    path = workspace / "reviews/en/translation_review.json"
+    source_path = workspace / "data/sources_en_working.json"
+    review = common.load_json(path, "review")
+    sources = common.load_json(source_path, "sources")
+    original_review = path.read_bytes()
+    original_sources = source_path.read_bytes()
+    # This web reference is used only by Debate.
+    sources["sources"][2]["verification"]["authorship_verified"] = False
+    if case == "mixed":
+        # A separate reference used by just A0001 and A0003 is defective.
+        sources["sources"][0]["metadata"]["date"] = "2026-08-03"
+        for item in review["arguments"]:
+            if item["id"] in {"A0002", "A0004"}:
+                item["translation"]["sources"]["bibliography"] = []
+            if item["id"] == "A0003":
+                item["translation"]["status"] = "pending"
+    common.write_json(path, review)
+    common.write_json(source_path, sources)
+    before = path.read_bytes()
+    source_before = source_path.read_bytes()
+    with pytest.raises(translation.TranslationPagesIncomplete) as exc:
+        translation.finalize_review(project, "debat_test", work_id)
+    report = exc.value.report
+    assert report["scope"] == "individual_and_documentary_checks"
+    assert report["debate_error"]
+    assert {row["entity_id"] for row in report["documentary_blockers"]} == (
+        {"S10003"} if case == "debate_only" else {"S10001", "S10003"})
+    assert report["locally_ready"] == (
+        ["A0001", "A0002", "A0003", "A0004"] if case == "debate_only"
+        else ["A0002", "A0004"])
+    assert {row["page_id"] for row in report["blocked"]} == (
+        set() if case == "debate_only" else {"A0001", "A0003"})
+    assert not report["finalized"] and not report["publication_authorized"]
+    assert path.read_bytes() == before and source_path.read_bytes() == source_before
+    path.write_bytes(original_review)
+    source_path.write_bytes(original_sources)
+    assert translation.finalize_review(project, "debat_test", work_id)["status"] == "en_translation_review_finalized"
+
+
+def test_documentary_partition_excludes_both_sides_of_duplicate_key():
+    usage = [{"page_id": "debat_test", "language": "en", "role": "neutral_reference",
+              "documentary_scope": "broad_synthesis", "selection_reason": "This work provides a broad synthesis of the topic."}]
+    rows = [en_source("S10001", "bibliography", usage),
+            en_source("S10002", "bibliography", usage),
+            en_source("S10003", "bibliography", usage)]
+    for row in rows:
+        row["document_kind"] = "book"
+        row["metadata"]["link"] = None
+    rows[1]["deduplication_key"] = rows[0]["deduplication_key"]
+    data = {"schema": translation.EN_SOURCES_WORKING_SCHEMA, "debate_id": "debat_test", "sources": rows}
+    valid, by_source, findings = translation._partition_documentary_sources(data, "debat_test", set())
+    assert [row["id"] for row in valid] == ["S10003"]
+    assert set(by_source) == {"S10003"}
+    assert any(row["issue"] == "duplicate_source_key" and row["entity_id"] == "S10001, S10002" for row in findings)
+    rows[1]["id"] = rows[0]["id"]
+    with pytest.raises(translation.TranslationReviewError, match="Identifiant documentaire"):
+        translation._partition_documentary_sources(data, "debat_test", set())
