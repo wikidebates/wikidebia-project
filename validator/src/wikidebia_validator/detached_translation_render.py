@@ -473,7 +473,6 @@ def _page(ctx, source, fr_row, original, final, preview, sources, keywords, lock
              "detached rendered page identity or digest differs")
     _link_delta(preview["french_before_text"], preview["french_after_text"], title)
     en = _main(preview["english_text"], "Argument")
-    _require(preview["english_text"] == en.raw + "\n", "noncanonical detached English page bytes")
     pairs = []
     if final.get("argument_name"):
         _require(row["argument_name_outcome"] == "known_name" and row["argument_name"] == final["argument_name"]
@@ -501,7 +500,7 @@ def _page(ctx, source, fr_row, original, final, preview, sources, keywords, lock
             used.add((pid,sid))
         pairs.append((bucket,"".join(_reference(sources[sid]) for sid in ids)))
     pairs.extend([("sections",", ".join(final["sections"])),("keywords",", ".join(final["keywords"]))])
-    _require(en.params == [(k,_text(v)) for k,v in pairs if _text(v)],
+    _require(preview["english_text"] == _template("Argument", pairs) + "\n",
              "English render differs from exact approved fields or adds unselected content")
     _check_reference_language_and_typography(ctx,en,pid,"en")
     return used
@@ -535,6 +534,23 @@ def validate_packet(root: Path):
              and source_review["reviewed_all"] is True and source_review["standalone_scope_reviewed"] is True
              and _note(source_review["reviewer"],1) and len(source_review["pages"]) == len(pending),
              "detached source review incomplete")
+    payload = {k:deepcopy(v) for k,v in lock.items() if k not in
+               {"schema", "review", "publication_authorized", "translation_preparation_only", "source_sha256"}}
+    for entry in payload["vocabulary"]:
+        entry.update(kind=None, capitalization_policy=None)
+    _require(source_review.get("source_payload_sha256") == _hash(payload),
+             "detached source review fingerprint differs from reviewed population")
+    lexical = _index(source_review["vocabulary"], "fr")
+    policies = {"noun":"lowercase_common", "noun_phrase":"lowercase_common",
+                "proper_name":"canonical_proper_name", "acronym":"canonical_acronym"}
+    _require(set(lexical) == {row["fr"] for row in lock["vocabulary"]},
+             "detached lexical source review differs")
+    for entry in lock["vocabulary"]:
+        row = lexical[entry["fr"]]
+        _require(row.get("kind") == entry["kind"] and row.get("capitalization_policy") == entry["capitalization_policy"]
+                 and policies.get(row["kind"]) == row["capitalization_policy"]
+                 and row.get("lexical_form_reviewed") is True and _note(row.get("note"),1),
+                 "unreviewed detached source lexical form")
     for page,row,checked in zip(lock["pages"],pending,source_review["pages"]):
         _source_page(page,row,checked)
     values = _review(saved,lock,draft,working,review,convergence)
