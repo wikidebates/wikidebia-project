@@ -392,25 +392,40 @@ def test_withdrawal_refuses_unbound_or_implicit_decisions(change):
     assert selected==before
 
 
-def test_active_default_rejects_local_duplicate_ai_quotes_with_fresh_index(tmp_path):
-    """Keep the duplicated C/D source as an explicit negative fixture."""
+@pytest.mark.parametrize("inherited", [True, False])
+def test_active_default_distinguishes_inherited_and_new_local_duplicate_ai_quotes(tmp_path, inherited):
     from french_normalization_fixture import prepare_fixture_translation
     from test_wikidebia_translation_review import (
         make_french_locked, complete_translation_review, translation, common,
     )
-    project, workspace, work_id = make_french_locked(tmp_path, distinct_fourth_quote=False)
+    project, workspace, work_id = make_french_locked(tmp_path, distinct_fourth_quote=not inherited)
     prepare_fixture_translation(project, "debat_test", work_id)
     complete_translation_review(workspace)
     path = workspace / "reviews/en/translation_review.json"
+    if not inherited:
+        review = common.load_json(path)
+        rows = {r["id"]: r["translation"]["citations"][0] for r in review["arguments"]
+                if r["id"] in {"A0003", "A0004"}}
+        assert rows["A0003"]["source"]["citation"] != rows["A0004"]["source"]["citation"]
+        rows["A0004"]["translated_citation"] = rows["A0003"]["translated_citation"]
+        common.write_json(path, review)
     before = path.read_bytes()
     assert contract.ACTIVE is True
-    with pytest.raises(translation.TranslationReviewError, match="Doublons exacts"):
-        translation.finalize_review(project, "debat_test", work_id)
-    assert path.read_bytes() == before
+    if inherited:
+        result = translation.finalize_review(project, "debat_test", work_id)
+        assert result["status"] == "approved"
+    else:
+        with pytest.raises(translation.TranslationReviewError, match="Doublons exacts"):
+            translation.finalize_review(project, "debat_test", work_id)
+        assert path.read_bytes() == before
     report = common.load_json(workspace / "reports/en_quote_duplicate_audit.json")
-    assert report["status"] == "blocked_exact_duplicates"
     assert report["published_occurrences"] == 0
-    assert report["local_exact"]
+    if inherited:
+        assert report["status"] == "clear_exact_literal_scope"
+        assert not report["local_exact"] and report["inherited_local_exact"]
+    else:
+        assert report["status"] == "blocked_exact_duplicates"
+        assert report["local_exact"] and not report.get("inherited_local_exact")
 
 
 def test_thirty_exact_local_attestations_reused_without_new_review(tmp_path):
