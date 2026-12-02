@@ -265,7 +265,45 @@ def _commit_selection(project, debate_id, work_id, workspace, path, before, upda
                     or wf._sha256_file(local) != row[hash_key]
                     or wf._sha256_bytes(files[row["package_path"]]) != row[hash_key]):
                 fail("published_quote_selection_pending_package_baseline_changed")
-    if path.relative_to(workspace).as_posix() not in {row["target_path"] for row in manifest["editable_files"]}:
+    editable_paths = [row["target_path"] for row in manifest["editable_files"]]
+    context_paths = [row["target_path"] for row in manifest["context_files"]]
+    counts = dict(manifest["counts"])
+    scoped = wf.EN_PAGE_CORRECTION_PATH in editable_paths
+    projection = workspace / wf.EN_PAGE_CORRECTION_PATH
+    diagnostic = workspace / wf.PAGE_PREFLIGHT_REPORT
+    if scoped:
+        if (review_type != "en_translation_correction"
+                or path != workspace / wf.EN_REVIEW_PATH
+                or wf.EN_REVIEW_PATH in editable_paths
+                or wf.PAGE_PREFLIGHT_REPORT not in context_paths):
+            fail("published_quote_selection_pending_package_missing_draft")
+        prepared = wf.load_json(projection, "correction anglaise ciblée")
+        report = wf.load_json(diagnostic, "diagnostic des arguments anglais")
+        original = json.loads(before)
+        scope = wf._page_correction_ids(original, report)
+        if (scope is None or prepared.get("correction_base_sha256") != wf._sha256_file(path)
+                or path.read_bytes() != before
+                or prepared.get("arguments") != [row for row in original["arguments"] if row["id"] in scope]):
+            fail("published_quote_selection_pending_package_baseline_changed")
+        old_rows = {row["id"]: row for row in original["arguments"]}
+        new_rows = {row["id"]: row for row in updated["arguments"]}
+        if (len(new_rows) != len(updated["arguments"]) or set(new_rows) != set(old_rows)):
+            fail("published_quote_selection_pending_package_baseline_changed")
+        # A local withdrawal or selection can affect a previously ready
+        # argument. Include it in the next correction rather than silently
+        # inheriting its old diagnostic or forcing the complete review again.
+        changed_ready = [pid for pid in report["locally_ready"] if old_rows[pid] != new_rows[pid]]
+        if changed_ready:
+            changed = set(changed_ready)
+            report["locally_ready"] = [pid for pid in report["locally_ready"] if pid not in changed]
+            report["blocked"].extend({
+                "page_id": pid,
+                "error": "Sélection documentaire modifiée localement ; contrôler les nouvelles valeurs.",
+                "citations": [],
+            } for pid in changed_ready)
+            report["ready_count"] = len(report["locally_ready"])
+            report["blocked_count"] = len(report["blocked"])
+    elif path.relative_to(workspace).as_posix() not in editable_paths:
         fail("published_quote_selection_pending_package_missing_draft")
     candidate = copy.deepcopy(state)
     candidate.setdefault("superseded_reviews", []).append({
@@ -277,18 +315,34 @@ def _commit_selection(project, debate_id, work_id, workspace, path, before, upda
     # Backups stay private and on the same filesystem. No remote action.
     with tempfile.TemporaryDirectory(prefix=".quote-package-", dir=workflow_path.parent) as temporary:
         backups = []
-        for i, original in enumerate((path, archive, workflow_path)):
+        originals = (path, archive, workflow_path, projection, diagnostic) if scoped else (path, archive, workflow_path)
+        for i, original in enumerate(originals):
             saved = Path(temporary) / str(i)
             shutil.copy2(original, saved)
             backups.append((saved, original))
         # A failed compare-and-swap must not roll back an external edit.
         _write_draft(path, updated, before)
         try:
+            if scoped:
+                wf.write_json(diagnostic, report)
+                next_editable = wf._prepare_page_correction(workspace, updated)
+                editable_paths = [next_editable if rel == wf.EN_PAGE_CORRECTION_PATH else rel
+                                  for rel in editable_paths]
+                candidate["translation_page_preflight"] = {
+                    "locally_ready_arguments": report["ready_count"],
+                    "blocked_arguments": report["blocked_count"],
+                }
+                counts.update(candidate["translation_page_preflight"])
+                if next_editable == wf.EN_PAGE_CORRECTION_PATH:
+                    counts["correction_arguments"] = report["blocked_count"]
+                else:
+                    counts.pop("correction_arguments", None)
+                    projection.unlink(missing_ok=True)
             replacement = wf.create_review_package(
                 project, candidate, review_type=review_type, base=workspace,
-                editable_paths=[row["target_path"] for row in manifest["editable_files"]],
-                context_paths=[row["target_path"] for row in manifest["context_files"]],
-                counts=manifest["counts"],
+                editable_paths=editable_paths,
+                context_paths=context_paths,
+                counts=counts,
             )
         except Exception:
             for saved, original in backups:
