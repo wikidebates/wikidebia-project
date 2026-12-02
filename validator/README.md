@@ -1,3 +1,7 @@
+# Wikidéb’IA Validator 0.4.113
+
+Continuité opérationnelle : contrôle indépendant des preuves d'unicité sans expiration artificielle, cache facultatif des contrôles locaux sans constat, concordance de la norme 1.2.95 / kit 2.16.55.
+
 # Wikidéb’IA Validator 0.4.112
 
 Compatibilité contrôlée avec les neuf témoins externes préparés. Norme 1.2.94 / kit 2.16.54 ; aucune autorisation de réutilisation déduite du fournisseur.
