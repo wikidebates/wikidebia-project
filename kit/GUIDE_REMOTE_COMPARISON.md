@@ -62,3 +62,5 @@ clé de cache est abandonnée une seule fois lors de cette migration.
 
 La comparaison distante ignore les pages anglaises absentes lorsqu’un manifeste 1.2.x pris en charge déclare explicitement `translation_status.en=deferred`. Elle ne doit ni créer d'opération anglaise ni interpréter l'absence de lien français comme un retrait.
 
+
+Les plans français exclusivement interlangues, composés d'ajouts purs signés et de pages déjà conformes, acceptent un checkpoint contenant un sous-ensemble ordonné exact des opérations. Le kit reprend uniquement les mutations restantes après un refus local d'Argument. Il ne valide pas un état publié partiel et n'étend pas ce comportement aux plans comportant des modifications du graphe ou des opérations destructrices. Le contrôle final des révisions et des balises reste obligatoire.

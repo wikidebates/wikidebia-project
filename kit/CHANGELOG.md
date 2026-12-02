@@ -692,3 +692,8 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 
 - Dans la publication finale anglaise, les refus de page déterministes avant écriture sur un Argument ne bloquent plus les autres Arguments autorisés. Les pages différées figurent dans le journal existant ; aucun reçu complet n'est produit tant qu'elles ne sont pas résolues. Le débat principal, les erreurs générales, les écritures incertaines et les autres parcours conservent leur arrêt immédiat.
 - Distingue les refus MediaWiki locaux des autres erreurs et conserve les preuves des pages déjà réalisées, sans écrasement ni autorisation supplémentaire.
+
+## Continuité opérationnelle : ajouts interlangues français indépendants — 2 décembre 2026
+
+- Diffère les conflits locaux définitifs d'Arguments dans un plan français exclusivement interlangue et poursuit ses autres ajouts autorisés. Réutilise le journal existant, avec un sous-ensemble ordonné exact du plan et les identifiants différés.
+- Aucun écrasement de modification humaine, reçu complet ou inventaire anticipé. Les erreurs générales, la page Débat, les écritures incertaines, les changements du graphe et les suppressions gardent leurs protections.

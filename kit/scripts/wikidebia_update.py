@@ -1270,6 +1270,14 @@ class PermissionDenied(UpdateError):
     pass
 
 
+class LocalUpdateConflict(PlanConflict):
+    """Definitive remote page conflict before a content mutation."""
+
+
+class PartialUpdateError(PlanConflict):
+    """Independent updates advanced, but their complete plan is not attested."""
+
+
 def utc_now() -> str:
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
@@ -3391,6 +3399,24 @@ class PlanExecutor:
             ordered.extend(item for item in rows if item["operation"] == "delete")
         return ordered
 
+    def _independent_interlanguage_updates(self, plan, ordered) -> bool:
+        # Never generalize sparse checkpoints to a graph-changing plan.
+        # Every selected mutation must be a signed, pure FR language link.
+        operations = plan.get("operations") or {}
+        return bool(
+            self.interlanguage_only and self.languages == ("fr",) and ordered
+            and not any(rows for name, rows in operations.items()
+                        if name not in {"update", "skip"})
+            and len({row.get("page_id") for row in ordered}) == len(ordered)
+            and len({row.get("title") for row in ordered}) == len(ordered)
+            and all(row.get("operation") == "update"
+                    and row.get("language") == "fr"
+                    and row.get("page_type") in {"argument", "debate"}
+                    and row.get("edit_summary_policy") == "french_interlanguage_addition"
+                    and "only_interlanguage_addition" in (row.get("preconditions") or [])
+                    for row in ordered)
+        )
+
     @staticmethod
     def _operation_identity(row: dict[str, Any]) -> tuple[str, str, str]:
         return (
@@ -3449,7 +3475,19 @@ class PlanExecutor:
             if str(row.get("status") or "") not in allowed.get(identity[0], set()):
                 raise PlanConflict(f"Statut non final dans le checkpoint : {identity[1]}/{identity[2]}")
             actual.append(identity)
-        if actual != expected_prefix:
+        if self._independent_interlanguage_updates(plan, ordered):
+            expected = {self._operation_identity(row): row for row in ordered}
+            if (len(actual) != len(set(actual)) or any(key not in expected for key in actual)
+                    or actual != [self._operation_identity(row) for row in ordered
+                                  if self._operation_identity(row) in set(actual)]):
+                raise PlanConflict("Le checkpoint interlangue n’est pas un sous-ensemble exact du plan signé")
+            for key, row in zip(actual, completed):
+                if (row.get("title") != expected[key].get("title")
+                        or type(row.get("revision_id")) is not int or row["revision_id"] <= 0
+                        or (row.get("status") == "updated"
+                            and row.get("content_sha256") != expected[key].get("new_sha256"))):
+                    raise PlanConflict("Résultat divergent dans le checkpoint interlangue")
+        elif actual != expected_prefix:
             raise PlanConflict("Le checkpoint d’exécution n’est pas un préfixe exact du plan signé")
         return [dict(row) for row in completed]
 
@@ -3464,6 +3502,7 @@ class PlanExecutor:
         total_count: int,
         current: dict[str, Any] | None = None,
         error: Exception | None = None,
+        deferred_actions: list[dict[str, Any]] | None = None,
         emit: bool = False,
     ) -> None:
         with self._progress_io_lock:
@@ -3488,6 +3527,12 @@ class PlanExecutor:
                 }
             if error is not None:
                 value["error_type"] = type(error).__name__
+            if deferred_actions:
+                value["deferred_actions"] = [
+                    {"operation": row["operation"], "language": row["language"],
+                     "page_id": row["page_id"]} for row in deferred_actions
+                ]
+                value["deferred_count"] = len(deferred_actions)
             value["checkpoint_sha256"] = sha_object(value)
             self._atomic_write_progress(value)
         if emit:
@@ -3514,6 +3559,8 @@ class PlanExecutor:
             "page_id": current.get("page_id"),
             "updated_at": value.get("updated_at"),
         }
+        if value.get("deferred_count"):
+            event["deferred_count"] = value["deferred_count"]
         print(json.dumps(event, ensure_ascii=False, sort_keys=True), file=sys.stderr, flush=True)
 
     def _refresh_progress_heartbeat(self, plan: dict[str, Any], execution_mode: str) -> None:
@@ -3583,7 +3630,8 @@ class PlanExecutor:
             "delete": {"delete"},
         }.get(operation, set())
 
-    def _preflight_rights(self, selected: list[dict[str, Any]]) -> None:
+    def _preflight_rights(self, selected: list[dict[str, Any]], *,
+                          defer_local_conflicts: bool = False) -> None:
         for language in self.languages:
             relevant = [row for row in selected if row["language"] == language]
             if not relevant:
@@ -3608,12 +3656,22 @@ class PlanExecutor:
                 observed = self._read_pages(titles)
                 for row in checked:
                     source = row.get("old_title", row["title"])
-                    exists, _, text = observed[str(source)]
+                    exists, revision, text = observed[str(source)]
                     if row["operation"] == "move" and not exists:
-                        exists, _, text = observed[str(row["new_title"])]
+                        exists, revision, text = observed[str(row["new_title"])]
                     if exists:
-                        self._assert_summary_scope(row, text, self._source_text(row))
-                        self._assert_citation_scope(row, text, self._source_text(row))
+                        desired = self._source_text(row)
+                        if (defer_local_conflicts and row.get("page_type") == "argument"
+                                and sha_text(text) != row.get("new_sha256")
+                                and (revision != row.get("expected_revision_id")
+                                     or sha_text(text) != row.get("old_sha256"))):
+                            # This page cannot be written against its signed
+                            # revision. Let the execution loop defer it; an
+                            # unrelated human edit must not block other links.
+                            # Execution still rechecks scopes if it can write.
+                            continue
+                        self._assert_summary_scope(row, text, desired)
+                        self._assert_citation_scope(row, text, desired)
             finally:
                 self.adapter.close_language()
 
@@ -3626,6 +3684,9 @@ class PlanExecutor:
             raise PlanConflict("Le plan ne contient aucune opération exécutable")
         execution_mode = self._execution_mode(only_delete=only_delete, no_delete=no_delete)
         ordered = self._ordered_operations(selected)
+        independent = self._independent_interlanguage_updates(plan, ordered)
+        order = {self._operation_identity(row): index for index, row in enumerate(ordered)}
+        deferred: list[dict[str, Any]] = []
         lock = self._acquire_lock()
         results: list[dict[str, Any]] = []
         current: dict[str, Any] | None = None
@@ -3639,14 +3700,18 @@ class PlanExecutor:
         try:
             results = self._load_progress(plan, execution_mode, ordered)
             progress_loaded = True
-            remaining = ordered[len(results):]
+            if independent:
+                completed = {self._operation_identity(row) for row in results}
+                remaining = [row for row in ordered if self._operation_identity(row) not in completed]
+            else:
+                remaining = ordered[len(results):]
             phase = "preflight"
             self._write_progress(
                 plan, execution_mode, results, "running",
                 phase=phase, total_count=total_count, emit=True,
             )
             heartbeat_handle = self._start_progress_heartbeat(plan, execution_mode)
-            self._preflight_rights(remaining)
+            self._preflight_rights(remaining, defer_local_conflicts=independent)
             phase = "execution"
             for language in self.languages:
                 rows = [row for row in remaining if row["language"] == language]
@@ -3661,14 +3726,38 @@ class PlanExecutor:
                         self._write_progress(
                             plan, execution_mode, results, "running",
                             phase=phase, total_count=total_count, current=row,
-                            emit=not execution_started,
+                            deferred_actions=deferred, emit=not execution_started,
                         )
                         execution_started = True
-                        results.append(self._execute_one(row, user, plan))
+                        try:
+                            result = self._execute_one(row, user, plan)
+                        except (LocalUpdateConflict, _publish.PageRevisionConflict) as exc:
+                            if not independent or row.get("page_type") != "argument":
+                                raise
+                            deferred.append(row)
+                            self._write_progress(
+                                plan, execution_mode, results, "running", phase=phase,
+                                total_count=total_count, current=row, error=exc,
+                                deferred_actions=deferred, emit=True,
+                            )
+                            continue
+                        results.append(result)
+                        if independent:
+                            results.sort(key=lambda item: order[self._operation_identity(item)])
                         self._write_progress(
                             plan, execution_mode, results, "running",
                             phase=phase, total_count=total_count, current=row,
+                            deferred_actions=deferred,
                             emit=len(results) % emit_stride == 0 or len(results) == total_count,
+                        )
+                    if deferred:
+                        current = deferred[0]
+                        ids = ", ".join(str(row["page_id"]) for row in deferred[:20])
+                        if len(deferred) > 20:
+                            ids += ", …"
+                        raise PartialUpdateError(
+                            f"Ajouts interlangues français partiels : {len(deferred)} argument(s) à reprendre "
+                            f"({ids}). {len(results)}/{total_count} opérations traitées sans écraser les pages en conflit."
                         )
                     # Verify the complete new graph before the first destructive deletion.
                     delete_rows = [item for item in rows if item["operation"] == "delete"]
@@ -3710,7 +3799,8 @@ class PlanExecutor:
                 try:
                     self._write_progress(
                         plan, execution_mode, results, "failed",
-                        phase=phase, total_count=total_count, current=current, error=exc, emit=True,
+                        phase=phase, total_count=total_count, current=current, error=exc,
+                        deferred_actions=deferred, emit=True,
                     )
                 except Exception:
                     # Preserve the original execution error. A checkpoint write
@@ -4250,7 +4340,7 @@ class PlanExecutor:
         if operation == "update":
             desired = self._source_text(row)
             if not exists or revision_id is None:
-                raise PlanConflict(f"Page à mettre à jour devenue absente : {title}")
+                raise LocalUpdateConflict(f"Page à mettre à jour devenue absente : {title}")
             if sha_text(remote_text) == row["new_sha256"]:
                 if row.get("edit_summary_policy") == "french_interlanguage_addition":
                     result["tag_repair"] = self._attest_french_interlanguage_tag(
@@ -4259,7 +4349,7 @@ class PlanExecutor:
                 result.update(status="already_done", revision_id=revision_id)
                 return result
             if revision_id != row.get("expected_revision_id") or sha_text(remote_text) != row.get("old_sha256"):
-                raise PlanConflict(f"Modification distante intervenue depuis le plan : {title}")
+                raise LocalUpdateConflict(f"Modification distante intervenue depuis le plan : {title}")
             assert_relation_rendering_safe(
                 remote_text, desired, row["language"], row["page_type"],
             )
