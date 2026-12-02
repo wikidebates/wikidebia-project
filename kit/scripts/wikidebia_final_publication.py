@@ -1302,7 +1302,7 @@ def _fresh_quote_resume(project_root,debate_id,work_id,release_copy,authorizatio
                      release_copy,authorization,dict(plans["en_plan"]),publisher)
     except (ValueError,RuntimeError,OSError,KeyError,TypeError,AttributeError) as exc:
         reason=str(exc) if isinstance(exc,QuoteIndexError) else type(exc).__name__
-        raise FinalPublicationError("Contrôle frais des doublons à la reprise : "+reason,
+        raise FinalPublicationError("Contrôle des doublons à la reprise : "+reason,
                                     remote_execution_started=True) from exc
 
 

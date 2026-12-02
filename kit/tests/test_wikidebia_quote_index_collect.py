@@ -97,7 +97,7 @@ def test_collection_reuses_fresh_then_incrementally_refreshes(tmp_path,monkeypat
     assert len(calls)==1
 
 
-def test_failed_collection_blocks_old_index_until_new_complete_snapshot(tmp_path,monkeypatch):
+def test_failed_collection_retains_old_index_without_claiming_refresh(tmp_path,monkeypatch,capsys):
     old=fresh(NOW)
     path=tmp_path/"old.json"
     sha=write_snapshot(path,old)
@@ -109,8 +109,9 @@ def test_failed_collection_blocks_old_index_until_new_complete_snapshot(tmp_path
     with pytest.raises(q.QuoteIndexError,match="failed_or_incomplete"):
         collect.collect(tmp_path,tmp_path,force=True,now=NOW)
     assert pending_refresh(tmp_path)==NOW
-    with pytest.raises(q.QuoteIndexError,match="refresh_pending"):
-        verify_current(tmp_path,audit,args,old,LOCK,now=NOW)
+    assert verify_current(tmp_path,audit,args,old,LOCK,now=NOW)==audit
+    assert "actualisation inachevée" in capsys.readouterr().err
+    assert pending_refresh(tmp_path)==NOW
     with pytest.raises(q.QuoteIndexError,match="predates_attempt"):
         select_refresh(tmp_path,path,sha,now=NOW)
     at=NOW+timedelta(minutes=3)

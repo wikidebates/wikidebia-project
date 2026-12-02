@@ -284,7 +284,7 @@ leurs références manuellement :
 Les fichiers doivent être ceux du répertoire privé content-addressed du Work.
 Le SHA de l'index est celui déjà placé dans le workspace par le module de
 staging. L'index peut être ajouté plus tard, mais la finalisation du profil
-publié exige toujours un index frais et complet. La sélection est atomique,
+publié exige toujours un index complet et intègre, dont la date d'observation reste explicite. La sélection est atomique,
 idempotente, et ne choisit pas entre propositions concurrentes. Elle refuse
 une citation déjà travaillée ou approuvée, sauf répétition strictement
 identique de la même sélection. Elle ne renseigne aucune attestation de
@@ -312,24 +312,25 @@ Work; le budget de requêtes et les temporisations réseau du producteur
 restent bornés. Aucun délai global n'est imposé par défaut ; l'opérateur
 peut choisir `--timeout SECONDES` pour limiter explicitement le processus.
 Un échec ou une interruption après le début de la collecte laisse un
-marqueur bloquant : il est interdit de continuer sur l'ancien index.
-Seul un nouvel instantané complet, intègre et postérieur au début de
-cette tentative permet de reprendre. La sélection des propositions et
-la finalisation du brouillon utilisent le plus récent instantané
-sélectionné. Aucun appel réseau n'est ajouté aux étapes hors ligne.
-Exécuter cette commande avant la première publication pour renouveler
-l'index si nécessaire. Pour une reprise d'écritures partielles, appliquer
-le contrôle frais décrit dans la section suivante.
+marqueur de tentative, mais ne rend pas inutilisable le dernier index
+complet. Seul un nouvel instantané complet, intègre et postérieur au
+début de cette tentative efface ce marqueur. La sélection, la finalisation
+et les contrôles de publication utilisent le plus récent index complet
+disponible et signalent son ancienneté (plus de 24 h) ou une actualisation
+inachevée. Un doublon effectivement connu reste bloquant. Aucun appel
+réseau n'est ajouté aux étapes hors ligne. Une actualisation explicite
+reste possible avant publication.
 
 
 ## Reprendre une publication anglaise partielle
 
-Pour les Works ayant opté pour le contrôle global, avant de reprendre des
-écritures EN sans reçu anglais final, produire un index postérieur à
-l'autorisation initiale avec la commande de collecte et --force. La
-publication reproduit le reçu documentaire historique, puis effectue un
-nouveau contrôle sur l'index complet et frais. Pour chaque destination
-déjà présente dans cet index, elle relit sa révision courante, son contenu
+Pour les Works ayant opté pour le contrôle global, la reprise des écritures
+EN sans reçu anglais final reproduit le reçu documentaire historique.
+En l'absence d'un index complet plus récent, elle réutilise cette décision
+sans renouveler son horodatage ni exiger une nouvelle collecte du wiki.
+Si un index complet plus récent a été sélectionné, elle l'utilise, même
+s'il a plus de 24 h. Pour chaque destination déjà présente dans ce nouvel
+index, elle relit sa révision courante, son contenu
 et, si elle a été écrite, les preuves MediaWiki (identité de page/révision,
 parent, auteur, résumé, balises, date). Seule une révision conforme au
 plan autorisé peut être exclue pour son propre argument. Un doublon sur
@@ -349,7 +350,7 @@ Works historiques sans contrôle global.
 
 Le contrôle des doublons ne dépend pas de la réussite de la recherche MIA.
 Lors d'une nouvelle finalisation avec des citations, le profil actif
-exige un index public complet et frais, y compris pour un Work entièrement
+exige un index public complet et intègre, y compris pour un Work entièrement
 traduit par IA. Un index local déjà sélectionné est utilisé même si son SHA
 n'a pas été recopié dans le brouillon. Le reçu et le contrat d'unicité sont
 liés aux deux verrous EN et vérifiés par le validateur indépendant.
@@ -421,11 +422,13 @@ installation de dépendances ne sont réalisés. Sans cette configuration,
 collecter explicitement l'index avec la commande documentée plus haut.
 Un défaut d'intégrité ne déclenche jamais une réparation automatique.
 
-Un index manquant ou périmé ne consomme pas le ZIP retourné ; une collecte
-incomplète reste bloquante. Après convergence, un arrêt documentaire
-`quote_index_required` conserve les deux passes et se reprend au même
-point. Le contrôle avant publication et après écritures partielles
-continue à s'appliquer : renouveler l'index à ces frontières si nécessaire.
+Un premier index complet manquant ne consomme pas le ZIP retourné ; une
+collecte incomplète ne peut établir une nouvelle preuve de couverture.
+Après convergence, un arrêt documentaire `quote_index_required` conserve
+les deux passes et se reprend au même point. Dès qu'un index complet est
+disponible, son ancienneté ou une actualisation inachevée ne bloquent
+plus les étapes ultérieures. Un contrôle renouvelé est facultatif et
+n'est jamais remplacé par un ancien résultat si un conflit a été trouvé.
 Le kit ne doit pas relancer une traduction ni sa convergence pour cette
 seule raison. Les primitives de validation et de rendu restent hors ligne.
 
@@ -457,7 +460,7 @@ Pour un essai réel sans recherche supplémentaire ni publication, choisir `WIKI
 
 ### Mutualisation locale de l’index public
 
-Le workflow et la commande explicite de collecte utilisent un cache commun privé dans `.state/public-quote-index-cache/<commit-du-résolveur>/`. Un nouvel index complet, vérifié et sélectionné dans un Work peut être réutilisé dans un autre Work du même projet sans requête réseau tant qu’il reste frais. La sélection et le fichier immuable d’empreinte restent propres à chaque Work. Un index expiré peut uniquement servir d’entrée à une nouvelle collecte différentielle. `--force` et les tentatives en attente exigent toujours une nouvelle collecte ; une erreur de collecte ne peut jamais être effacée par un cache antérieur. Un verrou local sérialise les collectes communes. Un cache illisible n’est pas une preuve et ne remplace pas les contrôles locaux. L’index public d’unicité reste distinct du registre privé des citations publiées.
+Le workflow et la commande explicite de collecte utilisent un cache commun privé dans `.state/public-quote-index-cache/<commit-du-résolveur>/`. Un nouvel index complet, vérifié et sélectionné dans un Work peut être réutilisé dans un autre Work du même projet sans requête réseau tant qu’il reste frais. La sélection et le fichier immuable d’empreinte restent propres à chaque Work. Un index ancien peut aussi être utilisé par les étapes normales du Work, sans prétendre qu'il est à jour. Pour la commande de collecte explicite, `--force` et les tentatives en attente exigent toujours une nouvelle collecte ; une erreur de collecte ne peut être effacée par un cache antérieur. Un verrou local sérialise les collectes communes. Un cache illisible n’est pas une preuve et ne remplace pas les contrôles locaux. L’index public d’unicité reste distinct du registre privé des citations publiées.
 
 ### Import conditionnel d'un registre identique
 

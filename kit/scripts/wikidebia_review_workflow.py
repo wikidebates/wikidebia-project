@@ -1550,15 +1550,15 @@ class QuoteIndexPreparationError(WorkflowError):
 
 def _ensure_active_quote_index(project_root: Path, state: Mapping[str, Any], workspace: Path,
                                review: Mapping[str, Any]) -> str | None:
-    """Refresh only at an explicit high-level boundary, never in offline gates.
+    """Collect a first complete index only when needed; never expire observations.
 
     The optional resolver path names a local checkout containing the already
     reviewed pinned Git object. No clone or installation is performed here.
     Old sealed reviews without the new contract remain readable.
     """
     from wikidebia_published_quote_contract import ACTIVE
-    from wikidebia_quote_index_contract import QuoteIndexError, validate
-    from wikidebia_quote_index_stage import latest_selected_sha, stored_index
+    from wikidebia_quote_index_contract import QuoteIndexError
+    from wikidebia_quote_index_stage import latest_selected_sha, stored_index, check_available_index
 
     if not ACTIVE:
         return None
@@ -1571,17 +1571,16 @@ def _ensure_active_quote_index(project_root: Path, state: Mapping[str, Any], wor
     previous_sha = review.get("quote_public_index_sha256")
 
     def checked():
-        sha = latest_selected_sha(workspace, previous_sha)
+        sha = latest_selected_sha(workspace, previous_sha, allow_pending=True)
         if sha is None:
             raise QuoteIndexError("missing_public_quote_index")
-        validate(stored_index(workspace, sha), sha, "en")
+        check_available_index(workspace, stored_index(workspace, sha), sha)
         return sha
 
     try:
         return checked()
     except QuoteIndexError as exc:
-        recoverable = {"missing_public_quote_index", "public_index_stale",
-                       "public_index_incomplete", "public_quote_refresh_pending"}
+        recoverable = {"missing_public_quote_index", "public_index_incomplete"}
         if str(exc) not in recoverable:
             raise QuoteIndexPreparationError("Index des citations anglaises incohérent : " + str(exc)) from exc
         root = os.environ.get("WIKIDEBIA_QUOTE_RESOLVER_ROOT")

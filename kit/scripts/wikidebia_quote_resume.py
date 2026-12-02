@@ -1,4 +1,4 @@
-"""Fresh read-only duplicate check before resuming unfinished English writes.
+"""Read-only duplicate check before resuming unfinished English writes.
 
 The signed semantic/authorization audit is never changed. A refreshed public
 index can exempt a page only from comparison with its own selected argument,
@@ -14,7 +14,7 @@ import copy
 import wikidebia_quote_index_contract as q
 from wikidebia_publish import sha_text,mediawiki_summary_matches,sha_object
 from wikidebia_quote_index_stage import (
-    _package_inputs,_checked_workspace,_selected_refresh,require_refresh_complete,
+    _package_inputs,_checked_workspace,_selected_refresh,check_available_index,
     stored_index,authorized_package_audit,
 )
 
@@ -134,11 +134,12 @@ def observe(arguments,index,plan,publisher,authorization,*,now=None):
 
 
 def audit(workspace,root,authorization,plan,publisher,*,now=None):
-    """Reproduce historic authorization and independently refresh its scope.
+    """Reproduce authorization and check a newer complete index if available.
 
-    Only the write-resume path calls this gate. No network collection is
-    performed here: an explicitly selected complete post-authorization
-    index is mandatory. Save a private diagnostic, never a new permission.
+    No network census is required solely for resuming the same plan. A
+    known newer index is never bypassed to hide a collision. When an index
+    includes pages written by this plan, prove their exact identity before
+    excluding self matches. Do not manufacture a fresh observation.
     """
     from wikidebia_published_quote_review import write_private
     inputs=_package_inputs(root)
@@ -147,16 +148,20 @@ def audit(workspace,root,authorization,plan,publisher,*,now=None):
     workspace=_checked_workspace(workspace)
     now=now or datetime.now(timezone.utc)
     saved=authorized_package_audit(workspace,root,authorization,now=now)
-    require_refresh_complete(workspace)
+    original,arguments,original_index,lock_sha=inputs
+    expected=saved["index_sha256"]
+    index=(original_index if expected==original["index_sha256"]
+           else stored_index(workspace,expected))
     selected=_selected_refresh(workspace)
-    if selected is None:
-        raise q.QuoteIndexError("resume_quote_fresh_index_required")
-    index=stored_index(workspace,selected)
-    q.validate(index,selected,"en",now=now)
-    if (_time(index["started_utc"]) < _time(authorization.get("quote_duplicate_authorized_at",authorization.get("authorized_at")))
-            or selected==saved["index_sha256"]):
-        raise q.QuoteIndexError("resume_quote_post_authorization_index_required")
-    original,arguments,_,lock_sha=inputs
+    if selected is not None and selected!=expected:
+        candidate=stored_index(workspace,selected)
+        q.validate(candidate,selected,"en",now=now,require_fresh=False)
+        finish,before=(_time(candidate["finished_utc"]),_time(index["finished_utc"]))
+        if finish==before:
+            raise q.QuoteIndexError("public_quote_refresh_same_time_conflict")
+        if finish>before:
+            index,expected=candidate,selected
+    check_available_index(workspace,index,expected,now=now)
     # Do not certify a quotation altered by a remote-content replacement.
     # The renderer already verified the locked literal values; this guard
     # prevents subsequent publication-layer rewrites from changing them.
@@ -165,16 +170,26 @@ def audit(workspace,root,authorization,plan,publisher,*,now=None):
             if publisher._remote_content_text("en",quote["quote"])!=quote["quote"]:
                 raise q.QuoteIndexError("resume_quote_remote_replacement_changes_quote")
     publisher._verify_plan(plan,plan["plan_sha256"])
-    proofs=observe(arguments,index,plan,publisher,authorization,now=now)
-    result=q.final_audit(arguments,index,selected,lock_sha,now=now,resume_pages=proofs)
+    _checked_actions(arguments,plan)
+    reused=expected==saved["index_sha256"]
+    if reused:
+        # The authorized index predates the writes. Its historic decision is
+        # still reproducible without another census or remote self comparison.
+        # The publisher checks the actual destination revisions on execution.
+        result=saved
+    else:
+        proofs=observe(arguments,index,plan,publisher,authorization,now=now)
+        result=q.final_audit(arguments,index,expected,lock_sha,now=now,resume_pages=proofs,
+                             require_fresh=False)
     if result["scope_sha256"]!=saved["scope_sha256"]:
         raise q.QuoteIndexError("resume_quote_scope_mismatch")
     diagnostic={"schema":"wikidebia-resume-quote-check-1",
                 "authorization_sha256":authorization["authorization_sha256"],
                 "english_plan_sha256":plan["plan_sha256"],
                 "historical_audit_sha256":saved["audit_sha256"],
-                "audit":result,"publication_authorized":False}
-    write_private(workspace,diagnostic,"resume-audit")
+                "audit":result,"index_reused":reused,"publication_authorized":False}
+    if not reused:
+        write_private(workspace,diagnostic,"resume-audit")
     if result["status"]!="clear_exact_literal_scope":
         raise q.QuoteIndexError("resume_quote_exact_duplicates")
     return diagnostic

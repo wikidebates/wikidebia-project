@@ -116,9 +116,8 @@ def test_refresh_does_not_mutate_review_and_new_collision_never_falls_back(tmp_p
     audit=run(args,old)
     frozen=q.digest([args,old,audit])
     current=NOW+timedelta(hours=25)
-    # The same semantic review is valid but the technical check expired.
-    with pytest.raises(q.QuoteIndexError,match="stale"):
-        verify_current(tmp_path,audit,args,old,LOCK,now=current)
+    # Age cannot invalidate the reproducible original decision.
+    assert verify_current(tmp_path,audit,args,old,LOCK,now=current)==audit
     refreshed=snapshot()
     refreshed.update(started_utc=(current-timedelta(minutes=3)).isoformat(),
                      finished_utc=(current-timedelta(minutes=1)).isoformat())
@@ -250,7 +249,7 @@ def test_prior_authorization_reproduces_exact_scope_without_self_duplicate_refre
     with pytest.raises(q.QuoteIndexError,match="missing_authorized"):
         authorized_package_audit(no_workspace,root,{},now=NOW)
     # Resume later using the original, bound historical proof.
-    auth={"authorized_at":(NOW+timedelta(seconds=1)).isoformat(),
+    auth={"authorized_at":(NOW+timedelta(hours=12)).isoformat(),
           "quote_duplicate_preflight":audit}
     later=NOW+timedelta(days=2)
     assert authorized_package_audit(no_workspace,root,auth,now=later)==audit
@@ -302,3 +301,28 @@ def test_authorization_uses_precise_clock_and_keeps_initial_quote_timestamp(tmp_
                                     quote_authorized_at=first["quote_duplicate_authorized_at"])
     assert later["quote_duplicate_authorized_at"]==first["quote_duplicate_authorized_at"]
     assert datetime.fromisoformat(later["authorized_at"])>=datetime.fromisoformat(first["authorized_at"])
+
+
+@pytest.mark.parametrize("case", ["old", "duplicate", "incomplete", "future"])
+def test_historical_complete_index_allows_new_local_audit_without_faking_freshness(case):
+    a=arg("A0001","New quote.")
+    idx=snapshot([(1,"External page",17,"New quote.")] if case=="duplicate" else (),
+                 age=48,status="incomplete" if case=="incomplete" else q.COMPLETE)
+    if case=="future":
+        idx.update(started_utc=(NOW+timedelta(hours=1)).isoformat(),
+                   finished_utc=(NOW+timedelta(hours=1)).isoformat())
+    if case in {"incomplete","future"}:
+        with pytest.raises(q.QuoteIndexError):
+            q.final_audit([a],idx,q.digest(idx),LOCK,now=NOW,require_fresh=False)
+        return
+    audit=q.final_audit([a],idx,q.digest(idx),LOCK,now=NOW,require_fresh=False)
+    assert audit["checked_at"]==NOW.isoformat()
+    assert q.validate(idx,q.digest(idx),"en",now=NOW,require_fresh=False)["stale"]
+    if case=="duplicate":
+        assert audit["status"]=="blocked_exact_duplicates"
+        with pytest.raises(q.QuoteIndexError,match="exact_duplicates"):
+            q.verify_final_audit(audit,[a],idx,LOCK,now=NOW)
+    else:
+        assert q.verify_final_audit(audit,[a],idx,LOCK,now=NOW)==audit
+        with pytest.raises(q.QuoteIndexError,match="stale"):
+            q.verify_final_audit(audit,[a],idx,LOCK,now=NOW,fresh=True)

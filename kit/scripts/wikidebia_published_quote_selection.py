@@ -21,7 +21,7 @@ import tempfile
 import wikidebia_quote_bridge as bridge
 import wikidebia_published_quote_contract as contract
 import wikidebia_quote_index_contract as index_contract
-from wikidebia_quote_index_stage import load_index, stored_index, latest_selected_sha, require_refresh_complete
+from wikidebia_quote_index_stage import load_index, stored_index, latest_selected_sha, check_available_index
 from wikidebia_translation_review import (
     TRANSLATION_REVIEW_SCHEMA, _blank_citation, _citation_source_text, _lexical_word_count,
 )
@@ -423,7 +423,7 @@ def select_workspace(project, debate_id, work_id, evidence_paths, index_sha=None
             updated, summary = select_draft(current, lock_sha, items, owners,
                 content.get("arguments") or [], evidence, portable_hashes=portable_hashes)
             # This is only draft population, never selection or validation of
-            # a public index. The mandatory fresh-index gates remain later.
+            # a public index. The mandatory complete-index gates remain later.
             _commit_selection(project, debate_id, work_id, workspace, path, before, updated)
         for cid in summary["attested_complete"]:
             outcomes[cid] = "attested_complete"
@@ -440,8 +440,7 @@ def select_workspace(project, debate_id, work_id, evidence_paths, index_sha=None
         evidence = [read_evidence(workspace,p) for p in evidence_paths]
         updated,summary = select_draft(current,lock_sha,items,owners,content.get("arguments") or [],evidence)
     prior_sha = current.get("quote_public_index_sha256")
-    require_refresh_complete(workspace)
-    newest = latest_selected_sha(workspace,prior_sha)
+    newest = latest_selected_sha(workspace,prior_sha,allow_pending=True)
     chosen = index_sha if index_sha is not None else newest
     if index_sha is not None and newest is not None and index_sha != newest:
         newest_value = stored_index(workspace,newest)
@@ -450,14 +449,14 @@ def select_workspace(project, debate_id, work_id, evidence_paths, index_sha=None
             fail("published_quote_selection_index_rollback")
     if chosen is not None:
         value = stored_index(workspace,chosen)
-        index_contract.validate(value,chosen,"en")
+        check_available_index(workspace,value,chosen)
         if prior_sha is not None and prior_sha != chosen:
             prior = stored_index(workspace,prior_sha)
             if datetime.fromisoformat(value["finished_utc"]) <= datetime.fromisoformat(prior["finished_utc"]):
                 fail("published_quote_selection_index_rollback")
         updated["quote_public_index_sha256"] = chosen
     # Do not require an index merely to fill an editorial draft. Finalization
-    # requires a fresh complete index before accepting any published citation.
+    # requires a complete index before accepting any published citation.
     replacement = None
     if updated!=current:
         replacement = _commit_selection(project, debate_id, work_id, workspace, path, before, updated,
