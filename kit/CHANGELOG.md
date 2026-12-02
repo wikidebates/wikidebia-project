@@ -1,9 +1,3 @@
-## 2.16.55 — 2 décembre 2026
-
-- Traduction sélective et autonome liée aux sources réelles ; revue groupée, mémoire contextuelle, projection et reprise exactes.
-- Entrées par titres, insertion indépendante, liens seuls et publication bilingue autonome ; récupération commune des citations, y compris les instantanés durables de #259.
-- Norme 1.2.95, lot candidat coordonné ; contrôles complets de distribution requis avant fusion.
-
 ## Préparation durable des citations — 1er décembre 2026
 
 - Accepte les instantanés chiffrés authentifiés anciens pour la préparation et la reprise documentaire, avec âge et provenance explicites ; aucun changement des preuves documentaires, des droits ou des verrous.
@@ -652,3 +646,9 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 - Résolveur épinglé à 516309f66bf83576bd1f74b6f3e182871f2eacf1 ; V4 sur le même transport chiffré, sans nouvelle clé ni service. Les reçus et attestations existants sont conservés.
 - Les correspondances connues sans reçu sont réservées avant le ZIP de traduction. Reconstruction exacte seulement lorsque les coordonnées et empreintes documentaires concordent ; reprise des seules occurrences réservées en mode `prepared`. Aucune recherche de remplacement ni autorisation de publication implicite.
 - Neuf adresses externes explicitement admises ; validation indépendante inchangée sur la provenance, les droits, la complétude et les doublons. Norme 1.2.94, validateur 0.4.112.
+
+## 2.16.55 — 2 décembre 2026
+
+- Traduction sélective et autonome liée aux sources réelles ; revue groupée, mémoire contextuelle, projection et reprise exactes.
+- Entrées par titres, insertion indépendante, liens seuls et publication bilingue autonome ; récupération commune des citations, y compris les instantanés durables de #259.
+- Norme 1.2.95, lot candidat coordonné ; contrôles complets de distribution requis avant fusion.
