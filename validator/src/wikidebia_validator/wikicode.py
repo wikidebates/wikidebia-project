@@ -2011,17 +2011,25 @@ def validate_page(ctx: PackageContext, page_manifest: dict[str, Any], *, overrid
     page_type = page_manifest.get('page_type')
     if (lang, page_type) not in ACTIVE_TOP:
         return tmpl
+    # These three independent checks use only the parsed text and the
+    # explicit context values in their key. All other checks stay live.
+    content_sha = hashlib.sha256(text.encode("utf-8")).hexdigest() if ctx.local_page_checks else None
     if lang == 'fr':
-        _validate_french_title_ligatures(ctx, tmpl, rel, page_manifest)
+        ctx.run_local_page_check("french_title_ligatures",
+            [content_sha, page_type, page_manifest.get("canonical_title")],
+            lambda: _validate_french_title_ligatures(ctx, tmpl, rel, page_manifest))
     from .source_preservation import preserved_french_page
     if preserved_french_page(ctx, page_manifest, text):
         _validate_interlanguage(ctx, tmpl, rel, lang, page_type, page_manifest.get('page_id'), ctx.registry() or {}, staging)
         ctx.report.info('WDV-MWK-023', 'Page française historique conservée exactement ; seul le lien interlangue a été ajouté', path=rel)
         return tmpl
     validate_template_shape(ctx, tmpl, lang, page_type, rel, page_manifest)
-    _check_reference_language_and_typography(ctx, tmpl, rel, lang)
+    ctx.run_local_page_check("reference_language_and_typography", [content_sha, lang],
+        lambda: _check_reference_language_and_typography(ctx, tmpl, rel, lang))
     page_key = (page_manifest.get('page_id'), lang)
-    _validate_wikipedia_hover_links(ctx, tmpl, rel, lang, page_type, skip_summary=page_key in _protected_historical_summary_keys(ctx) | _historically_absent_summary_keys(ctx) | _owner_removed_summary_keys(ctx))
+    skip_summary = page_key in _protected_historical_summary_keys(ctx) | _historically_absent_summary_keys(ctx) | _owner_removed_summary_keys(ctx)
+    ctx.run_local_page_check("wikipedia_hover_links", [content_sha, lang, page_type, skip_summary],
+        lambda: _validate_wikipedia_hover_links(ctx, tmpl, rel, lang, page_type, skip_summary=skip_summary))
     page_id = page_manifest.get('page_id')
     if lang == 'fr':
         _validate_french_parenthetical_dashes(ctx, tmpl, rel, page_type, str(page_id) if page_id is not None else None)

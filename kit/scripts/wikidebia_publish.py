@@ -1576,6 +1576,7 @@ class GenericPublisher:
         if report is None:
             result = subprocess.run(
                 command, cwd=self.project_root, text=True, capture_output=True, check=False,
+                env=cache.subprocess_environment(),
             )
             if result.returncode != 0:
                 raise PublicationError("Validation structurelle refusée :\n" + result.stdout + result.stderr)

@@ -193,6 +193,14 @@ class ValidationCache:
             self.status = "invalid_recomputed"
             return None
 
+    def subprocess_environment(self):
+        """Share optional local checks across changed corpora, never inside them."""
+        env = os.environ.copy()
+        env.pop("WIKIDEBIA_LOCAL_PAGE_CHECK_CACHE", None)
+        if self.path is not None:
+            env["WIKIDEBIA_LOCAL_PAGE_CHECK_CACHE"] = str(self.path.parent / "local-page-checks.json")
+        return env
+
     def write(self, report):
         if self.path is None or self.status == "hit":
             return

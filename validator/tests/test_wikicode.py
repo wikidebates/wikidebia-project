@@ -1,6 +1,8 @@
 from pathlib import Path
 import json
 
+import pytest
+
 from wikidebia_validator.validator import validate_package
 from wikidebia_validator.wikicode import expected_relations
 from .helpers import create_fr_package
@@ -169,3 +171,107 @@ def test_empty_top_level_parameter_without_historical_presence_remains_blocked(t
         f.code == "WDV-MWK-005" and "objections" in f.message
         for f in report.findings
     ), report.to_text()
+
+
+def test_local_checks_reuse_unchanged_pages_and_keep_context_checks_live(tmp_path, monkeypatch):
+    from wikidebia_validator import wikicode as wiki
+    from wikidebia_validator import local_page_checks as local
+
+    root = create_fr_package(tmp_path / "corpus")
+    directory = tmp_path / "cache"
+    directory.mkdir(mode=0o700)
+    path = directory / "local-page-checks.json"
+    monkeypatch.delenv(local.ENV, raising=False)
+    baseline = validate_package(root, scopes=["wikicode"]).to_dict()
+    monkeypatch.setenv(local.ENV, str(path))
+
+    calls = []
+    for name in ("_validate_french_title_ligatures", "_check_reference_language_and_typography",
+                 "_validate_wikipedia_hover_links"):
+        original = getattr(wiki, name)
+        def counted(*args, _name=name, _original=original, **kwargs):
+            calls.append(_name)
+            return _original(*args, **kwargs)
+        monkeypatch.setattr(wiki, name, counted)
+
+    assert validate_package(root, scopes=["wikicode"]).to_dict() == baseline
+    assert len(calls) == 9
+    assert path.is_file()
+    assert len(json.loads(path.read_text())["keys"]) == 9
+    calls.clear()
+    assert validate_package(root, scopes=["wikicode"]).to_dict() == baseline
+    assert not calls
+
+    page = root / "output/fr/arguments/A0001.wiki"
+    page.write_text(page.read_text().replace("collectifs.", "collectifs. <ref>Note</ref>"), encoding="utf-8")
+    report = validate_package(root, scopes=["wikicode"])
+    assert any(f.code == "WDV-MWK-014" for f in report.findings)
+    assert len(calls) == 3
+    calls.clear()
+    assert validate_package(root, scopes=["wikicode"]).to_dict() == report.to_dict()
+    assert calls == ["_check_reference_language_and_typography"]
+
+    # A graph edit cannot be hidden behind a positive independent check.
+    registry = root / "data/registre_debat.json"
+    data = json.loads(registry.read_text())
+    data["graph"]["nodes"][0]["fr"]["rubriques"] = ["Économie"]
+    registry.write_text(json.dumps(data, ensure_ascii=False) + "\n", encoding="utf-8")
+    report = validate_package(root, scopes=["wikicode"])
+    assert any(f.code == "WDV-MWK-009" and "rubriques" in f.message for f in report.findings)
+    monkeypatch.delenv(local.ENV)
+    assert validate_package(root, scopes=["wikicode"]).to_dict() == report.to_dict()
+
+
+@pytest.mark.parametrize("damage", ["json", "symlink", "directory", "identity"])
+def test_optional_local_check_cache_failure_or_code_change_recomputes(tmp_path, monkeypatch, damage):
+    from wikidebia_validator.local_page_checks import LocalPageChecks, ENV
+    from wikidebia_validator import local_page_checks as local
+    from wikidebia_validator.report import Report
+
+    root = tmp_path / "corpus"
+    root.mkdir()
+    directory = tmp_path / "cache"
+    directory.mkdir(mode=0o700)
+    path = directory / "local-page-checks.json"
+    monkeypatch.setenv(ENV, str(path))
+    report = Report("test", "corpus", ["wikicode"])
+    calls = []
+    def run():
+        cache = LocalPageChecks.from_environment(root)
+        if cache is None:
+            calls.append("check")
+        else:
+            cache.run(report, "pure_check", ["inputs"], lambda: calls.append("check"))
+            cache.flush()
+    run()
+    run()
+    assert calls == ["check"]
+    if damage == "json":
+        path.write_text("invalid json", encoding="utf-8")
+    elif damage == "identity":
+        monkeypatch.setattr(local, "_validator_identity", lambda: "different implementation")
+    else:
+        path.unlink()
+        if damage == "symlink":
+            target = tmp_path / "untouched"
+            target.write_text("sentinel", encoding="utf-8")
+            path.symlink_to(target)
+        else:
+            path.mkdir()
+    run()
+    assert calls == ["check", "check"]
+    if damage == "symlink":
+        assert path.is_symlink() and target.read_text() == "sentinel"
+    elif damage == "directory":
+        assert path.is_dir()
+    else:
+        run()
+        assert calls == ["check", "check"]
+
+
+def test_local_check_cache_never_writes_inside_the_corpus(tmp_path, monkeypatch):
+    from wikidebia_validator.local_page_checks import LocalPageChecks, ENV
+    path = tmp_path / "cache.json"
+    monkeypatch.setenv(ENV, str(path))
+    assert LocalPageChecks.from_environment(tmp_path) is None
+    assert not path.exists()

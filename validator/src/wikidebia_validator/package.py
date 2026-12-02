@@ -14,6 +14,13 @@ class PackageContext:
     root: Path
     report: Report
     cache: dict[str, Any] = field(default_factory=dict)
+    local_page_checks: Any = None
+
+    def run_local_page_check(self, name, inputs, check):
+        if self.local_page_checks is None:
+            check()
+        else:
+            self.local_page_checks.run(self.report, name, inputs, check)
 
     def safe_path(self, rel: str) -> Path | None:
         try:
