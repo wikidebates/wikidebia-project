@@ -34,3 +34,7 @@ Cette commande requiert les plans définitifs et l'accès HTTPS public. Elle ne 
 ## Limites
 
 L'attestation publique contrôle le contenu, les titres, le rendu HTML et les destinations, mais ne remplace pas une revue éditoriale du fond. Les débats historiques déjà clôturés ne sont ni republiés ni rétroactivement transformés en nouveaux reçus vérifiés.
+
+## Disponibilité réseau
+
+L'audit indépendant est facultatif pour la clôture attestée. Son lecteur utilise un délai de connexion/lecture de 10 secondes. En cas de limitation HTTP 429, de panne de transport ou de serveur, ou de refus d'accès HTML/REST, il diffère les requêtes suivantes pour ce wiki au lieu d'attendre et de répéter la panne sur toutes les pages. Le motif, dont l'éventuel Retry-After, apparaît dans `network_deferred`. L'autre wiki peut être contrôlé ; une reprise ultérieure conserve les observations valides. Une erreur 403 de l'API peut toujours basculer vers REST. Aucun contournement de TLS ni de l'identité des sites n'est autorisé.

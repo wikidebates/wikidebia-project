@@ -103,3 +103,5 @@ checkpoint français inexistant dans ce parcours. `continuity-sync --check`
 contrôle la projection sans la modifier.
 
 Une panne du contrôle anonyme n'empêche plus de clôturer un Work lorsque les deux reçus d'écriture finale correspondent aux plans. Le reçu final distingue alors `published` (écritures attestées) de la visibilité publique non confirmée. L'audit autonome peut reprendre les observations manquantes après la clôture, sans réécriture ni modification des reçus initiaux. Une page réellement manquante ou une divergence constatée reste bloquante et doit être corrigée de manière ciblée.
+
+Le lecteur de contrôle public facultatif utilise un délai de connexion/lecture de 10 secondes. Une limitation HTTP 429, une erreur serveur, un refus d'accès HTML/REST ou une panne de transport diffère les autres demandes au wiki concerné pour cet audit, sans attendre ni relancer chaque page. L'autre wiki reste contrôlable. Le repli API vers REST en cas de 403 de l'API est conservé. Les contrôles de révision nécessaires aux écritures gardent leur propre politique.

@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.54 — rapport de tests
 
-Tests pytest : 2324 réussis
+Tests pytest : 2331 réussis
 Norme : 1.2.94
 Validateur : 0.4.112
 
@@ -83,3 +83,5 @@ Autorisation durable : dix nouveaux cas synthétiques couvrent la reprise sans e
 Observations publiques durables : cinq nouveaux cas synthétiques (observation invalide, rapport initial complet réutilisé sans réseau, nouvel audit indépendant). La reprise après 30 jours remplace l'ancien test d'expiration. Compteur candidat 2322 à confirmer par la CI ; aucune publication réelle.
 
 Clôture indépendante de la disponibilité publique : deux nouveaux cas synthétiques couvrent une interruption HTTP 429 avec clôture effective et audit ultérieur sans nouvelles écritures, ainsi que le refus d'une clôture sur un reçu d'écriture divergent. Compteur candidat 2324 à confirmer par la CI ; aucune publication réelle.
+
+Audit public sans attente prolongée : sept cas supplémentaires (repli REST sous politique facultative, cinq pannes de transport/HTTP, reprise des seules observations anglaises après limitation). Compteur candidat 2331 à confirmer par la CI ; aucune publication réelle.

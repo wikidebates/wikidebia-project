@@ -5,7 +5,7 @@
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
   "declared_file_count": 583,
-  "declared_test_count": 2324,
+  "declared_test_count": 2331,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -218,8 +218,8 @@
     },
     {
       "path": "CHANGELOG.md",
-      "size_bytes": 66470,
-      "sha256": "13c4936e2aa30fd643fec271d9a2d3cd8b0c105def36f4641c2f6a3afc984c09"
+      "size_bytes": 67070,
+      "sha256": "ee27d855cc2c0650553225d8017cb4b2c51423a682317ebb88c2079f52994e90"
     },
     {
       "path": "COMPATIBILITY.json",
@@ -433,8 +433,8 @@
     },
     {
       "path": "GUIDE_TRANSLATION_SOURCE_PRESERVATION.md",
-      "size_bytes": 7501,
-      "sha256": "1574e3bb9e5a9cdf45be353dace762cf65baf48fc939ddfce3ecc473a60b0c17"
+      "size_bytes": 7981,
+      "sha256": "154080e4949de42b92ee1a86d603720bd7d28526996ab43069bdee526ce825f2"
     },
     {
       "path": "GUIDE_TRANSLATION_TOKEN_BUDGET.md",
@@ -1183,8 +1183,8 @@
     },
     {
       "path": "TEST_REPORT.txt",
-      "size_bytes": 11908,
-      "sha256": "6a9def2c154a0c1c01030c57d15833256aa5602951c1b6097bd330c1b47417b2"
+      "size_bytes": 12183,
+      "sha256": "2dfa9c3133d8603578374f75c6f0035e1574854c380f1842c665bfa9d237d85f"
     },
     {
       "path": "VERSIONS.json",
@@ -1928,8 +1928,8 @@
     },
     {
       "path": "scripts/wikidebia_public_visibility.py",
-      "size_bytes": 42670,
-      "sha256": "c7891626862eba2fd4e1443576541faa6f17596515bae7fbe2e09f548f8ebcb3"
+      "size_bytes": 44881,
+      "sha256": "31bb28185c2a377c099849ce7b532ab414205a6778862e910ef28bcfe1e5f457"
     },
     {
       "path": "scripts/wikidebia_publish.py",
@@ -2388,8 +2388,8 @@
     },
     {
       "path": "tests/test_preserved_publication_end_to_end.py",
-      "size_bytes": 13983,
-      "sha256": "1c457b8f02444159f1417a583dc169d102e777e41d46ba8175ea3bf270e5a3be"
+      "size_bytes": 13992,
+      "sha256": "0d69384b4691682d0ae8902cca2beb381913e115f13df1de5acc9b8a4c587853"
     },
     {
       "path": "tests/test_pretranslation_resume_regression.py",
@@ -2398,8 +2398,8 @@
     },
     {
       "path": "tests/test_public_visibility_gate.py",
-      "size_bytes": 22121,
-      "sha256": "ac9a7da50678b190ee7f0f2ac34628cdf59d4b2271e748ef90263c19c8b50f3a"
+      "size_bytes": 26760,
+      "sha256": "139862bddf807a8a8d5890c359c7a81894ad1f42930398c0a51ddce08d8948f7"
     },
     {
       "path": "tests/test_publication_recovery_integration.py",

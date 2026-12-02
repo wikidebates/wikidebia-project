@@ -206,7 +206,7 @@ def test_preserved_translation_to_final_receipt_reuses_english_argument(tmp_path
     monkeypatch.setattr(final, "PlanExecutor", LinkExecutor)
     client = PublicWiki(published)
     client.unavailable = unavailable
-    monkeypatch.setattr(visibility, "AnonymousMediaWiki", lambda: client)
+    monkeypatch.setattr(visibility, "AnonymousMediaWiki", lambda **kwargs: client)
     prepared_state = workflow.publish_preserved_workflow(project, DEBATE, work)
     assert prepared_state["status"] == "publication_prepared" and not writes
     initial = resume.discover_resume(project, debate_id=DEBATE, work_id=work)["selected"]

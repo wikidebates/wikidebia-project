@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -354,8 +354,9 @@ def test_public_audit_verifies_a_declared_english_page_without_a_create_action(t
         visibility.check_or_record(tmp_path, "demo", "EDIT-TEST", en, fr, client=AnonymousFake())
 
 
-def test_anonymous_wikitext_uses_public_rest_when_action_api_returns_403(monkeypatch):
-    client = visibility.AnonymousMediaWiki()
+@pytest.mark.parametrize("defer_on_unavailable", [False, True])
+def test_anonymous_wikitext_uses_public_rest_when_action_api_returns_403(monkeypatch, defer_on_unavailable):
+    client = visibility.AnonymousMediaWiki(defer_on_unavailable=defer_on_unavailable)
     requests = []
 
     def read(language, url):
@@ -402,6 +403,92 @@ def test_public_reader_honours_retry_after_and_slows_down_on_rate_limit(monkeypa
     assert client._read("en", url) == b"Public page"
     assert waits == [25, 1.5]
     assert requests == [("GET", url)] * 3
+
+
+@pytest.mark.parametrize("failure", ["rate_limit", "server", "forbidden", "timeout", "transport"])
+def test_optional_audit_defers_only_unavailable_wiki_without_long_retries(monkeypatch, failure):
+    client = visibility.AnonymousMediaWiki(timeout=10.0, defer_on_unavailable=True)
+    en_url = visibility._public_url("en", "Should we agree?")
+    fr_url = visibility._public_url("fr", "Faut-il être d'accord ?")
+    waits, requests = [], []
+    monkeypatch.setattr(visibility, "time", SimpleNamespace(monotonic=lambda: sum(waits), sleep=waits.append))
+
+    def open_public(request, timeout):
+        url = request.get_full_url()
+        requests.append((url, timeout))
+        if url == en_url:
+            if failure == "rate_limit":
+                raise HTTPError(url, 429, "Too Many Requests", {"Retry-After": "86400"}, io.BytesIO())
+            if failure == "server":
+                raise HTTPError(url, 503, "Unavailable", {"Retry-After": "120"}, io.BytesIO())
+            if failure == "forbidden":
+                raise HTTPError(url, 403, "Forbidden", {}, io.BytesIO())
+            if failure == "timeout":
+                raise TimeoutError("timed out")
+            raise URLError("certificate verification failed")
+        response = io.BytesIO(b"French page")
+        response.status = 200
+        response.geturl = lambda: url
+        return response
+
+    monkeypatch.setattr(client.opener, "open", open_public)
+    with pytest.raises(visibility.PublicUnavailable) as first:
+        client._read("en", en_url)
+    assert "différé" in str(first.value)
+    if failure == "rate_limit":
+        assert "86400" in str(first.value)
+    assert waits == []
+    with pytest.raises(visibility.PublicUnavailable):
+        client._read("en", visibility._public_url("en", "Another argument"))
+    assert client._read("fr", fr_url) == b"French page"
+    assert requests == [(en_url, 10.0), (fr_url, 10.0)]
+    assert sum(waits) <= 0.75
+    assert set(client.deferred_languages) == {"en"}
+
+
+def test_optional_audit_retains_french_observations_after_english_rate_limit(tmp_path, monkeypatch):
+    en, fr = _plans()
+    client = visibility.AnonymousMediaWiki(timeout=10.0, defer_on_unavailable=True)
+    waits, requests = [], []
+    monkeypatch.setattr(visibility, "time", SimpleNamespace(monotonic=lambda: sum(waits), sleep=waits.append))
+
+    def open_public(request, timeout):
+        url = request.get_full_url()
+        requests.append(url)
+        if "en.wikidebates.org" in url:
+            raise HTTPError(url, 429, "Too Many Requests", {"Retry-After": "300"}, io.BytesIO())
+        if "/w/api.php?" in url:
+            body = json.dumps({"query": {"pages": [
+                {"title": title, "pageid": index, "revisions": [
+                    {"revid": 5, "slots": {"main": {"content": text}}}
+                ]}
+                for index, (title, text) in enumerate(AnonymousFake().pages_by_language["fr"].items(), 1)
+            ]}})
+        else:
+            title = next(title for title in AnonymousFake().pages_by_language["fr"]
+                         if visibility._public_url("fr", title) == url)
+            target = "Should we agree?" if title == "Faut-il être d'accord ?" else "An actual argument"
+            body = (f'<html><h1 id="firstHeading">{visibility.html.escape(title)}</h1>'
+                    f'<div id="mw-content-text"><a href="{visibility._public_url("en", target)}">EN</a></div></html>')
+        response = io.BytesIO(body.encode("utf-8"))
+        response.status = 200
+        response.geturl = lambda: url
+        return response
+
+    monkeypatch.setattr(client.opener, "open", open_public)
+    result = visibility.check_or_record(tmp_path, "demo", "EDIT-TEST", en, fr, client=client)
+    assert result["status"] == visibility.UNCONFIRMED
+    assert result["english_pages_verified"] == result["french_links_verified"] == 0
+    assert set(result["network_deferred"]) == {"en"}
+    assert visibility.checkpoint_progress(tmp_path, {"debate_id": "demo", "work_id": "EDIT-TEST"}) == {"en": 0, "fr": 2}
+    assert sum("en.wikidebates.org" in url for url in requests) == 1
+    assert sum("fr.wikidebates.org" in url for url in requests) == 3
+    assert sum(waits) <= 3.0
+    second = AnonymousFake()
+    result = visibility.check_or_record(tmp_path, "demo", "EDIT-TEST", en, fr, client=second)
+    assert result["status"] == visibility.VERIFIED
+    assert result["observations_reused"] == {"en": 0, "fr": 2}
+    assert all(call[1] == "en" for call in second.calls)
 
 
 @pytest.mark.parametrize("case", ["missing_page", "invalid_write_receipt"])
