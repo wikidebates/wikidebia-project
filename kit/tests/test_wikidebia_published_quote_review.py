@@ -304,3 +304,48 @@ def portable_fixture(candidate):
     return c.make_portable_evidence(candidate, c.digest(candidate), proof,
                                      target_policy_sha256=policy, as_of=today)
 
+
+
+def test_local_batch_reviews_direct_and_saved_candidates_without_a_handoff(tmp_path):
+    src, row = fixture()
+    resolver_candidate, = prepare(src, row)
+    cid = src["id"]
+    owners = {cid: "A0001"}
+    archive = "https://web.archive.org/web/20110303061712id_/http://example.org/original"
+    direct = review.contract.direct_candidate(LOCK, src, "A0001", archive,
+                                             "Exact original English passage.", "Paragraph 3")
+    result = review.local_batch(tmp_path, LOCK, [src], owners, [
+        {"citation_id": cid, "target_url": archive, "quote": direct["plain_quote"],
+         "locator": direct["locator"], "review": completed(direct)}])
+    proof = bridge.load_json(Path(result["artifacts"][0]["evidence_path"]))
+    assert result["reviewed"] == 1 and not result["publication_authorized"]
+    assert proof["candidate"] == direct
+    assert proof["proposal"]["direct_candidate_sha256"] == bridge.digest(direct)
+    assert "receipt_sha256" not in proof["proposal"]
+    assert "AI-translated quote" not in json.dumps(proof["proposal"])
+    assert review.contract.verify_evidence(proof, LOCK, src, "A0001") == proof["proposal"]
+    review.write_private(tmp_path, resolver_candidate, "candidate")
+    saved = review.local_batch(tmp_path, LOCK, [src], owners, [
+        {"candidate_sha256": bridge.digest(resolver_candidate), "review": completed(resolver_candidate)}])
+    assert saved["reviewed"] == 1 and not saved["translation_mutated"]
+    with pytest.raises(bridge.QuoteBridgeError, match="binding_mismatch"):
+        review.local_batch(tmp_path, "b"*64, [src], owners, [
+            {"candidate_sha256": bridge.digest(resolver_candidate), "review": completed(resolver_candidate)}])
+
+
+@pytest.mark.parametrize("fault", ["url", "rights", "duplicate"])
+def test_direct_batch_never_invents_approval_or_writes_invalid_rows(tmp_path, fault):
+    src, _ = fixture()
+    cid = src["id"]
+    target = "https://example.org/english"
+    c = review.contract.direct_candidate(LOCK, src, "A0001", target, "A published passage.", "Page 3")
+    entry = {"citation_id": cid, "target_url": target, "quote": c["plain_quote"],
+             "locator": c["locator"], "review": completed(c)}
+    if fault == "url":
+        entry["target_url"] = "file:///etc/passwd"
+    elif fault == "rights":
+        entry["review"]["rights_review"]["status"] = "pending"
+    with pytest.raises(bridge.QuoteBridgeError):
+        review.local_batch(tmp_path, LOCK, [src], {cid: "A0001"},
+                           [entry, deepcopy(entry)] if fault == "duplicate" else [entry])
+    assert not (tmp_path / "audits").exists()

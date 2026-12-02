@@ -1,6 +1,6 @@
 Wikidéb’IA Validator 0.4.113 — rapport de tests
 
-Tests pytest : 1241 réussis
+Tests pytest : 1246 réussis
 Norme active : 1.2.95
 Kit recommandé : 2.16.55
 
@@ -40,3 +40,5 @@ Preuves d’unicité durables : cas supplémentaire d’un index complet ancien 
 Contrôles locaux différentiels : six nouveaux cas vérifient l'identité des rapports, la revalidation du seul texte modifié pour les contrôles indépendants, le maintien des contrôles contextuels et des anomalies, ainsi que l'indisponibilité ou l'invalidation du cache. Compteur candidat 1241 à confirmer par la CI.
 
 Livraison coordonnée : 1241 tests du validateur réussis sur la PR #274 fusionnée ; CI complète de l'arbre versionné requise avant diffusion.
+
+Candidat : cinq nouveaux cas pour la preuve directe et son contrôle indépendant ; CI à confirmer.

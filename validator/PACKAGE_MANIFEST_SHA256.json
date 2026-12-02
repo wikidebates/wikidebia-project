@@ -5,7 +5,7 @@
   "stable_archive_name": "wikidebia-validator.zip",
   "version_source": "VERSIONS.json",
   "declared_file_count": 545,
-  "declared_test_count": 1241,
+  "declared_test_count": 1246,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -38,8 +38,8 @@
     },
     {
       "path": "TEST_REPORT.txt",
-      "size_bytes": 4006,
-      "sha256": "65e73e5c4ea173db0d27f7f8e6eab71d5a68fc14d875beed5221c146dcc34446"
+      "size_bytes": 4108,
+      "sha256": "e7319a06244b830b53841e43bd82ee0116632145316bf228fea53ad458d0d70c"
     },
     {
       "path": "VERSIONS.json",
@@ -788,13 +788,13 @@
     },
     {
       "path": "docs/SELF_AUDIT_REPORT.txt",
-      "size_bytes": 2977,
-      "sha256": "efd9e6a8dac030c4f8779428d9c1c8e7f7f7804794e8f6c46275d12b3917fe85"
+      "size_bytes": 3079,
+      "sha256": "854f0dcbab9e653c11fb9cd49c4554a56e82c9f99202fc37e0d1738c80749a78"
     },
     {
       "path": "docs/TEST_REPORT.txt",
-      "size_bytes": 3889,
-      "sha256": "53cce6bc0335b62e5b1552795b485ee33f0f7bcae185230e86715b7589d3e800"
+      "size_bytes": 3991,
+      "sha256": "89ac2b695dbe710e2c760d555b609edad5fe6b8e73abfcae0c2a82b7457da749"
     },
     {
       "path": "docs/history/README.md",
@@ -1158,8 +1158,8 @@
     },
     {
       "path": "normative_reference/01_normes/CHANGELOG_NORMATIF.md",
-      "size_bytes": 62284,
-      "sha256": "a91bdff2382138aff1cf66b69885b98b79d404729a0c99a49ce1348c9a9fbab3"
+      "size_bytes": 62701,
+      "sha256": "dd0446981f842272ed2c94df9f87bd15bcb03619cee1b9ff7dc3bd4b08659e8d"
     },
     {
       "path": "normative_reference/01_normes/MATRICE_TRACEABILITE_DESIDERATA.md",
@@ -1168,13 +1168,13 @@
     },
     {
       "path": "normative_reference/01_normes/WIKIDEBIA_NORME_ACTIVE.md",
-      "size_bytes": 131021,
-      "sha256": "3f0d393e4af55a436a57941135ea392d4b398d335d5179677b00037232dbe72f"
+      "size_bytes": 131546,
+      "sha256": "96b96ec1c84ff1adb05afc6afd827d47e7f552fc49201d39b42397ad1742def1"
     },
     {
       "path": "normative_reference/01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
-      "size_bytes": 131597,
-      "sha256": "290ceccf55c1defe59dd0db639fa4254be97711cf3de2546c4723ec33ea9c2a9"
+      "size_bytes": 132122,
+      "sha256": "e2900479e09f2241adf911740b8d8b8c17fff7e963ac71249e41ffbe453338eb"
     },
     {
       "path": "normative_reference/01_normes/cahier_des_charges_consolide_wikidebia.md",
@@ -1708,8 +1708,8 @@
     },
     {
       "path": "normative_reference/01_normes/profils_rendu_wikidebia.md",
-      "size_bytes": 74600,
-      "sha256": "994a15039fd8595f203ea301f117da6d86e55eea983e365d02ee8255b755a156"
+      "size_bytes": 74724,
+      "sha256": "2aa58e4124f08462a55917f298608fc269cdc158bdcd282ff80c607fb92e3bec"
     },
     {
       "path": "normative_reference/01_normes/regression/translation_semantic_real_cases_1.0.json",
@@ -1718,8 +1718,8 @@
     },
     {
       "path": "normative_reference/01_normes/requirements_catalog_wikidebia.json",
-      "size_bytes": 331763,
-      "sha256": "fb800579826dcbff172b28cf4380d913e18fc8a721c2c62a86bc601fe53f0686"
+      "size_bytes": 332149,
+      "sha256": "36279f642862c08dbe44916f5919a5bbf90ee082d1089be0651cb85d278e9198"
     },
     {
       "path": "normative_reference/01_normes/schema_graphe_registre_wikidebia.md",
@@ -1733,8 +1733,8 @@
     },
     {
       "path": "normative_reference/01_normes/workflow_production_wikidebia.md",
-      "size_bytes": 47919,
-      "sha256": "c711ef5816fccc7879781020e167a80bf5ee09432c8e94de8eaa8ad1eb6f222c"
+      "size_bytes": 48228,
+      "sha256": "32551f57e801042ee73cfbd6d3599ace60a04805f30d6bba69241604743a7549"
     },
     {
       "path": "pyproject.toml",
@@ -1858,8 +1858,8 @@
     },
     {
       "path": "src/wikidebia_validator/published_quote_contract.py",
-      "size_bytes": 43526,
-      "sha256": "f22273c01b35bd3b61fc25b7b0f2d78d04e59449a017424ccd8fa838c2567af7"
+      "size_bytes": 46239,
+      "sha256": "305a26399f2e89745210a727ddf6b3007d7109e8512069d0f2884bfe7ca75dc5"
     },
     {
       "path": "src/wikidebia_validator/quote_index_contract.py",
@@ -2568,8 +2568,8 @@
     },
     {
       "path": "tests/test_published_quote_contract.py",
-      "size_bytes": 18943,
-      "sha256": "4348ee5289a2d7e494dda57554b958e29a93464c32c3755e1ff667e6e8ff7f24"
+      "size_bytes": 20692,
+      "sha256": "c8b67b964b20c9f6d4b61c21a820c9859f18cc8f11b1b9d1ec59c2c0872c623f"
     },
     {
       "path": "tests/test_quote_lexical_ratio_0498.py",

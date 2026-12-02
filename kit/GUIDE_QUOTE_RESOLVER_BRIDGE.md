@@ -439,7 +439,7 @@ Pour un nouveau Work, le workflow de haut niveau déclenche la préparation avan
 
 Dans un autre environnement, déposer un export canonique du registre par un canal privé de confiance, mode 0600, et configurer `WIKIDEBIA_QUOTE_RECEIPTS_BUNDLE` (chemin local) et `WIKIDEBIA_QUOTE_RECEIPTS_SHA256` (empreinte canonique obtenue indépendamment). L'import au commit épinglé est transactionnel et idempotent. Les deux variables doivent être renseignées ensemble; le répertoire d'état doit exister. Un export plus récent ou un delta peut être utilisé au Work suivant sans supprimer les reçus importés. Ces chemins et empreintes ne sont pas un service de transport : la campagne et Codex doivent disposer d'un canal privé autorisé; aucun transfert, dépôt Git de reçus ou stockage persistant Cloud n'est fourni implicitement.
 
-Avant tout contrôle de la configuration privée, transfert ou consultation du registre, la préparation automatique examine les seuls paramètres `lien=` des citations françaises verrouillées encore à traduire. Seuls les liens littéraux vers `marxists.org` ou `www.marxists.org` sont des candidats ; le résolveur épinglé reste seul compétent pour l'admissibilité exacte et la revalidation. En l'absence de candidat, la préparation est ignorée, même si le registre est absent, inaccessible ou mal configuré. Dans un débat mixte, seules les occurrences candidates sont transmises au résolveur et les autres restent comptées comme `ai_translation_required`. Cette optimisation ne désactive pas l'index public d'unicité des citations, indépendant du registre privé.
+Avant tout contrôle de la configuration privée, transfert ou consultation du registre, la préparation automatique examine les seuls paramètres `lien=` des citations françaises verrouillées encore à traduire. Seuls les liens littéraux vers `marxists.org` ou `www.marxists.org` sont des candidats ; le résolveur épinglé reste seul compétent pour l'admissibilité exacte et la revalidation. En l'absence de candidat, la préparation est ignorée, même si le registre est absent, inaccessible ou mal configuré. Dans un débat mixte, seules les occurrences candidates sont transmises au résolveur et les autres restent comptées comme `ai_translation_required` pour ce seul résolveur ; cette étiquette ne prescrit pas une traduction IA si une édition anglaise est vérifiée directement. Cette optimisation ne désactive pas l'index public d'unicité des citations, indépendant du registre privé.
 
 Le mode par défaut (`WIKIDEBIA_QUOTE_RESOLVER_MODE=integrated`) consulte **d'abord** le registre en mode lookup-only. Il ne recherche ensuite que les occurrences dont le motif est `prepared_receipt_not_found_search_not_run`, sous budget commun. Un conflit, une ambiguïté ou une revalidation échouée ne déclenche pas une recherche de remplacement. Le mode `prepared` ne lance aucune recherche de correspondance. Les autres fournisseurs restent sur le routage existant. Sans configuration privée, les commandes explicites historiques restent disponibles; cela ne démontre pas que le registre a été consulté.
 
@@ -650,3 +650,42 @@ Après un échec de consultation d'un reçu, une correspondance déjà connue re
 Le bilan privé `quote_preparation` distingue les reçus revalidés et les `known_correspondence_hashes`. Le rapport automatique privé référence le handoff et le motif précis. Si le rapport de contexte `reports/en_quote_documentary_pending.json` contient `candidate_hashes` ou `known_correspondence_hashes`, conserver toutes les lignes réservées vierges ; traduire les autres champs sans attendre une nouvelle recherche. La reprise ne consulte que les réservations antérieures en mode `prepared`, et ne sélectionne un nouveau passage qu'après production d'un véritable reçu et des preuves nécessaires. Les fragments d'une correspondance ne sont jamais une preuve de publication.
 
 Pour la campagne de novembre 2026, le dépôt privé conserve l'index de 206 dossiers et un transfert vérifié de 74 reçus supplémentaires. Importer celui-ci dans le registre principal sans écraser les reçus historiques, puis utiliser `publish --include-correspondences` sur le fichier chiffré existant. Les contrôles de droits et l'unicité restent indépendants.
+
+
+### Citations publiées vérifiées directement, y compris les archives
+
+Le résolveur MIA reste un accélérateur de récupération. Une citation d'un
+autre fournisseur, ou un original anglais retrouvé directement, peut
+utiliser le même contrat de rendu publié sans reçu MIA ni attestation du
+producteur. Le candidat direct conserve le verrou français, l'occurrence
+exacte, le passage littéral, l'URL de l'édition anglaise (y compris une
+archive HTTPS) et son emplacement. La revue existante d'édition, de droits
+et de complétude reste explicite : expliquer notamment pourquoi l'archive
+ou l'autre adresse correspond au passage source. Le kit ne prétend pas
+avoir lu ou juridiquement vérifié une page à partir du seul URL fourni.
+
+Une seule commande traite tout un lot local :
+
+    python kit/scripts/wikidebia_published_quote_review.py DEBAT --work-id WORK --local-batch LOT.json
+
+LOT.json est une liste d'objets. Pour un passage direct, fournir
+`citation_id`, `target_url`, `quote` (texte littéral), `locator`
+(page, section, paragraphe ou capture) et, si elle est complète, la
+`review` conforme à la fiche existante. Sans revue, le kit produit la
+fiche vierge et le candidat. Pour terminer une revue d'un candidat déjà
+conservé (direct ou résolveur), fournir seulement `candidate_sha256` et
+`review` ; aucun nouveau handoff, accès au producteur ou téléchargement
+du passage n'est exigé. L'empreinte du candidat dans la revue peut être
+omise : le kit la lie mécaniquement, sans inventer d'attestation. Plusieurs
+revues effectivement documentées peuvent être traitées en un lot.
+
+Les chemins `evidence_path` obtenus se transmettent ensemble à la
+commande existante de sélection (`--evidence` répété). Pour un workflow
+documentaire en attente, une preuve directe peut remplir une occurrence
+réservée sans candidat résolveur revalidé, ou une ligne encore vierge
+hors réservation ; le checkpoint est actualisé atomiquement. Une preuve
+directe ne remplace jamais un candidat résolveur déjà réservé ni une
+décision contraire connue. Les preuves locales des candidats résolveur
+sont intégrées par la reprise incrémentale habituelle. Les traductions
+déjà remplies ne sont pas écrasées. Toutes les protections de source,
+de complétude, d'unicité et de publication restent applicables.

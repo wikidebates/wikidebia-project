@@ -1753,7 +1753,7 @@ def _park_documentary_return(state, base, manifest, plan):
     state["phase"] = QUOTE_DOCUMENTARY_PHASE
 
 
-def _resume_documentary_translation(project_root, state):
+def _resume_documentary_translation(project_root, state, *, direct_evidence_paths=(), lock_held=False):
     """Resume only the deferred occurrences, preserving the imported draft.
 
     All candidates are already revalidated and content-addressed. Consult the
@@ -1762,6 +1762,7 @@ def _resume_documentary_translation(project_root, state):
     when the registry reports only missing attestations. Keep a reduced plan
     for the residual cases; issue the continuation ZIP once it is empty.
     """
+    from contextlib import nullcontext
     from wikidebia_corpus_build import exclusive_lock
     import wikidebia_quote_bridge as bridge
     import wikidebia_published_quote_contract as contract
@@ -1776,7 +1777,7 @@ def _resume_documentary_translation(project_root, state):
             or receipt.get("receipt_sha256") != canonical_json_sha256({k:v for k,v in receipt.items() if k != "receipt_sha256"})):
         raise WorkflowError("Reprise documentaire sans reçu local valide")
     debate, work = str(state["debate_id"]), str(state["work_id"])
-    with exclusive_lock(project_root, debate, "resume_documentary_quotes"):
+    with (nullcontext() if lock_held else exclusive_lock(project_root, debate, "resume_documentary_quotes")):
         if _load_workflow(project_root, debate) != state:
             raise WorkflowError("Workflow documentaire modifié hors reprise")
         workspace, meta = _current_workspace_meta(project_root, state)
@@ -1806,73 +1807,96 @@ def _resume_documentary_translation(project_root, state):
         known = dict(plan.get("known_correspondence_hashes", {}))
         if not hashes and not known:
             raise WorkflowError("Reprise documentaire vide")
-        settings = None
-        ready = {}
-        if known:
-            settings = _configured_registry(project_root, os.environ, require_enriched_remote=True)
+        if direct_evidence_paths:
+            # Explicit local documentary decisions need no producer round
+            # trip. A known resolver candidate must use its existing route;
+            # never disguise a contrary registry review as a direct proof.
+            evidence = [selection.read_evidence(workspace, p) for p in direct_evidence_paths]
+            direct_hashes = {}
+            prior = (state.get("quote_preparation") or {}).get("portable_reuse") or {}
+            contrary = set(prior.get("blocked_local") or [])
+            for proof in evidence:
+                candidate = proof.get("candidate") or {}
+                cid = (candidate.get("item") or {}).get("id")
+                if (candidate.get("schema") != contract.DIRECT_SCHEMA or not isinstance(cid, str)
+                        or cid in direct_hashes or cid in hashes or cid in contrary or cid not in indexed):
+                    raise WorkflowError("Preuve directe hors périmètre ou candidat résolveur à conserver")
+                direct_hashes[cid] = proof["candidate_sha256"]
+            updated, summary = selection.select_draft(
+                draft, lock, items, owners, inputs[3].get("arguments") or [],
+                evidence, deferred_candidates=direct_hashes)
+            selected = set(summary["selected"])
+            ready = {}
+            hashes.update({cid: direct_hashes[cid] for cid in selected})
+            known = {cid: sha for cid, sha in known.items() if cid not in selected}
+        else:
+            settings = None
+            ready = {}
+            if known:
+                settings = _configured_registry(project_root, os.environ, require_enriched_remote=True)
+                if settings is None:
+                    raise WorkflowError("Registre privé requis pour la reprise documentaire")
+                if set(known) & set(hashes) or not set(known) <= set(indexed):
+                    raise WorkflowError("Réservation documentaire divergente")
+                # Only the previously reserved occurrences are reconsulted, and
+                # only in prepared mode. Their new receipts must establish the
+                # actual candidate identity; the old metadata hash is not proof.
+                from wikidebia_quote_auto import prepare_configured
+                resolved = prepare_configured(project_root, debate, work, citation_ids=set(known),
+                    registry_settings=settings, query_documentary=False)
+                ready = (resolved or {}).get("candidate_hashes", {})
+                if not set(ready) <= set(known):
+                    raise WorkflowError("Correspondance de reprise hors périmètre")
+                hashes.update(ready)
+                known = {cid: sha for cid, sha in known.items() if cid not in ready}
+            if not hashes:
+                return state
+            candidates = []
+            directory = workspace / "audits/quote-resolver/published-quotes/candidate"
+            for cid, sha in sorted(hashes.items()):
+                artifact = directory / (sha + ".json")
+                if (not bridge.is_digest(sha) or cid not in indexed
+                        or directory.resolve() != directory.absolute()
+                        or not directory.resolve().is_relative_to(workspace.resolve())
+                        or artifact.is_symlink() or not artifact.is_file() or artifact.stat().st_mode & 0o077):
+                    raise WorkflowError("Candidat documentaire conservé invalide")
+                candidate = bridge.load_json(artifact)
+                if (bridge.digest(candidate) != sha or candidate["item"] != indexed[cid]
+                        or candidate["page_id"] != owners[cid] or candidate["source_lock_sha256"] != lock):
+                    raise WorkflowError("Candidat documentaire conservé divergent")
+                candidates.append(candidate)
+            if settings is None:
+                settings = _configured_registry(project_root, os.environ, require_enriched_remote=True)
             if settings is None:
                 raise WorkflowError("Registre privé requis pour la reprise documentaire")
-            if set(known) & set(hashes) or not set(known) <= set(indexed):
-                raise WorkflowError("Réservation documentaire divergente")
-            # Only the previously reserved occurrences are reconsulted, and
-            # only in prepared mode. Their new receipts must establish the
-            # actual candidate identity; the old metadata hash is not proof.
-            from wikidebia_quote_auto import prepare_configured
-            resolved = prepare_configured(project_root, debate, work, citation_ids=set(known),
-                registry_settings=settings, query_documentary=False)
-            ready = (resolved or {}).get("candidate_hashes", {})
-            if not set(ready) <= set(known):
-                raise WorkflowError("Correspondance de reprise hors périmètre")
-            hashes.update(ready)
-            known = {cid: sha for cid, sha in known.items() if cid not in ready}
-        if not hashes:
-            return state
-        candidates = []
-        directory = workspace / "audits/quote-resolver/published-quotes/candidate"
-        for cid, sha in sorted(hashes.items()):
-            artifact = directory / (sha + ".json")
-            if (not bridge.is_digest(sha) or cid not in indexed
-                    or directory.resolve() != directory.absolute()
-                    or not directory.resolve().is_relative_to(workspace.resolve())
-                    or artifact.is_symlink() or not artifact.is_file() or artifact.stat().st_mode & 0o077):
-                raise WorkflowError("Candidat documentaire conservé invalide")
-            candidate = bridge.load_json(artifact)
-            if (bridge.digest(candidate) != sha or candidate["item"] != indexed[cid]
-                    or candidate["page_id"] != owners[cid] or candidate["source_lock_sha256"] != lock):
-                raise WorkflowError("Candidat documentaire conservé divergent")
-            candidates.append(candidate)
-        if settings is None:
-            settings = _configured_registry(project_root, os.environ, require_enriched_remote=True)
-        if settings is None:
-            raise WorkflowError("Registre privé requis pour la reprise documentaire")
-        resolver, registry_state, _, _, _ = settings
-        outcome = published.query_portable_reviews(project_root, resolver, registry_state, candidates,
-            target_policy_sha256=contract.documentary_policy_sha256(), as_of=contract.documentary_today())
-        available = set(outcome["evidence"])
-        pending = set(outcome["pending"])
-        blocked_local = set(outcome["blocked_local"])
-        if (available & pending or available | pending != set(hashes)
-                or not blocked_local <= pending):
-            raise WorkflowError("Résultat documentaire de reprise hors périmètre")
-        portable_hashes = {}
-        for cid, wrapper in outcome["evidence"].items():
-            proof = contract.lockable_portable_evidence(wrapper)
-            if proof["candidate_sha256"] != hashes[cid] or proof["candidate"]["item"]["id"] != cid:
-                raise WorkflowError("Preuve documentaire de reprise divergente")
-            published.write_private(workspace, proof, "evidence")
-            portable_hashes[cid] = proof["evidence_sha256"]
-        evidence, outcomes, errors = selection.matching_attested_evidence(
-            workspace, draft, lock, items, owners, hashes, portable_hashes=portable_hashes,
-            registry_blocked=sorted(blocked_local), deferred_candidates=hashes)
-        if errors:
-            return state
-        updated = draft
-        summary = {"selected": [], "second_review_required": []}
-        if evidence:
-            updated, summary = selection.select_draft(draft, lock, items, owners,
-                inputs[3].get("arguments") or [], evidence, portable_hashes=portable_hashes,
-                deferred_candidates=hashes)
-        selected = set(summary["selected"])
+            resolver, registry_state, _, _, _ = settings
+            outcome = published.query_portable_reviews(project_root, resolver, registry_state, candidates,
+                target_policy_sha256=contract.documentary_policy_sha256(), as_of=contract.documentary_today())
+            available = set(outcome["evidence"])
+            pending = set(outcome["pending"])
+            blocked_local = set(outcome["blocked_local"])
+            if (available & pending or available | pending != set(hashes)
+                    or not blocked_local <= pending):
+                raise WorkflowError("Résultat documentaire de reprise hors périmètre")
+            portable_hashes = {}
+            for cid, wrapper in outcome["evidence"].items():
+                proof = contract.lockable_portable_evidence(wrapper)
+                if proof["candidate_sha256"] != hashes[cid] or proof["candidate"]["item"]["id"] != cid:
+                    raise WorkflowError("Preuve documentaire de reprise divergente")
+                published.write_private(workspace, proof, "evidence")
+                portable_hashes[cid] = proof["evidence_sha256"]
+            evidence, outcomes, errors = selection.matching_attested_evidence(
+                workspace, draft, lock, items, owners, hashes, portable_hashes=portable_hashes,
+                registry_blocked=sorted(blocked_local), deferred_candidates=hashes)
+            if errors:
+                return state
+            updated = draft
+            summary = {"selected": [], "second_review_required": []}
+            if evidence:
+                updated, summary = selection.select_draft(draft, lock, items, owners,
+                    inputs[3].get("arguments") or [], evidence, portable_hashes=portable_hashes,
+                    deferred_candidates=hashes)
+            selected = set(summary["selected"])
         if not selected <= set(hashes):
             raise WorkflowError("Sélection documentaire hors périmètre")
         if not selected and not ready:

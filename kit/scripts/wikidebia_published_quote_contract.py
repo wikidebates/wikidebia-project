@@ -51,6 +51,7 @@ def parameter_pairs(parameters):
 
 
 SCHEMA = "wikidebia-published-quote-candidate-1"
+DIRECT_SCHEMA = "wikidebia-published-quote-direct-candidate-1"
 REVIEW = "wikidebia-published-quote-editorial-review-1"
 PROJECTION = "wikidebia-published-quote-proposal-1"
 DECISIONS = {"complete_equivalent", "boundary_adjustment", "omission_adjustment"}
@@ -307,6 +308,48 @@ def _validate_receipt(row,item):
     return fragments
 
 
+def _validate_direct_candidate(candidate):
+    """A local documentary observation, not a fabricated resolver receipt.
+
+    The editor confirms the passage, its edition, correspondence and reuse
+    conditions in the existing explicit review. No fetching, legal inference
+    or authorization is claimed by this structural contract.
+    """
+    keys(candidate, {"schema", "source_lock_sha256", "page_id", "item",
+                     "target_url", "plain_quote", "locator", "rights",
+                     "publication_authorized"})
+    if (candidate["schema"] != DIRECT_SCHEMA or candidate["rights"] != "unreviewed"
+            or candidate["publication_authorized"] is not False):
+        fail("published_quote_direct_scope_mismatch")
+    hexes(candidate, ("source_lock_sha256",))
+    page = text(candidate["page_id"], 1, 200)
+    item = candidate["item"]
+    keys(item, {"id", "wiki_title", "revision", "source_template", "source_parameters"})
+    if not text(item["id"], 1, 200).startswith(page + "-C"):
+        fail("published_quote_direct_occurrence_mismatch")
+    integer(item["revision"], 1)
+    text(item["wiki_title"], 1, 250)
+    if not isinstance(item["source_template"], str) or item["source_template"].strip().casefold() not in {"citation", "modèle:citation", "template:citation"}:
+        fail("published_quote_invalid_source_template")
+    parameter_pairs(item["source_parameters"])
+    https(candidate["target_url"])
+    text(candidate["locator"], 1, 2000)
+    quote = candidate["plain_quote"]
+    if text(quote, 1, 65536) != quote or UNSAFE.search(quote):
+        fail("published_quote_requires_safe_rendering_review")
+    return quote
+
+
+def direct_candidate(lock_sha, item, page_id, target_url, quote, locator):
+    candidate = {"schema": DIRECT_SCHEMA, "source_lock_sha256": lock_sha,
+                 "page_id": page_id, "item": copy.deepcopy(item),
+                 "target_url": target_url, "plain_quote": quote,
+                 "locator": locator, "rights": "unreviewed",
+                 "publication_authorized": False}
+    _validate_direct_candidate(candidate)
+    return candidate
+
+
 def blank(candidate):
     return {"schema":REVIEW,"candidate_sha256":digest(candidate),
             "status":"pending","edition":{k:None for k in EDITION_FIELDS},
@@ -346,21 +389,27 @@ def proposal(candidate,expected_sha,review):
     """
     if not is_digest(expected_sha) or digest(candidate)!=expected_sha:
         fail("published_quote_candidate_digest_mismatch")
-    keys(candidate,{"schema","source_lock_sha256","request_sha256","handoff_sha256",
-                    "page_id","item","row","target_url","plain_quote","rights",
-                    "publication_authorized"})
-    if (candidate["schema"]!=SCHEMA or candidate["rights"]!="unreviewed"
-            or candidate["publication_authorized"] is not False
-            or candidate["row"].get("state")!=REVIEWED
-            or candidate["item"]["id"]!=candidate["row"]["id"]):
-        fail("published_quote_candidate_scope_mismatch")
-    hexes(candidate,("source_lock_sha256","request_sha256","handoff_sha256"))
-    row,item=candidate["row"],candidate["item"]
-    fragments=_validate_receipt(row,item)
-    expected=OMISSION.join(fragments)
-    if (candidate["plain_quote"]!=expected or candidate["target_url"]!=
-            row["published_passage"]["receipt"]["target"]["document"]["url"]):
-        fail("published_quote_candidate_changed")
+    if isinstance(candidate, dict) and candidate.get("schema") == DIRECT_SCHEMA:
+        expected = _validate_direct_candidate(candidate)
+        item = candidate["item"]
+        provenance = {"direct_candidate_sha256": expected_sha}
+    else:
+        keys(candidate,{"schema","source_lock_sha256","request_sha256","handoff_sha256",
+                        "page_id","item","row","target_url","plain_quote","rights",
+                        "publication_authorized"})
+        if (candidate["schema"]!=SCHEMA or candidate["rights"]!="unreviewed"
+                or candidate["publication_authorized"] is not False
+                or candidate["row"].get("state")!=REVIEWED
+                or candidate["item"]["id"]!=candidate["row"]["id"]):
+            fail("published_quote_candidate_scope_mismatch")
+        hexes(candidate,("source_lock_sha256","request_sha256","handoff_sha256"))
+        row,item=candidate["row"],candidate["item"]
+        fragments=_validate_receipt(row,item)
+        expected=OMISSION.join(fragments)
+        if (candidate["plain_quote"]!=expected or candidate["target_url"]!=
+                row["published_passage"]["receipt"]["target"]["document"]["url"]):
+            fail("published_quote_candidate_changed")
+        provenance = {"receipt_sha256": row["published_passage"]["receipt"]["entry_sha256"]}
     keys(review,{"schema","candidate_sha256","status","edition","edition_review",
                  "rights_review","completeness_review"})
     if (review["schema"]!=REVIEW or review["candidate_sha256"]!=expected_sha
@@ -428,7 +477,7 @@ def proposal(candidate,expected_sha,review):
         params.append({"name":"warnings","value":", ".join(warnings)})
     return {"schema":PROJECTION,"candidate_sha256":expected_sha,
             "review_sha256":digest(review),"citation_id":item["id"],
-            "receipt_sha256":row["published_passage"]["receipt"]["entry_sha256"],
+            **provenance,
             "translation_origin":"published_translation","parameters":params,
             "rights_status":"editorial_attestation_recorded_not_independently_verified",
             "publication_authorized":False,"translation_mutated":False}
@@ -493,6 +542,8 @@ def verify_evidence(value,lock_sha,item,page_id,*, historical_portable=False):
     if value["proposal"]!=derived:
         fail("published_quote_projection_mismatch")
     if portable:
+        if candidate.get("schema") != SCHEMA:
+            fail("portable_requires_resolver_candidate")
         proof = value["documentary_proof"]
         today = documentary_today()
         as_of = today
@@ -686,6 +737,8 @@ def _project_documentary_review(candidate, proof, *, target_policy_sha256, as_of
     if not is_digest(target_policy_sha256):
         fail("portable_target_policy_required")
     review_date(as_of)
+    if candidate.get("schema") != SCHEMA:
+        fail("portable_requires_resolver_candidate")
     _validate_receipt(candidate["row"], candidate["item"])
     receipt = candidate["row"]["published_passage"]["receipt"]
     receipt_sha = receipt["entry_sha256"]

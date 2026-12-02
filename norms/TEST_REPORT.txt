@@ -3,3 +3,5 @@ Norme active unique : 1.2.95 ; norme 1.2.94 précédant la consolidation candida
 Catalogue : 545 exigences ; GOV-017, RND-010 et RND-011 consolidés.
 Copies normatives strictement identiques attendues dans la livraison ; protections éditoriales et documentaires, intégrité, autorisations, révisions et archives historiques maintenues.
 CI complète et export à confirmer sur l'arbre versionné avant fusion.
+
+Candidat RND-011 : sources directes et revues locales ; copies normatives concordantes, CI à confirmer.

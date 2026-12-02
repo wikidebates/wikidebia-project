@@ -110,7 +110,8 @@ def test_atomic_draft_write_checks_original_bytes(tmp_path):
     assert path.stat().st_mode & 0o077 == 0
 
 
-def test_mixed_origin_work_from_import_to_canonical_render_fixture(tmp_path,monkeypatch):
+@pytest.mark.parametrize("direct", [False, True])
+def test_mixed_origin_work_from_import_to_canonical_render_fixture(tmp_path,monkeypatch,direct):
     """Use an actual kit Work, not just hand-assembled lock rows.
 
     All documentary/semantic attestations and wiki contents are synthetic.
@@ -135,8 +136,10 @@ def test_mixed_origin_work_from_import_to_canonical_render_fixture(tmp_path,monk
         path=source/"snapshot/pages/arguments/b.wiki"
         text=path.read_text(encoding="utf-8")
         assert text.count("|date=juin 2012}}")==1
+        source_url = ("https://example.org/french-edition" if direct
+                      else "https://www.marxists.org/francais/test/a.htm")
         path.write_text(text.replace("|date=juin 2012}}",
-            "|date=juin 2012|lien=https://www.marxists.org/francais/test/a.htm}}"),encoding="utf-8")
+            "|date=juin 2012|lien=" + source_url + "}}"),encoding="utf-8")
         def update(row,path):
             raw=path.read_bytes()
             row.update(sha256=hashlib.sha256(raw).hexdigest(),size_bytes=len(raw))
@@ -165,26 +168,31 @@ def test_mixed_origin_work_from_import_to_canonical_render_fixture(tmp_path,monk
     _,lock_sha,items,owners=bridge.snapshot(project,"debat_test",work_id)
     assert "A0004" not in set(owners.values())
     src,= [item for item in items if owners[item["id"]]=="A0002"]
-    src,row=fixture(source_item=src)
-    # Use a full-length equivalent in this integration test; the dedicated
-    # low-ratio test exercises the mandatory second-review exception.
-    from test_wikidebia_published_quote_review import seal_row
-    passage = row["published_passage"]
-    fragment = passage["fragments"][0]
-    text = "A sufficient cause is not necessarily a constraint."
-    fragment.update(text=text, char_end=fragment["char_start"]+len(text),
-                    text_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
-    receipt = passage["receipt"]
-    receipt["fragments"] = [{k: v for k, v in fragment.items() if k != "text"}]
-    target = receipt["target"]
-    target.update(char_end=fragment["char_end"], text_sha256=fragment["text_sha256"])
-    target.pop("candidate_key")
-    target["candidate_key"] = bridge.digest(target)
-    seal_row(row)
-    req={"schema":bridge.REQUEST,"source_lock_sha256":lock_sha,"items":[src]}
-    from test_wikidebia_quote_bridge import envelope
-    handoff=envelope(req,[row])
-    candidate,=review.prepare(req,handoff,bridge.digest(handoff),lock_sha,items,owners)
+    if direct:
+        candidate = contract.direct_candidate(lock_sha, src, "A0002",
+            "https://web.archive.org/web/20120303000000id_/http://example.org/english-edition",
+            "A sufficient cause is not necessarily a constraint.", "Paragraph 4")
+    else:
+        src,row=fixture(source_item=src)
+        # Use a full-length equivalent in this integration test; the dedicated
+        # low-ratio test exercises the mandatory second-review exception.
+        from test_wikidebia_published_quote_review import seal_row
+        passage = row["published_passage"]
+        fragment = passage["fragments"][0]
+        text = "A sufficient cause is not necessarily a constraint."
+        fragment.update(text=text, char_end=fragment["char_start"]+len(text),
+                        text_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
+        receipt = passage["receipt"]
+        receipt["fragments"] = [{k: v for k, v in fragment.items() if k != "text"}]
+        target = receipt["target"]
+        target.update(char_end=fragment["char_end"], text_sha256=fragment["text_sha256"])
+        target.pop("candidate_key")
+        target["candidate_key"] = bridge.digest(target)
+        seal_row(row)
+        req={"schema":bridge.REQUEST,"source_lock_sha256":lock_sha,"items":[src]}
+        from test_wikidebia_quote_bridge import envelope
+        handoff=envelope(req,[row])
+        candidate,=review.prepare(req,handoff,bridge.digest(handoff),lock_sha,items,owners)
     evidence=review.make_evidence(candidate,bridge.digest(candidate),completed(candidate))
     evidence_path=review.write_private(workspace,evidence,"evidence")
     def stage_at(rows,minutes):

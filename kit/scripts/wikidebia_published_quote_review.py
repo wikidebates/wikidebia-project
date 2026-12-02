@@ -78,6 +78,8 @@ def documentary_query(candidates, target_policy_sha256):
     items = []
     for cid, row in indexed.items():
         c = row["candidate"]
+        if c.get("schema") != contract.SCHEMA:
+            fail("portable_requires_resolver_candidate")
         _check(contract._validate_receipt, c["row"], c["item"])
         receipt = c["row"]["published_passage"]["receipt"]
         items.append({"id": cid, "receipt_sha256": receipt["entry_sha256"],
@@ -247,21 +249,100 @@ def write_private(workspace, value, kind):
     return path
 
 
+def local_batch(workspace, lock, items, owners, rows):
+    """Stage direct observations or finish stored candidates without rerunning
+    the resolver. A batch supplies real editorial decisions, never defaults.
+    """
+    if not isinstance(rows, list) or not rows:
+        fail("published_quote_local_batch_empty")
+    indexed = bridge.unique_rows(items, "id")
+    directory = workspace / "audits/quote-resolver/published-quotes/candidate"
+    prepared, seen = [], set()
+    for entry in rows:
+        if not isinstance(entry, dict):
+            fail("published_quote_local_batch_invalid_row")
+        if "candidate_sha256" in entry:
+            if set(entry) != {"candidate_sha256", "review"}:
+                fail("published_quote_local_batch_invalid_row")
+            sha = entry["candidate_sha256"]
+            if not bridge.is_digest(sha):
+                fail("published_quote_local_candidate_digest_mismatch")
+            path = directory / (sha + ".json")
+            if (not directory.resolve().is_relative_to(workspace.resolve())
+                    or path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077):
+                fail("published_quote_local_candidate_missing")
+            candidate = bridge.load_json(path)
+            if bridge.digest(candidate) != sha:
+                fail("published_quote_local_candidate_digest_mismatch")
+        else:
+            required = {"citation_id", "target_url", "quote", "locator"}
+            if not required <= set(entry) or set(entry) - required - {"review"}:
+                fail("published_quote_local_batch_invalid_row")
+            cid = entry["citation_id"]
+            if not isinstance(cid, str) or cid not in indexed:
+                fail("published_quote_local_candidate_occurrence_missing")
+            candidate = _check(contract.direct_candidate, lock, indexed[cid], owners[cid],
+                               entry["target_url"], entry["quote"], entry["locator"])
+            sha = bridge.digest(candidate)
+        cid = (candidate.get("item") or {}).get("id")
+        if (not isinstance(cid, str) or cid in seen or cid not in indexed
+                or candidate.get("item") != indexed[cid]
+                or candidate.get("source_lock_sha256") != lock
+                or candidate.get("page_id") != owners[cid]):
+            fail("published_quote_local_candidate_binding_mismatch")
+        seen.add(cid)
+        evidence = None
+        if "review" in entry:
+            decision = copy.deepcopy(entry["review"])
+            if not isinstance(decision, dict):
+                fail("published_quote_local_review_invalid")
+            # Bind the actual candidate, not an asserted new editorial fact.
+            decision.setdefault("candidate_sha256", sha)
+            evidence = make_evidence(candidate, sha, decision)
+        prepared.append((cid, sha, candidate, evidence))
+    # Validate the entire input before producing any immutable files.
+    artifacts = []
+    for cid, sha, candidate, evidence in prepared:
+        artifact = {"citation_id": cid, "candidate_sha256": sha,
+                    "candidate_path": str(write_private(workspace, candidate, "candidate"))}
+        if evidence is None:
+            artifact["review_template_path"] = str(write_private(workspace, blank(candidate), "review-template"))
+        else:
+            artifact.update(evidence_sha256=evidence["evidence_sha256"],
+                            evidence_path=str(write_private(workspace, evidence, "evidence")))
+        artifacts.append(artifact)
+    return {"candidates": len(artifacts), "reviewed": sum("evidence_path" in a for a in artifacts),
+            "artifacts": artifacts, "publication_authorized": False, "translation_mutated": False}
+
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("debate_id")
     p.add_argument("--work-id",required=True)
     p.add_argument("--project-root",type=Path,default=Path.cwd())
-    p.add_argument("--request",type=Path,required=True)
-    p.add_argument("--handoff",type=Path,required=True)
-    p.add_argument("--handoff-sha",required=True)
+    p.add_argument("--request",type=Path)
+    p.add_argument("--handoff",type=Path)
+    p.add_argument("--handoff-sha")
+    p.add_argument("--local-batch",type=Path,help="Local direct observations and/or explicit reviews of stored candidates")
     p.add_argument("--review",type=Path)
     p.add_argument("--candidate-sha")
     a=p.parse_args(argv)
     if (a.review is None)!=(a.candidate_sha is None):
         p.error("--review and --candidate-sha are required together")
+    handoff_options = (a.request, a.handoff, a.handoff_sha)
+    if a.local_batch is not None:
+        if any(handoff_options) or a.review is not None:
+            p.error("--local-batch is independent of handoff and review options")
+    elif not all(handoff_options) and (any(handoff_options) or a.review is None):
+        p.error("Supply a complete handoff, --local-batch, or --candidate-sha with --review")
     try:
         workspace,lock,items,owners=bridge.snapshot(a.project_root.resolve(),a.debate_id,a.work_id)
+        if a.local_batch is not None or not any(handoff_options):
+            rows = (json.loads(a.local_batch.read_text(encoding="utf-8")) if a.local_batch is not None
+                    else [{"candidate_sha256": a.candidate_sha, "review": bridge.load_json(a.review)}])
+            result = local_batch(workspace, lock, items, owners, rows)
+            print(json.dumps(result, sort_keys=True))
+            return 0
         candidates=prepare(bridge.load_json(a.request),bridge.load_json(a.handoff),
                            a.handoff_sha,lock,items,owners)
         if a.review is not None:
