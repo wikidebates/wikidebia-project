@@ -92,3 +92,57 @@ def test_semantic_convergence_validator_rejects_distinct_methods_from_same_famil
     errors=[f for f in ctx.report.findings if f.code == "WDV-BIL-009" and f.level == "ERROR"]
     assert errors
     assert any("final_method_families_not_distinct" in str(getattr(f, "details", "")) for f in errors)
+
+
+def test_semantic_validator_reuses_unchanged_payload_not_declared_hash(tmp_path):
+    import copy
+    from wikidebia_validator.editorial import _semantic_content_sha256
+
+    review = {"schema": "wikidebia-en-translation-review-1.1", "schema_version": "1.1",
+              "status": "approved", "debate_id": "debat_test", "work_id": "EDIT-TEST",
+              "debate": {"french": {"metadata": {}, "content": {}}},
+              "arguments": [{"id": "A1", "translation": {"french": {"metadata": {}, "content": {"summary": "Argument"}}}}],
+              "final_values": {"debate": {}, "arguments": [{"id": "A1", "summary": "Argument"}], "sources": []}}
+    review["semantic_content_sha256"] = _semantic_content_sha256(review)
+    review["review_sha256"] = _canon_sha(review, "review_sha256")
+    old_sha = review["review_sha256"]
+    receipt = {"schema": "wikidebia-semantic-convergence-review-1.1", "schema_version": "1.1",
+               "debate_id": review["debate_id"], "work_id": review["work_id"],
+               "translation_review_sha256": old_sha, "semantic_content_sha256": review["semantic_content_sha256"],
+               "status": "converged", "passes": [
+                   {"method_family": family, "method": method, "new_certain_errors": 0,
+                    "translation_review_sha256": old_sha, "semantic_content_sha256": review["semantic_content_sha256"]}
+                   for family, method in [("proposition_by_proposition", "proposition comparison"),
+                                          ("risk_marker_review", "independent risk reread")]]}
+    receipt["receipt_sha256"] = _canon_sha(receipt, "receipt_sha256")
+    review["final_values"]["sources"] = [{"id": "S10001", "metadata": {"date": "2020"}}]
+    review["review_sha256"] = _canon_sha(review, "review_sha256")
+    assert review["review_sha256"] != old_sha
+    controls = {"translation_semantic_review_schema_version": "1.4",
+                "semantic_convergence_review_path": "reviews/en/semantic_convergence_review.json",
+                "semantic_convergence_review_schema_version": "1.1"}
+    directory = tmp_path / "reviews/en"
+    directory.mkdir(parents=True)
+    for change in ("none", "text", "work", "binding", "forged_semantic_hash", "same_family"):
+        candidate, proof = copy.deepcopy(review), copy.deepcopy(receipt)
+        if change == "text":
+            candidate["final_values"]["arguments"][0]["summary"] += " changed"
+        elif change == "work":
+            candidate["work_id"] = "OTHER"
+        elif change == "binding":
+            proof["passes"][0]["translation_review_sha256"] = candidate["review_sha256"]
+        elif change == "forged_semantic_hash":
+            candidate["semantic_content_sha256"] = "f" * 64
+            proof["semantic_content_sha256"] = "f" * 64
+            for row in proof["passes"]:
+                row["semantic_content_sha256"] = "f" * 64
+        elif change == "same_family":
+            proof["passes"][1]["method_family"] = proof["passes"][0]["method_family"]
+        candidate["review_sha256"] = _canon_sha(candidate, "review_sha256")
+        proof["receipt_sha256"] = _canon_sha(proof, "receipt_sha256")
+        (directory / "translation_review.json").write_text(json.dumps(candidate), encoding="utf-8")
+        (directory / "semantic_convergence_review.json").write_text(json.dumps(proof), encoding="utf-8")
+        ctx = PackageContext(tmp_path, Report("0.4.113", str(tmp_path), ["editorial"]),
+                             cache={"manifest.json": {"editorial_controls": controls}})
+        metrics = _validate_semantic_convergence(ctx, controls, False)
+        assert bool(metrics["issues"]) == (change != "none"), change
