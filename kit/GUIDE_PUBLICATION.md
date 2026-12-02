@@ -163,3 +163,7 @@ La première publication doit viser explicitement ce préflight signé. Après a
 
 
 Une fois les deux écritures attestées, une indisponibilité du contrôle public est un avertissement de clôture, non un blocage. Ne jamais annoncer « publié et vérifié » si le reçu indique « visibilité publique non confirmée ». Un audit public ultérieur est facultatif pour la clôture et strictement en lecture seule. Les divergences effectivement constatées restent des erreurs ciblées.
+
+### Réutilisation des validations locales
+
+La comparaison et la publication mutualisent leurs rapports structurels positifs pour les mêmes entrées effectives. La présence d'un cache sous `.state/validation-cache/remote-update/` n'est pas obligatoire : un cache manquant, illisible ou inaccessible déclenche la validation réelle, sans intervention de l'agent. Le contrôle des fichiers sélectionnés, la politique d'avertissements, les métriques exigées, les plans et les gardes distantes restent appliqués. La version déclarée du kit, la version de provenance du validateur et les caches Python n'invalident pas seuls un rapport ; une modification de ses entrées ou une expiration documentaire réelle impose un recalcul. Un nouveau contrôle structurel peut être demandé en désactivant le cache dans la configuration (`validator.cache_dir: null`).

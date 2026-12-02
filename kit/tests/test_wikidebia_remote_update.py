@@ -1579,6 +1579,10 @@ def test_validation_cache_reuses_exact_corpus_and_validator(tmp_path):
 
     first = module.RemoteUpdatePlanner(config, FakeAdapter(remote_pages), config_path)
     first_plan = first.build_plan()
+    # The producer label and planner's version are not validator inputs.
+    config["kit_version"] = "new-kit"
+    config["validator"]["required_version"] = "new-provenance"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
     second = module.RemoteUpdatePlanner(config, FakeAdapter(remote_pages), config_path)
     second_plan = second.build_plan()
 
@@ -1611,31 +1615,119 @@ def test_validation_cache_key_changes_with_corpus_content(tmp_path):
     assert counter.read_text() == "2"
 
 
-def test_tampered_validation_cache_is_rejected_without_execution(tmp_path):
+@pytest.mark.parametrize("damage", ["tampered", "json", "symlink", "directory"])
+def test_invalid_validation_cache_is_recomputed_without_accepting_bad_report(tmp_path, damage):
     text = argument("Même")
     config, config_path = make_fixture(
-        tmp_path,
-        old_pages=[("fr", "A1", "Titre", text)],
-        new_pages=[("fr", "A1", "Titre", text)],
+        tmp_path, old_pages=[("fr", "A1", "Titre", text)], new_pages=[("fr", "A1", "Titre", text)],
     )
     counter = _enable_validation_cache(tmp_path, config, config_path)
     remote_pages = {("fr", "Titre"): (10, text)}
     first = module.RemoteUpdatePlanner(config, FakeAdapter(remote_pages), config_path)
-    first.build_plan()
+    first_plan = first.build_plan()
     cache_path = first.validation_cache_path
     assert cache_path is not None
-    cached = json.loads(cache_path.read_text(encoding="utf-8"))
-    cached["report"]["summary"]["warnings"] = 99
-    cache_path.write_text(json.dumps(cached), encoding="utf-8")
+    if damage == "tampered":
+        cached = json.loads(cache_path.read_text(encoding="utf-8"))
+        cached["report"]["summary"]["warnings"] = 99
+        cache_path.write_text(json.dumps(cached), encoding="utf-8")
+    elif damage == "json":
+        cache_path.write_text("invalid json", encoding="utf-8")
+    else:
+        cache_path.unlink()
+        if damage == "symlink":
+            target = tmp_path / "do-not-touch"
+            target.write_text("unchanged", encoding="utf-8")
+            cache_path.symlink_to(target)
+        else:
+            cache_path.mkdir()
 
     second = module.RemoteUpdatePlanner(config, FakeAdapter(remote_pages), config_path)
-    try:
-        second.build_plan()
-    except module.UpdateError as exc:
-        assert "cache de validation" in str(exc)
+    result = second.build_plan()
+    assert second.validation_cache_status == "invalid_recomputed"
+    assert result["validator_report_sha256"] == first_plan["validator_report_sha256"]
+    assert counter.read_text() == "2"
+    if damage == "symlink":
+        assert cache_path.is_symlink() and target.read_text() == "unchanged"
+    elif damage == "directory":
+        assert cache_path.is_dir()
     else:
-        raise AssertionError("cache de validation falsifié accepté")
+        third = module.RemoteUpdatePlanner(config, FakeAdapter(remote_pages), config_path)
+        third.build_plan()
+        assert third.validation_cache_status == "hit"
+        assert counter.read_text() == "2"
+
+
+def test_planner_and_publisher_share_same_validation_and_keep_separate_warning_policy(tmp_path):
+    text = argument("Même")
+    config, config_path = make_fixture(
+        tmp_path, old_pages=[("fr", "A1", "Titre", text)], new_pages=[("fr", "A1", "Titre", text)],
+    )
+    counter = _enable_validation_cache(tmp_path, config, config_path)
+    validator = tmp_path / "validator.py"
+    validator.write_text(validator.read_text().replace("'warnings':0", "'warnings':1"), encoding="utf-8")
+    planner = module.RemoteUpdatePlanner(config, FakeAdapter({("fr", "Titre"): (10, text)}), config_path)
+    report = planner._validate_new_corpus()
     assert counter.read_text() == "1"
+    publication = {**config, "operation": {"id": "test", "kind": "full_page",
+                   "languages": ["fr"], "edit_summaries": {"fr": "Test"}}}
+    publisher = module._publish.GenericPublisher(publication, FakeAdapter(), config_path)
+    with pytest.raises(module._publish.PublicationError, match="Trop d'avertissements"):
+        publisher._validate_structural_scopes()
+    assert counter.read_text() == "1"
+    publication["validator"]["max_warnings"] = 1
+    assert publisher._validate_structural_scopes() == report
+    assert counter.read_text() == "1"
+    # Runtime bytecode cannot invalidate either the plan fingerprint or cache.
+    validator_dir = tmp_path / "runtime-validator"
+    validator_dir.mkdir()
+    (validator_dir / "validate.py").write_text("VALUE = 1\n", encoding="utf-8")
+    before = module._publish.sha_tree(validator_dir)
+    (validator_dir / "__pycache__").mkdir()
+    (validator_dir / "__pycache__/validate.pyc").write_bytes(b"runtime")
+    assert module._publish.sha_tree(validator_dir) == before == module.deterministic_tree_sha(validator_dir)
+
+
+def test_validation_cache_unavailable_directory_does_not_block(tmp_path):
+    text = argument("Même")
+    config, config_path = make_fixture(
+        tmp_path, old_pages=[("fr", "A1", "Titre", text)], new_pages=[("fr", "A1", "Titre", text)],
+    )
+    counter = _enable_validation_cache(tmp_path, config, config_path)
+    (tmp_path / ".state/validation-cache").write_text("not a directory", encoding="utf-8")
+    planner = module.RemoteUpdatePlanner(config, FakeAdapter({("fr", "Titre"): (10, text)}), config_path)
+    planner.build_plan()
+    assert planner.validation_cache_status == "unavailable"
+    assert counter.read_text() == "1"
+
+
+def test_cache_key_changes_on_documentary_expiration_not_every_day(tmp_path, monkeypatch):
+    from datetime import date
+    import wikidebia_validation_cache as cache
+
+    text = argument("Même")
+    config, config_path = make_fixture(
+        tmp_path, old_pages=[("fr", "A1", "Titre", text)], new_pages=[("fr", "A1", "Titre", text)],
+    )
+    counter = _enable_validation_cache(tmp_path, config, config_path)
+    path = tmp_path / "corpus/demo/data/en_content_lock.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"arguments": [{"citations": [{"id": "A1-C1",
+        "published_quote_evidence": {"documentary_proof": {
+            "applicability": {"as_of": "2026-11-01"},
+            "attestations": {"test": {"review": {"valid_until": "2026-12-10"}}},
+        }}}]}]}), encoding="utf-8")
+    remote = {("fr", "Titre"): (10, text)}
+    keys = []
+    for day, expected in [(date(2026, 12, 1), "miss"), (date(2026, 12, 10), "hit"),
+                          (date(2026, 12, 11), "miss")]:
+        monkeypatch.setattr(cache, "_today", lambda: day)
+        planner = module.RemoteUpdatePlanner(config, FakeAdapter(remote), config_path)
+        planner._validate_new_corpus()
+        assert planner.validation_cache_status == expected
+        keys.append(planner.validation_cache_key)
+    assert keys[0] == keys[1] != keys[2]
+    assert counter.read_text() == "2"
 
 
 def test_deterministic_tree_hash_ignores_runtime_bytecode(tmp_path):

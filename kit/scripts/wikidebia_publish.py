@@ -14,6 +14,7 @@ import threading
 import time
 import unicodedata
 from wikidebia_title_structure import canonical_title_structure_issues
+from wikidebia_validation_cache import ValidationCache, ValidationCacheError, source_tree_sha
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -120,18 +121,10 @@ def sha_object(value: Any) -> str:
 
 
 def sha_tree(path: Path) -> str:
-    path = path.resolve()
-    if path.is_file():
-        return sha_file(path)
-    if not path.is_dir():
-        raise PublicationError(f"Chemin à empreinter introuvable : {path}")
-    digest = hashlib.sha256()
-    for item in sorted(candidate for candidate in path.rglob("*") if candidate.is_file()):
-        relative = item.relative_to(path).as_posix().encode("utf-8")
-        digest.update(len(relative).to_bytes(8, "big"))
-        digest.update(relative)
-        digest.update(bytes.fromhex(sha_file(item)))
-    return digest.hexdigest()
+    try:
+        return source_tree_sha(path)
+    except ValidationCacheError as exc:
+        raise PublicationError(str(exc)) from exc
 
 
 def dotted_get(value: Any, dotted_path: str) -> Any:
@@ -1549,19 +1542,21 @@ class GenericPublisher:
 
     def _validate_structural_scopes(self) -> dict[str, Any]:
         validator = self.config["validator"]
-        result = subprocess.run(
-            self._validator_command(),
-            cwd=self.project_root,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        if result.returncode != 0:
-            raise PublicationError("Validation structurelle refusée :\n" + result.stdout + result.stderr)
-        try:
-            report = json.loads(result.stdout)
-        except json.JSONDecodeError as exc:
-            raise PublicationError("Sortie JSON du validateur illisible") from exc
+        command = self._validator_command()
+        cache = ValidationCache(self.project_root, self.root, validator, command)
+        report = cache.read()
+        if report is None:
+            result = subprocess.run(
+                command, cwd=self.project_root, text=True, capture_output=True, check=False,
+            )
+            if result.returncode != 0:
+                raise PublicationError("Validation structurelle refusée :\n" + result.stdout + result.stderr)
+            try:
+                report = json.loads(result.stdout)
+            except json.JSONDecodeError as exc:
+                raise PublicationError("Sortie JSON du validateur illisible") from exc
+        # Always apply this consumer's own report and warning policy, even
+        # when the structural validation was performed by the update planner.
         require_validator_report(report, PublicationError)
         summary = report.get("summary") or {}
         errors = int(summary.get("errors", 0))
@@ -1579,6 +1574,7 @@ class GenericPublisher:
                 raise PublicationError(
                     f"Métrique divergente pour {field} : {actual!r} au lieu de {expected!r}"
                 )
+        cache.write(report)
         return report
 
     def _validate_local(self) -> dict[str, Any]:
