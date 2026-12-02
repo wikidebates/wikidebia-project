@@ -881,6 +881,19 @@ class TranslationReviewError(EditorialReviewError):
     pass
 
 
+PAGE_PREFLIGHT_REPORT = "reports/en_translation_page_preflight.json"
+
+
+class TranslationPagesIncomplete(TranslationReviewError):
+    """Recoverable editorial findings, not a corrupted source or a release."""
+    def __init__(self, report):
+        self.report = report
+        first = report["blocked"][0]["error"]
+        super().__init__(f"{first} ; {report['blocked_count']} arguments à corriger, "
+                         f"{report['ready_count']} passent les contrôles individuels ; "
+                         f"voir {PAGE_PREFLIGHT_REPORT}")
+
+
 def _reuses_existing_english_page(node: Mapping[str, Any]) -> bool:
     wiki = ((((node.get("pages") or {}).get("en") or {}).get("wiki") or {}))
     en = node.get("en") or {}
@@ -2659,6 +2672,67 @@ def _validate_argument(item: Mapping[str, Any], mapping: Mapping[str, str], sour
     }
 
 
+def _citation_page_findings(row, french, node_id, *, preserve_source_collection, published_context):
+    """Only for a failed argument: enumerate each independently invalid citation.
+
+    Reuse the production citation validator, rather than maintaining a second
+    collection of editorial rules. A finding never approves a partial page.
+    """
+    sources = french.get("citations") or []
+    rows = row.get("citations")
+    if not isinstance(rows, list):
+        return [{"citation_id": source["id"], "error": "Liste de citations anglaises absente"}
+                for source in sources]
+    by_id = collections.defaultdict(list)
+    findings = []
+    for target in rows:
+        if not isinstance(target, dict) or not isinstance(target.get("id"), str):
+            findings.append({"citation_id": None, "error": "Occurrence anglaise invalide"})
+        else:
+            by_id[target["id"]].append(target)
+    expected = {source["id"] for source in sources}
+    for source in sources:
+        cid = source["id"]
+        targets = by_id.get(cid, [])
+        try:
+            _validate_citations(targets, [source], node_id,
+                preserve_source_collection=preserve_source_collection,
+                published_context=published_context)
+        except TranslationReviewError as exc:
+            findings.append({"citation_id": cid, "error": str(exc)})
+    for cid in sorted(set(by_id) - expected):
+        findings.append({"citation_id": cid, "error": "Citation anglaise hors périmètre français"})
+    return findings
+
+
+def _validate_argument_pages(items, keyword_map, by_source, fr_meta_by_id, fr_content_by_id,
+                             source_policy, published_context):
+    from wikidebia_translation_source import POLICY
+    final_arguments, blocked = [], []
+    for item in items:
+        node_id = str(item.get("id") or "")
+        fr_meta = fr_meta_by_id.get(node_id)
+        fr_content = fr_content_by_id.get(node_id)
+        authoritative_origin = _french_source_page_origin(fr_meta or {}, fr_content or {})
+        row = item.get("translation")
+        try:
+            if not isinstance(row, dict) or row.get("french") != {"metadata": fr_meta, "content": fr_content}:
+                raise TranslationReviewError("Source française intégrée divergente du snapshot autoritatif : " + node_id)
+            final_arguments.append(_validate_argument(item, keyword_map, by_source,
+                authoritative_source_page_origin=authoritative_origin,
+                authoritative_source_preservation_policy=source_policy,
+                published_context=published_context))
+        except TranslationReviewError as exc:
+            citation_findings = _citation_page_findings(
+                row if isinstance(row, dict) else {}, fr_content or {}, node_id,
+                preserve_source_collection=(
+                    authoritative_origin == "preexisting" and source_policy == POLICY
+                    and (fr_content or {}).get("source_preservation_policy") == POLICY),
+                published_context=published_context)
+            blocked.append({"page_id": node_id, "error": str(exc), "citations": citation_findings})
+    return final_arguments, blocked
+
+
 def _check_current_portable_reviews(project_root, source, arguments):
     from wikidebia_quote_auto import check_portable_registry
     from wikidebia_quote_bridge import QuoteBridgeError
@@ -2738,7 +2812,8 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
         for node in active_nodes
         if not _reuses_existing_english_page(node)
     }
-    if {str(item.get("id")) for item in items if isinstance(item, dict)} != translation_ids:
+    if (len(items) != len(translation_ids)
+            or {str(item.get("id")) for item in items if isinstance(item, dict)} != translation_ids):
         raise TranslationReviewError("La revue anglaise ne couvre pas exactement les arguments restant à traduire")
     fr_meta_by_id = {str(row.get("entity_id") or row.get("id")): row for row in (metadata_lock.get("arguments") or []) if isinstance(row, dict)}
     fr_content_by_id = {str(row.get("id")): row for row in (content_lock.get("arguments") or []) if isinstance(row, dict)}
@@ -2747,13 +2822,24 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
     if profile is not None and profile != EVIDENCE:
         raise TranslationReviewError("Contrat de provenance des citations anglaises inconnu")
     published_context = _published_quote_context(source) if profile == EVIDENCE else None
-    final_arguments = []
-    for item in items:
-        node_id = str(item.get("id") or "")
-        authoritative_origin = _french_source_page_origin(fr_meta_by_id.get(node_id) or {}, fr_content_by_id.get(node_id) or {})
-        if (item.get("translation") or {}).get("french") != {"metadata": fr_meta_by_id.get(node_id), "content": fr_content_by_id.get(node_id)}:
-            raise TranslationReviewError("Source française intégrée divergente du snapshot autoritatif : " + node_id)
-        final_arguments.append(_validate_argument(item, keyword_map, by_source, authoritative_source_page_origin=authoritative_origin, authoritative_source_preservation_policy=source_policy, published_context=published_context))
+    final_arguments, blocked = _validate_argument_pages(
+        items, keyword_map, by_source, fr_meta_by_id, fr_content_by_id,
+        source_policy, published_context)
+    preflight_path = workspace / PAGE_PREFLIGHT_REPORT
+    if blocked:
+        # Diagnostic only: a page that passes these checks is not yet a
+        # finalized, globally converged or publishable page.
+        ready = [arg["id"] for arg in final_arguments]
+        report = {"schema": "wikidebia-en-translation-page-preflight-1",
+                  "debate_id": debate_id, "work_id": work_id, "status": "incomplete",
+                  "scope": "individual_argument_checks_only",
+                  "ready_count": len(ready), "blocked_count": len(blocked),
+                  "locally_ready": ready, "blocked": blocked,
+                  "finalized": False, "publication_authorized": False}
+        write_json(preflight_path, report)
+        raise TranslationPagesIncomplete(report)
+    # No extra success certificate or permanent dependency is created.
+    preflight_path.unlink(missing_ok=True)
     has_published = any(c.get("translation_origin") == "published_translation"
                         for arg in final_arguments for c in arg.get("citations") or [])
     if (profile == EVIDENCE) != has_published:

@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.55 — rapport de tests
 
-Tests pytest : 2413 réussis
+Tests pytest : 2415 réussis
 Norme : 1.2.95
 Validateur : 0.4.113
 
@@ -113,3 +113,5 @@ Un cas supplémentaire vérifie les compteurs résiduels et le diagnostic sans a
 Candidat : sept cas nouveaux pour les sources directes, le lot local, le rendu et la reprise de réservations sans producteur. Compteur à confirmer en CI ; aucune publication réelle.
 
 Candidat : six cas supplémentaires pour distinguer les répétitions héritées, les nouveaux doublons et les collisions publiques lors d'une reprise ; CI à confirmer. Aucune publication réelle.
+
+Candidat : deux cas supplémentaires couvrent le diagnostic de tous les arguments incomplets et de leurs citations, ainsi que la conservation du retour anglais en attente de correction. CI à confirmer. Aucune publication réelle.
