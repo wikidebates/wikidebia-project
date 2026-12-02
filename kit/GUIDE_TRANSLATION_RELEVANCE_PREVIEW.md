@@ -1099,3 +1099,35 @@ revérifier les sources historiques ni établir la visibilité publique.
 Le paquet reste local, non installable comme corpus, et sans autorité de
 publication. Les contrôles distants frais restent obligatoires avant toute
 écriture sur le wiki.
+
+## Publication bilingue autonome
+
+```sh
+./wikidebia translation-direct-publish REQUEST_SHA256 PREVIEW_SHA256
+./wikidebia translation-direct-publish REQUEST_SHA256 PREVIEW_SHA256 --confirm-preflight-sha256 SHA_APPROUVE
+```
+
+La première commande prépare un plan commun EN+FR, sans écriture sur les
+wikis. La seconde exige l'autorisation du périmètre et du plan exacts. Le
+moteur de publication existant crée les seuls arguments anglais absents,
+avec `chatgpt` et `translated-fr` et un résumé identifiant la source française.
+Après attestation de toutes les créations et vérification publique, il
+ajoute les seuls liens interlangues français, sur la révision originale.
+Il vérifie de nouveau le contenu anglais avant chaque lien français, puis
+les révisions et le HTML publics des deux langues. Les pages anglaises
+réutilisées et les parents d'insertion ne sont jamais réécrits dans ce plan.
+Le reçu final est borné aux arguments effectivement traduits et ne remplace
+aucun inventaire publié de débat.
+
+Après interruption, reprendre avec la même confirmation. Les révisions déjà
+créées ou modifiées doivent correspondre à leur parent, compte, résumé,
+balises et horodatage autorisés ; une modification ultérieure bloque la
+reprise. Un changement de version seul n'impose pas de nouvelle autorisation
+si le paquet et les actions revalidées restent identiques. Si des écritures
+anglaises restent à effectuer et que le plan contient des citations, fournir
+un index public complet postérieur à l'autorisation, au besoin par
+`--refresh-quote-index CHEMIN_RESOLVEUR`. L'audit ordinaire de reprise
+n'exempte que les créations de ce plan attestées sur leur révision exacte.
+Aucun index périmé n'est réutilisé pour autoriser une nouvelle écriture.
+Une insertion demandée à l'origine reste soumise à la revue contextuelle
+et à l'autorisation du plan d'insertion, via la reprise déjà existante.
