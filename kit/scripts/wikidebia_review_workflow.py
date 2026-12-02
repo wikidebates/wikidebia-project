@@ -727,6 +727,7 @@ def _instructions(review_type: str, debate_id: str, work_id: str | None, editabl
             "",
             "Si reports/en_translation_page_preflight.json est fourni, corrigez en un lot les arguments et citations signalés ; conservez les traductions déjà valides. Les arguments localement prêts ne sont pas encore finalisés ni autorisés à la publication.",
             "Si le fichier éditable est translation_correction_working.json, il contient seulement les arguments bloqués. Conservez exactement correction_base_sha256, les identifiants des arguments et la provenance ; le kit réintègre les corrections dans le brouillon complet. Ne rajoutez pas les arguments absents. Les métadonnées globales et les sources partagées restent soumises à la validation complète.",
+            "Si le diagnostic contient documentary_blockers, corrigez les références signalées dans sources_en_working.json. Une liste arguments vide signifie que les arguments sont tous conservés et ne doivent pas être retraduits. Une erreur de référence ne justifie ni suppression ni réécriture du contenu historique.",
             "Distinguez `page_origin` (cycle de vie de la page anglaise cible) de `source_page_origin` (provenance éditoriale de la source française). Ne modifiez jamais `source_page_origin` : il est dérivé des verrous français.",
             "La traduction respecte la forme du `titre-affiché` français validé, quelle que soit sa provenance : un libellé court ou nominal reste traduisible comme tel. Les exigences de génération (longueur, verbe, proposition complète, gain de concision) ne justifient aucune réécriture de la source ni aucun allongement de sa traduction. Vérifiez uniquement la fidélité et les dégradations introduites par la traduction.",
             "Traduisez séparément le `titre-affiché` de chaque occurrence relationnelle : ne remplacez jamais un libellé contextuel historique par le titre affiché global du nœud, même lorsque les deux pointent vers la même page.",
@@ -1991,7 +1992,8 @@ def _page_correction_ids(review, report):
     ids = [row.get("id") for row in items]
     pending = [row.get("page_id") for row in blocked]
     combined = ready + pending
-    if (not ready or not pending or any(not isinstance(pid, str) or not pid for pid in ids + combined)
+    if (not ready or (not pending and not report.get("documentary_blockers"))
+            or any(not isinstance(pid, str) or not pid for pid in ids + combined)
             or len(ids) != len(set(ids)) or len(combined) != len(set(combined))
             or set(ids) != set(combined)):
         return None
