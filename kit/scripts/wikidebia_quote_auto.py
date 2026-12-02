@@ -265,14 +265,18 @@ def import_bundle(project, resolver, state, bundle, sha, *, allow_retained_passa
     return result
 
 
-def import_received(project, resolver, state, raw, sha, *, allow_retained_passages=False):
-    """Import verified remote bytes through the existing private pinned path."""
+def _state_for_import(project, resolver, state):
     default = project / ".state/quote-resolver"
     if state.absolute() == default and not state.exists():
         if default.resolve() != default:
             raise bridge.QuoteBridgeError("resolver_state_not_private")
         default.mkdir(parents=True, mode=0o700, exist_ok=True)
-    runner._private_state(state, project, resolver, "integrated")
+    return runner._private_state(state, project, resolver, "integrated")
+
+
+def import_received(project, resolver, state, raw, sha, *, allow_retained_passages=False):
+    """Import verified remote bytes through the existing private pinned path."""
+    state = _state_for_import(project, resolver, state)
     with tempfile.TemporaryDirectory(prefix="wikidebia-remote-receipts-") as name:
         path = Path(name) / "receipts.json"
         path.write_bytes(raw)
@@ -331,13 +335,33 @@ def _documentary_registry_available(project, resolver, state, transfer, transpor
     return transport == "local" and _has_documentary_registry(project, resolver, state)
 
 
-def _configured_registry(project, env, *, require_enriched_remote=False, synchronize=True):
+def _import_remote_bundle(project, resolver, state, raw, sha, *, transport,
+                          require_enriched_remote=False):
+    from wikidebia_quote_receipt_relay import bundle_counts
+    counts = bundle_counts(raw)
+    if ("attestations" not in counts and
+            (require_enriched_remote or _has_documentary_registry(project, resolver, state))):
+        raise bridge.QuoteBridgeError("portable_registry_requires_enriched_snapshot")
+    if ("correspondences" not in counts and
+            _has_prepared_correspondences(project, resolver, state)):
+        raise bridge.QuoteBridgeError("prepared_correspondence_snapshot_downgrade_refused")
+    options = {}
+    if "retained_passages" in counts:
+        if transport != "encrypted_snapshot":
+            raise bridge.QuoteBridgeError("retained_passages_require_encrypted_snapshot")
+        options["allow_retained_passages"] = True
+    return import_received(project, resolver, state, raw, sha, **options)
+
+
+def _configured_registry(project, env, *, require_enriched_remote=False, synchronize=True,
+                         require_fresh=False):
     """Resolve and synchronize using the existing transport and import cache.
 
-    Call only after establishing that private access is needed. For a current
-    portable decision, a configured remote must carry documentary evidence;
-    a legacy remote snapshot cannot establish its current scope. Offline
-    review/application checks only consult the already imported local state.
+    Call only after establishing that private access is needed. Preparation
+    can use authenticated historical data; publication must request a current
+    remote snapshot. A legacy snapshot cannot establish portable scope.
+    Offline review/application checks only consult already imported local state.
+    
     """
     root = env.get("WIKIDEBIA_QUOTE_RESOLVER_ROOT")
     state = env.get("WIKIDEBIA_QUOTE_RESOLVER_STATE")
@@ -372,26 +396,21 @@ def _configured_registry(project, env, *, require_enriched_remote=False, synchro
         transfer = None
     elif remote:
         if transport == "encrypted_snapshot":
-            from wikidebia_quote_receipt_snapshot import fetch, DEFAULT_URL
-            url = url or DEFAULT_URL
+            from wikidebia_quote_receipt_snapshot import synchronize as sync_snapshot, DEFAULT_URL
+            _, _, imported, status = sync_snapshot(
+                project, resolver, state, url or DEFAULT_URL, key,
+                require_fresh=require_fresh, require_enriched_remote=require_enriched_remote)
+            transfer = {**imported, "snapshot_status": status}
+            if not status["authenticated_and_fresh"]:
+                # An incomplete view must never trigger redundant searches
+                # on supposed misses. Known receipts still follow normal checks.
+                mode = "prepared"
         else:
             from wikidebia_quote_receipt_relay import fetch
-        raw, remote_sha = fetch(url, key)
-        from wikidebia_quote_receipt_relay import bundle_counts
-        counts = bundle_counts(raw)
-        if ("attestations" not in counts and
-                (require_enriched_remote or
-                 _has_documentary_registry(project, resolver, state))):
-            raise bridge.QuoteBridgeError("portable_registry_requires_enriched_snapshot")
-        if ("correspondences" not in counts and
-                _has_prepared_correspondences(project, resolver, state)):
-            raise bridge.QuoteBridgeError("prepared_correspondence_snapshot_downgrade_refused")
-        options = {}
-        if "retained_passages" in counts:
-            if transport != "encrypted_snapshot":
-                raise bridge.QuoteBridgeError("retained_passages_require_encrypted_snapshot")
-            options["allow_retained_passages"] = True
-        transfer = import_received(project, resolver, state, raw, remote_sha, **options)
+            raw, remote_sha = fetch(url, key)
+            transfer = _import_remote_bundle(
+                project, resolver, state, raw, remote_sha, transport=transport,
+                require_enriched_remote=require_enriched_remote)
     else:
         transfer = import_bundle(project, resolver, state, bundle, sha) if bundle else None
     return resolver, state, mode, transfer, transport if remote else "local"
@@ -568,6 +587,8 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
             "candidate_hashes": {candidate["id"]: candidate["candidate_sha256"] for candidate in candidates},
             **counters,
             "publication_authorized": False}
+    if transfer and "snapshot_status" in transfer:
+        result["snapshot_status"] = transfer["snapshot_status"]
     if known_correspondences:
         result["known_correspondence_hashes"] = {cid: value["sha256"] for cid, value in known_correspondences.items()}
         result["known_correspondence_reasons"] = dict(Counter(value["reason"] for value in known_correspondences.values()))
@@ -611,7 +632,8 @@ def check_portable_registry(project, arguments, lock_sha, *, environ=None, synch
         return None
     project = Path(project).resolve()
     settings = _configured_registry(project, os.environ if environ is None else environ,
-                                    require_enriched_remote=True, synchronize=synchronize)
+                                    require_enriched_remote=True, synchronize=synchronize,
+                                    require_fresh=synchronize)
     if settings is None:
         raise bridge.QuoteBridgeError("portable_registry_configuration_required")
     resolver, state, _, _, _ = settings

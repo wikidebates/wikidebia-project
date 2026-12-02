@@ -9,15 +9,19 @@ fragment bundle. The envelope encryption and key remain unchanged.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import ssl
+import stat
 import struct
 import tempfile
 import time
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener
 
@@ -32,9 +36,13 @@ FILENAME = "wikidebia-quote-receipts.enc"
 DEFAULT_URL = "https://fr.wikidebates.org/" + FILENAME
 MAGIC = b"WDBQR01\0"
 HEADER = struct.Struct(">8sQ12s")
-MAX_AGE_SECONDS = 1800
+MAX_AGE_SECONDS = 1800  # Publication-time revocation check only.
 MAX_FUTURE_SECONDS = 60
 MAX_CIPHERTEXT = relay.MAX_BYTES + HEADER.size + 16
+
+
+class SnapshotUnavailable(relay.bridge.QuoteBridgeError):
+    """Transport failure, not a failed authenticity or content check."""
 
 
 def cipher(key):
@@ -62,15 +70,15 @@ def unseal(blob, key, *, now=None, require_fresh=True):
     except InvalidTag:
         relay.fail("encrypted_receipt_authentication_failed")
     age = int(time.time() if now is None else now) - generated
-    if require_fresh and (age > MAX_AGE_SECONDS or age < -MAX_FUTURE_SECONDS):
+    if age < -MAX_FUTURE_SECONDS or (require_fresh and age > MAX_AGE_SECONDS):
         relay.fail("encrypted_receipt_snapshot_expired_or_clock_invalid")
     sha = hashlib.sha256(raw[:-1]).hexdigest()
     relay.verify_body(raw, sha)
     return raw, sha
 
 
-def fetch(url, key, *, opener=None, now=None):
-    """HTTPS + authenticated encryption; cache-busting contains no secret."""
+def fetch(url, key, *, opener=None, now=None, require_fresh=True, return_blob=False):
+    """HTTPS + authenticated encryption; freshness is a separate policy."""
     relay.key_bytes(key)
     try:
         parts = urlsplit(url)
@@ -92,8 +100,12 @@ def fetch(url, key, *, opener=None, now=None):
     opener = opener or build_opener(relay.NoRedirect())
     try:
         with opener.open(request, timeout=120) as response:
-            if response.status != 200 or response.headers.get("Content-Encoding", "identity") != "identity":
+            if response.status != 200:
+                if response.status in (408, 429) or 500 <= response.status < 600:
+                    raise SnapshotUnavailable("encrypted_receipt_snapshot_unavailable")
                 relay.fail("encrypted_receipt_snapshot_unavailable")
+            if response.headers.get("Content-Encoding", "identity") != "identity":
+                relay.fail("invalid_encrypted_receipt_encoding")
             length = response.headers.get("Content-Length")
             if length is not None and (not re.fullmatch(r"[0-9]{1,9}", length)
                                        or not 0 < int(length) <= MAX_CIPHERTEXT):
@@ -103,11 +115,108 @@ def fetch(url, key, *, opener=None, now=None):
                 relay.fail("invalid_encrypted_receipt_size")
     except relay.bridge.QuoteBridgeError:
         raise
+    except HTTPError as exc:
+        if exc.code in (408, 429) or 500 <= exc.code < 600:
+            raise SnapshotUnavailable("encrypted_receipt_snapshot_unavailable") from None
+        relay.fail("encrypted_receipt_snapshot_unavailable")
+    except URLError as exc:
+        if isinstance(exc.reason, ssl.SSLError):
+            relay.fail("encrypted_receipt_tls_failed")
+        if isinstance(exc.reason, OSError):
+            raise SnapshotUnavailable("encrypted_receipt_snapshot_unavailable") from None
+        relay.fail("encrypted_receipt_snapshot_unavailable")
+    except ssl.SSLError:
+        relay.fail("encrypted_receipt_tls_failed")
+    except (TimeoutError, ConnectionError):
+        raise SnapshotUnavailable("encrypted_receipt_snapshot_unavailable") from None
     except Exception:
         relay.fail("encrypted_receipt_snapshot_unavailable")
-    raw, sha = unseal(blob, key, now=now)
+    raw, sha = unseal(blob, key, now=now, require_fresh=require_fresh)
     entries(raw)
-    return raw, sha
+    return (raw, sha, blob) if return_blob else (raw, sha)
+
+
+def snapshot_status(blob, source, *, now=None):
+    """Only call after authenticating the envelope, never on a raw header."""
+    generated = HEADER.unpack(blob[:HEADER.size])[1]
+    age = int(time.time() if now is None else now) - generated
+    return {"authenticated": True, "source": source, "generated_at_unix": generated,
+            "age_seconds": age,
+            "authenticated_and_fresh": source == "remote" and
+            -MAX_FUTURE_SECONDS <= age <= MAX_AGE_SECONDS}
+
+
+def synchronize(project, resolver, state, url, key, *, require_fresh=False,
+                require_enriched_remote=False):
+    """Authenticate and import; cached ciphertext is preparation-only.
+
+    Serialize remote imports and the authenticated high-water mark in the
+    private state. Never substitute a cache for an invalid response or a
+    publication-time check. An authenticated old file can prepare passages;
+    it is not evidence that the remote rights registry is current.
+    """
+    import wikidebia_quote_auto as auto
+
+    state = auto._state_for_import(project, resolver, state)
+    # Scope the encrypted cache to this URL and dedicated key, without
+    # recording the secret in a filename, report, or request.
+    scope = relay.mac(relay.key_bytes(key), b"wikidebia-snapshot-cache-v1\n",
+                      url.encode("utf-8"))
+    cache = state / ("authenticated-snapshot-" + scope + ".enc")
+    lock_path = state / "encrypted-snapshot-sync.lock"
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(fd, "rb") as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+            relay.fail("invalid_private_snapshot_lock")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        cached = None
+        if cache.is_symlink() or (cache.exists() and
+                (not cache.is_file() or cache.stat().st_mode & 0o077)):
+            relay.fail("invalid_private_snapshot_cache")
+        if cache.exists():
+            with cache.open("rb") as stream:
+                previous = stream.read(MAX_CIPHERTEXT + 1)
+            previous_raw, previous_sha = unseal(previous, key, require_fresh=False)
+            entries(previous_raw)
+            cached = (previous_raw, previous_sha, previous)
+        source = "remote"
+        try:
+            raw, sha, blob = fetch(url, key, require_fresh=require_fresh, return_blob=True)
+        except SnapshotUnavailable:
+            if require_fresh or cached is None:
+                raise
+            raw, sha, blob = cached
+            source = "cache_unavailable"
+        if source == "remote" and cached is not None:
+            current_time = HEADER.unpack(blob[:HEADER.size])[1]
+            previous_time = HEADER.unpack(cached[2][:HEADER.size])[1]
+            if current_time == previous_time and sha != cached[1]:
+                relay.fail("encrypted_receipt_snapshot_timestamp_conflict")
+            if current_time < previous_time:
+                if require_fresh:
+                    relay.fail("encrypted_receipt_snapshot_rollback_refused")
+                raw, sha, blob = cached
+                source = "cache_newer"
+        meta = snapshot_status(blob, source)
+        if require_fresh and not meta["authenticated_and_fresh"]:
+            relay.fail("encrypted_receipt_snapshot_expired_or_clock_invalid")
+        # Save the authenticated envelope before attempting its import: if a
+        # new import fails, a later outage must not replay older evidence.
+        if source == "remote" and (cached is None or cached[2] != blob):
+            fd, name = tempfile.mkstemp(prefix=".authenticated-snapshot-", dir=state)
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(blob)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(name, cache)
+            finally:
+                Path(name).unlink(missing_ok=True)
+        imported = auto._import_remote_bundle(
+            project, resolver, state, raw, sha, transport="encrypted_snapshot",
+            require_enriched_remote=require_enriched_remote)
+        return raw, sha, imported, meta
 
 
 def counts(raw):
@@ -199,6 +308,8 @@ def main(argv=None):
     for command in ("check", "sync"):
         c = sub.add_parser(command)
         c.add_argument("--url", default=os.environ.get("WIKIDEBIA_QUOTE_RECEIPTS_URL") or DEFAULT_URL)
+        c.add_argument("--require-fresh", action="store_true",
+                       help="require a recent remote snapshot; no local fallback")
         if command == "sync":
             c.add_argument("--project-root", type=Path, default=Path.cwd())
     try:
@@ -211,18 +322,21 @@ def main(argv=None):
                              include_correspondences=args.include_correspondences,
                              preserve_existing=not (args.include_attestations or args.include_retained_passages or args.include_correspondences))
         else:
-            raw, sha = fetch(args.url, os.environ.get("WIKIDEBIA_QUOTE_RECEIPTS_KEY"))
-            result = {**counts(raw), "bundle_sha256": sha,
-                      "authenticated_and_fresh": True, "publication_authorized": False}
+            key = os.environ.get("WIKIDEBIA_QUOTE_RECEIPTS_KEY")
             if args.command == "sync":
-                from wikidebia_quote_auto import import_received
                 project = args.project_root.resolve()
                 resolver = Path(os.environ.get("WIKIDEBIA_QUOTE_RESOLVER_ROOT") or
                                 project / ".state/quote-resolver-code").resolve()
                 state = Path(os.environ.get("WIKIDEBIA_QUOTE_RESOLVER_STATE") or
                              project / ".state/quote-resolver")
-                options = {"allow_retained_passages": True} if "retained_passages" in result else {}
-                imported = import_received(project, resolver, state, raw, sha, **options)
+                raw, sha, imported, meta = synchronize(
+                    project, resolver, state, args.url, key, require_fresh=args.require_fresh)
+            else:
+                raw, sha, blob = fetch(args.url, key, require_fresh=args.require_fresh, return_blob=True)
+                meta = snapshot_status(blob, "remote")
+            result = {**counts(raw), "bundle_sha256": sha, **meta,
+                      "publication_authorized": False}
+            if args.command == "sync":
                 result["imported"] = imported
         print(json.dumps(result, sort_keys=True))
     except (ValueError, RuntimeError, OSError, TypeError, KeyError, AttributeError) as exc:

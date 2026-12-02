@@ -436,6 +436,7 @@ def test_final_portable_registry_check_reuses_only_current_identical_attestation
     def settings(*a, **kw):
         calls.append("settings")
         assert kw["require_enriched_remote"] is True
+        assert kw["require_fresh"] is kw["synchronize"]
         return None if case == "missing_config" else (tmp_path, tmp_path, "prepared", None, "local")
 
     def lookup(*a, **kw):
@@ -499,7 +500,8 @@ def test_portable_registry_requires_enriched_remote_snapshot(tmp_path, monkeypat
     from wikidebia_quote_receipt_relay import BUNDLE_V1
     bundle = {"schema": BUNDLE_V1, "entries": [], "rights": "unreviewed", "auto_publish": False}
     raw = auto.bridge.canonical_json(bundle) + b"\n"
-    monkeypatch.setattr(snapshot, "fetch", lambda *a: (raw, auto.bridge.digest(bundle)))
+    monkeypatch.setattr(snapshot, "fetch", lambda *a, **kw:
+                        (raw, auto.bridge.digest(bundle), snapshot.seal(raw, auto.bridge.digest(bundle), "a"*64)))
     def forbidden(*a, **kw):
         pytest.fail("A legacy remote snapshot is insufficient for a portable final check")
     monkeypatch.setattr(auto, "import_received", forbidden)
@@ -541,7 +543,7 @@ def test_remote_v1_cannot_downgrade_previously_enriched_registry(tmp_path, monke
         db.execute("CREATE TABLE documentary_attestations_v1 (fixture TEXT)")
     db.close()
     (state / "works.sqlite3").chmod(0o600)
-    monkeypatch.setattr(snapshot, "fetch", lambda *a: (RAW, SHA))
+    monkeypatch.setattr(snapshot, "fetch", lambda *a, **kw: (RAW, SHA, snapshot.seal(RAW, SHA, KEY)))
     monkeypatch.setattr(auto, "import_received",
                         lambda *a, **kw: pytest.fail("Must not import downgrade"))
     env = {"WIKIDEBIA_QUOTE_RECEIPTS_KEY": KEY,
