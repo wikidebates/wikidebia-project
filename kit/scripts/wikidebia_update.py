@@ -23,6 +23,7 @@ from typing import Any, Iterable
 from wikidebia_graph_extract import _split_top_level, iter_templates, normalize_key, parse_template
 from wikidebia_workflow_baseline import WorkflowBaselineError, resolve_workflow_release_baseline
 from wikidebia_title_structure import canonical_title_structure_issues, split_title_ligatures
+from wikidebia_validation_cache import ValidationCache, ValidationCacheError, source_tree_sha
 from wikidebia_retro_tag import manual_tag_preflight, apply_manual_tag, RetroTagError
 
 # Import the publication adapter without requiring installation as a package.
@@ -1289,27 +1290,11 @@ def write_json(path: Path, value: Any) -> None:
 
 
 def deterministic_tree_sha(path: Path) -> str:
-    """Hash source inputs while excluding runtime caches and bytecode."""
-    if path.is_symlink():
-        raise UpdateError(f"Lien symbolique interdit dans l’entrée à empreinter : {path}")
-    path = path.resolve()
-    if path.is_file():
-        return sha_file(path)
-    if not path.is_dir():
-        raise UpdateError(f"Chemin à empreinter introuvable : {path}")
-    ignored_dirs = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
-    digest = hashlib.sha256()
-    for item in sorted(candidate for candidate in path.rglob("*") if candidate.is_file()):
-        relative_path = item.relative_to(path)
-        if any(part in ignored_dirs for part in relative_path.parts) or item.suffix in {".pyc", ".pyo"}:
-            continue
-        if item.is_symlink():
-            raise UpdateError(f"Lien symbolique interdit dans l’entrée à empreinter : {relative_path}")
-        relative = relative_path.as_posix().encode("utf-8")
-        digest.update(len(relative).to_bytes(8, "big"))
-        digest.update(relative)
-        digest.update(bytes.fromhex(sha_file(item)))
-    return digest.hexdigest()
+    """Compatibility helper for the shared source fingerprint."""
+    try:
+        return source_tree_sha(path)
+    except ValidationCacheError as exc:
+        raise UpdateError(str(exc)) from exc
 
 
 def portable(path: Path, root: Path) -> str:
@@ -2652,19 +2637,6 @@ class RemoteUpdatePlanner:
         command = [str(item) for item in validator.get("command") or []]
         if not command:
             raise UpdateError("Commande du validateur absente")
-        cache = self._validation_cache_context(validator, command)
-        if cache is not None:
-            cache_path, cache_key, cache_inputs = cache
-            self.validation_cache_key = cache_key
-            self.validation_cache_path = cache_path
-            if cache_path.is_symlink():
-                raise UpdateError("Un lien symbolique est interdit pour un reçu de cache")
-            if cache_path.is_file():
-                self.validation_cache_status = "hit"
-                return self._load_validation_cache(cache_path, cache_key, cache_inputs)
-            if cache_path.exists():
-                raise UpdateError("Le chemin du reçu de cache n’est pas un fichier")
-            self.validation_cache_status = "miss"
         if "validate" in command:
             idx = command.index("validate")
             command = command[: idx + 1] + [str(self.corpus_root)] + command[idx + 1 :]
@@ -2673,6 +2645,13 @@ class RemoteUpdatePlanner:
         for scope in validator.get("scopes") or []:
             command.extend(["--scope", str(scope)])
         command.extend(["--format", "json"])
+        cache = ValidationCache(self.project_root, self.corpus_root, validator, command)
+        report = cache.read()
+        self.validation_cache_status = cache.status
+        self.validation_cache_key = cache.key
+        self.validation_cache_path = cache.path
+        if report is not None:
+            return report
         import subprocess
         completed = subprocess.run(command, cwd=self.project_root, text=True, capture_output=True, check=False)
         if completed.returncode != 0:
@@ -2703,90 +2682,9 @@ class RemoteUpdatePlanner:
                 return None
             actual = str(find(report) or "")
         require_validator_report(report, UpdateError)
-        if cache is not None:
-            self._write_validation_cache(cache_path, cache_key, cache_inputs, report)
+        cache.write(report)
+        self.validation_cache_status = cache.status
         return report
-
-    def _validation_cache_context(
-        self, validator: dict[str, Any], command: list[str]
-    ) -> tuple[Path, str, dict[str, Any]] | None:
-        cache_value = validator.get("cache_dir")
-        fingerprint_value = validator.get("fingerprint_path")
-        if not cache_value or not fingerprint_value:
-            return None
-        state_root = self.project_root / ".state"
-        if state_root.is_symlink():
-            raise UpdateError("Le répertoire .state du cache ne peut pas être un lien symbolique")
-        state_root.mkdir(parents=True, exist_ok=True)
-        cache_dir = self._resolve(str(cache_value))
-        try:
-            relative = cache_dir.relative_to(state_root.resolve())
-        except ValueError as exc:
-            raise UpdateError("Le cache de validation doit rester sous .state/") from exc
-        current = state_root.resolve()
-        for part in relative.parts:
-            current = current / part
-            if current.is_symlink():
-                raise UpdateError("Un lien symbolique est interdit dans le cache de validation")
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        validator_path = self._resolve(str(fingerprint_value))
-        inputs = {
-            "schema": "wikidebia-validation-cache-input-1.0",
-            "corpus_tree_sha256": deterministic_tree_sha(self.corpus_root),
-            "validator_fingerprint": deterministic_tree_sha(validator_path),
-            "validator_command": command,
-            "required_validator_version": validator.get("required_version"),
-            "scopes": list(validator.get("scopes") or []),
-            "update_planner_sha256": sha_file(Path(__file__).resolve()),
-        }
-        key = sha_object(inputs)
-        return cache_dir / f"{key}.json", key, inputs
-
-    def _load_validation_cache(
-        self, path: Path, key: str, inputs: dict[str, Any]
-    ) -> dict[str, Any]:
-        value = load_json(path)
-        body = dict(value)
-        claimed = body.pop("cache_receipt_sha256", None)
-        if claimed != sha_object(body):
-            raise UpdateError("Empreinte du cache de validation invalide")
-        if (
-            value.get("schema") != "wikidebia-validation-cache-receipt-1.0"
-            or value.get("cache_key") != key
-            or value.get("inputs") != inputs
-        ):
-            raise UpdateError("Identité du cache de validation divergente")
-        report = value.get("report")
-        if not isinstance(report, dict) or value.get("report_sha256") != sha_object(report):
-            raise UpdateError("Rapport du cache de validation invalide")
-        require_validator_report(report, UpdateError)
-        errors = (report.get("summary") or {}).get("errors", 0)
-        if type(errors) is not int or report.get("result") not in {"passed", "passed_with_warnings"} or errors:
-            raise UpdateError("Le cache ne contient pas une validation positive")
-        return report
-
-    def _write_validation_cache(
-        self, path: Path, key: str, inputs: dict[str, Any], report: dict[str, Any]
-    ) -> None:
-        value = {
-            "schema": "wikidebia-validation-cache-receipt-1.0",
-            "cache_key": key,
-            "created_at": utc_now(),
-            "inputs": inputs,
-            "report": report,
-            "report_sha256": sha_object(report),
-        }
-        value["cache_receipt_sha256"] = sha_object(value)
-        temporary = path.with_name(f".{path.name}.tmp-{os.getpid()}")
-        if temporary.exists() or temporary.is_symlink():
-            raise UpdateError("Chemin temporaire du cache déjà occupé")
-        try:
-            with temporary.open("x", encoding="utf-8", newline="\n") as stream:
-                stream.write(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
-            os.replace(temporary, path)
-        except Exception:
-            temporary.unlink(missing_ok=True)
-            raise
 
     def _known_other_owner(self, language: str, title: str) -> str | None:
         base = self.project_root / ".state" / "published"

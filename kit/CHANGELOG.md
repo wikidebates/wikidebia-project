@@ -682,3 +682,8 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 
 - Retire les délais de 600 et 1 800 secondes appliqués par défaut aux préparations de citations par lots, à la vague automatique du Work et à la collecte de l'index public. Une échéance explicite positive reste facultative, sans plafond arbitraire de 30 minutes.
 - Conserve les budgets cumulés, les temporisations réseau du producteur épinglé, la validation des handoffs, la vérification de couverture et les gardes d'intégrité. Les commandes de gestion Git et les transferts ponctuels conservent leurs temporisations propres. Une interruption externe reste possible et ne produit pas de fausse attestation de réussite.
+
+## Continuité opérationnelle : validation partagée et cache facultatif — 2 décembre 2026
+
+- Mutualise les rapports structurels positifs entre planificateur de mise à jour et éditeur de publication pour les mêmes corpus, commande et sources du validateur. Supprime l'empreinte du planificateur et les versions de provenance de la clé de cache ; ignore les fichiers Python d'exécution dans l'empreinte du validateur. Les véritables frontières temporelles des attestations documentaires restent dans la clé.
+- Un cache absent, corrompu ou inaccessible est une optimisation manquante, non une erreur de validation. Le kit recalcule le rapport sans suivre de lien symbolique ni supprimer de répertoire inattendu. Les seuils de publication et les protections du plan restent obligatoires ; l'ancien format de clé est invalidé une fois.

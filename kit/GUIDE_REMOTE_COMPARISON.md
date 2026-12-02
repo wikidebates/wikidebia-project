@@ -44,14 +44,19 @@ indique séparément `checkpoint_pages_reused` et `network_pages_read`.
 ## Cache de validation locale
 
 La validation complète de `release-copy` est mise en cache sous
-`.state/validation-cache/remote-update/`. La clé couvre l’arbre exact du corpus,
-l’empreinte des sources du validateur, sa commande, sa version, ses portées et
-le code du planificateur. Une comparaison suivante sur les mêmes entrées
-réutilise le rapport signé ; toute modification invalide naturellement la clé.
+`.state/validation-cache/remote-update/`, en commun avec la publication.
+La clé couvre le corpus et les sources du validateur (hors caches d'exécution),
+la commande effective, les chemins de travail et les véritables frontières
+de validité des attestations documentaires. Une version de provenance du kit
+ou du planificateur ne change pas cette clé. Les politiques d'avertissements
+et de métriques propres à la publication restent appliquées à chaque usage.
 
-Le reçu de comparaison indique `validation_cache_status` (`miss` ou `hit`) et
-`validation_cache_key`. Un fichier de cache altéré bloque la comparaison au lieu
-d’être accepté ou remplacé silencieusement.
+Le reçu indique `validation_cache_status` et `validation_cache_key`. Un cache
+illisible ou incohérent est ignoré et recalculé (`invalid_recomputed`) ; un cache
+inaccessible ne bloque pas la validation (`unavailable`). Le rapport positif
+doit toujours provenir d'une validation réelle et compatible. Un lien symbolique
+ou répertoire inattendu n'est jamais suivi, supprimé ou remplacé. L'ancienne
+clé de cache est abandonnée une seule fois lors de cette migration.
 
 ## Portée française différée
 
