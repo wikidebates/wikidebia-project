@@ -2307,3 +2307,38 @@ def test_documentary_status_distinguishes_candidates_reservations_and_progress(c
     assert "localement" in output
     assert "hors Codex" not in output
     assert "registre inchangé" in output
+
+
+@pytest.mark.parametrize("known_only", [True, False])
+def test_direct_review_of_reserved_occurrence_resumes_without_producer(tmp_path, monkeypatch, known_only):
+    import wikidebia_quote_bridge as bridge
+    import wikidebia_quote_auto as auto
+    import wikidebia_published_quote_review as published
+    import wikidebia_published_quote_contract as contract
+    from test_wikidebia_published_quote_review import completed
+
+    project, base, pending, draft, src, french, candidate, lock = _deferred_documentary_fixture(tmp_path, monkeypatch, known_only)
+    state = wf.import_review(project, "debat_test", _return_deferred_documentary(tmp_path, project, pending))
+    monkeypatch.setattr(wf, "_current_workspace_meta", lambda *a: (base, {"status": "en_translation_review_ready"}))
+    monkeypatch.setattr(bridge, "_snapshot_inputs", lambda *a: (base, lock, (base, {}, {}, {"arguments": [french]}, {})))
+    monkeypatch.setattr(bridge, "locked_items", lambda *a: ([src], {src["id"]: "A0001"}))
+    monkeypatch.setattr(auto, "_configured_registry", lambda *a, **kw: pytest.fail("No producer for explicit direct review"))
+    direct = contract.direct_candidate(lock, src, "A0001", "https://example.org/archive/english",
+                                      candidate["plain_quote"], "Archived paragraph")
+    evidence = published.make_evidence(direct, bridge.digest(direct), completed(direct))
+    path = published.write_private(base, evidence, "evidence")
+    before = (base / wf.EN_REVIEW_PATH).read_bytes()
+    source = (base / wf.EN_SOURCES_PATH).read_bytes()
+    if not known_only:
+        with pytest.raises(wf.WorkflowError, match="candidat résolveur"):
+            wf._resume_documentary_translation(project, state, direct_evidence_paths=[path])
+        assert (base / wf.EN_REVIEW_PATH).read_bytes() == before
+        assert wf._load_workflow(project, "debat_test") == state
+        return
+    result = wf._resume_documentary_translation(project, state, direct_evidence_paths=[path])
+    assert result["status"] == "awaiting_review"
+    assert result["quote_documentary_completed"]["selected"] == [src["id"]]
+    row = common.load_json(base / wf.EN_REVIEW_PATH)["arguments"][0]["translation"]["citations"][0]
+    assert row["published_quote_evidence"] == evidence
+    assert row["status"] == "approved"
+    assert (base / wf.EN_SOURCES_PATH).read_bytes() == source

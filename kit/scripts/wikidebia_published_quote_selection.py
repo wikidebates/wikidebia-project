@@ -238,6 +238,8 @@ def _commit_selection(project, debate_id, work_id, workspace, path, before, upda
     state = wf._load_workflow(project, debate_id)
     pending = state.get("pending_review")
     if not pending:
+        if state.get("phase") == wf.QUOTE_DOCUMENTARY_PHASE:
+            fail("published_quote_deferred_selection_requires_checkpoint_resume")
         _write_draft(path, updated, before)
         return None
     review_type = pending.get("review_type")
@@ -410,6 +412,25 @@ def select_workspace(project, debate_id, work_id, evidence_paths, index_sha=None
     if (current.get("debate_id")!=debate_id or current.get("work_id")!=work_id
             or current.get("prepared_content_reviewed_copy_sha256")!=full_tree_sha256(source)):
         fail("published_quote_selection_draft_identity_mismatch")
+    # A parked workflow has a hash-bound draft. Direct selection must
+    # update the same checkpoint atomically, not invalidate its receipt.
+    import wikidebia_review_workflow as wf
+    if wf._workflow_path(project, debate_id).is_file():
+        workflow = wf._load_workflow(project, debate_id)
+        if workflow.get("phase") == wf.QUOTE_DOCUMENTARY_PHASE:
+            if (workflow.get("work_id") != work_id or not evidence_paths
+                    or withdrawal is not None or candidate_hashes is not None
+                    or replace_pending_package or index_sha is not None):
+                fail("published_quote_deferred_selection_requires_direct_evidence")
+            previous = set(workflow["quote_documentary_deferred"].get("selected", []))
+            resumed = wf._resume_documentary_translation(
+                project, workflow, direct_evidence_paths=evidence_paths, lock_held=True)
+            checkpoint = resumed.get("quote_documentary_deferred") or resumed.get("quote_documentary_completed") or {}
+            selected = sorted(set(checkpoint.get("selected", [])) - previous)
+            return {"status": "draft_selected", "selected": selected,
+                    "second_review_required": sorted(set(checkpoint.get("second_review_required", [])) & set(selected)),
+                    "translation_draft_mutated": bool(selected), "source_locks_mutated": False,
+                    "publication_authorized": False}
     if candidate_hashes is None and (portable_hashes is not None or registry_blocked is not None):
         fail("portable_recovery_requires_current_candidates")
     if candidate_hashes is not None:
