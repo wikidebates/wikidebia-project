@@ -881,6 +881,10 @@ class TranslationReviewError(EditorialReviewError):
     pass
 
 
+class TranslationQuoteIndexRequired(TranslationReviewError):
+    """The editorial return is locally usable, but its public quote index is unavailable."""
+
+
 PAGE_PREFLIGHT_REPORT = "reports/en_translation_page_preflight.json"
 
 
@@ -2904,7 +2908,10 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
                                           require_fresh=False, source_lock_raw=source_lock_raw)
     except (ValueError,OSError,KeyError,TypeError,AttributeError) as exc:
         reason = str(exc) if isinstance(exc,QuoteIndexError) else type(exc).__name__
-        raise TranslationReviewError("Contrôle des doublons anglais : "+reason) from exc
+        error = (TranslationQuoteIndexRequired if isinstance(exc, QuoteIndexError)
+                 and reason in {"missing_public_quote_index", "public_index_incomplete"}
+                 else TranslationReviewError)
+        raise error("Contrôle des doublons anglais : "+reason) from exc
     if quote_audit is not None:
         write_json(workspace/"reports/en_quote_duplicate_audit.json", quote_audit)
         if quote_audit["status"] != "clear_exact_literal_scope":

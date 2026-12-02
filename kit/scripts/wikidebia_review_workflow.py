@@ -82,6 +82,7 @@ from wikidebia_french_normalization import (
 from wikidebia_translation_review import (
     PAGE_PREFLIGHT_REPORT,
     TranslationPagesIncomplete,
+    TranslationQuoteIndexRequired,
     prepare_french_normalization,
     prepare_review as prepare_translation_review,
     finalize_review as finalize_translation_review,
@@ -2166,6 +2167,51 @@ def _reopen_translation_after_findings(project_root: Path, state: dict[str, Any]
     write_json(workspace / "workspace.json", meta)
 
 
+def _finalize_english_return(project_root: Path, state: dict[str, Any], workspace: Path, *,
+                             previous: Path | None = None, review_type: str | None = None,
+                             acquire_index: bool = False) -> None:
+    """Keep local editorial work before requiring the independent public index.
+
+    Initial import runs only the local finalizer. Network collection is attempted
+    on a resumable state after the import transaction has committed.
+    """
+    try:
+        if acquire_index:
+            review = load_json(workspace / EN_REVIEW_PATH, "revue anglaise conservée")
+            _ensure_active_quote_index(project_root, state, workspace, review)
+        finalize_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]))
+    except (TranslationQuoteIndexRequired, QuoteIndexPreparationError) as exc:
+        state.pop("translation_page_preflight", None)
+        state["phase"] = "en_translation_finalize"
+        state["status"] = "quote_index_required"
+        state["quote_index_blocker"] = str(exc)
+    except TranslationPagesIncomplete as exc:
+        if (previous is not None and review_type == "en_translation_correction"
+                and (previous / PAGE_PREFLIGHT_REPORT).is_file()
+                and load_json(previous / PAGE_PREFLIGHT_REPORT, "diagnostic précédent") == exc.report
+                and load_json(previous / EN_REVIEW_PATH, "brouillon précédent")
+                    == load_json(workspace / EN_REVIEW_PATH, "brouillon corrigé")
+                and load_json(previous / EN_SOURCES_PATH, "sources précédentes")
+                    == load_json(workspace / EN_SOURCES_PATH, "sources corrigées")):
+            raise WorkflowError(
+                "Correction anglaise sans progrès : mêmes valeurs et mêmes blocages. "
+                "Le paquet actuel et le brouillon acquis sont conservés ; "
+                "corriger les cas listés dans " + PAGE_PREFLIGHT_REPORT
+            ) from exc
+        state.pop("quote_index_blocker", None)
+        state["translation_page_preflight"] = {
+            "locally_ready_arguments": exc.report["ready_count"],
+            "blocked_arguments": exc.report["blocked_count"],
+        }
+        state["phase"] = "en_translation_correction"
+        state["status"] = "running"
+    else:
+        state.pop("quote_index_blocker", None)
+        state.pop("translation_page_preflight", None)
+        state["phase"] = "semantic_convergence_1"
+        state["status"] = "running"
+
+
 def _mechanical_advance(
     project_root: Path, state: dict[str, Any], *,
     confirm_preflight_sha256: str | None = None,
@@ -2382,6 +2428,17 @@ def _mechanical_advance(
         if phase == "semantic_convergence_2":
             _prepare_semantic_package(project_root, state, 2)
             return state
+        if phase == "en_translation_finalize":
+            if (not state.get("work_id") or not state.get("french_graph_publication")
+                    or not state.get("french_content_publication")):
+                raise WorkflowError("Reprise de finalisation anglaise sans checkpoints français")
+            workspace, _ = _current_workspace_meta(project_root, state)
+            _finalize_english_return(project_root, state, workspace, acquire_index=True)
+            state["updated_at"] = now_iso()
+            _save_workflow(project_root, state)
+            if state["phase"] == "en_translation_finalize":
+                return state
+            continue
         if phase == "en_translation_correction":
             _prepare_translation_package(project_root, state, correction=True)
             return state
@@ -3085,14 +3142,12 @@ def import_review(
         if scoped_prepared.get("correction_base_sha256") != _sha256_file(base / EN_REVIEW_PATH):
             raise WorkflowError("Base de la correction anglaise ciblée modifiée")
 
-    # A failed documentary refresh must survive the editable-file rollback;
-    # do it before the transaction, against the verified local review.
+    # Identify documentary deferrals before installing editable files. Public
+    # index collection is deliberately postponed until local editorial checks
+    # pass and the returned draft has been durably imported.
     deferred = None
     if manifest["review_type"] in {"en_translation_review", "en_translation_correction", "en_documentation_correction"}:
         deferred = _deferred_documentary_return(state, base, manifest, files)
-        if deferred is None:
-            local_review = load_json(base / "reviews/en/translation_review.json", "revue anglaise locale")
-            _ensure_active_quote_index(project_root, state, base, local_review)
 
     transaction = _capture_import_transaction(
         project_root, debate_id, work_id=str(state.get("work_id") or "") or None,
@@ -3201,33 +3256,8 @@ def import_review(
             if deferred is not None:
                 _park_documentary_return(state, base, manifest, deferred)
             else:
-                try:
-                    result = finalize_translation_review(project_root, debate_id, str(state["work_id"]))
-                except TranslationPagesIncomplete as exc:
-                    # The verified return is useful even if some pages still
-                    # need editorial work. Keep it and issue a focused
-                    # correction package, not a rollback/reimport loop.
-                    previous_report = backup / PAGE_PREFLIGHT_REPORT
-                    if (review_type == "en_translation_correction"
-                            and previous_report.is_file()
-                            and load_json(previous_report, "diagnostic précédent") == exc.report
-                            and load_json(backup / EN_REVIEW_PATH, "brouillon précédent")
-                                == load_json(base / EN_REVIEW_PATH, "brouillon corrigé")
-                            and load_json(backup / EN_SOURCES_PATH, "sources précédentes")
-                                == load_json(base / EN_SOURCES_PATH, "sources corrigées")):
-                        raise WorkflowError(
-                            "Correction anglaise sans progrès : mêmes valeurs et mêmes blocages. "
-                            "Le paquet actuel et le brouillon acquis sont conservés ; "
-                            "corriger les cas listés dans " + PAGE_PREFLIGHT_REPORT
-                        ) from exc
-                    state["translation_page_preflight"] = {
-                        "locally_ready_arguments": exc.report["ready_count"],
-                        "blocked_arguments": exc.report["blocked_count"],
-                    }
-                    state["phase"] = "en_translation_correction"
-                else:
-                    state.pop("translation_page_preflight", None)
-                    state["phase"] = "semantic_convergence_1"
+                _finalize_english_return(project_root, state, base, previous=backup,
+                                         review_type=review_type)
         elif review_type in {"semantic_convergence_1", "semantic_convergence_2"}:
             response = load_json(base / "reviews/en/semantic_review_response.json", "réponse de convergence")
             if response.get("schema") != SEMANTIC_RESPONSE_SCHEMA:
@@ -3275,10 +3305,14 @@ def import_review(
         # safely be retried.  Remote graph actions are the explicit exception:
         # once written, their post-action state is retained for deterministic resume.
         state["pending_review"] = None
-        state["status"] = QUOTE_DOCUMENTARY_STATUS if deferred is not None else "running"
+        if deferred is not None:
+            state["status"] = QUOTE_DOCUMENTARY_STATUS
+        elif state["phase"] != "en_translation_finalize":
+            state["status"] = "running"
         state["updated_at"] = now_iso()
         _save_workflow(project_root, state)
-        advanced = state if deferred is not None else _mechanical_advance(project_root, state)
+        parked = deferred is not None or state["phase"] == "en_translation_finalize"
+        advanced = state if parked else _mechanical_advance(project_root, state)
     except Exception as exc:
         # A French checkpoint can now be crossed by the mechanical continuation
         # of the combined graph/title review. Detect that irreversible boundary
@@ -3336,6 +3370,10 @@ def import_review(
     else:
         shutil.rmtree(backup, ignore_errors=True)
         _cleanup_import_transaction_snapshot(transaction)
+        if advanced["phase"] == "en_translation_finalize":
+            # A network interruption or a failed later check can no longer
+            # roll back the completed editorial import.
+            return _mechanical_advance(project_root, advanced)
         return advanced
 
 
@@ -3386,7 +3424,10 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
               "La finalisation et la publication globales restent en attente.")
         return
     if state.get("status") == "quote_index_required":
-        print("Index public des citations anglaises à renouveler; la revue sémantique reste acquise.")
+        if state.get("phase") == "en_translation_finalize":
+            print("Brouillon anglais importé et conservé ; index public des citations requis avant finalisation.")
+        else:
+            print("Index public des citations anglaises requis ; la revue sémantique reste acquise.")
         print(state.get("quote_index_blocker"))
         print("Après collecte, reprenez le même workflow sans rouvrir la revue.")
         return
