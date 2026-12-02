@@ -1,6 +1,6 @@
 Wikidéb’IA Validator 0.4.113 — rapport de tests
 
-Tests pytest : 1234 réussis
+Tests pytest : 1237 réussis
 Norme active : 1.2.95
 Kit recommandé : 2.16.55
 
@@ -35,4 +35,4 @@ Résumés de changement de titre : 1 test supplémentaire vérifie le rejet d’
 
 Réconciliation des deux chantiers : 1233 tests attendus sur l'arbre commun ; CI intégrale et export requis avant fusion.
 
-Lot candidat 1.2.95 : projection, rendu autonome, insertion et publication simulée ; compteurs et métadonnées à régénérer après la validation du lot final.
+Lot candidat 1.2.95 : projection, rendu autonome, insertion et publication simulée ; 1237 tests du validateur réussis (CI 46853784449). Auto-audit et export du paquet régénéré à confirmer. Fusion suspendue à l'accord explicite du propriétaire.
