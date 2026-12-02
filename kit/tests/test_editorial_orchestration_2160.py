@@ -2342,3 +2342,50 @@ def test_direct_review_of_reserved_occurrence_resumes_without_producer(tmp_path,
     assert row["published_quote_evidence"] == evidence
     assert row["status"] == "approved"
     assert (base / wf.EN_SOURCES_PATH).read_bytes() == source
+
+
+def test_incomplete_english_return_is_retained_and_reissued_for_targeted_correction(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    work_id = "EDIT-20260811-001"
+    base = make_full_workspace(project, work_id=work_id)
+    state = make_state(project, base, "en_translation_review")
+    state.update(work_id=work_id, french_graph_publication={"status":"published"},
+                 french_content_publication={"status":"published"})
+    draft = common.load_json(base / wf.EN_REVIEW_PATH)
+    draft["french_normalization_receipt_sha256"] = "d"*64
+    common.write_json(base / wf.EN_REVIEW_PATH, draft)
+    wf._save_workflow(project, state)
+    pending = wf.create_review_package(project, state, review_type="en_translation_review",
+        base=base, editable_paths=[wf.EN_REVIEW_PATH,wf.EN_SOURCES_PATH],
+        context_paths=["content-reviewed-copy/data/fr_content_lock.json"])
+    returned = tmp_path / "returned-partial.zip"
+    def edit(root):
+        path = root / "editable" / wf.EN_REVIEW_PATH
+        value = common.load_json(path)
+        value["arguments"] = [{"id":"A0001","translation":{"summary":"Keep this completed translation."}},
+                              {"id":"A0002","translation":{"status":"pending"}}]
+        common.write_json(path,value)
+    rewrite_zip(project / pending["package_path"], returned, edit)
+    report = {"schema":"wikidebia-en-translation-page-preflight-1", "debate_id":"debat_test",
+              "work_id":work_id,"status":"incomplete","scope":"individual_argument_checks_only",
+              "ready_count":1,"blocked_count":1,"locally_ready":["A0001"],
+              "blocked":[{"page_id":"A0002","error":"Missing translation","citations":[]}],
+              "finalized":False,"publication_authorized":False}
+    def incomplete(*args):
+        common.write_json(base / wf.PAGE_PREFLIGHT_REPORT, report)
+        raise wf.TranslationPagesIncomplete(report)
+    monkeypatch.setattr(wf,"_ensure_active_quote_index",lambda *a,**kw: None)
+    monkeypatch.setattr(wf,"finalize_translation_review",incomplete)
+    state = wf.import_review(project, "debat_test", returned)
+    assert state["phase"] == "en_translation_correction"
+    assert state["pending_review"]["review_type"] == "en_translation_correction"
+    assert state["translation_page_preflight"] == {"locally_ready_arguments":1,"blocked_arguments":1}
+    current = common.load_json(base / wf.EN_REVIEW_PATH)
+    assert current["arguments"][0]["translation"]["summary"] == "Keep this completed translation."
+    assert current["status"] == "draft"
+    assert not (base / "translated-copy").exists()
+    with zipfile.ZipFile(project / state["pending_review"]["package_path"]) as z:
+        assert json.loads(z.read("context/" + wf.PAGE_PREFLIGHT_REPORT)) == report
+        assert json.loads(z.read("editable/" + wf.EN_REVIEW_PATH)) == current
+        assert "context/reviews/en/semantic_convergence_findings.json" not in z.namelist()

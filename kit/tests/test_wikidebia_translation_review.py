@@ -1611,3 +1611,37 @@ def test_local_file_override_requires_structured_evidence_and_equal_hashes():
         translation._citation_documentary_overrides(row, source, "C1")
     item["target_file_sha256"] = item["source_file_sha256"]
     assert translation._citation_documentary_overrides(row, source, "C1")["lien"]["source_file_sha256"] == "a" * 64
+
+
+def test_finalization_lists_all_blocked_pages_and_citations_in_one_pass(tmp_path):
+    project, workspace, work_id = make_french_locked(tmp_path)
+    prepare_fixture_translation(project, "debat_test", work_id)
+    complete_translation_review(workspace)
+    path = workspace / "reviews/en/translation_review.json"
+    original = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8"))
+    rows = {r["id"]: r["translation"] for r in data["arguments"]}
+    rows["A0001"]["citations"][0]["translated_date"] = "26 June 2012"
+    rows["A0002"]["citations"][0]["status"] = "pending"
+    rows["A0003"]["status"] = "pending"
+    rows["A0003"]["citations"][0]["quote_completeness_reviewed"] = False
+    common.write_json(path, data)
+    before = path.read_bytes()
+    source_before = common.full_tree_sha256(workspace / "content-reviewed-copy")
+    with pytest.raises(translation.TranslationPagesIncomplete, match="3 arguments à corriger") as exc:
+        translation.finalize_review(project, "debat_test", work_id)
+    report_path = workspace / translation.PAGE_PREFLIGHT_REPORT
+    report = common.load_json(report_path, "page preflight")
+    assert report == exc.value.report
+    assert report["locally_ready"] == ["A0004"]
+    assert report["ready_count"] == 1 and report["blocked_count"] == 3
+    assert report["scope"] == "individual_argument_checks_only"
+    assert not report["finalized"] and not report["publication_authorized"]
+    for row in report["blocked"]:
+        assert [c["citation_id"] for c in row["citations"]] == [row["page_id"] + "-C001"]
+    assert path.read_bytes() == before
+    assert common.full_tree_sha256(workspace / "content-reviewed-copy") == source_before
+    assert not (workspace / "translated-copy").exists()
+    common.write_json(path, original)
+    assert translation.finalize_review(project, "debat_test", work_id)["status"] == "en_translation_review_finalized"
+    assert not report_path.exists()
