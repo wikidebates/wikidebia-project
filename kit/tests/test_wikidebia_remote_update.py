@@ -2015,3 +2015,121 @@ def test_title_summary_differentiates_displayed_title_spelling_and_removal():
     assert module._canonical_title_summary("fr", {"old_title": "Cœur", "new_title": "Coeur"}) == (
         "Correction orthographique du titre canonique (dissociation des ligatures)"
     )
+
+
+def _independent_fr_link_fixture(tmp_path):
+    old_pages = [("fr", f"A{i}", f"Titre {i}", argument(f"Texte {i}"))
+                 for i in range(1, 4)]
+    config, path = make_fixture(tmp_path, old_pages=old_pages, new_pages=old_pages,
+                                authorize_summary_changes=False)
+    corpus = tmp_path / "corpus" / "demo"
+    manifest_path = corpus / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["translation_status"] = {"en": "ready"}
+    for row in list(manifest["pages"]):
+        source = corpus / "output" / "en" / f"{row['page_id']}.wiki"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("{{Argument|summary=English}}\n", encoding="utf-8")
+        manifest["pages"].append({
+            "language": "en", "page_id": row["page_id"], "page_type": row["page_type"],
+            "canonical_title": f"English {row['page_id']}",
+            "file_path": source.relative_to(corpus).as_posix(), "sha256": module.sha_file(source),
+        })
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    config["interlanguage_only"] = True
+    config["verification_attempts"] = 1
+    config["verification_delay_seconds"] = 0
+    path.write_text(json.dumps(config), encoding="utf-8")
+    adapter = FakeAdapter({("fr", row[2]): (10, row[3]) for row in old_pages})
+    planned = module.RemoteUpdatePlanner(config, adapter, path).build_plan()
+    assert planned["counts"]["update"] == len(old_pages)
+    assert planned["counts"]["blocked"] == planned["counts"]["manual_review"] == 0
+    return config, path, adapter, planned, old_pages
+
+
+@pytest.mark.parametrize("failure", ["changed", "missing", "protected"])
+def test_fr_interlanguage_local_conflict_preserves_other_links_and_resumes(tmp_path, failure):
+    config, path, adapter, plan, old = _independent_fr_link_fixture(tmp_path)
+    original_write = adapter.write_page
+
+    def protected(**kwargs):
+        if kwargs["title"] == "Titre 1":
+            raise module._publish.PageRevisionConflict("protectedpage")
+        return original_write(**kwargs)
+
+    if failure == "changed":
+        adapter.pages[("fr", "Titre 1")] = (11, argument("Ajout humain après le plan"))
+    elif failure == "missing":
+        del adapter.pages[("fr", "Titre 1")]
+    else:
+        adapter.write_page = protected
+    before = adapter.pages.get(("fr", "Titre 1"))
+    executor = module.PlanExecutor(config, adapter, path)
+    with pytest.raises(module.PartialUpdateError, match="1 argument"):
+        executor.execute(plan, plan["plan_sha256"])
+    saved = json.loads(executor._progress_path().read_text(encoding="utf-8"))
+    assert saved["status"] == "failed"
+    assert saved["completed_count"] == 2 and saved["total_count"] == 3
+    assert saved["deferred_actions"] == [{"language": "fr", "page_id": "A1", "operation": "update"}]
+    assert [row["page_id"] for row in saved["completed"]] == ["A2", "A3"]
+    assert adapter.pages.get(("fr", "Titre 1")) == before
+    assert adapter.write_count == 2
+    latest = tmp_path / ".state/published/demo/fr/latest.json"
+    inventory_before = latest.read_bytes()
+    assert not (tmp_path / ".state/receipts/demo/latest.json").exists()
+    assert not list((tmp_path / ".state/receipts/demo").glob("*.json"))
+    for title in ("Titre 2", "Titre 3"):
+        assert "|interlangue=" in adapter.pages[("fr", title)][1]
+    # Simulate external resolution restoring the exact originally authorized
+    # state, not an automatic overwrite of a human edit.
+    adapter.pages[("fr", "Titre 1")] = (10, old[0][3])
+    adapter.write_page = original_write
+    executor = module.PlanExecutor(config, adapter, path)
+    assert latest.read_bytes() == inventory_before
+    receipt = executor.execute(plan, plan["plan_sha256"])
+    assert receipt["counts"] == {"updated": 3}
+    assert [row["page_id"] for row in receipt["results"]] == ["A1", "A2", "A3"]
+    assert adapter.write_count == 3
+    assert len(json.loads(latest.read_text(encoding="utf-8"))["pages"]) == 3
+    final = json.loads(executor._progress_path().read_text(encoding="utf-8"))
+    assert final["status"] == "completed" and "deferred_actions" not in final
+
+
+@pytest.mark.parametrize("damage", ["duplicate", "foreign", "wrong_hash"])
+def test_sparse_fr_checkpoint_rejects_results_outside_the_signed_plan(tmp_path, damage):
+    config, path, adapter, plan, old = _independent_fr_link_fixture(tmp_path)
+    adapter.pages[("fr", "Titre 1")] = (11, argument("Modification concurrente"))
+    executor = module.PlanExecutor(config, adapter, path)
+    with pytest.raises(module.PartialUpdateError):
+        executor.execute(plan, plan["plan_sha256"])
+    checkpoint = executor._progress_path()
+    saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+    if damage == "duplicate":
+        saved["completed"].append(dict(saved["completed"][0]))
+    elif damage == "foreign":
+        saved["completed"][0]["page_id"] = "FOREIGN"
+    else:
+        saved["completed"][0]["content_sha256"] = "0" * 64
+    saved.pop("checkpoint_sha256")
+    saved["checkpoint_sha256"] = module.sha_object(saved)
+    checkpoint.write_text(json.dumps(saved), encoding="utf-8")
+    adapter.pages[("fr", "Titre 1")] = (10, old[0][3])
+    with pytest.raises(module.PlanConflict, match="checkpoint interlangue"):
+        executor.execute(plan, plan["plan_sha256"])
+    assert adapter.write_count == 2
+
+
+@pytest.mark.parametrize("failure", ["transport", "verification"])
+def test_fr_interlanguage_uncertain_failure_does_not_continue(tmp_path, failure):
+    config, path, adapter, plan, _ = _independent_fr_link_fixture(tmp_path)
+    original_read = adapter.read_revision
+    if failure == "transport":
+        adapter.fail_after_writes = 0
+        expected = RuntimeError
+    else:
+        adapter.read_revision = lambda title, rev: None if title == "Titre 1" else original_read(title, rev)
+        expected = module.PlanConflict
+    with pytest.raises(expected) as exc:
+        module.PlanExecutor(config, adapter, path).execute(plan, plan["plan_sha256"])
+    assert not isinstance(exc.value, module.PartialUpdateError)
+    assert all("|interlangue=" not in adapter.pages[("fr", f"Titre {i}")][1] for i in (2, 3))
