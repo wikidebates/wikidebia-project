@@ -854,3 +854,7 @@ Toutes les exigences 1.1.6 restent actives sauf contradiction explicite ci-dessu
 - Versionne la consolidation GOV-017, RND-010 et RND-011 ; réutilisation des preuves et décisions valides, reprise automatique, contrôles différentiels, publication indépendante et diagnostics proportionnés.
 - La sélection normative facultative revient à la norme complète si sa classification diverge. L'installation des composants de confiance ne rejoue plus les suites de développement, qui restent obligatoires en CI ; intégrité, compatibilité, miroir normatif et sauvegardes préservés.
 - Validateur 0.4.113, kit 2.16.55. L'archive 1.2.94 reproduit exactement la révision précédant la consolidation candidate (b7a133ef).
+
+## Continuité documentaire — candidat pour la prochaine livraison
+
+- RND-011 : parcours local direct pour toute édition anglaise ou archive effectivement vérifiée, sans reçu MIA artificiel ; revues d'édition, droits et complétude maintenues. Reprise incrémentale, réservations résiduelles et décisions locales admissibles. Aucun changement de verrou historique ni autorisation de publication implicite.
