@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.54 — rapport de tests
 
-Tests pytest : 2307 réussis
+Tests pytest : 2317 réussis
 Norme : 1.2.94
 Validateur : 0.4.112
 
@@ -77,3 +77,5 @@ Réconciliation des deux chantiers : 2291 tests attendus sur l'arbre commun ; CI
 Intégration de campagne : 2303 tests du kit et contrat inter-dépôts réussis sur le code testé 6c660b49504b56d5bba31e9d34f85bfcd77df663 ; nouvelle CI de livraison requise.
 
 Continuité opérationnelle, première tranche : les tests historiques du diagnostic d'accès sont adaptés à l'accès à la demande, à la reprise sans authentification locale, à l'ignorance des reçus de diagnostic anciens ou illisibles et à la préservation des frontières de publication. Nombre de tests attendu inchangé (2307), à confirmer par la CI sur l'arbre final avant fusion.
+
+Autorisation durable : dix nouveaux cas synthétiques couvrent la reprise sans empreinte, le refus d'une première publication non autorisée, la release, le Work, le préflight ou le plan divergent et les deux parcours de workflow. Compteur candidat 2317 à confirmer par la CI intégrale avant fusion ; aucun accès wiki réel.

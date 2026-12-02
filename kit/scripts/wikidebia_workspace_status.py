@@ -245,6 +245,7 @@ def _workflow_final_step(project_root: Path, debate_id: str, work_id: str, relea
                     or authorization.get("preflight_sha256") != digest
                     or authorization.get("baseline_sha256") != preparation.get("baseline_sha256")):
                 raise WorkspaceStatusError("L’autorisation ne correspond pas au préflight courant")
+            command = f"./wikidebia workflow-publish {debate_id}"
             if completed_write_receipts(state, en_plan_sha, fr_plan_sha) is not None:
                 status, action = "public_verification_pending", "verify_public_publication"
                 command += " --verify-only"
@@ -292,7 +293,7 @@ def _interrupted_migration_step(project_root: Path, debate_id: str, work_id: str
                 "note": "Vérifier le journal de migration et les empreintes de ses sauvegardes."}
     _, digest = pending
     return {"status": "final_publication_migration_pending", "action": "resume_interrupted_plan_migration",
-            "command": f"./wikidebia workflow-publish {debate_id} --confirm-preflight-sha256 {digest}",
+            "command": f"./wikidebia workflow-publish {debate_id}",
             "preflight_sha256": digest, "remote_read_possible": True, "remote_write_possible": True,
             "note": "La reprise restaure les preuves sauvegardées, puis poursuit la publication autorisée."}
 

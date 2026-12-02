@@ -2895,10 +2895,10 @@ def build_parser() -> argparse.ArgumentParser:
     review_import_parser.add_argument("--authorize-historical-changes", action="store_true", help="Autoriser uniquement les deltas d’introduction/résumés historiques explicitement déclarés dans le ZIP de revue sélectionné")
 
     workflow_publish_parser = sub.add_parser(
-        "workflow-publish", help="Publier uniquement le préflight final signé et explicitement confirmé"
+        "workflow-publish", help="Confirmer une première publication ou reprendre une publication déjà autorisée"
     )
     workflow_publish_parser.add_argument("debate_id")
-    workflow_publish_parser.add_argument("--confirm-preflight-sha256", required=True)
+    workflow_publish_parser.add_argument("--confirm-preflight-sha256", help="Obligatoire uniquement pour la première autorisation")
     workflow_publish_parser.add_argument("--verify-only", action="store_true", help="Reprendre la vérification publique sans écriture wiki")
 
     workflow_status_parser = sub.add_parser(
@@ -3528,7 +3528,8 @@ def main(argv: list[str] | None = None) -> int:
         return run(
             [python_command(root), str(script), "--project-root", str(root),
              "workflow-publish", args.debate_id,
-             "--confirm-preflight-sha256", args.confirm_preflight_sha256,
+             *(["--confirm-preflight-sha256", args.confirm_preflight_sha256]
+               if args.confirm_preflight_sha256 is not None else []),
              *(["--verify-only"] if args.verify_only else [])],
             cwd=root, check=False,
         ).returncode

@@ -259,14 +259,14 @@ def test_preserved_resume_tracks_current_signed_preflight_and_completed_writes(t
     })
     partial = status.summarize_workspace(tmp_path, debate, work)
     assert partial["status"] == "final_publication_resume"
-    assert partial["next_command"].endswith(current)
+    assert partial["next_command"] == f"./wikidebia workflow-publish {debate}"
     assert partial["next_remote_write_possible"] is True
 
     save("english-publication-receipt.json", "receipt_sha256", {"status": "published", "plan_sha256": en_sha})
     save("french-publication-receipt.json", "receipt_sha256", {"status": "published", "plan_sha256": fr_sha})
     public = status.summarize_workspace(tmp_path, debate, work)
     assert public["status"] == "public_verification_pending"
-    assert public["next_command"].endswith(f"{current} --verify-only")
+    assert public["next_command"] == f"./wikidebia workflow-publish {debate} --verify-only"
     assert public["next_remote_read_possible"] is True and public["next_remote_write_possible"] is False
 
     save("french-publication-receipt.json", "receipt_sha256", {"status": "published", "plan_sha256": en_sha})

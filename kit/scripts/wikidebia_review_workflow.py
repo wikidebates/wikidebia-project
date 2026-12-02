@@ -91,7 +91,9 @@ from wikidebia_translation_review import (
 from wikidebia_semantic_convergence import record_pass as record_semantic_pass
 from wikidebia_render import render_workspace
 from wikidebia_release import release_workspace
-from wikidebia_final_publication import publish_final_release, prepare_final_release, FinalPublicationError
+from wikidebia_final_publication import (
+    publish_final_release, prepare_final_release, FinalPublicationError, PENDING_PLAN_MIGRATION,
+)
 from wikidebia_post_publication import reconcile_published_workspace
 from wikidebia_french_checkpoint import publish_checkpoint, FrenchCheckpointError
 from wikidebia_workflow_baseline import resolve_workflow_release_baseline, WorkflowBaselineError, PRESERVED_IMPORT_MODE, PRESERVED_IMPORT_POLICY
@@ -2308,8 +2310,9 @@ def _mechanical_advance(
                     raise WorkflowError("Le Work actif a quitté la phase de publication finale")
                 workspace, _ = _current_workspace_meta(project_root, state)
                 release_copy = workspace / "release-copy"
-                started = (project_root / ".state/final-publication" / debate_id
-                           / str(state["work_id"]) / "authorization.json").is_file()
+                final_dir = project_root / ".state/final-publication" / debate_id / str(state["work_id"])
+                started = any((final_dir / name).exists() or (final_dir / name).is_symlink()
+                              for name in ("authorization.json", PENDING_PLAN_MIGRATION))
                 if not confirm_preflight_sha256 and not started and phase != "publication_prepared":
                     try:
                         preparation = prepare_final_release(
@@ -2337,9 +2340,9 @@ def _mechanical_advance(
                     state["updated_at"] = now_iso()
                     _save_workflow(project_root, state)
                     return state
-                if not confirm_preflight_sha256:
-                    # Existing interrupted publications also require a fresh explicit
-                    # reference to their signed preflight on every resume.
+                if not confirm_preflight_sha256 and not started:
+                    # A prepared plan without existing permission still requires
+                    # its first explicit confirmation.
                     return state
                 try:
                     publication = publish_final_release(
@@ -3154,18 +3157,21 @@ def import_review(
 
 
 def publish_prepared_workflow(
-    project_root: Path, debate_id: str, preflight_sha256: str,
+    project_root: Path, debate_id: str, preflight_sha256: str | None = None,
     *, verify_only: bool = False,
 ) -> dict[str, Any]:
     state = _load_workflow(project_root, validate_debate_id(debate_id))
+    final_dir = project_root / ".state/final-publication" / debate_id / str(state.get("work_id") or "")
+    started = any((final_dir / name).exists() or (final_dir / name).is_symlink()
+                  for name in ("authorization.json", PENDING_PLAN_MIGRATION))
     if state.get("phase") not in {
         "publication_prepared", "final_publication", "final_publication_resume",
-    }:
+    } and not (state.get("phase") == "release_ready" and started):
         raise WorkflowError("Aucune publication finale préparée ou reprise attestée pour ce débat")
-    if not preflight_sha256 or len(preflight_sha256) != 64:
-        raise WorkflowError("Empreinte SHA-256 du préflight obligatoire")
-    if verify_only and not (project_root / ".state/final-publication" / debate_id
-                            / str(state["work_id"]) / "authorization.json").is_file():
+    if ((preflight_sha256 is not None and len(preflight_sha256) != 64)
+            or (preflight_sha256 is None and not started)):
+        raise WorkflowError("Empreinte SHA-256 du préflight obligatoire pour la première autorisation")
+    if verify_only and not started:
         raise WorkflowError("La reprise en lecture seule exige une publication déjà autorisée")
     return _mechanical_advance(
         project_root, state, confirm_preflight_sha256=preflight_sha256,
@@ -3254,7 +3260,7 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
         print(f"Écriture distante déjà commencée : {'oui' if final.get('remote_execution_started') else 'non'}")
         print(f"Cause : {final.get('error')}")
         print("Après résolution, préparez un nouveau plan si aucune écriture n'a commencé.")
-        print("Sinon, reprenez uniquement le préflight signé avec ./wikidebia workflow-publish <debate_id> --confirm-preflight-sha256 <sha256>.")
+        print("Si la publication est déjà autorisée, relancez ./wikidebia workflow-publish " + str(state.get("debate_id")) + " ; le kit retrouve l’autorisation.")
         return
     if state.get("status") == "blocked_remote_publication":
         print("Publication française bloquée avant la prochaine revue éditoriale.")
@@ -3321,7 +3327,7 @@ def build_parser() -> argparse.ArgumentParser:
     imp.add_argument("--authorize-historical-changes", action="store_true", help="Enregistrer le consentement propriétaire pour les seuls deltas historiques explicitement déclarés dans ce ZIP")
     publication = sub.add_parser("workflow-publish")
     publication.add_argument("debate_id")
-    publication.add_argument("--confirm-preflight-sha256", required=True)
+    publication.add_argument("--confirm-preflight-sha256", help="Obligatoire uniquement pour la première autorisation")
     publication.add_argument("--verify-only", action="store_true", help="Reprendre le contrôle public après les deux reçus d’écriture, sans écriture wiki")
     status = sub.add_parser("workflow-status")
     status.add_argument("debate_id")

@@ -125,7 +125,7 @@ def test_resume_restores_before_rebuilding_an_interrupted_migration(tmp_path, mo
     }))
     status = workspace_status.summarize_workspace(tmp_path, DEBATE, WORK)
     assert status["status"] == "final_publication_migration_pending"
-    assert status["next_command"].endswith(f"--confirm-preflight-sha256 {approved}")
+    assert status["next_command"] == f"./wikidebia workflow-publish {DEBATE}"
 
     before_retry = {name: (state / name).read_bytes() for name in final.PLAN_MIGRATION_FILES}
     with pytest.raises(final.FinalPublicationError, match="préflight sauvegardé"):

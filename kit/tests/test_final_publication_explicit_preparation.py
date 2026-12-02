@@ -224,3 +224,83 @@ def test_workflow_publish_cli_reports_an_incomplete_publication_as_failure(tmp_p
     monkeypatch.setattr(workflow, "publish_prepared_workflow", lambda *a, **k: {"status": status})
     assert workflow.main(["--project-root", str(tmp_path), "--machine-readable", "workflow-publish",
                           "demo", "--confirm-preflight-sha256", "a" * 64]) == code
+
+
+@pytest.mark.parametrize("case", ["valid", "missing", "changed_release", "wrong_work",
+                                  "invalid_authorization", "invalid_preflight", "wrong_plan"])
+def test_resume_recovers_only_the_existing_authorized_plan(tmp_path, monkeypatch, case):
+    debate, work = "demo", "EDIT-20261121-001"
+    release = tmp_path / "release"
+    release.mkdir()
+    (release / "manifest.json").write_text("{}", encoding="utf-8")
+    state_dir = final._state_dir(tmp_path, debate, work)
+    baseline = {"debate_id": debate, "work_id": "EDIT-OTHER-001" if case == "wrong_work" else work,
+                "release": {"release_copy_tree_sha256": final.full_tree_sha256(release)}}
+    baseline["baseline_sha256"] = final._canonical(baseline, "baseline_sha256")
+    _write(state_dir / "baseline.json", baseline)
+    plans = {"en_plan": {"plan_sha256": "e" * 64}, "fr_plan": {"plan_sha256": "f" * 64},
+             "safety_plan": {"plan_sha256": "5" * 64}}
+    preflight = {"status": "ready", "english_plan_sha256": "e" * 64,
+                 "french_plan_sha256": "f" * 64, "safety_plan_sha256": "5" * 64}
+    preflight["preflight_sha256"] = final._canonical(preflight, "preflight_sha256")
+    _write(state_dir / "preflight.json", preflight)
+    if case != "missing":
+        authorization = final._authorization(state_dir, baseline, preflight)
+        if case == "invalid_authorization":
+            authorization["remote_write_authorized"] = False
+            authorization["authorization_sha256"] = final._canonical(authorization, "authorization_sha256")
+            _write(state_dir / "authorization.json", authorization)
+    if case == "invalid_preflight":
+        _write(state_dir / "preflight.json", {**preflight, "status": "blocked"})
+    if case == "changed_release":
+        (release / "manifest.json").write_text('{"changed": true}', encoding="utf-8")
+    if case == "wrong_plan":
+        plans["en_plan"]["plan_sha256"] = "0" * 64
+    monkeypatch.setattr(final, "_load_saved_plans", lambda *args: plans)
+
+    def reached_authorized_boundary(*args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(final, "_verify_quote_authorization", reached_authorized_boundary)
+    if case == "valid":
+        with pytest.raises(KeyboardInterrupt):
+            final.publish_final_release(tmp_path, debate, work, release)
+    else:
+        with pytest.raises(final.FinalPublicationError):
+            final.publish_final_release(tmp_path, debate, work, release)
+    assert not (state_dir / "english-publication-receipt.json").exists()
+
+
+@pytest.mark.parametrize("authorized", [True, False])
+def test_plain_workflow_resumes_only_existing_authorization(tmp_path, monkeypatch, authorized):
+    debate, work = "demo", "EDIT-20261121-001"
+    state = {"schema": workflow.WORKFLOW_SCHEMA, "debate_id": debate, "work_id": work,
+             "phase": "publication_prepared", "status": "publication_prepared"}
+    workflow._save_workflow(tmp_path, state)
+    if authorized:
+        _write(final._state_dir(tmp_path, debate, work) / "authorization.json", {})
+    monkeypatch.setattr(workflow, "_current_workspace_meta", lambda *args: (tmp_path, {}))
+    monkeypatch.setattr(workflow, "reconcile_published_workspace", lambda *args: None)
+    calls = []
+
+    def publish(*args, **kwargs):
+        calls.append(kwargs["confirm_preflight_sha256"])
+        return {"status": "published"}
+
+    monkeypatch.setattr(workflow, "publish_final_release", publish)
+    result = workflow._mechanical_advance(tmp_path, state)
+    assert calls == ([None] if authorized else [])
+    assert result["status"] == ("published" if authorized else "publication_prepared")
+
+
+def test_workflow_publish_without_hash_is_resume_only(tmp_path):
+    from wikidebia_manage import build_parser
+
+    args = build_parser().parse_args(["workflow-publish", "demo"])
+    assert args.confirm_preflight_sha256 is None
+    workflow._save_workflow(tmp_path, {
+        "schema": workflow.WORKFLOW_SCHEMA, "debate_id": "demo", "work_id": "EDIT-20261121-001",
+        "phase": "publication_prepared", "status": "publication_prepared",
+    })
+    with pytest.raises(workflow.WorkflowError, match="première autorisation"):
+        workflow.publish_prepared_workflow(tmp_path, "demo")
