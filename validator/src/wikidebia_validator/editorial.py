@@ -2115,6 +2115,91 @@ def _semantic_content_sha256(review: dict[str, Any]) -> str:
     return _canonical_object_sha256(_semantic_content_payload(review), "__unused__")
 
 
+def _semantic_page_payloads(review):
+    """Split the existing semantic payload, without inventing a second review."""
+    payload = _semantic_content_payload(review)
+    pages = {"debate": payload["debate"]}
+    for row in payload["arguments"]:
+        pid = row["id"]
+        if not isinstance(pid, str) or not pid or pid in pages:
+            raise ValueError("Identité de page sémantique invalide ou dupliquée")
+        pages[pid] = row
+    return pages
+
+
+def _semantic_page_hashes(review):
+    # A change in the authoritative French base invalidates every page.
+    source = review.get("prepared_content_reviewed_copy_sha256")
+    return {
+        pid: _canonical_object_sha256({"source": source, "page_id": pid, "content": value}, "__unused__")
+        for pid, value in _semantic_page_payloads(review).items()
+    }
+
+
+def _semantic_scope_coverage(receipt, review):
+    """Return the last independent clean passes for each exact current page.
+
+    The ledger may describe a previous seal in the same Work. A failed
+    occurrence or different digest resets only the affected page. Historical
+    passes remain as recorded, never rebound to a different reviewed text.
+    """
+    def digest(value):
+        return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+    if (review.get("status") != "approved"
+            or review.get("review_sha256") != _canonical_object_sha256(review, 'review_sha256')
+            or review.get("semantic_content_sha256") != _semantic_content_sha256(review)
+            or not digest(review.get("prepared_content_reviewed_copy_sha256"))):
+        raise ValueError("Revue scellée ou base française invalide pour la convergence par page")
+    current = _semantic_page_hashes(review)
+    coverage = {pid: [] for pid in current}
+    if receipt is None:
+        return coverage
+    if (receipt.get("schema") != "wikidebia-semantic-convergence-review-1.2"
+            or receipt.get("schema_version") != "1.2"
+            or any(not isinstance(review.get(key), str) or not review[key]
+                   or receipt.get(key) != review[key] for key in ("debate_id", "work_id"))
+            or not digest(receipt.get("translation_review_sha256"))
+            or not digest(receipt.get("semantic_content_sha256"))
+            or receipt.get("receipt_sha256") != _canonical_object_sha256(receipt, 'receipt_sha256')
+            or not isinstance(receipt.get("passes"), list)):
+        raise ValueError("Registre de convergence par page invalide")
+    for number, row in enumerate(receipt["passes"], 1):
+        if not isinstance(row, dict):
+            raise ValueError("Passe sémantique par page invalide")
+        scope = row.get("page_sha256")
+        failed = row.get("failed_page_ids")
+        errors = row.get("new_certain_errors")
+        if (row.get("pass_id") != f"P{number:03d}"
+                or row.get("method_family") not in {"proposition_by_proposition", "risk_marker_review", "reverse_source_target", "field_boundary_review", "independent_bilingual_reread"}
+                or not isinstance(row.get("method"), str) or len(row["method"].strip()) < 8
+                or not isinstance(row.get("reviewer"), str) or len(row["reviewer"].strip()) < 3
+                or not isinstance(row.get("note"), str) or len(row["note"].strip()) < 20
+                or not isinstance(row.get("reviewed_at"), str) or len(row["reviewed_at"]) < 10
+                or not digest(row.get("translation_review_sha256"))
+                or not digest(row.get("semantic_content_sha256"))
+                or not isinstance(scope, dict) or not scope
+                or any(pid not in current or not digest(sha) for pid, sha in scope.items())
+                or not isinstance(failed, list)
+                or any(not isinstance(pid, str) or pid not in scope for pid in failed)
+                or len(failed) != len(set(failed))
+                or type(errors) is not int or errors < 0
+                or bool(errors) != bool(failed)):
+            raise ValueError("Passe sémantique par page invalide")
+        failures = set(failed)
+        for pid, sha in scope.items():
+            previous = coverage[pid]
+            if pid in failures or sha != current[pid]:
+                coverage[pid] = []
+            elif previous and (
+                    previous[-1]["method_family"] != row["method_family"]
+                    and previous[-1]["method"].strip().casefold() != row["method"].strip().casefold()):
+                coverage[pid] = [previous[-1], row]
+            else:
+                coverage[pid] = [row]
+    return coverage
+
+
 def _validate_semantic_convergence(ctx: PackageContext, controls: dict[str, Any], english_deferred: bool) -> dict[str, Any]:
     path = controls.get('semantic_convergence_review_path')
     schema_version = str(controls.get('semantic_convergence_review_schema_version') or '')
@@ -2124,7 +2209,7 @@ def _validate_semantic_convergence(ctx: PackageContext, controls: dict[str, Any]
         if str(controls.get('translation_semantic_review_schema_version') or '') in {'1.3', '1.4'}:
             ctx.report.error('WDV-BIL-009', 'Reçu de convergence sémantique absent pour une traduction utilisant la revue 1.3', path='manifest.json')
         return {'required': False, 'status': 'absent'}
-    if schema_version not in {'1.0', '1.1'} or not ctx.exists(path):
+    if schema_version not in {'1.0', '1.1', '1.2'} or not ctx.exists(path):
         ctx.report.error('WDV-BIL-009', 'Reçu de convergence sémantique déclaré mais absent ou de version incorrecte', path=path or 'manifest.json')
         return {'required': True, 'status': 'invalid'}
     receipt = ctx.load_json(path)
@@ -2134,6 +2219,22 @@ def _validate_semantic_convergence(ctx: PackageContext, controls: dict[str, Any]
         ctx.report.error('WDV-BIL-009', 'Reçu de convergence ou revue de traduction illisible', path=path)
         return {'required': True, 'status': 'invalid'}
     issues: list[str] = []
+    if schema_version == '1.2' or receipt.get('schema_version') == '1.2':
+        coverage = {}
+        try:
+            if schema_version != '1.2':
+                raise ValueError("Version de convergence par page incompatible")
+            coverage = _semantic_scope_coverage(receipt, review)
+            if (receipt.get("status") != "converged"
+                    or receipt.get("translation_review_sha256") != review.get("review_sha256")
+                    or receipt.get("semantic_content_sha256") != review.get("semantic_content_sha256")
+                    or any(len(rows) != 2 for rows in coverage.values())):
+                raise ValueError("Convergence par page incomplète")
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            issues.append(str(exc))
+            ctx.report.error('WDV-BIL-009', 'Convergence sémantique finale invalide', path=path, details={'reasons': issues})
+        return {'required': True, 'status': receipt.get('status'), 'passes': len(receipt.get('passes') or []),
+                'converged_pages': sum(len(rows) == 2 for rows in coverage.values()), 'issues': issues}
     review_sha = str(review.get('review_sha256') or '')
     semantic_sha = str(review.get('semantic_content_sha256') or '')
     if not review_sha or _canonical_object_sha256(review, 'review_sha256') != review_sha:
