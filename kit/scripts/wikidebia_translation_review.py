@@ -892,10 +892,13 @@ class TranslationPagesIncomplete(TranslationReviewError):
     """Recoverable editorial findings, not a corrupted source or a release."""
     def __init__(self, report):
         self.report = report
-        first = report["blocked"][0]["error"]
+        documentary = report.get("documentary_blockers") or []
+        first = (documentary[0]["required_correction"] if documentary
+                 else report["blocked"][0]["error"])
+        extra = f" ; {len(documentary)} anomalies documentaires" if documentary else ""
         super().__init__(f"{first} ; {report['blocked_count']} arguments à corriger, "
-                         f"{report['ready_count']} passent les contrôles individuels ; "
-                         f"voir {PAGE_PREFLIGHT_REPORT}")
+                         f"{report['ready_count']} passent les contrôles individuels"
+                         f"{extra} ; voir {PAGE_PREFLIGHT_REPORT}")
 
 
 def _reuses_existing_english_page(node: Mapping[str, Any]) -> bool:
@@ -1883,6 +1886,76 @@ def _validate_sources(data: Mapping[str, Any], debate_id: str, french_ids: set[s
     return result, by_id
 
 
+def _partition_documentary_sources(data, debate_id, french_ids):
+    """Diagnose independent sources without relaxing the final registry contract.
+
+    Keep the usual validator on the successful path. On editorial failure,
+    reuse it per source, excluding all members of a known identity conflict.
+    An ambiguous source ID or invalid registry identity is not recoverable
+    as a page-scoped correction.
+    """
+    findings = []
+    try:
+        valid, by_source = _validate_sources(data, debate_id, french_ids)
+    except TranslationReviewError as original:
+        rows = data.get("sources")
+        if (data.get("schema") != EN_SOURCES_WORKING_SCHEMA
+                or data.get("debate_id") != debate_id or not isinstance(rows, list)):
+            raise
+        seen = set()
+        keys = collections.defaultdict(list)
+        valid, by_source = [], {}
+        for row in rows:
+            if not isinstance(row, dict):
+                raise original
+            sid = _text(row.get("id"), "identifiant de source anglaise")
+            if not SOURCE_ID.fullmatch(sid) or sid in seen or sid in french_ids:
+                raise original
+            seen.add(sid)
+            key = row.get("deduplication_key")
+            if isinstance(key, str) and key.strip():
+                keys[key.strip()].append(sid)
+            try:
+                projected, indexed = _validate_sources({**data, "sources": [row]}, debate_id, french_ids)
+            except TranslationReviewError as exc:
+                findings.append({"entity_type": "source", "entity_id": sid,
+                                 "field": "source", "issue": "source_registry_invalid",
+                                 "required_correction": str(exc)})
+            else:
+                valid.extend(projected)
+                by_source.update(indexed)
+        for key, ids in keys.items():
+            if len(ids) > 1:
+                findings.append({"entity_type": "source", "entity_id": ", ".join(ids),
+                                 "field": "deduplication_key", "issue": "duplicate_source_key",
+                                 "current_value": key,
+                                 "required_correction": f"Clé documentaire anglaise dupliquée : {key}"})
+        if not findings:
+            # Unknown future cross-registry validation failure: never bypass it.
+            raise original
+
+    # Run the existing cross-resource and documentary checks on all rows
+    # whose metadata can be interpreted. Malformed rows were already rejected
+    # by the ordinary source validator above.
+    diagnostic_rows = [
+        row for row in data["sources"]
+        if isinstance(row.get("metadata"), dict)
+        and isinstance(row["metadata"].get("authors") or [], list)
+    ]
+    findings.extend(collect_english_documentary_findings({
+        "debate_id": debate_id, "sources": diagnostic_rows,
+    }))
+    excluded = set()
+    for finding in findings:
+        if finding.get("severity") != "warning":
+            excluded.update(sid.strip() for sid in finding["entity_id"].split(", "))
+    # Do not silently use one of two conflicting sources just because it
+    # appeared first in the source registry.
+    return ([row for row in valid if row["id"].strip() not in excluded],
+            {sid: row for sid, row in by_source.items() if sid not in excluded},
+            findings)
+
+
 def _has_usage(source: Mapping[str, Any], page_id: str, roles: set[str]) -> bool:
     return any(u.get("page_id") == page_id and u.get("language") == "en" and u.get("role") in roles for u in source.get("usage") or [])
 
@@ -2738,7 +2811,8 @@ def _validate_argument_pages(items, keyword_map, by_source, fr_meta_by_id, fr_co
 
 
 def _report_incomplete_pages(workspace, debate_id, work_id, arguments, blocked,
-                             *, scope="individual_argument_checks_only"):
+                             *, scope="individual_argument_checks_only",
+                             documentary_blockers=None, debate_error=None):
     blocked_ids = {row["page_id"] for row in blocked}
     ready = [arg["id"] for arg in arguments if arg["id"] not in blocked_ids]
     report = {"schema": "wikidebia-en-translation-page-preflight-1",
@@ -2746,6 +2820,10 @@ def _report_incomplete_pages(workspace, debate_id, work_id, arguments, blocked,
               "scope": scope, "ready_count": len(ready), "blocked_count": len(blocked),
               "locally_ready": ready, "blocked": blocked,
               "finalized": False, "publication_authorized": False}
+    if documentary_blockers:
+        report["documentary_blockers"] = documentary_blockers
+    if debate_error:
+        report["debate_error"] = debate_error
     write_json(workspace / PAGE_PREFLIGHT_REPORT, report)
     raise TranslationPagesIncomplete(report)
 
@@ -2808,40 +2886,39 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
     french_source_rows = load_json(source / "data/sources.json", "sources françaises").get("sources") or []
     french_ids = {str(row.get("id")) for row in french_source_rows}
     working_sources = load_json(workspace / "data/sources_en_working.json", "sources anglaises")
-    documentary_findings = collect_english_documentary_findings({
-        "debate_id": debate_id, "sources": working_sources.get("sources"),
-    })
+    english_rows, by_source, documentary_findings = _partition_documentary_sources(
+        working_sources, debate_id, french_ids)
+    documentary_blockers = [row for row in documentary_findings if row.get("severity") != "warning"]
+    diagnostic_path = workspace / "reports/en_documentary_review_preflight.json"
     if documentary_findings:
-        diagnostic_path = workspace / "reports/en_documentary_review_preflight.json"
         write_json(diagnostic_path, {
             "schema": "wikidebia-english-documentary-preflight-1.0",
             "debate_id": debate_id,
             "status": "needs_review",
-            "blocking": [row for row in documentary_findings if row.get("severity") != "warning"],
+            "blocking": documentary_blockers,
             "editorial_warnings": [row for row in documentary_findings if row.get("severity") == "warning"],
             "findings": documentary_findings,
         })
-        blockers = [row for row in documentary_findings if row.get("severity") != "warning"]
-        if blockers:
-            first = blockers[0]
-            raise TranslationReviewError(
-                "Préflight documentaire anglais : "
-                + str(first.get("entity_id")) + "/" + str(first.get("field"))
-                + " (" + str(first.get("issue")) + ") — "
-                + str(first.get("required_correction"))
-                + "; tous les cas dans reports/en_documentary_review_preflight.json"
-            )
-    english_rows, by_source = _validate_sources(working_sources, debate_id, french_ids)
+    else:
+        diagnostic_path.unlink(missing_ok=True)
     vocabulary, keyword_map = _validate_vocabulary(review.get("vocabulary"), vocabulary_fr.get("entries") or [])
     authoritative_debate_origin = _french_source_page_origin(metadata_lock.get("debate") or {}, content_lock.get("debate") or {})
     source_policy = content_lock.get("source_preservation_policy")
     if (review.get("debate") or {}).get("french") != {"metadata": metadata_lock.get("debate"), "content": content_lock.get("debate")}:
         raise TranslationReviewError("La source française intégrée de Debate diffère du snapshot autoritatif")
-    final_debate = _validate_debate(
-        review.get("debate") or {}, keyword_map, by_source, debate_id,
-        authoritative_source_page_origin=authoritative_debate_origin,
-        authoritative_source_preservation_policy=source_policy,
-    )
+    debate_error = None
+    try:
+        final_debate = _validate_debate(
+            review.get("debate") or {}, keyword_map, by_source, debate_id,
+            authoritative_source_page_origin=authoritative_debate_origin,
+            authoritative_source_preservation_policy=source_policy,
+        )
+    except TranslationReviewError as exc:
+        if not documentary_blockers:
+            raise
+        # A defective reference in Debate must not prevent examination of
+        # the remaining arguments; report the debate defect separately.
+        debate_error = str(exc)
     items = review.get("arguments")
     if not isinstance(items, list):
         raise TranslationReviewError("Liste des arguments anglais absente")
@@ -2865,10 +2942,14 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
         items, keyword_map, by_source, fr_meta_by_id, fr_content_by_id,
         source_policy, published_context)
     preflight_path = workspace / PAGE_PREFLIGHT_REPORT
-    if blocked:
-        # Diagnostic only: a page that passes these checks is not yet a
-        # finalized, globally converged or publishable page.
-        _report_incomplete_pages(workspace, debate_id, work_id, final_arguments, blocked)
+    if blocked or documentary_blockers:
+        # A source problem blocks its dependent pages, not examination of
+        # the independent ones. The full registry must still pass before seal.
+        _report_incomplete_pages(
+            workspace, debate_id, work_id, final_arguments, blocked,
+            scope=("individual_and_documentary_checks" if documentary_blockers
+                   else "individual_argument_checks_only"),
+            documentary_blockers=documentary_blockers, debate_error=debate_error)
     # No extra success certificate or permanent dependency is created.
     preflight_path.unlink(missing_ok=True)
     has_published = any(c.get("translation_origin") == "published_translation"
