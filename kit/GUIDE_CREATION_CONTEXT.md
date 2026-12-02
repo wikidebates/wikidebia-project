@@ -22,9 +22,13 @@ active désignée par `norms/VERSIONS.json`. Ce numéro localise la source ; il
 n'active ni ne désactive aucune règle éditoriale.
 
 `kit/configs/creation_context_sections.json` classe chaque section et explique sa
-portée. Toute section ajoutée, renommée, retirée ou réordonnée bloque la
-préparation jusqu'à une mise à jour explicite de ce classement. Une modification
-du corps d'une section est copiée exactement et change l'empreinte du contexte.
+portée. Ce classement est une optimisation facultative. Une structure ajoutée,
+renommée, retirée ou réordonnée, ou un classement absent ou invalide, déclenche
+un repli explicite vers la norme active complète, sans bloquer la préparation.
+Le motif figure dans `warnings` et `normative_selection.fallback_reason`.
+La sélection ciblée reprend automatiquement lorsque le classement est compatible.
+Une modification du corps d'une section est copiée exactement et change
+l'empreinte du contexte ; une source normative illisible reste une erreur.
 Le manifeste conserve les chemins, lignes et empreintes de toutes les sections,
 y compris celles non lues pour cette étape. Les sources complètes restent
 accessibles pour une question transversale ; aucune règle n'est abrogée.

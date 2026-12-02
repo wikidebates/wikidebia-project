@@ -20,6 +20,17 @@
       "rationale": "Exact active text; applicable during the listed creation stages."
     },
     {
+      "heading": "## Principe transversal de continuité opérationnelle",
+      "stages": [
+        "cadrage",
+        "graphe",
+        "debat-fr",
+        "arguments-fr",
+        "validation-fr"
+      ],
+      "rationale": "Transversal active rule; applicable during every creation stage."
+    },
+    {
       "heading": "## Contrats canoniques issus des corrections récentes",
       "stages": [
         "cadrage",
