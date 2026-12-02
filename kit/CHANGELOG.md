@@ -1,8 +1,3 @@
-## 2.16.55 — 2 décembre 2026 — continuité opérationnelle
-
-- Consolide les changements de rationalisation déjà validés : fin des expirations artificielles, autorisations et preuves réutilisables, reprises et publications partielles, validation différentielle, sélection normative non bloquante et installation sans suites CI redondantes.
-- Norme 1.2.95, validateur 0.4.113 ; les anciens producteurs et artefacts restent soumis aux contrats de schéma, de contenu et de capacité applicables.
-
 ## Préparation durable des citations — 1er décembre 2026
 
 - Accepte les instantanés chiffrés authentifiés anciens pour la préparation et la reprise documentaire, avec âge et provenance explicites ; aucun changement des preuves documentaires, des droits ou des verrous.
@@ -712,3 +707,8 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 
 - La comparaison et la publication partagent un cache facultatif des trois contrôles indépendants sans constat sur les pages inchangées, même lorsqu'une modification du corpus impose une nouvelle validation globale. Les entrées sont des empreintes, non des pages ou des reçus. Les contrôles de dépendance et les constats restent actifs ; aucune différence de verdict ou de rapport n'est introduite.
 - Un changement réel du texte, des entrées contextuelles pertinentes ou du code du validateur invalide le résultat local. Un fichier corrompu, un lien symbolique ou un cache indisponible conduit au contrôle normal, sans intervention manuelle.
+
+## 2.16.55 — 2 décembre 2026 — continuité opérationnelle
+
+- Consolide les changements de rationalisation déjà validés : fin des expirations artificielles, autorisations et preuves réutilisables, reprises et publications partielles, validation différentielle, sélection normative non bloquante et installation sans suites CI redondantes.
+- Norme 1.2.95, validateur 0.4.113 ; les anciens producteurs et artefacts restent soumis aux contrats de schéma, de contenu et de capacité applicables.
