@@ -317,8 +317,12 @@ def test_active_ai_only_finalization_requires_and_uses_latest_index(tmp_path, mo
         return sha
 
     choose([(1, "Another page", 42, "Freedom consists in wanting what one wants.")], 5)
-    with pytest.raises(translation.TranslationReviewError, match="Doublons exacts"):
+    with pytest.raises(translation.TranslationPagesIncomplete, match="Doublons exacts") as exc:
         translation.finalize_review(project, "debat_test", work_id)
+    assert exc.value.report["scope"] == "individual_and_quote_duplicate_checks"
+    audit = common.load_json(workspace / "reports/en_quote_duplicate_audit.json")
+    assert {row["page_id"] for row in exc.value.report["blocked"]} == {row["page_id"] for row in audit["public_exact"]}
+    assert exc.value.report["ready_count"] + exc.value.report["blocked_count"] == 3
     assert path.read_bytes() == before
     sha = choose([], 1)
     # The locally selected index is authoritative even without a draft pointer.
@@ -415,8 +419,11 @@ def test_active_default_distinguishes_inherited_and_new_local_duplicate_ai_quote
         result = translation.finalize_review(project, "debat_test", work_id)
         assert result["status"] == "en_translation_review_finalized"
     else:
-        with pytest.raises(translation.TranslationReviewError, match="Doublons exacts"):
+        with pytest.raises(translation.TranslationPagesIncomplete, match="Doublons exacts") as exc:
             translation.finalize_review(project, "debat_test", work_id)
+        assert {row["page_id"] for row in exc.value.report["blocked"]} == {"A0003", "A0004"}
+        assert set(exc.value.report["locally_ready"]) == {"A0001", "A0002"}
+        assert exc.value.report["publication_authorized"] is False
         assert path.read_bytes() == before
     report = common.load_json(workspace / "reports/en_quote_duplicate_audit.json")
     assert report["published_occurrences"] == 0

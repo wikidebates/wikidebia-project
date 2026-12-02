@@ -2387,5 +2387,192 @@ def test_incomplete_english_return_is_retained_and_reissued_for_targeted_correct
     assert not (base / "translated-copy").exists()
     with zipfile.ZipFile(project / state["pending_review"]["package_path"]) as z:
         assert json.loads(z.read("context/" + wf.PAGE_PREFLIGHT_REPORT)) == report
-        assert json.loads(z.read("editable/" + wf.EN_REVIEW_PATH)) == current
+        scoped = json.loads(z.read("editable/" + wf.EN_PAGE_CORRECTION_PATH))
+        assert scoped["arguments"] == current["arguments"][1:]
+        assert scoped["correction_base_sha256"] == wf._sha256_file(base / wf.EN_REVIEW_PATH)
+        assert "editable/" + wf.EN_REVIEW_PATH not in z.namelist()
         assert "context/reviews/en/semantic_convergence_findings.json" not in z.namelist()
+    assert state["pending_review"]["counts"]["correction_arguments"] == 1
+
+    second = tmp_path / "returned-correction.zip"
+
+    def correct(root):
+        path = root / "editable" / wf.EN_PAGE_CORRECTION_PATH
+        value = common.load_json(path)
+        value["arguments"][0]["translation"]["status"] = "approved"
+        common.write_json(path, value)
+
+    rewrite_zip(project / state["pending_review"]["package_path"], second, correct)
+
+    def complete(*args):
+        merged = common.load_json(base / wf.EN_REVIEW_PATH)
+        assert merged["arguments"][0] == current["arguments"][0]
+        assert merged["arguments"][1]["translation"]["status"] == "approved"
+        assert "correction_base_sha256" not in merged
+        assert not (base / wf.EN_PAGE_CORRECTION_PATH).exists()
+        return {"status": "en_translation_review_finalized"}
+
+    monkeypatch.setattr(wf, "finalize_translation_review", complete)
+    monkeypatch.setattr(wf, "_mechanical_advance", lambda project, state: state)
+    state = wf.import_review(project, "debat_test", second)
+    assert state["phase"] == "semantic_convergence_1"
+    assert "translation_page_preflight" not in state
+
+
+@pytest.mark.parametrize("change", ["wrong_page", "duplicate_page", "changed_base", "wrong_hash"])
+def test_scoped_translation_correction_rejects_changes_outside_scope(tmp_path, change):
+    full = {"status": "draft", "arguments": [
+        {"id": "A0001", "translation": {"summary": "Keep me"}},
+        {"id": "A0002", "translation": {"status": "pending"}},
+        {"id": "A0003", "translation": {"status": "pending"}},
+    ]}
+    common.write_json(tmp_path / wf.EN_REVIEW_PATH, full)
+    common.write_json(tmp_path / wf.PAGE_PREFLIGHT_REPORT, {
+        "locally_ready": ["A0001"],
+        "blocked": [{"page_id": "A0002"}, {"page_id": "A0003"}],
+    })
+    assert wf._prepare_page_correction(tmp_path, full) == wf.EN_PAGE_CORRECTION_PATH
+    path = tmp_path / wf.EN_PAGE_CORRECTION_PATH
+    prepared = common.load_json(path)
+    returned = common.load_json(path)
+    if change == "wrong_page":
+        returned["arguments"][0]["id"] = "A0001"
+    elif change == "duplicate_page":
+        returned["arguments"][0]["id"] = "A0003"
+    elif change == "changed_base":
+        full["arguments"][0]["translation"]["summary"] = "New local edit"
+        common.write_json(tmp_path / wf.EN_REVIEW_PATH, full)
+    else:
+        returned["correction_base_sha256"] = "0" * 64
+    before = (tmp_path / wf.EN_REVIEW_PATH).read_bytes()
+    common.write_json(path, returned)
+    with pytest.raises(wf.WorkflowError, match="(Périmètre|Base de la correction)"):
+        wf._merge_page_correction(tmp_path, prepared)
+    assert (tmp_path / wf.EN_REVIEW_PATH).read_bytes() == before
+
+
+@pytest.mark.parametrize("mode", ["blocked", "ready", "all", "rollback", "changed_full"])
+def test_local_quote_selection_reissues_scoped_correction(tmp_path, monkeypatch, mode):
+    import copy
+    import wikidebia_published_quote_selection as selection
+    import wikidebia_review_workflow as selection_workflow
+
+    project = tmp_path / "project"
+    project.mkdir()
+    base = make_full_workspace(project)
+    state = make_state(project, base, "en_translation_correction")
+    state["work_id"] = "EDIT-20260811-001"
+    state["translation_page_preflight"] = {
+        "locally_ready_arguments": 2, "blocked_arguments": 1,
+    }
+    draft = base / wf.EN_REVIEW_PATH
+    value = {"status": "draft", "arguments": [
+        {"id": "A0001", "translation": {"citations": []}},
+        {"id": "A0002", "translation": {"citations": []}},
+        {"id": "A0003", "translation": {"citations": []}},
+    ]}
+    common.write_json(draft, value)
+    common.write_json(base / wf.PAGE_PREFLIGHT_REPORT, {
+        "status": "incomplete", "locally_ready": ["A0001", "A0002"],
+        "blocked": [{"page_id": "A0003", "error": "pending", "citations": []}],
+        "ready_count": 2, "blocked_count": 1,
+        "finalized": False, "publication_authorized": False,
+    })
+    wf._save_workflow(project, state)
+    assert wf._prepare_page_correction(base, value) == wf.EN_PAGE_CORRECTION_PATH
+    pending = wf.create_review_package(
+        project, state, review_type="en_translation_correction", base=base,
+        editable_paths=[wf.EN_PAGE_CORRECTION_PATH, wf.EN_SOURCES_PATH],
+        context_paths=[wf.PAGE_PREFLIGHT_REPORT],
+        counts={**state["translation_page_preflight"], "correction_arguments": 1},
+    )
+    archive = project / pending["package_path"]
+    workflow_path = wf._workflow_path(project, "debat_test")
+    tracked = [draft, archive, workflow_path, base / wf.EN_PAGE_CORRECTION_PATH,
+               base / wf.PAGE_PREFLIGHT_REPORT]
+    updated = copy.deepcopy(value)
+    changed = {"blocked": [2], "ready": [0], "all": [0, 1],
+               "rollback": [0], "changed_full": [2]}[mode]
+    for i in changed:
+        updated["arguments"][i]["translation"]["citations"] = [{"id": f"C{i}", "status": "approved"}]
+    original_draft = draft.read_bytes()
+    if mode == "changed_full":
+        common.write_json(draft, {**value, "local_change": True})
+    if mode == "rollback":
+        def failed_export(*args, **kwargs):
+            archive.write_bytes(b"partial replacement")
+            raise RuntimeError("synthetic scoped export failure")
+        monkeypatch.setattr(selection_workflow, "create_review_package", failed_export)
+    before = [p.read_bytes() for p in tracked]
+    if mode in {"rollback", "changed_full"}:
+        error = RuntimeError if mode == "rollback" else selection.bridge.QuoteBridgeError
+        with pytest.raises(error, match="(scoped export failure|baseline_changed)"):
+            selection._commit_selection(project, "debat_test", state["work_id"], base, draft,
+                                        original_draft, updated, replace_pending_package=True)
+        assert [p.read_bytes() for p in tracked] == before
+        return
+    replacement = selection._commit_selection(project, "debat_test", state["work_id"], base, draft,
+                                              original_draft, updated, replace_pending_package=True)
+    assert replacement["package_id"] != pending["package_id"]
+    assert common.load_json(draft) == updated
+    manifest, files = wf._read_returned_package(archive)
+    if mode == "all":
+        assert json.loads(files["editable/" + wf.EN_REVIEW_PATH]) == updated
+        assert not (base / wf.EN_PAGE_CORRECTION_PATH).exists()
+        assert "correction_arguments" not in manifest["counts"]
+    else:
+        partial = json.loads(files["editable/" + wf.EN_PAGE_CORRECTION_PATH])
+        assert partial["correction_base_sha256"] == wf._sha256_file(draft)
+        expected = ["A0003"] if mode == "blocked" else ["A0001", "A0003"]
+        assert [row["id"] for row in partial["arguments"]] == expected
+        assert manifest["counts"]["correction_arguments"] == len(expected)
+    report = json.loads(files["context/" + wf.PAGE_PREFLIGHT_REPORT])
+    assert report["ready_count"] + report["blocked_count"] == 3
+    assert report["publication_authorized"] is False
+    assert report["finalized"] is False
+
+
+def test_identical_scoped_return_does_not_issue_another_correction(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    work_id = "EDIT-20260811-001"
+    base = make_full_workspace(project, work_id=work_id)
+    state = make_state(project, base, "en_translation_correction")
+    state.update(work_id=work_id, french_graph_publication={"status": "published"},
+                 french_content_publication={"status": "published"})
+    draft = common.load_json(base / wf.EN_REVIEW_PATH)
+    draft["french_normalization_receipt_sha256"] = "d" * 64
+    draft["arguments"] = [{"id": "A0001", "translation": {"citations": []}},
+                          {"id": "A0002", "translation": {"citations": []}}]
+    common.write_json(base / wf.EN_REVIEW_PATH, draft)
+    report = {"schema": "wikidebia-en-translation-page-preflight-1",
+              "debate_id": "debat_test", "work_id": work_id, "status": "incomplete",
+              "scope": "individual_and_quote_duplicate_checks",
+              "locally_ready": ["A0001"], "ready_count": 1, "blocked_count": 1,
+              "blocked": [{"page_id": "A0002", "error": "Duplicate", "citations": []}],
+              "finalized": False, "publication_authorized": False}
+    common.write_json(base / wf.PAGE_PREFLIGHT_REPORT, report)
+    common.write_json(base / "reports/en_quote_duplicate_audit.json", {"status": "blocked_exact_duplicates"})
+    state["translation_page_preflight"] = {"locally_ready_arguments": 1, "blocked_arguments": 1}
+    wf._save_workflow(project, state)
+    wf._prepare_translation_package(project, state, correction=True)
+    state = wf._load_workflow(project, "debat_test")
+    archive = project / state["pending_review"]["package_path"]
+    _, files = wf._read_returned_package(archive)
+    assert "context/reports/en_quote_duplicate_audit.json" in files
+    original = archive.read_bytes()
+    original_review = (base / wf.EN_REVIEW_PATH).read_bytes()
+    returned = tmp_path / "unchanged.zip"
+    shutil.copy2(archive, returned)
+
+    def incomplete(*args):
+        common.write_json(base / wf.PAGE_PREFLIGHT_REPORT, report)
+        raise wf.TranslationPagesIncomplete(report)
+
+    monkeypatch.setattr(wf, "_ensure_active_quote_index", lambda *args: None)
+    monkeypatch.setattr(wf, "finalize_translation_review", incomplete)
+    with pytest.raises(wf.WorkflowError, match="sans progrès"):
+        wf.import_review(project, "debat_test", returned)
+    assert wf._load_workflow(project, "debat_test") == state
+    assert archive.read_bytes() == original
+    assert (base / wf.EN_REVIEW_PATH).read_bytes() == original_review

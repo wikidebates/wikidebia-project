@@ -725,6 +725,7 @@ def _instructions(review_type: str, debate_id: str, work_id: str | None, editabl
         lines += [
             "",
             "Si reports/en_translation_page_preflight.json est fourni, corrigez en un lot les arguments et citations signalés ; conservez les traductions déjà valides. Les arguments localement prêts ne sont pas encore finalisés ni autorisés à la publication.",
+            "Si le fichier éditable est translation_correction_working.json, il contient seulement les arguments bloqués. Conservez exactement correction_base_sha256, les identifiants des arguments et la provenance ; le kit réintègre les corrections dans le brouillon complet. Ne rajoutez pas les arguments absents. Les métadonnées globales et les sources partagées restent soumises à la validation complète.",
             "Distinguez `page_origin` (cycle de vie de la page anglaise cible) de `source_page_origin` (provenance éditoriale de la source française). Ne modifiez jamais `source_page_origin` : il est dérivé des verrous français.",
             "La traduction respecte la forme du `titre-affiché` français validé, quelle que soit sa provenance : un libellé court ou nominal reste traduisible comme tel. Les exigences de génération (longueur, verbe, proposition complète, gain de concision) ne justifient aucune réécriture de la source ni aucun allongement de sa traduction. Vérifiez uniquement la fidélité et les dégradations introduites par la traduction.",
             "Traduisez séparément le `titre-affiché` de chaque occurrence relationnelle : ne remplacez jamais un libellé contextuel historique par le titre affiché global du nœud, même lorsque les deux pointent vers la même page.",
@@ -1614,6 +1615,7 @@ QUOTE_DOCUMENTARY_PHASE = "quote_documentary_deferred"
 QUOTE_DOCUMENTARY_STATUS = "quote_documentary_required"
 EN_REVIEW_PATH = "reviews/en/translation_review.json"
 EN_SOURCES_PATH = "data/sources_en_working.json"
+EN_PAGE_CORRECTION_PATH = "reviews/en/translation_correction_working.json"
 
 
 def _documentary_draft_rows(review):
@@ -1976,6 +1978,72 @@ def _resume_documentary_translation(project_root, state, *, direct_evidence_path
         return resumed
 
 
+def _page_correction_ids(review, report):
+    """Derive a correction scope from the existing diagnostic, not a new seal."""
+    items = review.get("arguments")
+    ready = report.get("locally_ready")
+    blocked = report.get("blocked")
+    if (review.get("status") != "draft" or not isinstance(items, list)
+            or not isinstance(ready, list) or not isinstance(blocked, list)
+            or any(not isinstance(row, dict) for row in items + blocked)):
+        return None
+    ids = [row.get("id") for row in items]
+    pending = [row.get("page_id") for row in blocked]
+    combined = ready + pending
+    if (not ready or not pending or any(not isinstance(pid, str) or not pid for pid in ids + combined)
+            or len(ids) != len(set(ids)) or len(combined) != len(set(combined))
+            or set(ids) != set(combined)):
+        return None
+    return set(pending)
+
+
+def _prepare_page_correction(workspace: Path, review):
+    report = load_json(workspace / PAGE_PREFLIGHT_REPORT, "diagnostic des arguments anglais")
+    scope = _page_correction_ids(review, report)
+    if scope is None:
+        return EN_REVIEW_PATH
+    projected = copy.deepcopy(review)
+    projected["arguments"] = [row for row in projected["arguments"] if row["id"] in scope]
+    projected["correction_base_sha256"] = _sha256_file(workspace / EN_REVIEW_PATH)
+    write_json(workspace / EN_PAGE_CORRECTION_PATH, projected)
+    return EN_PAGE_CORRECTION_PATH
+
+
+def _merge_page_correction(workspace: Path, prepared):
+    """Merge a verified partial return without replacing any omitted argument.
+
+    This working projection is neither a page lock nor a validation receipt.
+    The original review remains authoritative until the ordinary finalizer
+    checks the merged draft, including shared sources and global invariants.
+    """
+    full_path = workspace / EN_REVIEW_PATH
+    partial_path = workspace / EN_PAGE_CORRECTION_PATH
+    original = load_json(full_path, "brouillon anglais complet")
+    returned = load_json(partial_path, "correction anglaise ciblée")
+    if (prepared.get("correction_base_sha256") != _sha256_file(full_path)
+            or returned.get("correction_base_sha256") != prepared.get("correction_base_sha256")):
+        raise WorkflowError("Base de la correction anglaise ciblée modifiée")
+    report = load_json(workspace / PAGE_PREFLIGHT_REPORT, "diagnostic des arguments anglais")
+    scope = _page_correction_ids(original, report)
+    rows = returned.get("arguments")
+    if (scope is None or not isinstance(rows, list) or len(rows) != len(scope)
+            or any(not isinstance(row, dict) or not isinstance(row.get("id"), str) for row in rows)
+            or {row["id"] for row in rows} != scope):
+        raise WorkflowError("Périmètre des arguments de la correction ciblée modifié")
+    for key in ("schema", "debate_id", "work_id", "prepared_content_reviewed_copy_sha256",
+                "french_normalization_receipt_sha256", "status", "review_sha256",
+                "final_values", "semantic_content_sha256", "quote_duplicate_audit"):
+        if (key in original) != (key in returned) or original.get(key) != returned.get(key):
+            raise WorkflowError("Identité du brouillon de correction ciblée modifiée : " + key)
+    by_id = {row["id"]: row for row in rows}
+    merged = dict(returned)
+    merged.pop("correction_base_sha256")
+    merged["arguments"] = [by_id.get(row["id"], row) for row in original["arguments"]]
+    _assert_quote_review_provenance(original, merged)
+    write_json(full_path, merged)
+    partial_path.unlink()
+
+
 def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, correction: bool = False) -> dict[str, Any]:
     workspace, meta = _current_workspace_meta(project_root, state)
     quote_preparation = None
@@ -2008,15 +2076,23 @@ def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, c
     if (workspace / FRENCH_NORMALIZATION_RECEIPT).is_file():
         context.append(FRENCH_NORMALIZATION_RECEIPT)
     page_preflight = state.get("translation_page_preflight") if correction else None
+    editable_review = EN_REVIEW_PATH
     if correction:
         semantic_findings = "reviews/en/semantic_convergence_findings.json"
         if not page_preflight or (workspace / semantic_findings).is_file():
             context.append(semantic_findings)
         if page_preflight:
             context.append(PAGE_PREFLIGHT_REPORT)
+            report = load_json(workspace / PAGE_PREFLIGHT_REPORT, "diagnostic des arguments anglais")
+            if report.get("scope") == "individual_and_quote_duplicate_checks":
+                context.append("reports/en_quote_duplicate_audit.json")
+            if not state.get("pending_review"):
+                editable_review = _prepare_page_correction(workspace, review)
     counts = {"arguments": len(review.get("arguments") or []), "review_units": len(review.get("review_units") or [])}
     if page_preflight:
         counts.update(page_preflight)
+        if editable_review == EN_PAGE_CORRECTION_PATH:
+            counts["correction_arguments"] = len(load_json(workspace / editable_review, "correction ciblée")["arguments"])
     if quote_preparation is not None:
         state["quote_preparation"] = quote_preparation
         counts["quote_candidates"] = quote_preparation["candidates"]
@@ -2030,7 +2106,7 @@ def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, c
         project_root, state,
         review_type="en_translation_correction" if correction else "en_translation_review",
         base=workspace,
-        editable_paths=["reviews/en/translation_review.json", "data/sources_en_working.json"],
+        editable_paths=[editable_review, EN_SOURCES_PATH],
         context_paths=context,
         context_globs=[
             "content-reviewed-copy/imports/fr/**/*.wiki",
@@ -3001,6 +3077,14 @@ def import_review(
         if _sha256_file(local) != row.get("sha256_at_prepare"):
             raise WorkflowError(f"Un fichier éditable local a changé hors réimport : {row.get('target_path')}")
 
+    scoped_prepared = None
+    if _review_editable_row(manifest, EN_PAGE_CORRECTION_PATH) is not None:
+        if manifest["review_type"] != "en_translation_correction" or _review_editable_row(manifest, EN_REVIEW_PATH) is not None:
+            raise WorkflowError("Paquet de correction anglaise ciblée incompatible")
+        scoped_prepared = load_json(base / EN_PAGE_CORRECTION_PATH, "correction ciblée préparée")
+        if scoped_prepared.get("correction_base_sha256") != _sha256_file(base / EN_REVIEW_PATH):
+            raise WorkflowError("Base de la correction anglaise ciblée modifiée")
+
     # A failed documentary refresh must survive the editable-file rollback;
     # do it before the transaction, against the verified local review.
     deferred = None
@@ -3022,6 +3106,8 @@ def import_review(
     irreversible_french_publication = False
     try:
         _install_editable_files(base, manifest, files)
+        if scoped_prepared is not None:
+            _merge_page_correction(base, scoped_prepared)
         review_type = str(manifest["review_type"])
         if review_type == "fr_content_review":
             auth_path = base / HISTORICAL_AUTHORIZATION_PATH
@@ -3121,6 +3207,19 @@ def import_review(
                     # The verified return is useful even if some pages still
                     # need editorial work. Keep it and issue a focused
                     # correction package, not a rollback/reimport loop.
+                    previous_report = backup / PAGE_PREFLIGHT_REPORT
+                    if (review_type == "en_translation_correction"
+                            and previous_report.is_file()
+                            and load_json(previous_report, "diagnostic précédent") == exc.report
+                            and load_json(backup / EN_REVIEW_PATH, "brouillon précédent")
+                                == load_json(base / EN_REVIEW_PATH, "brouillon corrigé")
+                            and load_json(backup / EN_SOURCES_PATH, "sources précédentes")
+                                == load_json(base / EN_SOURCES_PATH, "sources corrigées")):
+                        raise WorkflowError(
+                            "Correction anglaise sans progrès : mêmes valeurs et mêmes blocages. "
+                            "Le paquet actuel et le brouillon acquis sont conservés ; "
+                            "corriger les cas listés dans " + PAGE_PREFLIGHT_REPORT
+                        ) from exc
                     state["translation_page_preflight"] = {
                         "locally_ready_arguments": exc.report["ready_count"],
                         "blocked_arguments": exc.report["blocked_count"],

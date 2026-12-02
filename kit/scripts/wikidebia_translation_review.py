@@ -2733,6 +2733,41 @@ def _validate_argument_pages(items, keyword_map, by_source, fr_meta_by_id, fr_co
     return final_arguments, blocked
 
 
+def _report_incomplete_pages(workspace, debate_id, work_id, arguments, blocked,
+                             *, scope="individual_argument_checks_only"):
+    blocked_ids = {row["page_id"] for row in blocked}
+    ready = [arg["id"] for arg in arguments if arg["id"] not in blocked_ids]
+    report = {"schema": "wikidebia-en-translation-page-preflight-1",
+              "debate_id": debate_id, "work_id": work_id, "status": "incomplete",
+              "scope": scope, "ready_count": len(ready), "blocked_count": len(blocked),
+              "locally_ready": ready, "blocked": blocked,
+              "finalized": False, "publication_authorized": False}
+    write_json(workspace / PAGE_PREFLIGHT_REPORT, report)
+    raise TranslationPagesIncomplete(report)
+
+
+def _duplicate_page_findings(arguments, audit):
+    """Reuse the actual duplicate audit; never invent replacement passages.
+
+    Both sides of a new local collision are candidates for editorial review.
+    Inherited repetitions and word variants are not hard blockers.
+    """
+    by_page = collections.defaultdict(set)
+    for group in audit["local_exact"]:
+        for row in group["occurrences"]:
+            by_page[row["page_id"]].add(row["citation_id"])
+    for row in audit["public_exact"]:
+        by_page[row["page_id"]].add(row["citation_id"])
+    return [
+        {"page_id": arg["id"],
+         "error": "Doublons exacts de citations anglaises : voir reports/en_quote_duplicate_audit.json",
+         "citations": [{"citation_id": cid,
+                        "error": "Collision exacte à résoudre selon l'audit documentaire."}
+                       for cid in sorted(by_page[arg["id"]])]}
+        for arg in arguments if arg["id"] in by_page
+    ]
+
+
 def _check_current_portable_reviews(project_root, source, arguments):
     from wikidebia_quote_auto import check_portable_registry
     from wikidebia_quote_bridge import QuoteBridgeError
@@ -2829,15 +2864,7 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
     if blocked:
         # Diagnostic only: a page that passes these checks is not yet a
         # finalized, globally converged or publishable page.
-        ready = [arg["id"] for arg in final_arguments]
-        report = {"schema": "wikidebia-en-translation-page-preflight-1",
-                  "debate_id": debate_id, "work_id": work_id, "status": "incomplete",
-                  "scope": "individual_argument_checks_only",
-                  "ready_count": len(ready), "blocked_count": len(blocked),
-                  "locally_ready": ready, "blocked": blocked,
-                  "finalized": False, "publication_authorized": False}
-        write_json(preflight_path, report)
-        raise TranslationPagesIncomplete(report)
+        _report_incomplete_pages(workspace, debate_id, work_id, final_arguments, blocked)
     # No extra success certificate or permanent dependency is created.
     preflight_path.unlink(missing_ok=True)
     has_published = any(c.get("translation_origin") == "published_translation"
@@ -2881,6 +2908,10 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
     if quote_audit is not None:
         write_json(workspace/"reports/en_quote_duplicate_audit.json", quote_audit)
         if quote_audit["status"] != "clear_exact_literal_scope":
+            findings = _duplicate_page_findings(final_arguments, quote_audit)
+            if findings:
+                _report_incomplete_pages(workspace, debate_id, work_id, final_arguments, findings,
+                                         scope="individual_and_quote_duplicate_checks")
             raise TranslationReviewError("Doublons exacts de citations anglaises : voir reports/en_quote_duplicate_audit.json")
     if (
         _requires_relation_label_review(metadata_lock, content_lock)
