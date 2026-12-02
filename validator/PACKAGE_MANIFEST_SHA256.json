@@ -2468,8 +2468,8 @@
     },
     {
       "path": "tests/test_norm_1260_normative_metadata_coherence.py",
-      "size_bytes": 1236,
-      "sha256": "2cb6f0d80657eb27e10541d27d2879633a6a0ce6a1789e190f5bc5f002d95715"
+      "size_bytes": 2131,
+      "sha256": "635b963165481cb4ed78f1f3d47788567436f1f08d879ac46077e35e6c04107f"
     },
     {
       "path": "tests/test_norm_1266_contract.py",
