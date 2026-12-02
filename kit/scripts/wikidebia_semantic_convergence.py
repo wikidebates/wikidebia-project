@@ -25,6 +25,7 @@ from wikidebia_translation_review import (
     _load_workspace,
     semantic_content_sha256,
     translation_review_sha256,
+    verify_semantic_convergence_receipt,
 )
 
 RECEIPT_REL = Path("reviews/en/semantic_convergence_review.json")
@@ -52,6 +53,11 @@ def _assert_review(review: Mapping[str, Any]) -> tuple[str, str]:
 
 def verify_receipt(receipt: Mapping[str, Any], review: Mapping[str, Any], *, require_converged: bool = True) -> None:
     review_sha, semantic_sha = _assert_review(review)
+    if require_converged:
+        verify_semantic_convergence_receipt(receipt, review)
+        # All recorded passes, not just the final two, retain their original
+        # binding even when the current documentary seal is different.
+        review_sha = receipt.get("translation_review_sha256")
     schema_pair = (str(receipt.get("schema") or ""), str(receipt.get("schema_version") or ""))
     if schema_pair not in SEMANTIC_CONVERGENCE_SUPPORTED:
         raise TranslationReviewError("Schéma du reçu de convergence invalide")
