@@ -88,12 +88,20 @@ def test_independent_consumer_refuses_mutated_or_rebound_evidence(mutation):
         p.verify_evidence(value,lock,p.item_from_source("A0001",s,i),page)
 
 
-def test_locked_and_rendered_published_quote_is_independently_checked(tmp_path,monkeypatch):
+@pytest.mark.parametrize("direct", [False, True])
+def test_locked_and_rendered_published_quote_is_independently_checked(tmp_path,monkeypatch,direct):
     import json
     from wikidebia_validator.package import PackageContext
     from wikidebia_validator.report import Report
     from wikidebia_validator.wikicode import _validate_citations_against_locks, parse_template
     c,r,s,i=sample()
+    if direct:
+        s["source_parameters"][1]["value"] = "https://example.org/french-edition"
+        target = "https://web.archive.org/web/20110303061712id_/http://example.org/english"
+        c = p.direct_candidate("a"*64, p.item_from_source("A0001",s,i), "A0001",
+                               target, "Exact English quotation.", "Archived paragraph")
+        r["edition"]["link"] = target
+        r["edition_review"]["evidence_urls"] = [target]
     def write(rel,value):
         path=tmp_path/rel
         path.parent.mkdir(parents=True,exist_ok=True)
@@ -320,3 +328,27 @@ def test_external_provider_scope_is_exact_and_not_a_rights_grant():
                 p.https(alias, provider=True)
     with pytest.raises(ValueError):
         p.https("https://en.wikisource.org/wiki/Unreviewed_edition", provider=True)
+
+
+@pytest.mark.parametrize("fault", ["source", "text", "rights", "portable"])
+def test_independent_direct_proof_checks_binding_projection_and_no_portable_claim(fault):
+    c,r,s,i=sample()
+    target = "https://example.org/english-original"
+    c = p.direct_candidate("a"*64, p.item_from_source("A0001",s,i), "A0001",
+                           target, "Exact English quotation.", "Section 1")
+    r["candidate_sha256"] = p.digest(c)
+    r["edition"]["link"] = target
+    r["edition_review"]["evidence_urls"] = [target]
+    proof = p.make_evidence(c,p.digest(c),r)
+    assert p.verify_evidence(proof,"a"*64,p.item_from_source("A0001",s,i),"A0001") == proof["proposal"]
+    if fault == "source":
+        s["source_parameters"][1]["value"] = "https://example.org/other-source"
+    elif fault == "text":
+        proof["proposal"]["parameters"][0]["value"] = "Altered wording"
+    elif fault == "rights":
+        proof["review"]["rights_review"]["status"] = "pending"
+    else:
+        proof["documentary_proof"] = {}
+    proof["evidence_sha256"] = p.digest({k:v for k,v in proof.items() if k != "evidence_sha256"})
+    with pytest.raises(p.PublishedQuoteError):
+        p.verify_evidence(proof,"a"*64,p.item_from_source("A0001",s,i),"A0001")
