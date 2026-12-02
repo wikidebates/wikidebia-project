@@ -1682,3 +1682,90 @@ def test_verify_version_set_rejects_component_own_version_mismatch(tmp_path: Pat
     monkeypatch.setattr(module, "inspect_component_zip", lambda path: metadata[path.name])
     with pytest.raises(module.ManagementError, match="version propre incohérente"):
         module.verify_version_set(components, tmp_path, allow_downgrade=False)
+
+
+def _write_installed_versions(root, versions_by_component):
+    for name, versions in versions_by_component.items():
+        path = root / name / "VERSIONS.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(versions), encoding="utf-8")
+
+
+def test_installed_versions_are_resolved_by_component_owner(tmp_path):
+    _write_installed_versions(tmp_path, {
+        "norms": {"norm": "1.2.94", "validator": "0.4.111", "kit": "2.16.53"},
+        "validator": {"norm": "1.2.94", "validator": "0.4.112", "kit": "2.16.54"},
+        "kit": {"norm": "1.2.94", "validator": "0.4.111", "kit": "2.16.55"},
+    })
+    assert module.current_versions(tmp_path) == {
+        "norm": "1.2.94", "validator": "0.4.112", "kit": "2.16.55",
+    }
+
+
+def test_missing_installed_component_does_not_inherit_foreign_version(tmp_path):
+    _write_installed_versions(tmp_path, {
+        "norms": {"norm": "1.2.94", "validator": "0.4.111", "kit": "2.16.53"},
+    })
+    assert module.current_versions(tmp_path) == {"norm": "1.2.94"}
+
+
+def test_downgrade_guard_uses_installed_kit_not_norm_hint(tmp_path, monkeypatch):
+    _write_installed_versions(tmp_path, {
+        "norms": {"norm": "1.2.94", "validator": "0.4.111", "kit": "2.16.53"},
+        "validator": {"norm": "1.2.94", "validator": "0.4.112", "kit": "2.16.54"},
+        "kit": {"norm": "1.2.94", "validator": "0.4.112", "kit": "2.16.55"},
+    })
+    components = {name: tmp_path / (name + ".zip") for name in module.COMPONENTS}
+    candidate = {"norm": "1.2.94", "validator": "0.4.112", "kit": "2.16.54"}
+    owners = {"wikidebia-normes": "norm", "wikidebia-validator": "validator", "wikidebia-kit": "kit"}
+    def inspect(path):
+        return {"versions": candidate, "manifest": {
+            "version": candidate[owners[path.stem]], "normative_revision": candidate["norm"],
+        }}
+    monkeypatch.setattr(module, "inspect_component_zip", inspect)
+    with pytest.raises(module.ManagementError, match="Rétrogradation refusée pour kit"):
+        module.verify_version_set(components, tmp_path, allow_downgrade=False)
+    assert module.verify_version_set(components, tmp_path, allow_downgrade=True) == candidate
+
+
+@pytest.mark.parametrize("full_tests", [False, True])
+def test_upgrade_only_reexecutes_full_tests_on_explicit_request(tmp_path, monkeypatch, full_tests):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    staged = {name: workspace / name for name in ("norms", "validator", "kit")}
+    for path in staged.values():
+        path.mkdir()
+    calls = []
+    versions = {"norm": "1.2.94", "validator": "0.4.112", "kit": "2.16.54"}
+    monkeypatch.setattr(module, "collect_update_payload", lambda *a: ({}, [], workspace))
+    monkeypatch.setattr(module, "verify_version_set", lambda *a: calls.append("integrity") or versions)
+    monkeypatch.setattr(module, "extract_components", lambda *a: staged)
+    monkeypatch.setattr(module, "compare_normative_trees", lambda *a: calls.append("normative"))
+    monkeypatch.setattr(module, "test_staged_components", lambda *a: calls.append("full_tests"))
+    def stop_after_validation(*args):
+        calls.append("prepare_source")
+        raise RuntimeError("stop before installation")
+    monkeypatch.setattr(module, "generate_readable_sources", stop_after_validation)
+    kwargs = {"full_tests": True} if full_tests else {}
+    with pytest.raises(RuntimeError, match="stop before installation"):
+        module.update_sources(tmp_path, None, allow_downgrade=False, no_push=True, no_git=True, **kwargs)
+    assert calls == ["integrity", "full_tests" if full_tests else "normative", "prepare_source"]
+    assert not workspace.exists()
+    assert not (tmp_path / "archives").exists()
+
+
+def test_upgrade_normative_mismatch_is_still_blocking(tmp_path, monkeypatch):
+    workspace = tmp_path / "workspace"
+    staged = {name: workspace / name for name in ("norms", "validator", "kit")}
+    for name in ("norms", "validator"):
+        path = staged[name] / "normative_reference" / "active.md"
+        path.parent.mkdir(parents=True)
+        path.write_text(name, encoding="utf-8")
+    staged["kit"].mkdir()
+    monkeypatch.setattr(module, "collect_update_payload", lambda *a: ({}, [], workspace))
+    monkeypatch.setattr(module, "verify_version_set", lambda *a: {})
+    monkeypatch.setattr(module, "extract_components", lambda *a: staged)
+    with pytest.raises(module.ManagementError, match="copie normative"):
+        module.update_sources(tmp_path, None, allow_downgrade=False, no_push=True, no_git=True)
+    assert not (tmp_path / "archives").exists()
+    assert not workspace.exists()

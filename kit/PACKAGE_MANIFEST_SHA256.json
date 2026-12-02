@@ -5,7 +5,7 @@
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
   "declared_file_count": 584,
-  "declared_test_count": 2388,
+  "declared_test_count": 2394,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -1078,8 +1078,8 @@
     },
     {
       "path": "README.md",
-      "size_bytes": 35336,
-      "sha256": "d70d2c7e5db880c35c624c7037476536905a385c7dfde19bb7f447f33390a918"
+      "size_bytes": 35768,
+      "sha256": "0f27e50891aa40b64c87e7c6eba0bbb66d50007254468f49d0f5c9e3e3ed3bac"
     },
     {
       "path": "REGRESSION_AUDIT_2.15.38.md",
@@ -1183,8 +1183,8 @@
     },
     {
       "path": "TEST_REPORT.txt",
-      "size_bytes": 14360,
-      "sha256": "38095111857e3d561d882ebca2b8ed8c154ba2d0f3390a271d234eb3b58f2b27"
+      "size_bytes": 14586,
+      "sha256": "1e3095f2cc0937e20d69b1afae74db0013b523b74bd6610ba8d7cf2cc5bba2bb"
     },
     {
       "path": "VERSIONS.json",
@@ -1698,8 +1698,8 @@
     },
     {
       "path": "root_template/README.md",
-      "size_bytes": 1594,
-      "sha256": "94809b18704fe80d1820ccebf17afaab8729b53d181148b3bc24a0b8c3941027"
+      "size_bytes": 2037,
+      "sha256": "247bc8b4ff66213587bdc2c205290948ab0f13009beff91c5f2846c6728366d4"
     },
     {
       "path": "root_template/config/wikidebia.example.json",
@@ -1908,8 +1908,8 @@
     },
     {
       "path": "scripts/wikidebia_manage.py",
-      "size_bytes": 177244,
-      "sha256": "56b9f81bd51979ec813f1b96823ba8b38fe264271aa75d931ae5e3ea9e5834df"
+      "size_bytes": 178005,
+      "sha256": "1eb4fe8269d8dec8c0a58700d07597777d309b1781c988c4cbeffec1b84a0c00"
     },
     {
       "path": "scripts/wikidebia_offline_bilingual.py",
@@ -2678,8 +2678,8 @@
     },
     {
       "path": "tests/test_wikidebia_manage.py",
-      "size_bytes": 75796,
-      "sha256": "b079175a50422908cf4fe226a5e83a66e4e25a83815ff1b817629dff9d43e3d6"
+      "size_bytes": 80420,
+      "sha256": "cd96906eec07f82fd72529136fe3b10760b6f7ad06c8716446da8978fb72009b"
     },
     {
       "path": "tests/test_wikidebia_norm_131.py",

@@ -16,4 +16,6 @@ Les secrets Pywikibot résident dans `private/pywikibot/`. Les corpus, plans, re
 ## Mise à niveau par bundle unique
 
 Vider les anciens ZIP de `updates/`, y déposer uniquement le bundle complet reçu, puis lancer `./wikidebia upgrade`. Le bundle contient les trois composants et le gestionnaire les extrait automatiquement.
+
+Installer uniquement des archives issues d'une source de confiance. La commande vérifie l'inventaire, les empreintes, les reçus présents, les versions compatibles et la concordance des normes, puis sauvegarde les composants précédents. Elle ne relance pas les suites de développement déjà exécutées en CI. Pour un diagnostic approfondi et une réexécution des tests avant installation, utiliser `./wikidebia upgrade --full-tests`.
 - En cas de validation bloquée, `outgoing/<debate_id>_<rapport>_diagnostic.zip` contient automatiquement la liste exhaustive des erreurs et le contexte minimal à transmettre à ChatGPT.
