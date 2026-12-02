@@ -80,6 +80,8 @@ from wikidebia_french_normalization import (
     RECEIPT_PATH as FRENCH_NORMALIZATION_RECEIPT,
 )
 from wikidebia_translation_review import (
+    PAGE_PREFLIGHT_REPORT,
+    TranslationPagesIncomplete,
     prepare_french_normalization,
     prepare_review as prepare_translation_review,
     finalize_review as finalize_translation_review,
@@ -722,6 +724,7 @@ def _instructions(review_type: str, debate_id: str, work_id: str | None, editabl
     if review_type in {"en_translation_review", "en_translation_correction", "en_documentation_correction"}:
         lines += [
             "",
+            "Si reports/en_translation_page_preflight.json est fourni, corrigez en un lot les arguments et citations signalés ; conservez les traductions déjà valides. Les arguments localement prêts ne sont pas encore finalisés ni autorisés à la publication.",
             "Distinguez `page_origin` (cycle de vie de la page anglaise cible) de `source_page_origin` (provenance éditoriale de la source française). Ne modifiez jamais `source_page_origin` : il est dérivé des verrous français.",
             "La traduction respecte la forme du `titre-affiché` français validé, quelle que soit sa provenance : un libellé court ou nominal reste traduisible comme tel. Les exigences de génération (longueur, verbe, proposition complète, gain de concision) ne justifient aucune réécriture de la source ni aucun allongement de sa traduction. Vérifiez uniquement la fidélité et les dégradations introduites par la traduction.",
             "Traduisez séparément le `titre-affiché` de chaque occurrence relationnelle : ne remplacez jamais un libellé contextuel historique par le titre affiché global du nœud, même lorsque les deux pointent vers la même page.",
@@ -2004,9 +2007,16 @@ def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, c
     ]
     if (workspace / FRENCH_NORMALIZATION_RECEIPT).is_file():
         context.append(FRENCH_NORMALIZATION_RECEIPT)
+    page_preflight = state.get("translation_page_preflight") if correction else None
     if correction:
-        context.append("reviews/en/semantic_convergence_findings.json")
+        semantic_findings = "reviews/en/semantic_convergence_findings.json"
+        if not page_preflight or (workspace / semantic_findings).is_file():
+            context.append(semantic_findings)
+        if page_preflight:
+            context.append(PAGE_PREFLIGHT_REPORT)
     counts = {"arguments": len(review.get("arguments") or []), "review_units": len(review.get("review_units") or [])}
+    if page_preflight:
+        counts.update(page_preflight)
     if quote_preparation is not None:
         state["quote_preparation"] = quote_preparation
         counts["quote_candidates"] = quote_preparation["candidates"]
@@ -3105,8 +3115,20 @@ def import_review(
             if deferred is not None:
                 _park_documentary_return(state, base, manifest, deferred)
             else:
-                result = finalize_translation_review(project_root, debate_id, str(state["work_id"]))
-                state["phase"] = "semantic_convergence_1"
+                try:
+                    result = finalize_translation_review(project_root, debate_id, str(state["work_id"]))
+                except TranslationPagesIncomplete as exc:
+                    # The verified return is useful even if some pages still
+                    # need editorial work. Keep it and issue a focused
+                    # correction package, not a rollback/reimport loop.
+                    state["translation_page_preflight"] = {
+                        "locally_ready_arguments": exc.report["ready_count"],
+                        "blocked_arguments": exc.report["blocked_count"],
+                    }
+                    state["phase"] = "en_translation_correction"
+                else:
+                    state.pop("translation_page_preflight", None)
+                    state["phase"] = "semantic_convergence_1"
         elif review_type in {"semantic_convergence_1", "semantic_convergence_2"}:
             response = load_json(base / "reviews/en/semantic_review_response.json", "réponse de convergence")
             if response.get("schema") != SEMANTIC_RESPONSE_SCHEMA:
