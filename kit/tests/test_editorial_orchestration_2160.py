@@ -2606,3 +2606,22 @@ def test_identical_scoped_return_does_not_issue_another_correction(tmp_path, mon
     assert wf._load_workflow(project, "debat_test") == state
     assert archive.read_bytes() == original
     assert (base / wf.EN_REVIEW_PATH).read_bytes() == original_review
+
+
+def test_documentary_only_correction_preserves_every_argument(tmp_path):
+    draft = {"status": "draft", "arguments": [
+        {"id": "A0001", "translation": {"summary": "Keep me"}},
+        {"id": "A0002", "translation": {"summary": "Also keep me"}},
+    ]}
+    common.write_json(tmp_path / wf.EN_REVIEW_PATH, draft)
+    common.write_json(tmp_path / wf.PAGE_PREFLIGHT_REPORT, {
+        "locally_ready": ["A0001", "A0002"], "blocked": [],
+        "documentary_blockers": [{"entity_id": "S10001", "issue": "source_registry_invalid"}],
+    })
+    assert wf._prepare_page_correction(tmp_path, draft) == wf.EN_PAGE_CORRECTION_PATH
+    path = tmp_path / wf.EN_PAGE_CORRECTION_PATH
+    prepared = common.load_json(path)
+    assert prepared["arguments"] == []
+    wf._merge_page_correction(tmp_path, prepared)
+    assert common.load_json(tmp_path / wf.EN_REVIEW_PATH) == draft
+    assert not path.exists()
