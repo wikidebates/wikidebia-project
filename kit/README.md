@@ -1,5 +1,7 @@
 # Wikidéb’IA Kit 2.16.54
 
+Maintenance de continuité : `upgrade` vérifie les archives, la compatibilité et le miroir normatif sans réexécuter systématiquement les suites de développement. `--full-tests` conserve le parcours de diagnostic complet. Installer seulement des paquets de confiance ; une empreinte interne ne démontre pas à elle seule l'authenticité d'une provenance. Les versions installées sont lues chez leur composant propriétaire.
+
 Réemploi des correspondances préparées avant toute recherche, transfert chiffré V4, reprise ciblée des dossiers réservés et neuf adresses externes exactes. Norme 1.2.94 / validateur 0.4.112.
 
 # Wikidéb’IA Kit 2.16.53

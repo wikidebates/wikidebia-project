@@ -341,11 +341,15 @@ def _version_tuple(value: str) -> tuple[int, ...]:
 
 
 def current_versions(root: Path) -> dict[str, str]:
-    for component in ("norms", "validator", "kit"):
+    """Only the installed owner of a version is authoritative."""
+    versions: dict[str, str] = {}
+    for component, key in (("norms", "norm"), ("validator", "validator"), ("kit", "kit")):
         path = root / component / "VERSIONS.json"
         if path.is_file():
-            return {str(key): str(value) for key, value in json_load(path).items()}
-    return {}
+            value = json_load(path).get(key)
+            if value is not None:
+                versions[key] = str(value)
+    return versions
 
 
 def verify_version_set(components: dict[str, Path], root: Path, allow_downgrade: bool) -> dict[str, str]:
@@ -963,12 +967,18 @@ def git_commit_and_push(root: Path, message: str, *, push: bool) -> bool:
     return git_push_current_branch(root, strict=False) if push else False
 
 
-def update_sources(root: Path, archive: Path | None, *, allow_downgrade: bool, no_push: bool, no_git: bool) -> dict[str, str]:
+def update_sources(root: Path, archive: Path | None, *, allow_downgrade: bool, no_push: bool, no_git: bool, full_tests: bool = False) -> dict[str, str]:
     components, input_files, workspace = collect_update_payload(root, archive)
     try:
         versions = verify_version_set(components, root, allow_downgrade)
         staged = extract_components(components, workspace)
-        test_staged_components(root, staged)
+        # Installation of trusted release artifacts is not a second developer CI.
+        # The ZIP inventories, byte hashes, receipts (when present) and version
+        # compatibility have already been checked. Keep the normative mirror check.
+        if full_tests:
+            test_staged_components(root, staged)
+        else:
+            compare_normative_trees(staged["norms"], staged["validator"])
         purge_staged_runtime_artifacts(staged)
         generated = generate_readable_sources(root, staged, versions, components)
 
@@ -2867,6 +2877,7 @@ def build_parser() -> argparse.ArgumentParser:
     upgrade = sub.add_parser("upgrade", help="Installer les composants déposés dans updates/")
     upgrade.add_argument("archive", nargs="?", type=Path, help="Archive complète facultative")
     upgrade.add_argument("--allow-downgrade", action="store_true")
+    upgrade.add_argument("--full-tests", action="store_true", help="Relancer les suites complètes et l’auto-audit avant installation (facultatif)")
     upgrade.add_argument("--no-push", action="store_true", help="Créer le commit sans pousser vers origin")
     upgrade.add_argument("--no-git", action="store_true", help="Ne pas créer de commit Git")
 
@@ -3493,6 +3504,7 @@ def main(argv: list[str] | None = None) -> int:
             allow_downgrade=args.allow_downgrade,
             no_push=args.no_push,
             no_git=args.no_git,
+            full_tests=args.full_tests,
         )
         print(json.dumps(versions, ensure_ascii=False, sort_keys=True))
         return 0

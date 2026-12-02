@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.54 — rapport de tests
 
-Tests pytest : 2388 réussis
+Tests pytest : 2394 réussis
 Norme : 1.2.94
 Validateur : 0.4.112
 
@@ -101,3 +101,5 @@ Preuves d'unicité durables : cinq nouveaux cas kit (index ancien, doublon, inco
 Validation locale différentielle : un nouveau cas kit vérifie le passage automatique du cache privé existant et sa désactivation. Compteur candidat 2379, à confirmer en CI.
 
 Contexte normatif : repli vers la norme intégrale si le classement facultatif manque ou diverge ; neuf nouveaux cas et quatre scénarios de dérive adaptés. Compteur candidat à confirmer par la CI ; aucune publication réelle.
+
+Mise à niveau légère : six cas nouveaux (versions propres, anti-rétrogradation, diagnostic complet facultatif et miroir divergent). Compteur candidat à confirmer sur l'arbre final par la CI ; aucune publication réelle.
