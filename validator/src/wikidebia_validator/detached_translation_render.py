@@ -25,7 +25,7 @@ from .translation_relevance import _hash, _index, _load, _require
 from .wikicode import (
     FR_EN_METADATA_VALUE_MAP, SUB, _mapped_warning_list, _mixed_citations,
     _parameter_pairs, _quote_parameter_name, _validate_quote_completeness,
-    _check_reference_language_and_typography, parse_template,
+    _check_reference_language_and_typography, _validate_wikipedia_hover_links, parse_template,
     parse_template_sequence, split_list, validate_place, validate_link_override,
 )
 
@@ -500,8 +500,10 @@ def _page(ctx, source, fr_row, original, final, preview, sources, keywords, lock
             used.add((pid,sid))
         pairs.append((bucket,"".join(_reference(sources[sid]) for sid in ids)))
     pairs.extend([("sections",", ".join(final["sections"])),("keywords",", ".join(final["keywords"]))])
-    _require(preview["english_text"] == _template("Argument", pairs) + "\n",
+    _require(preview["english_text"] == _template("Argument", pairs) + "\n"
+             and en.params == [(k, _text(v)) for k, v in pairs if _text(v)],
              "English render differs from exact approved fields or adds unselected content")
+    _validate_wikipedia_hover_links(ctx,en,pid,"en","argument")
     _check_reference_language_and_typography(ctx,en,pid,"en")
     return used
 

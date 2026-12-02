@@ -68,8 +68,10 @@ def prepare(root, *, quotes=None, documentary=False):
     pass_one(root,request_sha,ident)
     pass_two(root,request_sha,ident)
     preview = review.render_preview(root,request_sha,ident,client=client)
-    validator = Path(__file__).resolve().parents[2] / "validator" / "src"
-    shutil.copytree(validator,root / "validator" / "src")
+    validator = Path(__file__).resolve().parents[2] / "validator"
+    shutil.copytree(validator / "src",root / "validator" / "src")
+    for filename in ("VERSIONS.json", "CAPABILITIES.json"):
+        shutil.copy2(validator / filename,root / "validator" / filename)
     before = deepcopy(client.data)
     result = packet.build_packet(root,request_sha,preview["preview_sha256"])
     assert client.data == before
