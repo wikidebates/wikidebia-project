@@ -2449,3 +2449,84 @@ def test_scoped_translation_correction_rejects_changes_outside_scope(tmp_path, c
     with pytest.raises(wf.WorkflowError, match="(Périmètre|Base de la correction)"):
         wf._merge_page_correction(tmp_path, prepared)
     assert (tmp_path / wf.EN_REVIEW_PATH).read_bytes() == before
+
+
+@pytest.mark.parametrize("mode", ["blocked", "ready", "all", "rollback", "changed_full"])
+def test_local_quote_selection_reissues_scoped_correction(tmp_path, monkeypatch, mode):
+    import copy
+    import wikidebia_published_quote_selection as selection
+    import wikidebia_review_workflow as selection_workflow
+
+    project = tmp_path / "project"
+    project.mkdir()
+    base = make_full_workspace(project)
+    state = make_state(project, base, "en_translation_correction")
+    state["work_id"] = "EDIT-20260811-001"
+    state["translation_page_preflight"] = {
+        "locally_ready_arguments": 2, "blocked_arguments": 1,
+    }
+    draft = base / wf.EN_REVIEW_PATH
+    value = {"status": "draft", "arguments": [
+        {"id": "A0001", "translation": {"citations": []}},
+        {"id": "A0002", "translation": {"citations": []}},
+        {"id": "A0003", "translation": {"citations": []}},
+    ]}
+    common.write_json(draft, value)
+    common.write_json(base / wf.PAGE_PREFLIGHT_REPORT, {
+        "status": "incomplete", "locally_ready": ["A0001", "A0002"],
+        "blocked": [{"page_id": "A0003", "error": "pending", "citations": []}],
+        "ready_count": 2, "blocked_count": 1,
+        "finalized": False, "publication_authorized": False,
+    })
+    wf._save_workflow(project, state)
+    assert wf._prepare_page_correction(base, value) == wf.EN_PAGE_CORRECTION_PATH
+    pending = wf.create_review_package(
+        project, state, review_type="en_translation_correction", base=base,
+        editable_paths=[wf.EN_PAGE_CORRECTION_PATH, wf.EN_SOURCES_PATH],
+        context_paths=[wf.PAGE_PREFLIGHT_REPORT],
+        counts={**state["translation_page_preflight"], "correction_arguments": 1},
+    )
+    archive = project / pending["package_path"]
+    workflow_path = wf._workflow_path(project, "debat_test")
+    tracked = [draft, archive, workflow_path, base / wf.EN_PAGE_CORRECTION_PATH,
+               base / wf.PAGE_PREFLIGHT_REPORT]
+    updated = copy.deepcopy(value)
+    changed = {"blocked": [2], "ready": [0], "all": [0, 1],
+               "rollback": [0], "changed_full": [2]}[mode]
+    for i in changed:
+        updated["arguments"][i]["translation"]["citations"] = [{"id": f"C{i}", "status": "approved"}]
+    original_draft = draft.read_bytes()
+    if mode == "changed_full":
+        common.write_json(draft, {**value, "local_change": True})
+    if mode == "rollback":
+        def failed_export(*args, **kwargs):
+            archive.write_bytes(b"partial replacement")
+            raise RuntimeError("synthetic scoped export failure")
+        monkeypatch.setattr(selection_workflow, "create_review_package", failed_export)
+    before = [p.read_bytes() for p in tracked]
+    if mode in {"rollback", "changed_full"}:
+        error = RuntimeError if mode == "rollback" else selection.bridge.QuoteBridgeError
+        with pytest.raises(error, match="(scoped export failure|baseline_changed)"):
+            selection._commit_selection(project, "debat_test", state["work_id"], base, draft,
+                                        original_draft, updated, replace_pending_package=True)
+        assert [p.read_bytes() for p in tracked] == before
+        return
+    replacement = selection._commit_selection(project, "debat_test", state["work_id"], base, draft,
+                                              original_draft, updated, replace_pending_package=True)
+    assert replacement["package_id"] != pending["package_id"]
+    assert common.load_json(draft) == updated
+    manifest, files = wf._read_returned_package(archive)
+    if mode == "all":
+        assert json.loads(files["editable/" + wf.EN_REVIEW_PATH]) == updated
+        assert not (base / wf.EN_PAGE_CORRECTION_PATH).exists()
+        assert "correction_arguments" not in manifest["counts"]
+    else:
+        partial = json.loads(files["editable/" + wf.EN_PAGE_CORRECTION_PATH])
+        assert partial["correction_base_sha256"] == wf._sha256_file(draft)
+        expected = ["A0003"] if mode == "blocked" else ["A0001", "A0003"]
+        assert [row["id"] for row in partial["arguments"]] == expected
+        assert manifest["counts"]["correction_arguments"] == len(expected)
+    report = json.loads(files["context/" + wf.PAGE_PREFLIGHT_REPORT])
+    assert report["ready_count"] + report["blocked_count"] == 3
+    assert report["publication_authorized"] is False
+    assert report["finalized"] is False
