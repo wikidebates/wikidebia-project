@@ -1,3 +1,9 @@
+## 0.4.113 — 2 décembre 2026
+
+- Traduction sélective et autonome liée aux sources réelles ; revue groupée, mémoire contextuelle, projection et reprise exactes.
+- Contrôles indépendants du périmètre, du rendu et des deltas additifs ; maintien des contrats documentaires et historiques.
+- Norme 1.2.95, lot candidat coordonné ; contrôles complets de distribution requis avant fusion.
+
 ## 0.4.112 — 30 novembre 2026 — citations publiées externes préparées
 
 - Admet uniquement les neuf adresses anglaises déjà contrôlées par le résolveur épinglé. Les contrôles de provenance, d'intégrité, de complétude, d'attribution, de droits et d'unicité restent obligatoires. Norme 1.2.94, kit 2.16.54.

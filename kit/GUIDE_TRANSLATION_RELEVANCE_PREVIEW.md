@@ -1,10 +1,27 @@
-# Revue de pertinence FR→EN — aperçu expérimental (#257)
+# Traduction sélective et demandes autonomes FR→EN (#257)
 
-Le moteur de pertinence ne fait aucune traduction, recherche documentaire ou
-écriture wiki. Un raccordement expérimental au workflow prépare et scelle le
-périmètre avant les travaux anglais. Sans activation, les anciens Works
-conservent le comportement normal. La norme, les contrôles bilingues et le
-plan de publication restent inchangés à ce stade.
+Le moteur de pertinence prépare et scelle le périmètre avant les travaux
+anglais, sans recherche documentaire ni écriture wiki. L'activation est
+explicite ; sans elle, le mode intégral historique reste disponible. Les
+contrôles ordinaires des pages retenues et l'autorisation exacte de
+publication restent obligatoires. Le dossier autonome n'est pas un Work
+de débat et ne fabrique pas d'inventaire.
+
+## Choisir l'entrée
+
+| Demande | Première commande |
+|---|---|
+| Débat ou sous-débat avec sélection anglaise | `workflow "Titre du débat" --review-relevance` |
+| Un ou plusieurs arguments autonomes | `translation-request --page-titles "Argument FR" ...` |
+| Ajouter une occurrence à un parent anglais existant | `translation-request --occurrence-titles "Parent FR" "Argument FR"` |
+| Relier des équivalents déjà publiés | `translation-request --link-titles "Page FR" "Page EN"` |
+
+Si un Work réellement normalisé existe, `translation-continue --work`
+réutilise son moteur pour les seules pages manquantes. Sinon,
+`translation-direct-source` prépare une source Argument autonome. Les
+commandes de revue, de validation et de publication correspondantes sont
+décrites ci-dessous. Ne pas traduire les pages anglaises déjà présentes
+sans une revue distincte autorisant leur modification.
 
 ## Critères éditoriaux
 
@@ -106,7 +123,7 @@ débat entier peut différer toutes ses occurrences sans impliquer leur retrait
 du wiki. Les suppressions de relations d'un parent réutilisé sont signalées.
 Aucune opération distante n'est produite, même pour une page déjà traduite.
 
-## Point d'arrêt expérimental dans le workflow
+## Point d'arrêt de pertinence dans le workflow
 
 ```sh
 ./wikidebia workflow "Titre du débat" --review-relevance
@@ -315,7 +332,7 @@ le préflight final.
 
 ## Transaction finale bilingue
 
-La branche expérimentale raccorde le périmètre au circuit normal, sans
+Le parcours sélectif raccorde le périmètre au circuit normal, sans
 nouveau mécanisme d'écriture. Après les deux passes sémantiques, le workflow
 reprend par le rendu, la release, puis le préflight final. Pour les sources
 préservées, la commande publish-preserved reste la voie habituelle.
@@ -346,11 +363,11 @@ périmètre à l'identique, sans les reconsulter ni leur attribuer une nouvelle
 révision. Toute collision entre identités bloque. Une décision d'omission
 n'autorise ni suppression ni retrait d'un lien existant.
 
-Limites actuelles : seules les créations ou réutilisations anglaises exactes
-sont admises ; les mises à jour anglaises et migrations de plan après
-changement de kit exigent une procédure distincte. L'intégration et les
-tests de bout en bout doivent être confirmés avant fusion. Ne pas déployer
-ce profil expérimental en production avant cette validation.
+Limites : seules les créations ou réutilisations anglaises exactes sont
+admises dans ce plan. Les mises à jour anglaises exigent une transaction
+distincte. Les parcours de reprise après changement d'implémentation ne
+s'appliquent que là où l'égalité des actions et la validité actuelle des
+preuves sont effectivement contrôlées.
 
 ## Comparaison distante du rendu sélectif
 
@@ -389,7 +406,7 @@ autorisation de publication.
 
 ## Vérification indépendante
 
-Le validateur dispose d'une commande expérimentale distincte :
+Le validateur dispose d'une commande distincte :
 
 ```sh
 PYTHONPATH=validator/src python -m wikidebia_validator.translation_relevance \
@@ -589,12 +606,9 @@ Une sélection composée uniquement de pages déjà traduites reste limitée
 seuls est nécessaire. Une reprise orchestrée exige des checkpoints
 français déjà enregistrés ; elle ne doit pas republier le débat.
 Les insertions dans un débat anglais et les changements de relations
-restent soumis à une revue distincte. La validation CI de ce parcours
-et un essai de publication intégral simulé restent à confirmer.
-
-Ce premier mode requiert un Work source français existant, même si
-aucune autre page de ce Work n'est traduite. L'entrée directe à partir
-de titres de pages françaises hors Work reste à raccorder.
+restent soumis à une revue distincte. Le mode sans Work préalable est
+décrit dans les sections relatives à la demande ponctuelle et à la
+traduction autonome.
 
 ## Insertion indépendante d'une occurrence dans une page anglaise existante
 
@@ -772,48 +786,30 @@ de configuration opérationnelle, de contrat ou de résultat calculé
 reste bloquant. Les gardes du parcours de première publication ne
 sont pas modifiées.
 
-**Frontière actuelle :** le parcours exige encore un inventaire anglais
-publié et un Work français verrouillé. Il accepte l'adoption d'une page
-absente d'un inventaire existant, mais ne fabrique pas un inventaire
-complet lorsque tout état publié local manque. Restent les transclusions
-indirectes, l'entrée hors Work et l'insertion d'un argument pas encore
-traduit. Les révisions des dépendances distantes ne peuvent pas être
-vérifiées atomiquement avec l'édition MediaWiki. Les nouveaux tests
-de reprise et d'adoption restent à confirmer par la CI.
+**Frontière :** ce parcours part d'un Work français verrouillé. L'adoption
+d'un parent absent d'un inventaire est bornée à sa preuve réelle ; même
+sans inventaire anglais antérieur, il n'en fabrique pas un exhaustif.
+Les opérations sans Work sont décrites plus bas. Les dépendances distantes
+ne peuvent pas être vérifiées atomiquement avec l'édition MediaWiki ;
+les révisions sont donc revérifiées et les ambiguïtés bloquent.
 
-## Raccordements restant à réaliser avant activation
+## Limites de portée
 
-- Le chemin CLI expérimental réutilise les vérifications existantes du
-  workspace (`_assert_source_unchanged`, `_assert_content_copy`, `_source_snapshot`).
-  Le reçu scellé réutilise la preuve de normalisation et sa liaison aux
-  révisions françaises publiées (ou à leur préservation historique).
-- Le handoff local optionnel et son reçu de confirmation précèdent
-  `prepare_review` et les recherches de citations. Le plan sélectif alimente
-  maintenant le brouillon local, les unités, le vocabulaire, la mémoire et
-  les instantanés du résolveur. Raccorder les autres modes de revue et
-  compléter les révisions non additives après préparation anglaise ; la révision avant préparation et l'élargissement additif du brouillon sélectif sont raccordés.
-  Les déplacements et re-sélections primaires sont déjà représentés et
-  vérifiés dans la projection expérimentale.
-- Revoir le contrat des relations de page réutilisée et la protection des
-  pages déjà publiées. La traduction autonome est raccordée au rendu canonique, à la release et aux contrôles de publication signée pour les sélections comportant de nouvelles traductions ; confirmer un essai de publication intégral simulé ; l'aperçu et le scellement locaux d'une insertion indépendante sont raccordés, le paquet d'insertion et la transaction de mise à jour sur état anglais déjà publié sont raccordés au moteur existant ; confirmer les tests et compléter les autres modes d'entrée.
-- La finalisation locale, les passes de convergence et les verrous appliqués
-  sont liés au graphe approuvé. La capacité de manifeste et la vérification
-  bilingue pré-rendu sont déclarées. Le même moteur de pages alimente
-  désormais le rendu canonique, les lots et les manifestes. Confirmer la
-  validation intégrale des corpus représentatifs. La comparaison en lecture
-  seule contrôle les obligations des parents réutilisés ; les mêmes preuves
-  sont liées au préflight final signé.
-- La transaction finale, les contrôles publics EN avant les liens FR et
-  la préservation des inventaires sont raccordés dans la branche de travail.
-  Confirmer la réussite des tests d'intégration et de reprise, notamment
-  après interruption entre la publication EN et les liens FR. La reprise
-  après changement de kit et l'extension d'un corpus anglais déjà publié
-  nécessitent encore un traitement explicite.
-- Aligner les normes et métadonnées de release, puis exécuter les tests
-  d'intégration et de non-régression avant toute fusion activant la capacité.
-
-Le module est volontairement non raccordé à la production tant que ces
-conditions ne sont pas remplies.
+- Après ouverture d'un brouillon sélectif, seules les expansions additives
+  explicitement prises en charge conservent le brouillon. Les retraits,
+  déplacements et autres révisions non additives après préparation exigent
+  un parcours distinct.
+- Une traduction autonome nouvelle ne couvre pas un débat dédié ni un
+  paramètre historique non pris en charge. Ces cas exigent le parcours
+  canonique adapté. Les transclusions indirectes ne sont pas assimilées
+  à des liens directs vérifiés.
+- La création anglaise n'autorise pas une mise à jour générale d'un
+  équivalent existant. Les liens seuls et les insertions sont des
+  transactions distinctes ; leurs reçus ne prétendent pas représenter
+  un corpus complet.
+- La validation complète de la distribution et l'intégration sur la branche
+  principale restent des conditions de livraison ; les tests simulés
+  n'attestent aucune écriture réelle.
 
 ## Entrée par titres canoniques français
 
@@ -1042,9 +1038,9 @@ lookup. Il peut être repris explicitement avec
 `translation-direct-source --prepare-quotes REQUEST_SHA256` ; aucun brouillon
 édité n'est écrasé par la reprise du dossier source. Les preuves anciennes
 restent distinctes et ne sont pas modifiées. Les équivalences déjà présentes
-ne passent pas dans la population de traduction. La finalisation, la
-convergence, le rendu et la publication de ce nouveau dossier indépendant
-nécessitent encore leur raccordement ; ce brouillon n'est pas publiable.
+ne passent pas dans la population de traduction. La finalisation, la convergence, la validation indépendante et la
+publication de ce dossier suivent les commandes ci-dessous. Le brouillon
+seul n'est pas publiable.
 
 ## Finalisation, convergence et aperçu du rendu autonome
 

@@ -3013,7 +3013,7 @@ def build_parser() -> argparse.ArgumentParser:
     workflow.add_argument("--short-code", help="Code court du débat; par défaut dérivé automatiquement")
     workflow.add_argument("--snapshot", type=Path, help="Snapshot graph-extract existant; sinon extraction automatique")
     workflow.add_argument("--force-refresh", action="store_true", help="Forcer la relecture distante lors de l'extraction initiale")
-    workflow.add_argument("--review-relevance", action="store_true", help="Activer la revue expérimentale du périmètre anglais avant traduction")
+    workflow.add_argument("--review-relevance", action="store_true", help="Activer la revue de pertinence du périmètre anglais avant traduction")
 
     review_import_parser = sub.add_parser(
         "review-import",

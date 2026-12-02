@@ -1,3 +1,7 @@
+# Wikidéb’IA Kit 2.16.55
+
+Traduction sélective et autonome, insertion et liens interlangues seuls (#257). Norme 1.2.95 / validateur 0.4.113 / kit 2.16.55. Voir [le guide des périmètres et demandes ponctuelles](GUIDE_TRANSLATION_RELEVANCE_PREVIEW.md).
+
 # Wikidéb’IA Kit 2.16.54
 
 Réemploi des correspondances préparées avant toute recherche, transfert chiffré V4, reprise ciblée des dossiers réservés et neuf adresses externes exactes. Norme 1.2.94 / validateur 0.4.112.

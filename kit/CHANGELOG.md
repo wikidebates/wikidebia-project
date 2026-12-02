@@ -1,3 +1,9 @@
+## 2.16.55 — 2 décembre 2026
+
+- Traduction sélective et autonome liée aux sources réelles ; revue groupée, mémoire contextuelle, projection et reprise exactes.
+- Entrées par titres, insertion indépendante, liens seuls et publication bilingue autonome ; récupération commune des citations, y compris les instantanés durables de #259.
+- Norme 1.2.95, lot candidat coordonné ; contrôles complets de distribution requis avant fusion.
+
 ## Préparation durable des citations — 1er décembre 2026
 
 - Accepte les instantanés chiffrés authentifiés anciens pour la préparation et la reprise documentaire, avec âge et provenance explicites ; aucun changement des preuves documentaires, des droits ou des verrous.
