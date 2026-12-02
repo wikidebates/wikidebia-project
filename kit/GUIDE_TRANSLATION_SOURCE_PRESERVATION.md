@@ -78,8 +78,10 @@ Après une interruption, `resume` indique l'empreinte courante et la commande
 correspondante. Lorsque les deux reçus d’écriture sont présents, l’option
 `--verify-only` reprend uniquement le contrôle public. Le kit conserve pour
 chaque page vérifiée le titre, la révision observée et l’empreinte du contenu.
-Il reprend les contrôles manquants ou âgés de plus d’une heure et relit tout
-si le plan, l’inventaire des pages ou le manifeste a changé.
+Il reprend uniquement les observations manquantes ou invalides, sans expiration
+temporelle. Les dates originales restent visibles dans le rapport. Il relit tout
+si le plan, l’inventaire des pages ou le manifeste a changé. Une fois le contrôle
+initial réussi, la reprise conserve le rapport d'origine et son empreinte.
 
 La confirmation conserve le préflight approuvé pendant la nouvelle lecture
 distante. Une interruption avant l’autorisation permet de relancer la même

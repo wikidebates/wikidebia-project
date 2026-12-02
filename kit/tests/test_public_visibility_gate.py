@@ -239,7 +239,7 @@ def test_signed_diagnostic_is_written_when_page_cannot_be_seen(tmp_path: Path):
     assert not (tmp_path / "publication-receipt.json").exists()
 
 
-def test_public_visibility_resumes_only_missing_or_expired_observations(tmp_path: Path):
+def test_public_visibility_resumes_only_missing_observations_even_after_days(tmp_path: Path):
     en, fr = _plans()
     checkpoint = tmp_path / visibility.CHECKPOINT_FILENAME
     first = visibility.check_or_record(tmp_path, "demo", "EDIT-TEST", en, fr,
@@ -248,7 +248,8 @@ def test_public_visibility_resumes_only_missing_or_expired_observations(tmp_path
     saved = json.loads(checkpoint.read_text())
     saved.pop("checkpoint_sha256")
     assert saved["observations"]["en"]["demo"]["revision_id"] == 5
-    saved["observations"]["fr"]["demo"]["checked_at"] = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    old = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+    saved["observations"]["fr"]["demo"]["checked_at"] = old
     saved["checkpoint_sha256"] = visibility._sha_object(saved)
     checkpoint.write_text(json.dumps(saved))
 
@@ -257,8 +258,61 @@ def test_public_visibility_resumes_only_missing_or_expired_observations(tmp_path
     assert result["status"] == visibility.VERIFIED
     assert client.calls == [
         ("public_api", "en", ("An actual argument",)), ("public_html", "en", "An actual argument"),
-        ("public_api", "fr", ("Faut-il être d'accord ?",)), ("public_html", "fr", "Faut-il être d'accord ?"),
     ]
+    assert result["observations_from"] == old
+    assert result["observations_reused"] == {"en": 1, "fr": 2}
+    assert visibility.checkpoint_progress(tmp_path, {"debate_id": "demo", "work_id": "EDIT-TEST"}) == {"en": 2, "fr": 2}
+
+
+@pytest.mark.parametrize("field,value", [
+    ("checked_at", "2999-01-01T00:00:00+00:00"),
+    ("revision_id", 0),
+    ("content_sha256", "invalid"),
+])
+def test_invalid_observations_are_rechecked_without_resetting_other_pages(tmp_path, field, value):
+    en, fr = _plans()
+    checkpoint = tmp_path / visibility.CHECKPOINT_FILENAME
+    visibility.verify_public_visibility("demo", "EDIT-TEST", en, fr, client=AnonymousFake(),
+                                        checkpoint_path=checkpoint)
+    saved = json.loads(checkpoint.read_text())
+    saved.pop("checkpoint_sha256")
+    saved["observations"]["en"]["demo"][field] = value
+    saved["checkpoint_sha256"] = visibility._sha_object(saved)
+    checkpoint.write_text(json.dumps(saved))
+    client = AnonymousFake()
+    report = visibility.verify_public_visibility("demo", "EDIT-TEST", en, fr, client=client,
+                                                 checkpoint_path=checkpoint)
+    assert report["status"] == visibility.VERIFIED
+    assert report["observations_reused"] == {"en": 1, "fr": 2}
+    assert client.calls == [
+        ("public_api", "en", ("Should we agree?",)), ("public_html", "en", "Should we agree?"),
+    ]
+
+
+def test_completed_initial_report_is_reused_without_network_or_rewriting(tmp_path):
+    en, fr = _plans()
+    first = visibility.check_or_record(tmp_path, "demo", "EDIT-TEST", en, fr, client=AnonymousFake())
+    report_path = tmp_path / "public-visibility-report.json"
+    original_bytes = report_path.read_bytes()
+    client = AnonymousFake(api_unavailable=True)
+    second = visibility.check_or_record(tmp_path, "demo", "EDIT-TEST", en, fr, client=client)
+    assert second == first and not client.calls
+    assert report_path.read_bytes() == original_bytes
+
+
+def test_completed_explicit_recheck_starts_a_new_observation_round(tmp_path):
+    en, fr = _plans()
+    original = visibility.check_or_record(tmp_path, "demo", "EDIT-TEST", en, fr, client=AnonymousFake())
+    name = "public-visibility-recheck.json"
+    first = visibility.check_or_record(tmp_path, "demo", "EDIT-TEST", en, fr,
+                                       client=AnonymousFake(), report_filename=name)
+    assert first["status"] == visibility.VERIFIED
+    client = AnonymousFake(missing_en={"Should we agree?"})
+    second = visibility.check_or_record(tmp_path, "demo", "EDIT-TEST", en, fr,
+                                        client=client, report_filename=name)
+    assert second["status"] == visibility.PARTIAL
+    assert second["observations_reused"] == {"en": 0, "fr": 0}
+    assert json.loads((tmp_path / "public-visibility-report.json").read_text()) == original
 
 
 @pytest.mark.parametrize("changed", ["plan", "manifest", "checksum"])

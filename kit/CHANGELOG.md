@@ -657,3 +657,8 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 
 - La première publication reste soumise à une confirmation explicite. Les reprises du même Work retrouvent automatiquement le préflight autorisé, y compris après interruption d'une migration de plan. Une reprise automatique vérifie le lien à la release inchangée et aux plans autorisés.
 - Les commandes `workflow-publish DEBAT` et le workflow normal reprennent cette autorisation sans nouvelle saisie de l'empreinte. Si les deux reçus d'écriture sont valides, seule la vérification publique reste à effectuer.
+
+## Continuité opérationnelle : observations publiques durables — 2 décembre 2026
+
+- Retire l'expiration d'une heure des observations publiques d'une publication. Une reprise conserve les révisions effectivement observées et leurs dates, et ne relit que les observations manquantes ou invalides tant que le périmètre et le plan sont identiques.
+- Préserve le rapport initial complet, et distingue le nouvel audit public explicite (`--fresh`) de la reprise du contrôle initial.
