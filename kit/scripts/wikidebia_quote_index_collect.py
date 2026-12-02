@@ -35,7 +35,8 @@ RESOLVER_COMMIT = "516309f66bf83576bd1f74b6f3e182871f2eacf1"
 LEGACY_V1_EXPORT_COMMIT = "488f05ac1d787a4abd9d9630b3b25eb75648eb53"
 MAX_SOURCE_BYTES = 16 * 1024 * 1024
 MAX_MODULES = 200
-RUN_TIMEOUT_SECONDS = 600
+# Retain the public default constant for callers; no artificial deadline.
+RUN_TIMEOUT_SECONDS = None
 BOOTSTRAP = (
     "import runpy,sys; from pathlib import Path; "
     "script=sys.argv[1]; sys.argv=sys.argv[1:]; "
@@ -144,6 +145,11 @@ def materialize(root, temporary, *, entrypoint="public_quote_index.py", include_
     return src/entrypoint
 
 
+def valid_optional_timeout(timeout):
+    """None disables the process deadline; an explicit limit must be positive."""
+    return timeout is None or (type(timeout) is int and timeout > 0)
+
+
 def _run(script,temporary,args,timeout):
     try:
         return subprocess.run([sys.executable,"-I","-B","-c",BOOTSTRAP,str(script),*args],
@@ -198,9 +204,11 @@ def _collect(workspace,resolver_root,*,previous_sha=None,budget=1200,batch_size=
     Reuse a fresh already selected index unless forced or an attempt is
     pending. A stale index is an incremental input, never a fresh proof.
     Failure leaves the pending marker; only a new complete census clears it.
+    The request budget and producer's network timeouts remain in effect.
+    An additional process deadline is optional.
     """
     if (type(budget) is not int or not 1<=budget<=5000 or type(batch_size) is not int
-            or not 1<=batch_size<=50 or type(timeout) is not int or not 1<=timeout<=1800):
+            or not 1<=batch_size<=50 or not valid_optional_timeout(timeout)):
         raise contract.QuoteIndexError("public_quote_collection_invalid_limits")
     if not workspace.is_dir() or workspace.is_symlink():
         raise contract.QuoteIndexError("invalid_public_quote_workspace")
@@ -319,7 +327,8 @@ def main(argv=None):
     p.add_argument("--previous-sha256")
     p.add_argument("--budget",type=int,default=1200)
     p.add_argument("--batch-size",type=int,default=30)
-    p.add_argument("--timeout",type=int,default=RUN_TIMEOUT_SECONDS)
+    p.add_argument("--timeout",type=int,default=RUN_TIMEOUT_SECONDS,
+                   help="Optional process deadline in seconds (default: none)")
     p.add_argument("--force",action="store_true")
     a=p.parse_args(argv)
     try:

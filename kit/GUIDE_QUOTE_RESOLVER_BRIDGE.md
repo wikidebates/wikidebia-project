@@ -84,8 +84,12 @@ les correspondances absentes. Le répertoire d'état doit être privé (0700),
 hors des dépôts, ou dans `.state/quote-resolver` du projet / `.cache` du
 résolveur ; il ne peut pas se trouver dans un Work ou un verrou éditorial. Les deux modes interrogent encore les sources
 épinglées pour revalider les preuves. Les plafonds `--audit-budget` et
-`--retrieval-budget` sont communs à tous les lots; `--timeout` borne chaque
-processus. `--page-id` et `--batch-size` limitent le périmètre.
+`--retrieval-budget` sont communs à tous les lots. Les temporisations de
+connexion et de lecture du producteur restent actives. Aucun délai global
+de 10 ou 30 minutes ne s'applique par défaut, y compris à la vague automatique
+du Work. L'option facultative `--timeout SECONDES` impose une échéance positive
+par processus, sans plafond arbitraire de 1 800 secondes. `--page-id` et
+`--batch-size` limitent le périmètre.
 
 La commande exécute les modules Python et, en mode intégré, les catalogues
 et l'index bibliographique issus de l'objet Git épinglé, dans un répertoire
@@ -304,7 +308,9 @@ de publication ou les secrets de l'environnement. Elle réutilise un
 index déjà sélectionné et frais, sauf avec --force; sinon elle collecte
 les révisions courantes et télécharge seulement le contenu nécessaire.
 --previous-sha256 permet de désigner un index préalablement placé dans le
-Work; le budget de requêtes et la durée du processus sont bornés.
+Work; le budget de requêtes et les temporisations réseau du producteur
+restent bornés. Aucun délai global n'est imposé par défaut ; l'opérateur
+peut choisir `--timeout SECONDES` pour limiter explicitement le processus.
 Un échec ou une interruption après le début de la collecte laisse un
 marqueur bloquant : il est interdit de continuer sur l'ancien index.
 Seul un nouvel instantané complet, intègre et postérieur au début de

@@ -677,3 +677,8 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 
 - La synchronisation avant les écritures anglaises et leur reprise accepte le dernier instantané enrichi authentifié, même âgé de plus de 30 minutes, ainsi que le cache authentifié en cas de panne réseau. L'âge et la provenance sont conservés dans le bilan de consultation et l'avertissement de publication, sans prétendre confirmer les révocations ultérieures.
 - Les commandes de diagnostic strict `--require-fresh`, la vérification TLS, l'authentification du chiffrement, les protections contre la rétrogradation et les décisions documentaires effectivement invalides restent inchangées. Aucun renouvellement d'attestation n'est déclenché par le seul âge du transport.
+
+## Continuité opérationnelle : suppression des échéances globales du résolveur — 2 décembre 2026
+
+- Retire les délais de 600 et 1 800 secondes appliqués par défaut aux préparations de citations par lots, à la vague automatique du Work et à la collecte de l'index public. Une échéance explicite positive reste facultative, sans plafond arbitraire de 30 minutes.
+- Conserve les budgets cumulés, les temporisations réseau du producteur épinglé, la validation des handoffs, la vérification de couverture et les gardes d'intégrité. Les commandes de gestion Git et les transferts ponctuels conservent leurs temporisations propres. Une interruption externe reste possible et ne produit pas de fausse attestation de réussite.

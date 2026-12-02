@@ -1,6 +1,7 @@
 """Offline orchestration tests: real Work boundaries, synthetic resolver outputs."""
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -49,14 +50,23 @@ def fake_resolver(monkeypatch, state, *, wrong=False):
 
 
 @pytest.mark.parametrize("mode", ["prepared", "integrated"])
-def test_work_modes_and_shared_budget(tmp_path, monkeypatch, mode):
+@pytest.mark.parametrize("deadline", [None, 3600])
+def test_work_modes_and_shared_budget(tmp_path, monkeypatch, mode, deadline):
     project, workspace, work, resolver, state = setup(tmp_path)
     before = common.full_tree_sha256(workspace / "content-reviewed-copy")
     meta = (workspace / "workspace.json").read_bytes()
     calls = fake_resolver(monkeypatch, state)
+    original_invoke = prepare._invoke
+
+    def invoke(script, temporary, args, timeout):
+        assert timeout == deadline
+        return original_invoke(script, temporary, args, timeout)
+
+    monkeypatch.setattr(prepare, "_invoke", invoke)
+    options = {} if deadline is None else {"timeout": deadline}
     result = prepare.prepare(project, "debat_test", work, resolver_root=resolver,
                              state=state, mode=mode, batch_size=1, audit_budget=20,
-                             retrieval_budget=20)
+                             retrieval_budget=20, **options)
     assert result["status"] == "handoffs_inspected"
     assert calls[0] == {"entrypoint": "translation_handoff.py",
                         "include_search_data": mode == "integrated"}
@@ -119,7 +129,7 @@ def test_registry_cannot_be_inside_locked_work(tmp_path):
     assert prepare._private_state(allowed, project, resolver, "integrated") == allowed
 
 
-@pytest.mark.parametrize("case", ["prepared", "integrated", "digest", "budget", "scope", "coverage"])
+@pytest.mark.parametrize("case", ["prepared", "integrated", "long_timeout", "digest", "budget", "scope", "coverage"])
 def test_shared_receipt_first_wave_inspects_every_batch_and_exact_miss_subset(tmp_path, monkeypatch, case):
     project, workspace, work, resolver, state = setup(tmp_path)
     _, _, items, _ = bridge.snapshot(project, "debat_test", work)
@@ -149,6 +159,7 @@ def test_shared_receipt_first_wave_inspects_every_batch_and_exact_miss_subset(tm
 
     def run(script, temporary, args, timeout):
         calls.append(args)
+        assert timeout == (3600 if case == "long_timeout" else None)
         assert "prepare-wave" in args
         assert ("--lookup-only" in args) == (mode == "prepared")
         requests = [bridge.load_json(Path(args[i+1])) for i, arg in enumerate(args) if arg == "--request"]
@@ -177,7 +188,9 @@ def test_shared_receipt_first_wave_inspects_every_batch_and_exact_miss_subset(tm
     kwargs = dict(resolver_root=resolver, state=state, mode=mode,
                   citation_ids={item["id"] for item in items}, batch_size=1,
                   audit_budget=20, retrieval_budget=20)
-    if case not in ("prepared", "integrated"):
+    if case == "long_timeout":
+        kwargs["timeout"] = 3600
+    if case not in ("prepared", "integrated", "long_timeout"):
         with pytest.raises(bridge.QuoteBridgeError):
             prepare.prepare_receipt_first_wave(project, "debat_test", work, **kwargs)
     else:
@@ -194,3 +207,24 @@ def test_shared_receipt_first_wave_inspects_every_batch_and_exact_miss_subset(tm
     assert len(calls) == 2  # one materialization and one subprocess
     assert common.full_tree_sha256(workspace / "content-reviewed-copy") == before
 
+
+
+@pytest.mark.parametrize("deadline", [0, True])
+@pytest.mark.parametrize("entrypoint", [prepare.prepare, prepare.prepare_receipt_first_wave])
+def test_explicit_resolver_deadline_must_be_positive_integer(tmp_path, entrypoint, deadline):
+    with pytest.raises(bridge.QuoteBridgeError, match="invalid_resolver_limits"):
+        entrypoint(tmp_path, "debat_test", "EDIT-TEST", resolver_root=tmp_path,
+                   state=tmp_path, mode="prepared", citation_ids=(), timeout=deadline)
+
+
+@pytest.mark.parametrize("deadline", [None, 3600])
+def test_resolver_subprocess_receives_optional_deadline(tmp_path, monkeypatch, deadline):
+    calls = []
+
+    def run(*args, **kwargs):
+        calls.append(kwargs["timeout"])
+        return SimpleNamespace(returncode=0, stdout=b"{}")
+
+    monkeypatch.setattr(prepare.subprocess, "run", run)
+    assert prepare._invoke(tmp_path / "fake.py", tmp_path, [], deadline) == {}
+    assert calls == [deadline]

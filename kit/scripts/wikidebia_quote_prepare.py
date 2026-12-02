@@ -105,17 +105,19 @@ def _inspect_result(state, request, result, lock_sha, items, owners,
 
 
 def prepare(project, debate, work, *, resolver_root, state, mode, page_ids=(),
-            batch_size=200, audit_budget=500, retrieval_budget=300, timeout=600,
+            batch_size=200, audit_budget=500, retrieval_budget=300, timeout=None,
             citation_ids=None):
     """Export, resolve and inspect all selected batches with shared budgets.
 
     A prepared-only miss stays an abstention; no automatic integrated retry.
+    Request budgets and the pinned producer's network timeouts bound the work.
+    A process-wide deadline is opt-in, not a condition of normal preparation.
     On partial failure, already produced private handoffs remain available
     but no aggregate completion or publication approval is issued.
     """
     if (mode not in MODES or type(audit_budget) is not int or not 1 <= audit_budget <= 5000
             or type(retrieval_budget) is not int or not 1 <= retrieval_budget <= 5000
-            or type(timeout) is not int or not 1 <= timeout <= 1800
+            or not pinned.valid_optional_timeout(timeout)
             or type(batch_size) is not int or not 1 <= batch_size <= bridge.MAX_ITEMS):
         raise bridge.QuoteBridgeError("invalid_resolver_limits")
     debate, work = validate_debate_id(debate), validate_work_id(work)
@@ -173,18 +175,19 @@ def prepare(project, debate, work, *, resolver_root, state, mode, page_ids=(),
 
 def prepare_receipt_first_wave(project, debate, work, *, resolver_root, state, mode,
                                citation_ids, batch_size=200, audit_budget=500,
-                               retrieval_budget=300, timeout=1800):
+                               retrieval_budget=300, timeout=None):
     """Inspect a single-process Work wave, preserving individual handoffs.
 
     The pinned producer shares its fresh audit and loader only for this
     invocation. Independently derive the search subset from verified
     lookup handoffs, verify every batch and debit the same total budgets.
-    No rights decision, translation or publication mutation.
+    No global deadline by default: a wave can contain many individually
+    bounded requests. No rights decision, translation or publication mutation.
     """
     if (mode not in MODES or type(batch_size) is not int or not 1 <= batch_size <= bridge.MAX_ITEMS
             or any(type(n) is not int or not 1 <= n <= 5000
                    for n in (audit_budget, retrieval_budget))
-            or type(timeout) is not int or not 1 <= timeout <= 1800):
+            or not pinned.valid_optional_timeout(timeout)):
         raise bridge.QuoteBridgeError("invalid_resolver_limits")
     debate, work = validate_debate_id(debate), validate_work_id(work)
     project, resolver_root = Path(project).resolve(), Path(resolver_root).resolve()
@@ -291,7 +294,8 @@ def main(argv=None):
     p.add_argument("--batch-size", type=int, default=200)
     p.add_argument("--audit-budget", type=int, default=500)
     p.add_argument("--retrieval-budget", type=int, default=300)
-    p.add_argument("--timeout", type=int, default=600, help="Limit per batch in seconds")
+    p.add_argument("--timeout", type=int,
+                   help="Optional process deadline per batch in seconds (default: none)")
     a = p.parse_args(argv)
     try:
         result = prepare(a.project_root, validate_debate_id(a.debate_id),
