@@ -3225,9 +3225,20 @@ def status_summary(project_root: Path, debate_id: str) -> dict[str, Any]:
 def _print_user_result(state: Mapping[str, Any]) -> None:
     if state.get("status") == QUOTE_DOCUMENTARY_STATUS:
         receipt = state["quote_documentary_deferred"]
-        print("Brouillon anglais conservé ; attestations documentaires requises hors Codex.")
-        print(f"{len(receipt['plan']['candidate_hashes'])} citations en attente ; aucune finalisation ni publication.")
-        print("Après enregistrement des preuves dans le registre privé, reprenez le même workflow.")
+        candidates = len(receipt["plan"]["candidate_hashes"])
+        reserved = len(receipt["plan"].get("known_correspondence_hashes", {}))
+        print("Brouillon anglais conservé ; reprise documentaire incrémentale.")
+        print(f"{len(receipt.get('selected', []))} citations intégrées depuis le checkpoint ; "
+              f"{candidates + reserved} restantes ({candidates} candidats, {reserved} correspondances réservées).")
+        if candidates:
+            print("Traiter uniquement les candidats restants : réutiliser les revues acquises "
+                  "ou compléter localement les preuves d’édition, de droits et de complétude.")
+        if reserved:
+            print("Pour les correspondances réservées, rechercher une récupération ciblée du passage "
+                  "et de sa preuve ; la présence d’une métadonnée seule ne suffit pas.")
+        print("Ne pas relancer en boucle la synchronisation d’un registre inchangé ni refaire les revues acquises. "
+              "Reprendre après un apport de preuve ou une correction ciblée. "
+              "La finalisation et la publication globales restent en attente.")
         return
     if state.get("status") == "quote_index_required":
         print("Index public des citations anglaises à renouveler; la revue sémantique reste acquise.")

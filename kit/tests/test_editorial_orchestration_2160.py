@@ -2293,3 +2293,17 @@ def test_documentary_resume_integrates_ready_candidate_even_if_reserved_one_is_p
     assert finished["quote_documentary_completed"]["selected"] == sorted([cid, other_id])
     assert "quote_documentary_deferred" not in finished
     assert (base / wf.EN_SOURCES_PATH).read_bytes() == old_sources
+
+
+
+def test_documentary_status_distinguishes_candidates_reservations_and_progress(capsys):
+    wf._print_user_result({"status": wf.QUOTE_DOCUMENTARY_STATUS,
+        "quote_documentary_deferred": {"selected": ["Q1", "Q2"],
+            "plan": {"candidate_hashes": {"Q3": "a"*64},
+                     "known_correspondence_hashes": {"Q4": "b"*64, "Q5": "c"*64}}}})
+    output = capsys.readouterr().out
+    assert "2 citations intégrées" in output
+    assert "3 restantes (1 candidats, 2 correspondances réservées)" in output
+    assert "localement" in output
+    assert "hors Codex" not in output
+    assert "registre inchangé" in output
