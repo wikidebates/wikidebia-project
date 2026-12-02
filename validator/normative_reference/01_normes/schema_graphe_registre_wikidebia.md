@@ -996,39 +996,23 @@ Aucune valeur de ce bloc ne doit être modifiée manuellement.
 
 ## 17.1 Principe
 
-L'identifiant du nœud reste identique dans les deux langues.
+L'identifiant de la page source reste stable dans les deux langues. Le graphe français et ses verrous demeurent complets et immuables.
 
-Pour chaque `Axxxx`, il existe au terme du workflow :
-
-- un titre canonique français ;
-- un titre affiché français ;
-- un titre canonique anglais ;
-- un titre affiché anglais ;
-- les mêmes relations ;
-- les mêmes occurrences logiques ;
-- une page française ;
-- une page anglaise.
+Le mode intégral historique conserve les mêmes pages, relations, occurrences et réutilisations. Dans un périmètre sélectif approuvé, la population anglaise correspond à la projection scellée (ou à la traduction autonome explicitement demandée), et non à la population française complète. L'identité de la page est distincte de celle de chaque occurrence, de la pertinence et de l'état de sa traduction. Une page déjà traduite peut rester hors d'un contexte choisi. Les exceptions et changements de parent explicitement autorisés restent liés à leurs preuves et au contenu source ; aucun descendant n'est rattaché automatiquement.
 
 ## 17.2 Chronologie
 
 1. Les titres français sont normalisés et verrouillés dans le Work du graphe.
 2. Si `translation_status.en=deferred`, les titres anglais peuvent rester absents et les pages françaises sont produites sans `interlangue`.
 3. La validation française globale peut être réussie et la portée française publiée indépendamment.
-4. Lorsque la traduction commence, les titres anglais sont proposés, validés puis verrouillés.
+4. Après le deuxième checkpoint français, une revue de pertinence peut définir le périmètre anglais avant toute préparation documentaire ou traduction. Les titres anglais des seules pages retenues sont proposés, validés puis verrouillés.
 5. Les pages anglaises sont produites et la cohérence bilingue est validée.
 6. Après passage à `ready` ou `published`, les liens interlangues français sont ajoutés ou vérifiés par la reprise interlangue explicite, sans modifier les dates de création françaises.
 7. Les anciens dossiers de patch/staging interlangue ne font pas partie du flux actif.
 
 ## 17.3 Invariants bilingues
 
-Les éléments suivants doivent être identiques par identifiant :
-
-- nombre de pages ;
-- relations ;
-- réutilisations ;
-- occurrence primaire ;
-- structure logique ;
-- statut actif ou retiré.
+En mode intégral, les identifiants, pages, relations, réutilisations, occurrences primaires et structure logique coïncident. En mode sélectif, ces invariants sont vérifiés contre le graphe anglais exact approuvé ; les identifiants source restent traçables. Contrôler chaque décision, les pages accessibles ou explicitement autonomes, les relations et polarités, l'absence de cycle, collision ou lien pendant. Les omissions ne sont pas des mutations françaises ou suppressions de pages déjà publiées. Un paquet autonome ne constitue pas un registre de débat.
 
 Peuvent différer :
 
