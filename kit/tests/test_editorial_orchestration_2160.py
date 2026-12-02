@@ -2530,3 +2530,49 @@ def test_local_quote_selection_reissues_scoped_correction(tmp_path, monkeypatch,
     assert report["ready_count"] + report["blocked_count"] == 3
     assert report["publication_authorized"] is False
     assert report["finalized"] is False
+
+
+def test_identical_scoped_return_does_not_issue_another_correction(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    work_id = "EDIT-20260811-001"
+    base = make_full_workspace(project, work_id=work_id)
+    state = make_state(project, base, "en_translation_correction")
+    state.update(work_id=work_id, french_graph_publication={"status": "published"},
+                 french_content_publication={"status": "published"})
+    draft = common.load_json(base / wf.EN_REVIEW_PATH)
+    draft["french_normalization_receipt_sha256"] = "d" * 64
+    draft["arguments"] = [{"id": "A0001", "translation": {"citations": []}},
+                          {"id": "A0002", "translation": {"citations": []}}]
+    common.write_json(base / wf.EN_REVIEW_PATH, draft)
+    report = {"schema": "wikidebia-en-translation-page-preflight-1",
+              "debate_id": "debat_test", "work_id": work_id, "status": "incomplete",
+              "scope": "individual_and_quote_duplicate_checks",
+              "locally_ready": ["A0001"], "ready_count": 1, "blocked_count": 1,
+              "blocked": [{"page_id": "A0002", "error": "Duplicate", "citations": []}],
+              "finalized": False, "publication_authorized": False}
+    common.write_json(base / wf.PAGE_PREFLIGHT_REPORT, report)
+    common.write_json(base / "reports/en_quote_duplicate_audit.json", {"status": "blocked_exact_duplicates"})
+    state["translation_page_preflight"] = {"locally_ready_arguments": 1, "blocked_arguments": 1}
+    wf._save_workflow(project, state)
+    wf._prepare_translation_package(project, state, correction=True)
+    state = wf._load_workflow(project, "debat_test")
+    archive = project / state["pending_review"]["package_path"]
+    _, files = wf._read_returned_package(archive)
+    assert "context/reports/en_quote_duplicate_audit.json" in files
+    original = archive.read_bytes()
+    original_review = (base / wf.EN_REVIEW_PATH).read_bytes()
+    returned = tmp_path / "unchanged.zip"
+    shutil.copy2(archive, returned)
+
+    def incomplete(*args):
+        common.write_json(base / wf.PAGE_PREFLIGHT_REPORT, report)
+        raise wf.TranslationPagesIncomplete(report)
+
+    monkeypatch.setattr(wf, "_ensure_active_quote_index", lambda *args: None)
+    monkeypatch.setattr(wf, "finalize_translation_review", incomplete)
+    with pytest.raises(wf.WorkflowError, match="sans progrès"):
+        wf.import_review(project, "debat_test", returned)
+    assert wf._load_workflow(project, "debat_test") == state
+    assert archive.read_bytes() == original
+    assert (base / wf.EN_REVIEW_PATH).read_bytes() == original_review
