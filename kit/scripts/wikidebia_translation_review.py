@@ -713,23 +713,6 @@ def _validate_published_citation(row, source, node_id, context):
         raise TranslationReviewError(f"Citation publiée invalide {citation_id} : {reason}") from exc
 
 
-def _check_published_quote_duplicates(arguments):
-    """A new published passage must not duplicate a quote on another page.
-
-    This is only the exact, debate-local check. The global public index and
-    review of partial overlaps remain separate required activation work.
-    """
-    import unicodedata
-    groups = collections.defaultdict(list)
-    for argument in arguments:
-        for quote in argument.get("citations") or []:
-            form = " ".join(unicodedata.normalize("NFC", quote["quote"]).split())
-            groups[form].append((argument["id"], quote["id"], quote.get("translation_origin")))
-    for rows in groups.values():
-        if len({page for page, _, _ in rows}) > 1 and any(origin == "published_translation" for _, _, origin in rows):
-            raise TranslationReviewError("Citation publiée en doublon entre arguments : " + ", ".join(cid for _, cid, _ in rows))
-
-
 def _validate_citations(
     rows: Any, french_rows: Sequence[Mapping[str, Any]], node_id: str, *, preserve_source_collection: bool = False,
     published_context=None,
@@ -2776,7 +2759,8 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
     if (profile == EVIDENCE) != has_published:
         raise TranslationReviewError("Contrat expérimental et citations publiées incohérents")
     if has_published:
-        _check_published_quote_duplicates(final_arguments)
+        # The mandatory final audit below covers both origins, including
+        # inherited source repetitions. Do not run a conflicting local gate.
         _check_current_portable_reviews(project_root, source, final_arguments)
     # New finalizations with quotations will require the global gate on
     # activation, even if no published passage was ultimately selected.

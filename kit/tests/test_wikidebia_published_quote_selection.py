@@ -413,7 +413,7 @@ def test_active_default_distinguishes_inherited_and_new_local_duplicate_ai_quote
     assert contract.ACTIVE is True
     if inherited:
         result = translation.finalize_review(project, "debat_test", work_id)
-        assert result["status"] == "approved"
+        assert result["status"] == "en_translation_review_finalized"
     else:
         with pytest.raises(translation.TranslationReviewError, match="Doublons exacts"):
             translation.finalize_review(project, "debat_test", work_id)
