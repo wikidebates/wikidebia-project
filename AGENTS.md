@@ -56,3 +56,5 @@ Dans un Work anglais en attente, exploiter chaque candidat indépendamment. Une 
 - En traduction, ne pas supprimer ni reformuler des citations françaises répétées pour satisfaire l'unicité anglaise : conserver leurs occurrences et la même traduction vérifiée. Le contrôle distingue les répétitions héritées du verrou source et les nouveaux doublons ; ne corriger que ces derniers.
 
 - Si `reports/en_translation_page_preflight.json` signale des défauts de traduction, traiter ensemble les arguments et citations listés, en conservant les pages localement prêtes. Le workflow préserve le brouillon importé et prépare la correction ciblée. Le diagnostic n'est pas une autorisation de publication et ne nécessite pas de certificat supplémentaire.
+
+- Lorsque `translation_correction_working.json` est le fichier éditable d'une correction anglaise, travailler exclusivement sur les arguments qu'il contient et conserver son `correction_base_sha256`. Le réimport fusionne mécaniquement les corrections avec les arguments déjà conservés. Ne pas recréer le brouillon complet ni demander un certificat supplémentaire.
