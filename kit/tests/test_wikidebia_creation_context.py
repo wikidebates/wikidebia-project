@@ -71,7 +71,7 @@ def test_section_parser_ignores_fenced_headings():
 
 
 @pytest.mark.parametrize("change", ["append", "rename", "remove", "reorder"])
-def test_unknown_or_changed_section_structure_fails_closed(project, change):
+def test_unknown_or_changed_section_structure_uses_complete_norm(project, change):
     path = norm_path(project)
     raw = path.read_bytes()
     prologue, parts = cc.split_sections(raw)
@@ -85,9 +85,70 @@ def test_unknown_or_changed_section_structure_fails_closed(project, change):
         parts[0], parts[1] = parts[1], parts[0]
         raw = prologue + b"".join(s["raw"] for s in parts)
     path.write_bytes(raw)
-    with pytest.raises(cc.CreationContextError, match="sections changed"):
+    result = cc.build_creation_context(project, "arguments-fr")
+    target = project / result["context_path"]
+    manifest = json.loads((target / "CONTEXT_MANIFEST.json").read_text())
+    assert result["warnings"] == ["norm_sections_changed"]
+    assert manifest["normative_selection"]["fallback_reason"] == "norm_sections_changed"
+    assert all(row["included"] for row in manifest["normative_selection"]["coverage"])
+    assert (target / "NORMATIVE_CONTEXT.md").read_bytes() == raw
+    assert cc.build_creation_context(project, "arguments-fr")["status"] == "reused"
+
+
+@pytest.mark.parametrize("kind", ["missing", "malformed", "nonobject", "schema", "row", "duplicate"])
+def test_optional_classification_falls_back_to_complete_norm(project, kind):
+    path = project / "kit/configs/creation_context_sections.json"
+    if kind == "missing":
+        path.unlink()
+    elif kind == "malformed":
+        path.write_text("{", encoding="utf-8")
+    elif kind == "nonobject":
+        path.write_text("[]", encoding="utf-8")
+    else:
+        policy = json.loads(path.read_text())
+        if kind == "schema":
+            policy["schema"] = "unknown"
+        elif kind == "row":
+            policy["sections"][0]["stages"] = ["invalid"]
+        else:
+            policy["sections"].append(policy["sections"][0])
+        put(path, policy)
+    before = snapshot(project)
+    result = cc.build_creation_context(project, "arguments-fr")
+    target = project / result["context_path"]
+    assert result["warnings"]
+    assert (target / "NORMATIVE_CONTEXT.md").read_bytes() == norm_path(project).read_bytes()
+    assert snapshot(project) == before
+    assert cc.build_creation_context(project, "arguments-fr")["status"] == "reused"
+
+
+def test_optional_classification_symlink_still_rejected(project):
+    path = project / "kit/configs/creation_context_sections.json"
+    path.unlink()
+    path.symlink_to(norm_path(project))
+    with pytest.raises(cc.CreationContextError, match="Symlink"):
         cc.build_creation_context(project, "arguments-fr")
-    assert not (project / ".state").exists()
+
+
+def test_optional_classification_appearing_during_build_rejected(project, monkeypatch):
+    path = project / "kit/configs/creation_context_sections.json"
+    raw = path.read_bytes()
+    path.unlink()
+    original = cc.Inputs.verify
+    def mutate(self):
+        path.write_bytes(raw)
+        return original(self)
+    monkeypatch.setattr(cc.Inputs, "verify", mutate)
+    with pytest.raises(cc.CreationContextError, match="changed during"):
+        cc.build_creation_context(project, "arguments-fr")
+    assert not any((project / ".state").rglob("CONTEXT_MANIFEST.json"))
+
+
+def test_invalid_norm_is_not_hidden_by_missing_classification(project):
+    (project / "kit/configs/creation_context_sections.json").unlink()
+    norm_path(project).write_bytes(b"Title\nno normative sections\n")
+    with pytest.raises(cc.CreationContextError, match="missing norm sections"):
+        cc.build_creation_context(project, "arguments-fr")
 
 
 def test_changed_rule_content_creates_new_context(project):

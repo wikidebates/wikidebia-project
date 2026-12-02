@@ -66,6 +66,7 @@ class Inputs:
     def __init__(self, root: Path):
         self.root = root
         self.records: dict[str, dict[str, Any]] = {}
+        self.absent_optional_paths: set[Path] = set()
 
     def read(self, path: Path) -> bytes:
         path = _contained(self.root, path)
@@ -86,7 +87,23 @@ class Inputs:
             raise CreationContextError("Expected a JSON object")
         return value
 
+    def optional_document(self, path: Path) -> dict[str, Any] | None:
+        """Read an optional optimisation, without relaxing path safety."""
+        path = _contained(self.root, path)
+        if not path.exists():
+            self.absent_optional_paths.add(path)
+            return None
+        raw = self.read(path)
+        try:
+            value = json.loads(raw)
+        except (ValueError, UnicodeError):
+            return None
+        return value if isinstance(value, dict) else None
+
     def verify(self) -> None:
+        for path in self.absent_optional_paths:
+            if _contained(self.root, path).exists():
+                raise CreationContextError("Optional input changed during preparation: " + path.relative_to(self.root).as_posix())
         # No context from a mixture of before/after input versions may be saved.
         for record in list(self.records.values()):
             self.read(self.root / record["path"])
@@ -127,24 +144,33 @@ def normative_context(inputs: Inputs, stage: str) -> tuple[bytes, dict[str, Any]
         raise CreationContextError("Invalid norm source locator")
     path = root / f"norms/normative_reference/01_normes/WIKIDEBIA_NORME_CONSOLIDEE_{version}.md"
     raw = inputs.read(path)
-    policy = inputs.document(root / "kit/configs/creation_context_sections.json")
-    if policy.get("schema") != "wikidebia-creation-context-sections-1.0" or policy.get("stages") != list(STAGES):
-        raise CreationContextError("Unsupported section selection policy")
+    # Section filtering is only a reading optimisation. An unknown structure
+    # or invalid/missing classification must never hide an active rule.
     prologue, sections = split_sections(raw)
-    rows = policy.get("sections")
-    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-        raise CreationContextError("Invalid section selection policy")
-    if [s["heading"] for s in sections] != [r.get("heading") for r in rows]:
-        raise CreationContextError("Norm sections changed; classify every section before reuse")
-    if len({s["heading"] for s in sections}) != len(sections):
-        raise CreationContextError("Duplicate norm heading")
+    policy = inputs.optional_document(root / "kit/configs/creation_context_sections.json")
+    rows = policy.get("sections") if policy else None
+    fallback_reason = None
+    if not policy or policy.get("schema") != "wikidebia-creation-context-sections-1.0" or policy.get("stages") != list(STAGES):
+        fallback_reason = "missing_or_unsupported_section_policy"
+    elif not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        fallback_reason = "invalid_section_policy"
+    elif ([s["heading"] for s in sections] != [r.get("heading") for r in rows]
+            or len({s["heading"] for s in sections}) != len(sections)):
+        fallback_reason = "norm_sections_changed"
+    else:
+        for row in rows:
+            stages = row.get("stages")
+            if (not isinstance(stages, list) or not all(s in STAGES for s in stages)
+                    or len(set(stages)) != len(stages) or not str(row.get("rationale") or "").strip()):
+                fallback_reason = "invalid_section_classification"
+                break
+    if fallback_reason:
+        rows = [{"stages": list(STAGES), "rationale": "Conservative fallback: complete active norm."}
+                for _ in sections]
     pieces = [prologue]
     coverage = []
     for section, row in zip(sections, rows):
-        stages = row.get("stages")
-        if (not isinstance(stages, list) or not all(s in STAGES for s in stages)
-                or len(set(stages)) != len(stages) or not str(row.get("rationale") or "").strip()):
-            raise CreationContextError("Invalid or unexplained section classification")
+        stages = row["stages"]
         included = stage in stages
         if included:
             pieces.append(section["raw"])
@@ -153,9 +179,12 @@ def normative_context(inputs: Inputs, stage: str) -> tuple[bytes, dict[str, Any]
             "rationale": row["rationale"], "applicable_stages": stages,
         })
     selected = b"".join(pieces)
-    return selected, {"source_path": path.relative_to(root).as_posix(),
-                      "source_bytes": len(raw), "excerpt_bytes": len(selected),
-                      "coverage": coverage}
+    info = {"source_path": path.relative_to(root).as_posix(),
+            "source_bytes": len(raw), "excerpt_bytes": len(selected),
+            "coverage": coverage}
+    if fallback_reason:
+        info["fallback_reason"] = fallback_reason
+    return selected, info
 
 
 def _indexed(rows: Any, key: str, label: str) -> dict[str, dict[str, Any]]:
@@ -326,6 +355,9 @@ def build_creation_context(project_root: Path, stage: str, *, corpus_path: str |
         "Aucune autorisation de publication, aucun acces distant, aucun modele IA n'est appele.\n"
         "Les octets mesures ne sont ni des tokens factures ni du quota economise.\n"
     ).encode("utf-8")
+    if norm_info.get("fallback_reason"):
+        instructions += ("\nATTENTION : classification normative indisponible ou obsolete ; "
+                         "la norme active complete est incluse, sans omission.\n").encode("utf-8")
     files = {"INSTRUCTIONS.md": instructions, "NORMATIVE_CONTEXT.md": norm_raw}
     if payload is not None:
         files["CORPUS_CONTEXT.json"] = _json(payload)
@@ -378,7 +410,8 @@ def build_creation_context(project_root: Path, stage: str, *, corpus_path: str |
     return {"status": "reused" if reused else "prepared", "stage": stage,
             "context_path": target.relative_to(root).as_posix(), "context_sha256": key,
             "measurement": manifest["measurement"], "validation_performed": False,
-            "remote_access_performed": False, "remote_write_performed": False}
+            "remote_access_performed": False, "remote_write_performed": False,
+            **({"warnings": [norm_info["fallback_reason"]]} if norm_info.get("fallback_reason") else {})}
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:

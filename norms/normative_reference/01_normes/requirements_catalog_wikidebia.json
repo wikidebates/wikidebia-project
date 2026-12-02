@@ -7768,7 +7768,7 @@
     {
       "id": "RND-010",
       "domain": "citations",
-      "statement": "No new identical quotation may be introduced on distinct Argument pages of the same wiki, regardless of origin or provider. The new English control path checks all final selected quotes across batches against a complete fresh public index, including AI translations, and checks again before writes and resumed writes. Exact NFC-and-whitespace normalized duplicates block; form variants and overlaps require editorial review. Historical duplicates are reported without automatic removal or rewriting.",
+      "statement": "No new identical quotation may be introduced on distinct Argument pages of the same wiki, regardless of origin or provider. The new English control path checks all final selected quotes across batches against a complete authenticated-by-integrity public index, including AI translations, and reproduces the content-bound decision before writes and resumed writes, using any newer complete selected index. Age and unfinished refresh alone are warnings, not blockers; do not claim historical observations establish current absence. Exact NFC-and-whitespace normalized duplicates block; form variants and overlaps require editorial review. Historical duplicates are reported without automatic removal or rewriting.",
       "disposition": "active",
       "enforcement": "kit+validator+human-review+tests",
       "sources": [
@@ -7783,7 +7783,7 @@
     {
       "id": "RND-011",
       "domain": "citations",
-      "statement": "Published quotation evidence remains bound to the occurrence, current French lock, target document and exact fragments, never portable via generic translation memory. Revalidate the resolver receipt and reuse explicit edition, rights and passage attestations only at their proven scope and current validity; independently recalculate the projection and preserve original evidence. Complete evidence is selected mechanically before translation. With an enriched registry, unresolved prepared quotations remain reserved in a preserved draft until separately supplied evidence permits targeted continuation; do not substitute AI text or redo documentary reviews in Codex. Check the current registry at finalization/application and synchronize the configured remote before English writes or resumes. Retention and encrypted transfer require distinct explicit permissions. Preserve historical locks, low-ratio second reviews and uniqueness checks.",
+      "statement": "Published quotation evidence remains bound to the occurrence, current French lock, target document and exact fragments, never portable via generic translation memory. Revalidate the resolver receipt and reuse explicit edition, rights and passage attestations only at their proven scope and current validity; independently recalculate the projection and preserve original evidence. Complete evidence is selected mechanically before translation. With an enriched registry, unresolved prepared quotations remain reserved in a preserved draft until separately supplied evidence permits targeted continuation; do not substitute AI text or redo documentary reviews in Codex. Check the selected decisions against the available authenticated registry at finalization/application and attempt synchronization before English writes or resumes. An old authenticated enriched snapshot or authenticated cache after transport failure remains usable if the decisions are admissible; disclose provenance, age and unknown later revocations. Known invalid decisions and integrity failures still block. Retention and encrypted transfer require distinct explicit permissions. Preserve historical locks, low-ratio second reviews and uniqueness checks.",
       "disposition": "active",
       "enforcement": "kit+validator+human-review+tests",
       "sources": [
@@ -7809,9 +7809,29 @@
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": "WDV-GRA-016; no global Unicode compatibility normalization."
+    },
+    {
+      "id": "GOV-017",
+      "domain": "governance",
+      "statement": "Prefer useful progress and durable content-bound decisions to technical renewals. Local work must not depend on remote diagnostics. Reuse unchanged authorized plans and valid checks; recover optional caches automatically. Time-only staleness and incomplete refreshes are warnings, not new authorization or evidence of current conditions. Keep actual rights, identity, integrity, revision and dependency guards. Defer definite local Argument conflicts in independent final English and pure French interlanguage lots, keep acquired writes, and never attest an incomplete lot as complete. Distinguish attested bilingual writes from optional public visibility confirmation; known discrepancies still require targeted correction. No arbitrary default document-process deadline or redundant manual confirmation.",
+      "disposition": "active",
+      "enforcement": "kit+validator+tests",
+      "sources": [
+        "owner decision 2026-12-02 — operational continuity and proportionate blocking"
+      ],
+      "normative_files": [
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/workflow_production_wikidebia.md"
+      ],
+      "note": "No relaxation of editorial quality, legal validity, authorization scope or destructive-operation ordering; preserve historical evidence and distinguish strict diagnostics."
     }
   ],
   "source_aliases": {
+    "owner decision 2026-12-02 — operational continuity and proportionate blocking": [
+      "00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md",
+      "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+      "01_normes/workflow_production_wikidebia.md"
+    ],
     "debate prompt": [
       "00_sources_reference/PROVENANCE_DOCUMENTAIRE.md",
       "01_normes/cahier_des_charges_consolide_wikidebia.md"

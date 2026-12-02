@@ -5,7 +5,7 @@
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
   "declared_file_count": 584,
-  "declared_test_count": 2379,
+  "declared_test_count": 2388,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -268,8 +268,8 @@
     },
     {
       "path": "GUIDE_CREATION_CONTEXT.md",
-      "size_bytes": 6334,
-      "sha256": "2f344fe5ac7c7564203abd9446015f0736d12b38db3e7120d78f0af66924343b"
+      "size_bytes": 6643,
+      "sha256": "42e14bf903a8734552a45cd83b9d3f4844c0727e40b2062a1c88814acbedf792"
     },
     {
       "path": "GUIDE_CREATION_IMPORT.md",
@@ -1183,8 +1183,8 @@
     },
     {
       "path": "TEST_REPORT.txt",
-      "size_bytes": 14129,
-      "sha256": "8ac7bfb8fd6b458503e5214d6bd5a6a4d1f3c13f0b0fbca02a01afe19661006e"
+      "size_bytes": 14360,
+      "sha256": "38095111857e3d561d882ebca2b8ed8c154ba2d0f3390a271d234eb3b58f2b27"
     },
     {
       "path": "VERSIONS.json",
@@ -1463,8 +1463,8 @@
     },
     {
       "path": "configs/creation_context_sections.json",
-      "size_bytes": 12849,
-      "sha256": "049b748f66a4ec1913e8766558289c18218926f7a4349ec9d41d98f968225463"
+      "size_bytes": 13155,
+      "sha256": "2c71bdfb72c62207617458e752802925cdfaa984ef9c832c08b467782d9dfd68"
     },
     {
       "path": "configs/creation_francaise_1.2.19.example.json",
@@ -1788,8 +1788,8 @@
     },
     {
       "path": "scripts/wikidebia_creation_context.py",
-      "size_bytes": 21571,
-      "sha256": "507db26e7c5c2b5f49862bd7ba21d58322a1c4f4bd3688e07870ec5cc18eafd9"
+      "size_bytes": 23098,
+      "sha256": "e92e64180681a366e689b4c02c56f643d0a932ad991c01fe79d9d42a788cf07b"
     },
     {
       "path": "scripts/wikidebia_creation_import.py",
@@ -2588,8 +2588,8 @@
     },
     {
       "path": "tests/test_wikidebia_creation_context.py",
-      "size_bytes": 14082,
-      "sha256": "c26fe58fbb8b5e5c0672f26e9b87e845fd372e3bf00de13b7548499f51b9cb48"
+      "size_bytes": 16870,
+      "sha256": "830b638d1fb6f032682163002f205dd7a1c3f4151ecdbd5dba76aa0e6b8474ac"
     },
     {
       "path": "tests/test_wikidebia_creation_import.py",
