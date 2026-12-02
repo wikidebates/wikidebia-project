@@ -1,3 +1,7 @@
+# Wikidéb’IA Kit 2.16.55
+
+Livraison de continuité opérationnelle : autorisations durables, reprises automatiques, contrôles facultatifs et différentiels, publications partielles indépendantes, repli normatif et installation légère. Norme 1.2.95 / validateur 0.4.113. Aucun changement de périmètre de traduction sélective.
+
 # Wikidéb’IA Kit 2.16.54
 
 Maintenance de continuité : `upgrade` vérifie les archives, la compatibilité et le miroir normatif sans réexécuter systématiquement les suites de développement. `--full-tests` conserve le parcours de diagnostic complet. Installer seulement des paquets de confiance ; une empreinte interne ne démontre pas à elle seule l'authenticité d'une provenance. Les versions installées sont lues chez leur composant propriétaire.

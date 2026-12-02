@@ -1,3 +1,8 @@
+## 2.16.55 — 2 décembre 2026 — continuité opérationnelle
+
+- Consolide les changements de rationalisation déjà validés : fin des expirations artificielles, autorisations et preuves réutilisables, reprises et publications partielles, validation différentielle, sélection normative non bloquante et installation sans suites CI redondantes.
+- Norme 1.2.95, validateur 0.4.113 ; les anciens producteurs et artefacts restent soumis aux contrats de schéma, de contenu et de capacité applicables.
+
 ## Préparation durable des citations — 1er décembre 2026
 
 - Accepte les instantanés chiffrés authentifiés anciens pour la préparation et la reprise documentaire, avec âge et provenance explicites ; aucun changement des preuves documentaires, des droits ou des verrous.

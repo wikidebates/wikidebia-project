@@ -1,7 +1,7 @@
 {
   "artifact": "wikidebia-kit",
-  "version": "2.16.54",
-  "normative_revision": "1.2.94",
+  "version": "2.16.55",
+  "normative_revision": "1.2.95",
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
   "declared_file_count": 584,
@@ -214,17 +214,17 @@
     {
       "path": "CAPABILITIES.json",
       "size_bytes": 6208,
-      "sha256": "22c84c68cc4015a70545f408001874d03ffdc3cf753cffcbdbb38f51581a7911"
+      "sha256": "950295a61f5402a013e6087a4cca621e223f87c31df7f5cc72a92e376c1a687a"
     },
     {
       "path": "CHANGELOG.md",
-      "size_bytes": 72382,
-      "sha256": "bf0f7891b7c6c2957ce91daa721659e4e8f60474afb405b4983eac2503f51728"
+      "size_bytes": 72887,
+      "sha256": "e6e419587134cb6de2e2b1d0378caebfb70d72e75a0fd0267de801cc64f036e2"
     },
     {
       "path": "COMPATIBILITY.json",
       "size_bytes": 524,
-      "sha256": "e5aa628d1c94fb1ded5669141d2c8994df62b64414252c09d563946fd4b868cd"
+      "sha256": "e009b22cc0a2afb46d93c4f2add35c290d8b9035a9a3ba751c403834f308764c"
     },
     {
       "path": "GUIDE_BILINGUAL_RENDER.md",
@@ -464,7 +464,7 @@
     {
       "path": "KIT_MANIFEST.json",
       "size_bytes": 29963,
-      "sha256": "916b2058b0c966c36816a715ba97ac7e3e54698aaed1283c755fc121571977bc"
+      "sha256": "ab75fa8ff05352edbd04f105207aac2a9a48e3c19c593156a02401b87d22224a"
     },
     {
       "path": "MIGRATION_2.1.11.md",
@@ -1078,8 +1078,8 @@
     },
     {
       "path": "README.md",
-      "size_bytes": 35768,
-      "sha256": "0f27e50891aa40b64c87e7c6eba0bbb66d50007254468f49d0f5c9e3e3ed3bac"
+      "size_bytes": 36104,
+      "sha256": "fe000bb19ee36499ba751c0bbcfd538e852a88f33ab4695be6fd6f8755765955"
     },
     {
       "path": "REGRESSION_AUDIT_2.15.38.md",
@@ -1183,13 +1183,13 @@
     },
     {
       "path": "TEST_REPORT.txt",
-      "size_bytes": 14586,
-      "sha256": "1e3095f2cc0937e20d69b1afae74db0013b523b74bd6610ba8d7cf2cc5bba2bb"
+      "size_bytes": 14787,
+      "sha256": "3ce19b8690027a4dd6dad0d53eb5aa0e3ad8360e7af45d06bca22a79212c9aed"
     },
     {
       "path": "VERSIONS.json",
       "size_bytes": 69,
-      "sha256": "1be8750ce974cb14639553121fd472f6d1470094a3629f9ca99e5f0bee045e2e"
+      "sha256": "031e4f55558b63c54d3df4aec0f1e77e6c33974299f9430a29a141d669206829"
     },
     {
       "path": "branch_history/publication_branch_github_8b46816_1.2.60_0.4.64_2.15.45/CHANGELOG.md",
@@ -1679,7 +1679,7 @@
     {
       "path": "pyproject.toml",
       "size_bytes": 143,
-      "sha256": "d8f26ac44b5abc88562f9cb900cc53bcdfa570fe69681d37b376173a855ecc89"
+      "sha256": "623397dd8dc1c59f992e6546e032a150cd4f9b1526c4d7c8bd13056916063244"
     },
     {
       "path": "requirements-quote-receipts.txt",

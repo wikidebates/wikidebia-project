@@ -1,7 +1,7 @@
 {
   "kit": "wikidebia-generic-publisher",
-  "version": "2.16.54",
-  "validator_version": "0.4.112",
+  "version": "2.16.55",
+  "validator_version": "0.4.113",
   "scope": [
     "explicit_french_publication_relay",
     "publish_archive",
@@ -506,7 +506,7 @@
     "final_release_copy_installation",
     "published_quote_provenance_active"
   ],
-  "normative_revision": "1.2.94",
+  "normative_revision": "1.2.95",
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
   "quality_gates": [
