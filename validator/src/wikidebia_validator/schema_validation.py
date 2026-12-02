@@ -37,7 +37,7 @@ SCHEMA_BY_PATH = {
 _ATTESTED_LIBRARY_VERSIONS = ("4.26.0", "0.37.0")
 _ATTESTED_COMMON_SHA256 = "bf5f45de7139956732671f70e7667f0597996f338ac9ac70a4fbcd9b37ded5dc"
 _ATTESTED_SCHEMA_SHA256 = {
-    "debate_package.schema.json": "427b06822eac847206a5d671f2192cb0423b09ef671b62dc373fb32fb9bc4d01",
+    "debate_package.schema.json": "5f1806dc978742932dd9978ac82a83a32fbee719fae2388624ccc599174ab05c",
     "scope.schema.json": "2ab3761d580bb2b084c4f64bcaf91b49607ac0323070d82e7b02e63de7a8af37",
     "argument_registry.schema.json": "de90513203042c3829b2c892db4d01b17881bfe0a27ce084c1570ddfd6b36a8d",
     "source_registry.schema.json": "c1bf72292f6092c1314eeaeb6d9cd2a38128172e7f3ee4ab2d0fdc93a2164e56",

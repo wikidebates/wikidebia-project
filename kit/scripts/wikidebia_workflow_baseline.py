@@ -242,8 +242,15 @@ def _preserved_french_baseline(corpus: Path, meta: Mapping[str, Any], release: M
         for node in (registry.get("graph") or {}).get("nodes") or []
         if node.get("status") == "active" and _reuses_existing_english_page(node)
     }
+    from wikidebia_translation_scope import publication_population
+    selected = publication_population(corpus, manifest)
     english = set(page_maps["en"])
-    if not english or english & reused or set(page_maps["fr"]) != english | reused:
+    if selected is not None:
+        reused = {("argument", pid) for pid in selected["reused_ids"]}
+        french_expected = {key for key in page_maps["fr"] if key[1] in selected["publication_ids"]["fr"]}
+    else:
+        french_expected = set(page_maps["fr"])
+    if not english or english & reused or french_expected != english | reused:
         raise WorkflowBaselineError("La couverture des pages françaises et anglaises diverge")
     rows: dict[tuple[str, str], dict[str, Any]] = {}
     for row in receipt.get("pages") or []:

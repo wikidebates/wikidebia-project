@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -301,7 +302,7 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
     project_root = project_root.expanduser().resolve()
     debate_id = validate_debate_id(debate_id)
     work_id = validate_work_id(work_id)
-    _, meta = _load_workspace(project_root, debate_id, work_id)
+    workspace, meta = _load_workspace(project_root, debate_id, work_id)
     status = str(meta.get("status") or "")
     if not status:
         raise WorkspaceStatusError("Statut du workspace absent")
@@ -343,13 +344,132 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
         if (meta.get(key) or {}).get(field)
     }
     next_step = _next_step(meta, debate_id, work_id)
+    scope_limited = False
+    selected_release = False
+    from wikidebia_translation_scope import SCOPE_MARKER, REQUIRED_MARKER, SCOPE_PATH, verify_scope
+    if (status in {"fr_content_applied", "fr_source_preserved", "en_translation_review_ready", "en_translation_review_finalized", "en_translation_applied", "bilingual_rendered"}
+            and (meta.get(SCOPE_MARKER) or meta.get(REQUIRED_MARKER) or (workspace / SCOPE_PATH).exists())):
+        from wikidebia_translation_review import _assert_content_copy
+        try:
+            if meta.get(REQUIRED_MARKER) and not meta.get(SCOPE_MARKER) and not (workspace / SCOPE_PATH).exists():
+                next_step = {"action": "complete_translation_relevance_review", "command": None,
+                             "remote_read_possible": False, "remote_write_possible": False,
+                             "note": "Confirmer le périmètre anglais avant toute traduction."}
+            else:
+                receipt = verify_scope(project_root, workspace, meta, _assert_content_copy(workspace, meta))
+                if receipt and receipt["scope"] != "exhaustive":
+                    scope_limited = True
+                    action = "translation_deferred" if receipt["scope"] == "deferred" else "prepare_selective_draft"
+                    command = None if receipt["scope"] == "deferred" else _command("corpus-workspace-translation", debate_id, work_id, "--prepare")
+                    standalone = receipt["scope"] == "standalone"
+                    standalone_publishable = standalone and bool(receipt["execution_plan"]["argument_translation_ids"])
+                    if standalone:
+                        action = "prepare_standalone_draft"
+                        if status == "en_translation_review_ready":
+                            action = "review_standalone_draft_units"
+                            command = _command("corpus-workspace-translation-worklist", debate_id, work_id)
+                        elif status == "en_translation_review_finalized":
+                            command = None
+                            action = "record_two_semantic_convergence_passes"
+                            if (meta.get("semantic_convergence") or {}).get("status") == "converged":
+                                action = "apply_standalone_translation"
+                                command = _command("corpus-workspace-translation", debate_id, work_id, "--apply",
+                                                   "--confirm-review-sha256", str(meta["english_translation_review"]["review_sha256"]))
+                        elif status == "en_translation_applied" and standalone_publishable:
+                            action = "render_standalone_canonical"
+                            command = _command("corpus-workspace-render", debate_id, work_id,
+                                               "--confirm-translation-sha256", str(meta["english_translation_review"]["review_sha256"]))
+                        elif status == "en_translation_applied":
+                            from wikidebia_selected_render import PREVIEW_DIR, PLAN_NAME
+                            action = "render_standalone_preview"
+                            command = _command("corpus-workspace-render", debate_id, work_id, "--preview-selection",
+                                               "--confirm-translation-sha256", str(meta["english_translation_review"]["review_sha256"]))
+                            preview_path = workspace / PREVIEW_DIR / PLAN_NAME
+                            if preview_path.is_file():
+                                from wikidebia_translation_relevance import _digest, _read
+                                plan = _read(preview_path)
+                                if (plan.get("scope_receipt_sha256") != receipt["receipt_sha256"]
+                                        or plan.get("applied_tree_sha256") != meta["translated_copy"]["tree_sha256"]
+                                        or plan.get("preview_sha256") != _digest({k:v for k,v in plan.items() if k != "preview_sha256"})):
+                                    raise WorkspaceStatusError("Aperçu autonome divergent")
+                                action = "compare_standalone_preview"
+                                command = _command("corpus-workspace-remote-compare-selection", debate_id, work_id,
+                                                   "--confirm-preview-sha256", plan["preview_sha256"])
+                        elif status not in {"fr_content_applied", "fr_source_preserved"} and not (
+                                standalone_publishable and status in {"bilingual_rendered", "release_ready",
+                                "remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}):
+                            raise WorkspaceStatusError("Statut incompatible avec la traduction autonome")
+                    if receipt["scope"] == "selective" and status == "en_translation_review_ready":
+                        action = "review_selective_draft_units"
+                        command = _command("corpus-workspace-translation-worklist", debate_id, work_id)
+                    if receipt["scope"] == "selective" and status == "en_translation_review_finalized":
+                        action = "record_two_semantic_convergence_passes"
+                        command = None
+                        if (meta.get("semantic_convergence") or {}).get("status") == "converged":
+                            action = "apply_selected_translation"
+                            command = _command("corpus-workspace-translation", debate_id, work_id, "--apply", "--confirm-review-sha256", str((meta.get("english_translation_review") or {})["review_sha256"]))
+                    if receipt["scope"] == "selective" and status == "en_translation_applied":
+                        action = "render_selected_canonical"
+                        command = _command("corpus-workspace-render", debate_id, work_id,
+                                           "--confirm-translation-sha256", str((meta.get("english_translation_review") or {})["review_sha256"]))
+                    if (receipt["scope"] == "selective" or standalone_publishable) and status == "bilingual_rendered":
+                        action = "release_selected_canonical"
+                        command = _command("corpus-workspace-release", debate_id, work_id, "--confirm-render-sha256",
+                                           str(meta["rendered_copy"]["tree_sha256"]))
+                    if (receipt["scope"] == "selective" or standalone_publishable) and status == "release_ready":
+                        action = "compare_selected_release"
+                        command = _command("corpus-workspace-remote-compare", debate_id, work_id, "--confirm-release-sha256",
+                                           str(meta["release_copy"]["tree_sha256"]), "--scope", "all")
+                    if (receipt["scope"] == "selective" or standalone_publishable) and status in {"remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}:
+                        action, command = "await_selective_publication_support", None
+                    next_step = {"action": action, "command": command,
+                                 "remote_read_possible": action in {"prepare_selective_draft", "prepare_standalone_draft", "compare_selected_release", "compare_standalone_preview"},
+                                 "remote_write_possible": False,
+                                 "note": ("Sélection autonome de pages réutilisées seules : aperçu et comparaison sans publication." if standalone and not standalone_publishable
+                                          else "La publication exige le préflight final bilingue et sa confirmation.")}
+        except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
+            scope_limited = True
+            next_step = {"action": "repair_translation_scope_evidence", "command": None,
+                         "remote_read_possible": False, "remote_write_possible": False,
+                         "note": str(exc)}
+    # After local release, use its sealed population. The original French
+    # normalization deliberately ceases to be current after link publication.
+    release = workspace / "release-copy"
+    if release.is_dir() and (status == "release_ready" or status in REMOTE_STATUSES):
+        try:
+            from wikidebia_translation_scope import publication_population
+            population = publication_population(release, load_json(release / "manifest.json"))
+            if population is not None:
+                from wikidebia_corpus_build import full_tree_sha256
+                if (population["scope_receipt_sha256"] != meta.get(SCOPE_MARKER)
+                        or population["work_id"] != work_id
+                        or full_tree_sha256(release) != artifact_hashes.get("release_copy")):
+                    raise WorkspaceStatusError("Release sélective divergente du Work")
+                selected_release = scope_limited = True
+                next_step = {"action": "prepare_selected_final_publication", "command": None,
+                             "remote_read_possible": True, "remote_write_possible": False}
+                wf = project_root / ".state/workflows" / debate_id / "workflow.json"
+                if (meta.get("source_preservation") or {}).get("policy") == PRESERVED_IMPORT_POLICY:
+                    next_step["command"] = _command("publish-preserved", debate_id, work_id)
+                elif wf.is_file():
+                    workflow = load_json(wf)
+                    if workflow.get("work_id") != work_id or not workflow.get("debate_title"):
+                        raise WorkspaceStatusError("Workflow sélectif divergent")
+                    next_step["command"] = ("./wikidebia workflow " + shlex.quote(workflow["debate_title"])
+                                            + " --debate-id " + debate_id)
+                else:
+                    next_step["note"] = "Reprendre le workflow éditorial de ce Work."
+        except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
+            scope_limited, selected_release = True, False
+            next_step = {"action": "repair_translation_scope_evidence", "command": None,
+                         "remote_read_possible": False, "remote_write_possible": False, "note": str(exc)}
     phase = _phase(status)
     preserved = (meta.get("source_preservation") or {}).get("policy") == PRESERVED_IMPORT_POLICY
-    migration_step = _interrupted_migration_step(project_root, debate_id, work_id) if status == "release_ready" else None
+    migration_step = _interrupted_migration_step(project_root, debate_id, work_id) if status == "release_ready" and not scope_limited else None
     if migration_step is not None:
         next_step = migration_step
         status, phase = migration_step["status"], "final_publication"
-    elif status == "release_ready" or (preserved and status == "published"):
+    elif selected_release or (not scope_limited and (status == "release_ready" or (preserved and status == "published"))):
         # The workspace status is not the remote publication status: the final
         # receipt is the authority, and this probe never contacts MediaWiki.
         from wikidebia_global_resume import _published_receipt
@@ -367,7 +487,7 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
             if publication_step is not None:
                 next_step = publication_step
                 status, phase = publication_step["status"], "final_publication"
-            elif preserved:
+            elif preserved and not selected_release:
                 next_step = {
                     "action": "publish_preserved_release",
                     "command": _command("publish-preserved", debate_id, work_id),
@@ -375,7 +495,7 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
                     "note": "Préparer le préflight de publication préservée en lecture seule.",
                 }
 
-    if no_change_plan_sha256 and comparison_id:
+    if no_change_plan_sha256 and comparison_id and not scope_limited:
         next_step = {
             "action": "close_workspace_from_signed_no_change_plan",
             "command": _command(

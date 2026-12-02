@@ -749,6 +749,17 @@ def _chain_hashes(meta: Mapping[str, Any], execution: Mapping[str, Any]) -> dict
 SCOPE_CLOSURE_SCHEMA = "wikidebia-scope-publication-closure-1.0"
 
 
+def _require_nonselective_generic_closure(project_root: Path, debate_id: str, work_id: str) -> None:
+    from wikidebia_translation_scope import APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH
+    release = project_root / ".state/editorial-workspaces" / debate_id / work_id / "release-copy"
+    path = release / "manifest.json"
+    manifest = load_json(path, "manifest de clôture") if path.is_file() else {}
+    if ((manifest.get("editorial_controls") or {}).get("translation_scope_application")
+            or any((release / rel).exists() or (release / rel).is_symlink()
+                   for rel in (APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH))):
+        raise WorkClosureError("Clôture générique interdite pour une traduction sélective non publiée")
+
+
 def close_scope_publication(
     project_root: Path, debate_id: str, work_id: str, comparison_id: str,
     confirm_execution_sha256: str,
@@ -758,6 +769,7 @@ def close_scope_publication(
     debate_id = validate_debate_id(debate_id)
     work_id = validate_work_id(work_id)
     comparison_id = _validate_comparison_id(comparison_id)
+    _require_nonselective_generic_closure(project_root, debate_id, work_id)
     closure_root = _closure_dir(project_root, debate_id, work_id, comparison_id)
     receipt_path = closure_root / "scope-closure-receipt.json"
     if receipt_path.is_file():
@@ -868,6 +880,7 @@ def close_work(project_root: Path, debate_id: str, work_id: str, comparison_id: 
     debate_id = validate_debate_id(debate_id)
     work_id = validate_work_id(work_id)
     comparison_id = _validate_comparison_id(comparison_id)
+    _require_nonselective_generic_closure(project_root, debate_id, work_id)
     closure_root = _closure_dir(project_root, debate_id, work_id, comparison_id)
     final_receipt_path = closure_root / "work-closure-receipt.json"
     if final_receipt_path.is_file():
@@ -1044,6 +1057,7 @@ def close_no_change_work(
     debate_id = validate_debate_id(debate_id)
     work_id = validate_work_id(work_id)
     comparison_id = _validate_comparison_id(comparison_id)
+    _require_nonselective_generic_closure(project_root, debate_id, work_id)
     closure_root = _closure_dir(project_root, debate_id, work_id, comparison_id)
     final_receipt_path = closure_root / "work-closure-receipt.json"
     if final_receipt_path.is_file():

@@ -95,46 +95,84 @@ def locked_items(source, registry, metadata, content, provenance, *, include_reu
     for page_id, node in nodes.items():
         if not include_reused and _reuses_existing_english_page(node):
             continue
-        citations = locks[page_id].get("citations") or []
-        if not isinstance(citations, list):
-            raise QuoteBridgeError("invalid_locked_citation_list")
-        if not citations:
-            continue
-        imp = imports[page_id]
-        rev = imp.get("revision_id")
-        if rev is not None and (type(rev) is not int or rev <= 0):
-            raise QuoteBridgeError("invalid_import_revision")
-        path = Path(imp.get("import_path") or "")
-        actual = source / path
-        if (path.is_absolute() or path.parts[:2] != ("imports", "fr")
-                or ".." in path.parts or not actual.is_file()
-                or not actual.resolve().is_relative_to(source.resolve())
-                or actual.is_symlink() or sha256_file(actual) != imp.get("sha256")):
-            raise QuoteBridgeError("import_identity_changed")
-        title = imp.get("canonical_title")
-        if rev is None and not title:
-            title = metas[page_id].get("canonical_title") or locks[page_id].get("canonical_title")
-        if not isinstance(title, str) or not title.strip():
-            raise QuoteBridgeError("missing_import_title")
-        for citation in citations:
-            if not isinstance(citation, dict):
-                raise QuoteBridgeError("invalid_locked_citation")
-            cid = citation.get("id")
-            if (not isinstance(cid, str) or not cid.startswith(page_id + "-C")
-                    or cid in owners):
-                raise QuoteBridgeError("duplicate_or_invalid_citation_identity")
-            parameters = citation.get("source_parameters")
-            pairs = parameter_pairs(parameters)
-            template = citation.get("source_template")
-            if not isinstance(template, str) or not template.strip():
-                raise QuoteBridgeError("missing_locked_template")
-            if citation.get("citation") != pairs["citation"]:
-                raise QuoteBridgeError("locked_citation_text_mismatch")
-            owners[cid] = page_id
-            items.append({"id": cid, "wiki_title": title, "revision": rev,
-                          "source_template": template,
-                          "source_parameters": copy.deepcopy(parameters)})
+        page_items, page_owners = locked_argument_items(source, page_id, locks[page_id],
+                                                        metas[page_id], imports[page_id])
+        if set(owners) & set(page_owners):
+            raise QuoteBridgeError("duplicate_or_invalid_citation_identity")
+        items.extend(page_items)
+        owners.update(page_owners)
     return items, owners
+
+
+def locked_argument_items(source, page_id, lock, meta, imp):
+    """Authoritative citation occurrences of one real imported Argument.
+
+    Shared by complete Work and detached argument source locks. The caller
+    verifies the enclosing lock and its exact population first.
+    """
+    items, owners = [], {}
+    citations = lock.get("citations") or []
+    if not isinstance(citations, list):
+        raise QuoteBridgeError("invalid_locked_citation_list")
+    if not citations:
+        return items, owners
+    rev = imp.get("revision_id")
+    if rev is not None and (type(rev) is not int or rev <= 0):
+        raise QuoteBridgeError("invalid_import_revision")
+    path = Path(imp.get("import_path") or "")
+    actual = source / path
+    if (path.is_absolute() or path.parts[:2] != ("imports", "fr")
+            or ".." in path.parts or not actual.is_file()
+            or not actual.resolve().is_relative_to(source.resolve())
+            or actual.is_symlink() or sha256_file(actual) != imp.get("sha256")):
+        raise QuoteBridgeError("import_identity_changed")
+    title = imp.get("canonical_title")
+    if rev is None and not title:
+        title = meta.get("canonical_title") or lock.get("canonical_title")
+    if not isinstance(title, str) or not title.strip():
+        raise QuoteBridgeError("missing_import_title")
+    for citation in citations:
+        if not isinstance(citation, dict):
+            raise QuoteBridgeError("invalid_locked_citation")
+        cid = citation.get("id")
+        if (not isinstance(cid, str) or not cid.startswith(page_id + "-C")
+                or cid in owners):
+            raise QuoteBridgeError("duplicate_or_invalid_citation_identity")
+        parameters = citation.get("source_parameters")
+        pairs = parameter_pairs(parameters)
+        template = citation.get("source_template")
+        if not isinstance(template, str) or not template.strip():
+            raise QuoteBridgeError("missing_locked_template")
+        if citation.get("citation") != pairs["citation"]:
+            raise QuoteBridgeError("locked_citation_text_mismatch")
+        owners[cid] = page_id
+        items.append({"id": cid, "wiki_title": title, "revision": rev,
+                      "source_template": template,
+                      "source_parameters": copy.deepcopy(parameters)})
+    return items, owners
+
+
+def _selected_quote_inputs(registry, metadata, content, provenance, selection):
+    """Ephemeral quote-only view; keep the real source path and full lock hash.
+
+    All callers of locked_items (including documentary continuation and
+    selection of attested quotes) receive the same exact page population.
+    This is not a second registry and must never be written to the corpus.
+    """
+    nodes = unique_rows([n for n in registry["graph"]["nodes"] if n.get("status") == "active"], "id")
+    metas = unique_rows(metadata["arguments"], "entity_id")
+    bodies = unique_rows(content["arguments"], "id")
+    imports = unique_rows([p for p in provenance.get("pages") or [] if p.get("kind") == "argument"], "page_id")
+    if set(nodes) != set(metas) or set(nodes) != set(bodies) or not set(nodes) <= set(imports):
+        raise QuoteBridgeError("incomplete_locked_argument_coverage")
+    selected = set(selection["preview"]["selected_page_ids"])
+    if not selected <= set(nodes):
+        raise QuoteBridgeError("invalid_selected_quote_pages")
+    return (
+        {**registry, "graph": {**registry["graph"], "nodes": [n for n in nodes.values() if n["id"] in selected]}},
+        {**metadata, "arguments": [r for key, r in metas.items() if key in selected]},
+        {**content, "arguments": [r for key, r in bodies.items() if key in selected]},
+    )
 
 
 def _snapshot_inputs(project, debate_id, work_id):
@@ -150,6 +188,13 @@ def _snapshot_inputs(project, debate_id, work_id):
                                             "frozen_as_imported"}):
         raise QuoteBridgeError("content_lock_identity_mismatch")
     provenance = load_json(source / "data/import_provenance.json")
+    from wikidebia_translation_scope import require_draft_scope, assert_draft_coverage
+    selection = require_draft_scope(project, workspace, meta, source)
+    if selection is not None:
+        draft_path = workspace / "reviews/en/translation_review.json"
+        if draft_path.is_file():
+            assert_draft_coverage(load_json(draft_path, "revue anglaise"), selection)
+        registry, metadata, content = _selected_quote_inputs(registry, metadata, content, provenance, selection)
     return workspace, sha256_file(source / "data/fr_content_lock.json"), (
         source, registry, metadata, content, provenance)
 
@@ -161,7 +206,7 @@ def snapshot(project, debate_id, work_id):
 
 
 def duplicate_snapshot(project, debate_id, work_id):
-    """Include all locked French citations, even those on reused EN pages."""
+    """Include all in-scope locked French citations, even on reused EN pages."""
     workspace, lock_sha, inputs = _snapshot_inputs(project, debate_id, work_id)
     items, owners = locked_items(*inputs, include_reused=True)
     reused = {n["id"] for n in (inputs[1].get("graph") or {}).get("nodes") or []

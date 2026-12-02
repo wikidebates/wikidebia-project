@@ -1,9 +1,9 @@
-Wikidéb’IA Validator 0.4.112 — auto-audit
+Wikidéb’IA Validator 0.4.113 — auto-audit
 
 Statut : PASSED
-Norme active unique : 1.2.94
+Norme active unique : 1.2.95
 Tests : 1234 réussis
-Kit associé : 2.16.54
+Kit associé : 2.16.55
 
 Les contrôles historiques sont différentiels et bornés par les verrous autoritatifs.
 Les contrôles de création restent actifs pour les contenus nouveaux.
@@ -30,3 +30,5 @@ Résumés de suppressions relationnelles : 1 nouveau test vérifie le contexte s
 Résumés de changement de titre : 1 test supplémentaire vérifie le rejet d’une mise à jour générique pour un lien vers un argument renommé. Compteur candidat 1217 à confirmer par la CI intégrale ; aucune publication réelle.
 
 Réconciliation des deux chantiers : 1233 tests attendus sur l'arbre commun ; CI intégrale et export requis avant fusion.
+
+Lot candidat 1.2.95 : projection, rendu autonome, insertion et publication simulée ; compteurs et métadonnées à régénérer après la validation du lot final.

@@ -264,12 +264,12 @@ Le contrat actif des citations textuelles distingue la traduction IA et le passa
 
 ## 13. Bilingue et interlangue
 
-- **BI-001 — ACTIVE — automatic** : French and English share identical active identifiers, edges, reuses and logical primary occurrences.
+- **BI-001 — ACTIVE — automatic** : French and English share the same locked source identities. Historical full translation preserves the entire active graph; reviewed selective translation instead matches its exact approved English projection, preserving the selected propositions and logical functions. Exclusions never mutate the French source.
 - **BI-002 — ACTIVE — automatic+human** : Different language pages may use different documentary sources when appropriate, while common sources retain identity in the source registry.
 - **BI-003 — ACTIVE — automatic** : Only French pages contain interlanguage parameters; English pages never do.
 - **BI-004 — ACTIVE — automatic** : French interlanguage targets come exclusively from canonical English titles locked before French page generation, never displayed titles.
-- **BI-005 — ACTIVE — automatic** : Interlanguage links are present in initial French canonical files, even when English pages are created later.
-- **BI-006 — ACTIVE — automatic** : The current workflow uses no interlanguage staging: canonical French files contain the links when the English translation is ready. Legacy staging remains historical format compatibility only.
+- **BI-005 — ACTIVE — automatic** : French canonical files may include a new interlanguage target only for a locked selected English equivalent; remote additions require public verification of the actual English page. Deferred or excluded pages receive no new link; existing links are preserved.
+- **BI-006 — ACTIVE — automatic** : The current workflow uses a signed scope-bound bilingual publication or exact link-only transaction. French link additions follow public English verification. Historical staging is not a substitute for these proofs.
 - **BI-007 — ACTIVE — automatic** : Changing an English canonical title through migration updates the English page, all English links and all French interlanguage targets.
 - **BI-008 — ACTIVE — automatic** : A pure interlanguage addition preserves all other content and does not restore obsolete page creation dates.
 
@@ -285,7 +285,7 @@ Le contrat actif des citations textuelles distingue la traduction IA et le passa
 - **FIL-008 — ACTIVE — automatic** : Aggregate separators must contain exact canonical titles and the aggregate must be deterministic.
 - **FIL-009 — ACTIVE — automatic** : Do not create cryptographic self-reference: archive SHA-256 belongs in an external receipt, not inside the archive it hashes.
 - **FIL-010 — ACTIVE — automatic** : The mandatory graph deliverables are graph/graphe_argumentatif.md, graph/graphe_argumentatif.json, graph/validation_report.txt, graph/consolidation_log.json and graph/research_sources.md, plus the master registry and handoffs required by the workflow.
-- **FIL-011 — ACTIVE — automatic+prompt** : Graph, page and aggregate outputs contain no ellipses or omitted branches; all mandatory artifacts are complete.
+- **FIL-011 — ACTIVE — automatic+prompt** : Graph, page and aggregate outputs contain no ellipses or unrecorded omissions. The French source is complete; English outputs cover the complete approved target projection or detached requested population, never claiming exhaustive debate coverage for a partial scope.
 - **FIL-012 — ACTIVE — prompt** : A Work output report lists produced paths, main counts, validation status and material residual limits without duplicating full artifacts in the conversation when files have been created.
 - **FIL-013 — ACTIVE — automatic** : Every aggregate page separator uses the exact locked canonical title and every page appears once; the individual files remain authoritative over aggregates.
 
@@ -650,3 +650,12 @@ Dans tous les modèles documentaires FR/EN (citations, bibliographie, sitographi
 ## Consolidation 1.2.94 — réutilisation documentaire sans répétition
 
 Le § 7.4 définit la portée des attestations documentaires réutilisables et leur contrôle indépendant. Python présélectionne les citations intégralement attestées avant le ZIP. Lorsque le registre enrichi est disponible, les correspondances revalidées mais insuffisamment attestées restent réservées dans un brouillon conservé ; leur complément est traité hors Codex. Aucun droit de publication, de conservation ou de transfert n'est inféré d'une correspondance linguistique. Aucun inventaire historique ni métrique de crédits supplémentaire.
+
+## Traduction sélective et opérations ponctuelles — 1.2.95
+
+- **BI-009 — ACTIVE — automatic+human** : Review relevance at debate, page and occurrence level before English documentary or translation preparation. Include uncertain cases; national specificity or documentary difficulty alone is insufficient. Motivate exclusions, apply symmetric criteria without quotas and never inherit exclusion automatically to descendants.
+- **BI-010 — ACTIVE — automatic+human** : Seal the explicit English projection against immutable French locks. Validate decision coverage, accessible retained pages or explicit standalone selection, exact relations, stable identities, polarity, cycles and collisions. Reuse decisions only for matching content and context; revise scope explicitly and do not claim exhaustive coverage of deferred or partial output.
+- **BI-011 — ACTIVE — automatic+human** : Support direct argument-title requests, existing-parent insertions and link-only review without requiring a complete debate. Bind detached translation to genuine public French revisions, exact bytes and preservation/omission review; require identity discovery, canonical editorial/quote controls, two-pass convergence and independent render validation. Never fabricate normalization or corpus evidence.
+- **BI-012 — ACTIVE — automatic+human** : Existing-English insertions are exact reviewed additive deltas with verified equivalence, contextual function, shared-parent impact and cycle checks. Existing pages are not rewritten as translations; exclusions do not authorize any remote deletion or link removal. Previously untranslated children are first translated and publicly verified, then reconsidered in the original context.
+- **BI-013 — ACTIVE — automatic+human** : Scope-bound publication needs explicit exact-plan authorization and fresh dependency, account, revision and public visibility checks. New English pages are create-only and public before additive French links; resume only exact attested own edits and preserve prior inventory outside the scope. Detached receipts are not complete corpus inventories. Implementation-only upgrades may reuse authorization only under exact revalidation.
+- **BI-014 — ACTIVE — automatic+human** : Use the common receipt-first quotation resolver for selected new translations only. Authenticated historical preparation remains distinct from current publication freshness; do not treat an incomplete or stale registry view as proof of absence. Preserve documentary, quote completeness, uniqueness and current-registry gates.

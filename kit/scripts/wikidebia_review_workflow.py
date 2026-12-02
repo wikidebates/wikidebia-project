@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import collections
 import datetime as dt
 import hashlib
 import json
@@ -1683,13 +1684,14 @@ def _documentary_plan(workspace, state, review, preparation):
     if not PORTABLE_ACTIVE or not preparation:
         return None
     known = preparation.get("known_correspondence_hashes") or {}
-    if "portable_reuse" not in preparation and not known:
+    if "portable_reuse" not in preparation and "documentary_candidate_hashes" not in preparation and not known:
         return None
     _, rows = _documentary_draft_rows(review)
     withdrawn = {r.get("citation_id") for r in review.get("published_quote_withdrawals") or []}
     candidates = {}
     reservations = {}
-    prepared = preparation["candidate_hashes"] if "portable_reuse" in preparation else {}
+    prepared = preparation.get("documentary_candidate_hashes",
+                               preparation["candidate_hashes"] if "portable_reuse" in preparation else {})
     if set(prepared) & set(known):
         raise WorkflowError("Correspondance préparée et reçu contradictoires")
     for cid, sha in {**prepared, **known}.items():
@@ -1960,14 +1962,120 @@ def _resume_documentary_translation(project_root, state):
         return resumed
 
 
+def _merge_expanded_quote_preparation(previous, fresh):
+    """Combine disjoint page waves without losing existing documentary decisions."""
+    if not previous:
+        return copy.deepcopy(fresh)
+    if not fresh:
+        return copy.deepcopy(previous)
+    combined = copy.deepcopy(previous)
+    for key in ("candidate_hashes", "known_correspondence_hashes"):
+        left = previous.get(key) or {}
+        right = fresh.get(key) or {}
+        if set(left) & set(right):
+            raise WorkflowError("Une extension ne doit pas rechercher à nouveau une citation déjà préparée")
+        combined[key] = {**left, **right}
+    def documentary_candidates(wave):
+        return wave.get("documentary_candidate_hashes",
+                        wave.get("candidate_hashes", {}) if "portable_reuse" in wave else {})
+    combined["documentary_candidate_hashes"] = {
+        **documentary_candidates(previous), **documentary_candidates(fresh),
+    }
+    if set(combined["candidate_hashes"]) & set(combined["known_correspondence_hashes"]):
+        raise WorkflowError("Correspondances et reçus contradictoires après extension")
+    # Keep both exact reports and their proof hashes; this summary is only
+    # a documentary allowlist, never a new evidence or publication receipt.
+    combined["candidates"] = len(combined["candidate_hashes"])
+    for key in ("eligible_occurrences", "receipt_lookup_occurrences",
+                "correspondence_search_requested_occurrences", "revalidated_candidates",
+                "fresh_audit_requests", "retrieval_requests"):
+        if key in previous or key in fresh:
+            combined[key] = previous.get(key, 0) + fresh.get(key, 0)
+    combined["states"] = dict(collections.Counter(previous.get("states") or {})
+                              + collections.Counter(fresh.get("states") or {}))
+    combined["expansion_waves"] = [*(previous.get("expansion_waves") or []), copy.deepcopy(fresh)]
+    return combined
+
+
 def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, correction: bool = False) -> dict[str, Any]:
     workspace, meta = _current_workspace_meta(project_root, state)
     quote_preparation = None
+    expanding = False
+    if not correction and meta.get("status") in {"en_translation_review_finalized", "en_translation_applied"} and meta.get("translation_scope_receipt_sha256"):
+        current = load_json(workspace / EN_REVIEW_PATH, "revue anglaise")
+        if current.get("review_mode") == "standalone" and not current.get("arguments"):
+            from wikidebia_workspace_status import summarize_workspace
+            if meta["status"] == "en_translation_review_finalized":
+                finalize_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]))
+            status = summarize_workspace(project_root, str(state["debate_id"]), str(state["work_id"]))
+            state["selective_draft"] = {
+                "scope_receipt_sha256": current["translation_scope_receipt_sha256"],
+                "review_mode": "standalone",
+                "review_path": _relative(workspace / EN_REVIEW_PATH, project_root),
+                "arguments": len(current["arguments"]), "review_units": len(current["review_units"]),
+                "review_sha256": current["review_sha256"], "next_command": status["next_command"],
+                "status": ("standalone_applied" if meta["status"] == "en_translation_applied"
+                           else "standalone_converged" if (meta.get("semantic_convergence") or {}).get("status") == "converged"
+                           else "finalized"),
+                "publication_authorized": False,
+            }
+            state["status"] = "blocked"
+            state["updated_at"] = now_iso()
+            _save_workflow(project_root, state)
+            return state
+    if not correction and (state.get("selective_draft") or {}).get("scope_receipt_sha256") and meta.get("status") in {"en_translation_review_finalized", "en_translation_applied", "bilingual_rendered", "release_ready", "remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}:
+        draft = state["selective_draft"]
+        review_sha = str((meta.get("english_translation_review") or {}).get("review_sha256") or "")
+        phase = meta.get("status")
+        if phase in {"release_ready", "remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}:
+            release = workspace / "release-copy"
+            if (not release.is_dir() or full_tree_sha256(release) != (meta.get("release_copy") or {}).get("tree_sha256")):
+                raise WorkflowError("Release sélective scellée absente ou divergente")
+            # The generic comparison is optional, not a second approval or
+            # publication circuit. The usual paired final preflight decides.
+            state["release"] = copy.deepcopy(meta.get("local_release") or {})
+            state.update(phase="release_ready", status="release_ready")
+            draft["status"] = "released_locally"
+        elif phase in {"bilingual_rendered", "en_translation_applied"}:
+            state.update(phase="apply_render_release", status="running")
+            draft["status"] = "rendered" if phase == "bilingual_rendered" else "applied"
+        else:
+            result = finalize_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]))
+            review_sha = result["review_sha256"]
+            draft["status"] = "finalized"
+            if (meta.get("semantic_convergence") or {}).get("status") == "converged":
+                state.update(phase="apply_render_release", status="running")
+            else:
+                state["status"] = "blocked"
+        draft["review_sha256"] = review_sha
+        draft["next_command"] = None
+        state["updated_at"] = now_iso()
+        _save_workflow(project_root, state)
+        return state
     if not correction:
-        prepare_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]), overwrite=False)
+        prepared = prepare_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]), overwrite=False)
+        selected_sha = (prepared or {}).get("scope_receipt_sha256")
+        previous_selected = state.get("selective_draft") or {}
+        if selected_sha and previous_selected.get("scope_receipt_sha256") == selected_sha:
+            # The existing local draft has just been rechecked against its scope.
+            # Do not repeat the expensive documentary preparation on resume.
+            state["status"] = "blocked"
+            _save_workflow(project_root, state)
+            return state
         from wikidebia_quote_auto import prepare_configured
         try:
-            quote_preparation = prepare_configured(project_root, str(state["debate_id"]), str(state["work_id"]))
+            previous_sha = previous_selected.get("scope_receipt_sha256")
+            expanding = bool(selected_sha and previous_sha and selected_sha != previous_sha)
+            if expanding:
+                from wikidebia_scope_revision import added_translation_ids_since
+                # prepare_review may have refreshed workspace metadata.
+                workspace, meta = _current_workspace_meta(project_root, state)
+                added_pages = added_translation_ids_since(workspace, meta, previous_sha)
+                if added_pages:
+                    quote_preparation = prepare_configured(
+                        project_root, str(state["debate_id"]), str(state["work_id"]), page_ids=added_pages)
+            else:
+                quote_preparation = prepare_configured(project_root, str(state["debate_id"]), str(state["work_id"]))
             if quote_preparation and quote_preparation.get("candidate_hashes"):
                 from wikidebia_corpus_build import exclusive_lock
                 from wikidebia_published_quote_selection import select_workspace
@@ -1982,6 +2090,31 @@ def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, c
         except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
             raise WorkflowError("Préparation privée des citations bloquée; vérifier la configuration et reprendre le même Work") from exc
     review = load_json(workspace / "reviews/en/translation_review.json", "revue anglaise")
+    if review.get("translation_scope_receipt_sha256"):
+        if correction:
+            raise WorkflowError("La correction globale bilingue ne prend pas encore en charge le périmètre sélectif")
+        # Use the compact local unit machinery, not a ZIP containing all
+        # French imports or a return path that would finalize the legacy graph.
+        if expanding:
+            quote_preparation = _merge_expanded_quote_preparation(state.get("quote_preparation"), quote_preparation)
+        if quote_preparation is not None:
+            state["quote_preparation"] = quote_preparation
+            plan = _documentary_plan(workspace, state, review, quote_preparation)
+            if plan is not None:
+                write_json(workspace / QUOTE_DOCUMENTARY_PLAN, plan)
+        state["selective_draft"] = {
+            "scope_receipt_sha256": review["translation_scope_receipt_sha256"],
+            **({"review_mode": "standalone"} if review.get("review_mode") == "standalone" else {}),
+            "review_path": _relative(workspace / EN_REVIEW_PATH, project_root),
+            "arguments": len(review.get("arguments") or []),
+            "review_units": len(review.get("review_units") or []),
+            "next_command": f"./wikidebia corpus-workspace-translation-worklist {state['debate_id']} --work-id {state['work_id']}",
+            "publication_authorized": False,
+        }
+        state["status"] = "blocked"
+        state["updated_at"] = now_iso()
+        _save_workflow(project_root, state)
+        return state
     context = [
         "audits/en_translation_inventory.json", "audits/en_translation_inventory.md",
         "content-reviewed-copy/data/fr_page_metadata_lock.json", "content-reviewed-copy/data/fr_content_lock.json",
@@ -2246,6 +2379,13 @@ def _mechanical_advance(
         if phase == "en_translation_review":
             if not state.get("work_id"):
                 raise WorkflowError("Work éditorial absent avant les publications françaises")
+            # A standalone request is anchored to already published French
+            # revisions. Never use it to initiate publication of the debate.
+            if not state.get("french_graph_publication") or not state.get("french_content_publication"):
+                from wikidebia_translation_scope import SCOPE_PATH
+                scope_path = _workspace_path(project_root, debate_id, str(state["work_id"])) / SCOPE_PATH
+                if scope_path.is_file() and load_json(scope_path, "périmètre").get("scope") == "standalone":
+                    raise WorkflowError("Traduction autonome : rattacher les checkpoints français existants sans les republier")
             if not state.get("french_graph_publication"):
                 publication = publish_checkpoint(project_root, debate_id, str(state["work_id"]), stage="graph")
                 state["french_graph_publication"] = copy.deepcopy(publication)
@@ -2256,6 +2396,18 @@ def _mechanical_advance(
                 state["french_publication"] = copy.deepcopy(publication)  # legacy alias
                 state["updated_at"] = now_iso(); _save_workflow(project_root, state)
             try:
+                if state.get("translation_relevance_requested"):
+                    from wikidebia_translation_scope import prepare_scope_handoff
+                    relevance = prepare_scope_handoff(project_root, debate_id, str(state["work_id"]))
+                    state["translation_relevance"] = relevance
+                    state["updated_at"] = now_iso()
+                    if relevance.get("status") != "sealed" or relevance.get("scope") not in {"exhaustive", "selective", "standalone"}:
+                        # Unconfirmed and deferred scopes must never start English work.
+                        state["status"] = "blocked"
+                        _save_workflow(project_root, state)
+                        return state
+                    state["status"] = "running"
+                    _save_workflow(project_root, state)
                 _prepare_translation_package(project_root, state)
             except FrenchNormalizationError as exc:
                 if isinstance(exc, FrenchNormalizationMissing):
@@ -2276,6 +2428,8 @@ def _mechanical_advance(
                 return state
             if state.pop("french_normalization_blocker", None) is not None:
                 _save_workflow(project_root, state)
+            if state.get("phase") in {"apply_render_release", "release_ready"}:
+                continue
             return state
         if phase == "semantic_convergence_1":
             _prepare_semantic_package(project_root, state, 1)
@@ -2336,8 +2490,11 @@ def _mechanical_advance(
                 return state
             state.pop("quote_index_blocker", None)
             review_sha = str(review.get("review_sha256") or "")
-            apply_translation_review(project_root, debate_id, str(state["work_id"]), review_sha)
-            render = render_workspace(project_root, debate_id, str(state["work_id"]), review_sha)
+            if (state.get("selective_draft") or {}).get("scope_receipt_sha256") and meta.get("status") == "bilingual_rendered":
+                render = {"rendered_copy_tree_sha256": meta["rendered_copy"]["tree_sha256"]}
+            else:
+                apply_translation_review(project_root, debate_id, str(state["work_id"]), review_sha)
+                render = render_workspace(project_root, debate_id, str(state["work_id"]), review_sha)
             release = release_workspace(project_root, debate_id, str(state["work_id"]), str(render["rendered_copy_tree_sha256"]))
             state["phase"] = "release_ready"
             state["status"] = "release_ready"
@@ -2700,6 +2857,7 @@ def start_workflow(
     short_code: str | None = None,
     snapshot: Path | None = None,
     force_refresh: bool = False,
+    review_relevance: bool = False,
 ) -> dict[str, Any]:
     selected_id = validate_debate_id(debate_id or canonical_debate_id(debate_title))
     try:
@@ -2712,6 +2870,21 @@ def start_workflow(
         state = _load_workflow(project_root, selected_id)
         if state.get("debate_title") != debate_title:
             raise WorkflowError("Le debate_id demandé appartient déjà à un autre titre")
+        if review_relevance and not state.get("translation_relevance_requested"):
+            if state.get("phase") not in {"initialize_graph", "initial_validation_blocked",
+                    "graph_review", "graph_correction", "promote_and_workspace",
+                    "graph_publication_resume", "fr_metadata_review", "fr_content_review",
+                    "en_translation_review"}:
+                raise WorkflowError("La revue de pertinence doit précéder les travaux anglais")
+            if state.get("phase") == "en_translation_review":
+                workspace, meta = _current_workspace_meta(project_root, state)
+                if (state.get("pending_review") or meta.get("status") not in
+                        {"fr_content_applied", "fr_source_preserved"} or
+                        (workspace / "reviews/en/translation_review.json").exists()):
+                    raise WorkflowError("Une revue anglaise existe déjà ; ne pas changer son périmètre")
+            state["translation_relevance_requested"] = True
+            state["updated_at"] = now_iso()
+            _save_workflow(project_root, state)
         existing_short_code = str(state.get("short_code") or "").strip()
         try:
             existing_valid = validate_short_code(existing_short_code) if existing_short_code else None
@@ -2777,6 +2950,8 @@ def start_workflow(
         "created_at": now_iso(),
         "updated_at": now_iso(),
     }
+    if review_relevance:
+        state["translation_relevance_requested"] = True
     _save_workflow(project_root, state)
     state = _ensure_access_preflight(project_root, state)
     state["snapshot_path"] = _stage_snapshot_input(project_root, selected_id, snapshot)
@@ -3225,6 +3400,53 @@ def status_summary(project_root: Path, debate_id: str) -> dict[str, Any]:
 
 
 def _print_user_result(state: Mapping[str, Any]) -> None:
+    relevance = state.get("translation_relevance") or {}
+    selective_draft = state.get("selective_draft") or {}
+    if state.get("status") == "blocked" and state.get("phase") == "en_translation_review" and selective_draft:
+        if selective_draft.get("review_mode") == "standalone":
+            if selective_draft.get("status") == "standalone_applied":
+                print("Sélection autonome sans nouvelle traduction : aperçu et comparaison en lecture seule.")
+            elif selective_draft.get("status") == "standalone_converged":
+                print("Revue autonome convergente : appliquer les verrous des arguments sélectionnés.")
+            elif selective_draft.get("status") == "finalized":
+                print("Revue autonome finalisée : effectuer les deux passes sémantiques ordinaires.")
+            else:
+                print("Brouillon autonome préparé : traiter uniquement les arguments demandés.")
+            if selective_draft.get("next_command"):
+                print(selective_draft["next_command"])
+            return
+        if selective_draft.get("status") == "compared":
+            print("Comparaison signée disponible ; poursuivre par le préflight final bilingue.")
+        elif selective_draft.get("status") == "released_locally":
+            print("Archive sélective scellée ; utiliser la comparaison distante habituelle en lecture seule.")
+        elif selective_draft.get("status") == "rendered":
+            print("Rendu canonique sélectif terminé ; libérer localement avec la commande habituelle.")
+        elif selective_draft.get("status") == "applied":
+            print("Verrous anglais sélectifs appliqués ; utiliser le rendu canonique habituel.")
+            print(f"./wikidebia corpus-workspace-render {state['debate_id']} --work-id {state['work_id']} --confirm-translation-sha256 {selective_draft['review_sha256']}")
+        elif selective_draft.get("status") == "finalized":
+            print("Revue anglaise sélective finalisée ; effectuer les deux passes de convergence avant application.")
+        else:
+            print("Brouillon anglais sélectif préparé ; la finalisation locale est disponible.")
+        print(f"Arguments à traduire : {selective_draft['arguments']}")
+        print(f"Revue : {selective_draft['review_path']}")
+        print("Utiliser les unités de traduction locales ; conserver les preuves documentaires déjà récupérées.")
+        if selective_draft.get("next_command"):
+            print(selective_draft["next_command"])
+        else:
+            print("Poursuivre la revue et les deux passes sémantiques avant le préflight final signé.")
+        return
+    if state.get("status") == "blocked" and state.get("phase") == "en_translation_review" and relevance:
+        if relevance.get("status") == "review_required":
+            print("Revue de pertinence anglaise préparée ; aucune recherche documentaire anglaise lancée.")
+            print(f"Contexte : {relevance['context_path']}")
+            print(f"Décisions : {relevance['review_path']}")
+            print(f"Prévisualiser : {relevance['preview_command']}")
+            print(f"Confirmer : {relevance['seal_command_template']}")
+        else:
+            print(f"Périmètre anglais {relevance.get('scope')} scellé ; aucun brouillon anglais autorisé.")
+            print("Le français et les décisions sont conservés ; aucune traduction intégrale de substitution.")
+        return
     if state.get("status") == QUOTE_DOCUMENTARY_STATUS:
         receipt = state["quote_documentary_deferred"]
         print("Brouillon anglais conservé ; attestations documentaires requises hors Codex.")
@@ -3322,8 +3544,13 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
                 "« publié et vérifié »."
             )
             return
-        print("Workflow Wikidéb’IA terminé : corpus bilingue publié et vérifié publiquement.")
-        print(f"URL publique contrôlée : {final.get('public_debate_url')}")
+        if final.get("publication_scope") == "standalone":
+            print("Workflow Wikidéb’IA terminé : arguments autonomes publiés et vérifiés publiquement.")
+            for url in final.get("public_argument_urls") or []:
+                print(f"URL publique contrôlée : {url}")
+        else:
+            print("Workflow Wikidéb’IA terminé : corpus bilingue publié et vérifié publiquement.")
+            print(f"URL publique contrôlée : {final.get('public_debate_url')}")
         print(f"Pages anglaises vérifiées : {final.get('public_english_pages_verified')}")
         print(f"Liens interlangues français vérifiés : {final.get('public_french_links_verified')}")
         print(f"Archive release_ready conservée : {release.get('archive')}")
@@ -3360,6 +3587,8 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--short-code")
     start.add_argument("--snapshot", type=Path)
     start.add_argument("--force-refresh", action="store_true")
+    start.add_argument("--review-relevance", action="store_true",
+                       help="Activer le point d’arrêt expérimental de sélection FR→EN")
     imp = sub.add_parser("review-import")
     imp.add_argument("debate_id")
     imp.add_argument("archive", type=Path)
@@ -3388,7 +3617,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             snapshot = args.snapshot
             if snapshot is not None and not snapshot.is_absolute():
                 snapshot = (root / snapshot).resolve()
-            state = start_workflow(root, args.debate_title, debate_id=args.debate_id, short_code=args.short_code, snapshot=snapshot, force_refresh=args.force_refresh)
+            options = {"review_relevance": True} if args.review_relevance else {}
+            state = start_workflow(root, args.debate_title, debate_id=args.debate_id, short_code=args.short_code, snapshot=snapshot, force_refresh=args.force_refresh, **options)
         elif args.command == "review-import":
             archive = args.archive if args.archive.is_absolute() else (root / args.archive)
             state = import_review(

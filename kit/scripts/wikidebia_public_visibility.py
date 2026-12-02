@@ -38,6 +38,7 @@ PUBLIC_OBSERVATION_LIFETIME = timedelta(hours=1)
 CHECKPOINT_FILENAME = "public-visibility-checkpoint.json"
 PUBLIC_DOMAINS = {"en": "en.wikidebates.org", "fr": "fr.wikidebates.org"}
 VERIFIED = "publié et vérifié"
+ENGLISH_VERIFIED = "anglais vérifié avant liens français"
 PARTIAL = "publication partielle"
 UNCONFIRMED = "visibilité publique non confirmée"
 
@@ -212,6 +213,49 @@ class AnonymousMediaWiki:
 
     def pages(self, language: str, titles: list[str]) -> dict[str, dict[str, Any]]:
         return self._query_pages(language, titles, metadata_only=False)
+
+    def backlinks(self, language: str, title: str, *, max_pages: int = 100) -> list[str]:
+        """Enumerate bounded direct main-namespace backlinks, or fail closed.
+
+        This deliberately has no REST fallback: absence of this API must not
+        be treated as absence of references to a shared page.
+        """
+        if language not in PUBLIC_DOMAINS or type(max_pages) is not int or not 1 <= max_pages <= 250:
+            raise PublicVisibilityError("Invalid backlink review budget")
+        params = {"action": "query", "format": "json", "formatversion": "2",
+                  "list": "backlinks", "bltitle": title, "blnamespace": "0", "bllimit": "50"}
+        continuation = {}
+        cursors = set()
+        titles, pageids = set(), set()
+        while True:
+            url = "https://" + PUBLIC_DOMAINS[language] + "/w/api.php?" + urlencode({**params, **continuation})
+            try:
+                result = json.loads(self._read(language, url).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise PublicUnavailable("Invalid public backlink response") from exc
+            query = result.get("query") if isinstance(result, dict) else None
+            if not isinstance(query, dict) or not isinstance(query.get("backlinks"), list):
+                raise PublicUnavailable("Incomplete public backlink inventory")
+            for row in query["backlinks"]:
+                if (not isinstance(row, dict) or row.get("ns") != 0
+                        or type(row.get("pageid")) is not int or row["pageid"] <= 0
+                        or not isinstance(row.get("title"), str) or not row["title"]
+                        or row["pageid"] in pageids or row["title"] in titles):
+                    raise PublicUnavailable("Ambiguous public backlink inventory")
+                pageids.add(row["pageid"])
+                titles.add(row["title"])
+                if len(titles) > max_pages:
+                    raise PublicUnavailable("Backlink review budget exceeded")
+            if "continue" not in result:
+                return sorted(titles)
+            continuation = result["continue"]
+            if (not isinstance(continuation, dict) or set(continuation) != {"continue", "blcontinue"}
+                    or not all(isinstance(value, str) and value for value in continuation.values())):
+                raise PublicUnavailable("Invalid backlink continuation")
+            cursor = tuple(sorted(continuation.items()))
+            if cursor in cursors or len(titles) >= max_pages or len(cursors) >= max_pages:
+                raise PublicUnavailable("Incomplete or oversized backlink inventory")
+            cursors.add(cursor)
 
     def revision_metadata(self, language: str, titles: list[str]) -> dict[str, dict[str, Any]]:
         """Read current identity and main-slot hash without downloading wikitext."""
@@ -449,6 +493,7 @@ def _expected_pages(
     english_plan: Mapping[str, Any], french_plan: Mapping[str, Any],
     late_reuse: Mapping[str, Any] | None,
     declared_reuse: Mapping[str, Mapping[str, str]] | None = None,
+    *, standalone: bool = False,
 ) -> tuple[list[dict[str, str]], dict[str, dict[str, str]]]:
     english: dict[str, dict[str, str]] = {}
     for action in english_plan.get("actions") or []:
@@ -503,7 +548,18 @@ def _expected_pages(
             "expected_sha256": reused["english_sha256"], "operation": "reused_existing",
             "reused_sha256": "",
         }
-    if not english or len([x for x in english.values() if x["page_type"] == "debate"]) != 1:
+        if "english_revision_id" in reused:
+            revision = reused["english_revision_id"]
+            digest = reused.get("english_sha256")
+            if (type(revision) is not int or revision <= 0 or not isinstance(digest, str)
+                    or not re.fullmatch(r"[a-f0-9]{64}", digest)):
+                raise PublicVisibilityError("Identité de réutilisation anglaise non attestée")
+            english[page_id]["expected_revision_id"] = revision
+    if standalone:
+        if (not english or late_reuse or any(row["page_type"] != "argument"
+                                            for row in [*english.values(), *french.values()])):
+            raise PublicVisibilityError("La publication autonome exige des pages Argument seules")
+    elif not english or len([x for x in english.values() if x["page_type"] == "debate"]) != 1:
         raise PublicVisibilityError("Débat anglais unique absent du plan")
     if set(english) != set(french):
         raise PublicVisibilityError("Chaque page anglaise doit avoir exactement une page française correspondante")
@@ -525,10 +581,15 @@ def verify_public_visibility(
     declared_reuse: Mapping[str, Mapping[str, str]] | None = None,
     manifest_sha256: str = "",
     checkpoint_path: Path | None = None,
+    english_only: bool = False,
+    standalone: bool = False,
 ) -> dict[str, Any]:
     """Perform fresh independent observations; never infer visibility from writes."""
+    if english_only and checkpoint_path is not None:
+        raise PublicVisibilityError("La vérification avant les liens français doit être fraîche, sans cache")
     client = client if client is not None else AnonymousMediaWiki()
-    english, french = _expected_pages(english_plan, french_plan, late_reuse, declared_reuse)
+    english, french = _expected_pages(english_plan, french_plan, late_reuse, declared_reuse,
+                                      standalone=standalone)
     checkpoint = _VisibilityCheckpoint(checkpoint_path, {
         "debate_id": debate_id, "work_id": work_id, "manifest_sha256": manifest_sha256,
         "english_plan_sha256": english_plan.get("plan_sha256"),
@@ -536,7 +597,7 @@ def verify_public_visibility(
         "expected_pages_sha256": _sha_object({"english": english, "french": french}),
     }, {"en": {row["page_id"]: row["title"] for row in english},
         "fr": {key: row["title"] for key, row in french.items()}})
-    debate = next(row for row in english if row["page_type"] == "debate")
+    debate = next((row for row in english if row["page_type"] == "debate"), None)
     report: dict[str, Any] = {
         "schema": REPORT_SCHEMA,
         "debate_id": debate_id, "work_id": work_id,
@@ -545,17 +606,23 @@ def verify_public_visibility(
         "english_plan_sha256": english_plan.get("plan_sha256"),
         "french_plan_sha256": french_plan.get("plan_sha256"),
         "manifest_sha256": manifest_sha256,
-        "public_debate_url": _public_url("en", debate["title"]),
+        "public_debate_url": _public_url("en", debate["title"]) if debate else None,
         "public_debate_verified": False,
+        **({"publication_scope": "standalone",
+            "public_argument_urls": [_public_url("en", row["title"]) for row in english]}
+           if standalone else {}),
         "english_pages_expected": len(english),
         "english_pages_checked": 0,
         "english_pages_verified": 0,
-        "french_links_expected": len(english),
+        "french_links_expected": 0 if english_only else len(english),
         "french_links_checked": 0,
         "french_links_verified": 0,
         "issues": [],
         "remote_writes": 0,
     }
+    if english_only:
+        report["phase"] = "english_before_french"
+        report["bilingual_publication_verified"] = False
     issues: list[dict[str, str]] = report["issues"]
     concrete_error = False
     unavailable = False
@@ -592,7 +659,7 @@ def verify_public_visibility(
         if visible is None:
             en_verified.add(row["page_id"])
             report["english_pages_verified"] += 1
-            if row["page_id"] == debate["page_id"]:
+            if debate is not None and row["page_id"] == debate["page_id"]:
                 report["public_debate_verified"] = True
             continue
         if visible.get("unavailable"):
@@ -606,7 +673,16 @@ def verify_public_visibility(
         ):
             record("english_page", row, "Titre anglais redirigé au lieu de contenir la page prévue", missing=True)
             continue
-        if not _main_template_present(visible["text"], row["page_type"], "en"):
+        if (english_only or "expected_revision_id" in row) and (
+            visible.get("canonical_title") != title or type(visible.get("revision_id")) is not int
+            or visible["revision_id"] <= 0 or visible.get("redirect") is not False
+        ):
+            record("english_page", row, "Identité publique anglaise non conforme", missing=True)
+            continue
+        if "expected_revision_id" in row and visible["revision_id"] != row["expected_revision_id"]:
+            record("english_page", row, "Révision de réutilisation anglaise modifiée", missing=True)
+            continue
+        if not isinstance(visible.get("text"), str) or not _main_template_present(visible["text"], row["page_type"], "en"):
             record("english_page", row, "Contenu public inattendu ou modèle principal absent", missing=True)
             continue
         actual_sha = _sha_text(visible["text"])
@@ -627,8 +703,18 @@ def verify_public_visibility(
         checkpoint.record("en", row, visible)
         en_verified.add(row["page_id"])
         report["english_pages_verified"] += 1
-        if row["page_id"] == debate["page_id"]:
+        if debate is not None and row["page_id"] == debate["page_id"]:
             report["public_debate_verified"] = True
+
+    # This gate intentionally does not read, expect or assert French links:
+    # the caller has not yet written them.
+    if english_only:
+        report["status"] = (PARTIAL if concrete_error else UNCONFIRMED if unavailable
+                            or len(en_verified) != len(english)
+                            or (not standalone and not report["public_debate_verified"])
+                            else ENGLISH_VERIFIED)
+        report["report_sha256"] = _sha_object(report)
+        return report
 
     english_by_id = {row["page_id"]: row for row in english}
     for fr, observed in public_pages("fr", [french[row["page_id"]] for row in english]):
@@ -679,14 +765,14 @@ def verify_public_visibility(
             if key not in en_verified or not _fresh_observation(checkpoint.observations["fr"].get(key), fr["title"], now):
                 report["french_links_verified"] -= 1
                 record("french_link", fr, "Observation publique périmée, à relire", missing=False)
-        report["public_debate_verified"] = debate["page_id"] in en_verified
+        report["public_debate_verified"] = debate is not None and debate["page_id"] in en_verified
 
     if concrete_error:
         report["status"] = PARTIAL
     elif unavailable:
         report["status"] = UNCONFIRMED
     else:
-        if (not report["public_debate_verified"]
+        if ((not standalone and not report["public_debate_verified"])
                 or report["english_pages_verified"] != report["english_pages_expected"]
                 or report["french_links_verified"] != report["french_links_expected"]):
             report["status"] = UNCONFIRMED
@@ -708,13 +794,30 @@ def check_or_record(
     manifest_sha256: str = "",
     client: Any = None,
     report_filename: str = "public-visibility-report.json",
+    selected_safety_plan: Mapping[str, Any] | None = None,
+    english_only: bool = False,
 ) -> dict[str, Any]:
     """Always write the full report, including failures, before returning."""
-    if report_filename not in {"public-visibility-report.json", "public-visibility-recheck.json"}:
+    allowed_reports = {"public-visibility-report.json", "public-visibility-recheck.json"}
+    if english_only:
+        allowed_reports = {"public-english-before-french.json"}
+    if report_filename not in allowed_reports:
         raise PublicVisibilityError("Nom de rapport non autorisé")
     declared_reuse = {}
+    selected = None
+    if release_copy is not None and (release_copy / "manifest.json").is_file():
+        from wikidebia_translation_scope import publication_population
+        selected = publication_population(release_copy, load_json(release_copy / "manifest.json"))
+    if selected is not None:
+        from wikidebia_selected_publication import verify_selected_pair
+        if selected_safety_plan is None or late_reuse is not None:
+            raise PublicVisibilityError("La vérification sélective exige le plan de sécurité et interdit l’élagage tardif")
+        declared_reuse = verify_selected_pair(release_copy, selected, selected_safety_plan,
+                                             english_plan, french_plan)
+    elif selected_safety_plan is not None:
+        raise PublicVisibilityError("Plan de sécurité sélectif sans périmètre correspondant")
     registry_path = release_copy / "data/registre_debat.json" if release_copy is not None else None
-    if registry_path is not None and registry_path.is_file():
+    if selected is None and registry_path is not None and registry_path.is_file():
         from wikidebia_render import _reuses_existing_english_page
 
         registry = load_json(registry_path, "registre de release")
@@ -727,10 +830,10 @@ def check_or_record(
                 "french_title": node["fr"]["canonical_title"],
                 "english_sha256": str(wiki.get("remote_sha256") or ""),
             }
-    checkpoint = state_dir / (CHECKPOINT_FILENAME if report_filename == "public-visibility-report.json"
+    checkpoint = None if english_only else state_dir / (CHECKPOINT_FILENAME if report_filename == "public-visibility-report.json"
                               else "public-visibility-recheck-checkpoint.json")
     report_path = state_dir / report_filename
-    if report_path.is_file():
+    if checkpoint is not None and report_path.is_file():
         try:
             previous = load_json(report_path, "rapport public précédent")
         except CorpusBuildError:
@@ -740,7 +843,8 @@ def check_or_record(
     report = verify_public_visibility(
         debate_id, work_id, english_plan, french_plan, late_reuse=late_reuse,
         manifest_sha256=manifest_sha256, client=client, declared_reuse=declared_reuse,
-        checkpoint_path=checkpoint,
+        checkpoint_path=checkpoint, english_only=english_only,
+        standalone=selected is not None and debate_id not in selected["publication_ids"]["en"],
     )
     write_json(report_path, report)
     return report

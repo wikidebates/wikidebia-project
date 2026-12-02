@@ -1,8 +1,8 @@
 {
   "requirements_catalog_version": "1.2.58",
-  "generated_date": "2026-08-13",
-  "active_package_revision": "1.2.94",
-  "precedence": "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+  "generated_date": "2026-12-02",
+  "active_package_revision": "1.2.95",
+  "precedence": "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
   "requirements": [
     {
       "id": "GOV-001",
@@ -303,7 +303,7 @@
         "owner decision 2026-08-07 — argument name discovery"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": null
@@ -468,7 +468,7 @@
         "argument prompt"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md",
         "01_normes/schema_graphe_registre_wikidebia.md"
       ],
@@ -1872,16 +1872,18 @@
     {
       "id": "BI-001",
       "domain": "bilingual",
-      "statement": "French and English share identical active identifiers, edges, reuses and logical primary occurrences.",
+      "statement": "French and English share the same locked source identities. Historical full translation preserves the entire active graph; reviewed selective translation instead matches its exact approved English projection, preserving the selected propositions and logical functions. Exclusions never mutate the French source.",
       "disposition": "active",
       "enforcement": "automatic",
       "sources": [
-        "argument prompt"
+        "argument prompt",
+        "owner decision — selective and standalone English translation (#257)"
       ],
       "normative_files": [
-        "01_normes/schema_graphe_registre_wikidebia.md"
+        "01_normes/schema_graphe_registre_wikidebia.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
-      "note": null
+      "note": "Selective and detached scopes: § 3.2."
     },
     {
       "id": "BI-002",
@@ -1931,30 +1933,34 @@
     {
       "id": "BI-005",
       "domain": "bilingual",
-      "statement": "Interlanguage links are present in initial French canonical files even when English pages are created later.",
+      "statement": "French canonical files may include a new interlanguage target only for a locked selected English equivalent; remote additions require public verification of the actual English page. Deferred or excluded pages receive no new link; existing links are preserved.",
       "disposition": "active",
       "enforcement": "automatic",
       "sources": [
-        "user decision"
+        "user decision",
+        "owner decision — selective and standalone English translation (#257)"
       ],
       "normative_files": [
-        "01_normes/workflow_production_wikidebia.md"
+        "01_normes/workflow_production_wikidebia.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
-      "note": null
+      "note": "Selective and detached scopes: § 3.2."
     },
     {
       "id": "BI-006",
       "domain": "bilingual",
-      "statement": "The current workflow uses no interlanguage staging: canonical French files contain the links when the English translation is ready. Legacy staging is retained only for historical format compatibility.",
+      "statement": "The current workflow uses a signed scope-bound bilingual publication or exact link-only transaction. French link additions follow public English verification. Historical staging is not a substitute for these proofs.",
       "disposition": "active",
       "enforcement": "automatic",
       "sources": [
-        "audit correction"
+        "audit correction",
+        "owner decision — selective and standalone English translation (#257)"
       ],
       "normative_files": [
-        "01_normes/workflow_production_wikidebia.md"
+        "01_normes/workflow_production_wikidebia.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
-      "note": null
+      "note": "Selective and detached scopes: § 3.2."
     },
     {
       "id": "BI-007",
@@ -2194,7 +2200,7 @@
         "workflow correction"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -3060,7 +3066,7 @@
         "debate prompt"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/cahier_des_charges_consolide_wikidebia.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
@@ -3403,17 +3409,19 @@
     {
       "id": "FIL-011",
       "domain": "files",
-      "statement": "Graph, page and aggregate outputs contain no ellipses or omitted branches; all mandatory artifacts are complete.",
+      "statement": "Graph, page and aggregate outputs contain no ellipses or unrecorded omissions. The French source is complete; English outputs cover the complete approved target projection or detached requested population, never claiming exhaustive debate coverage for a partial scope.",
       "disposition": "active",
       "enforcement": "automatic+prompt",
       "sources": [
         "graph prompt",
-        "debate prompt"
+        "debate prompt",
+        "owner decision — selective and standalone English translation (#257)"
       ],
       "normative_files": [
-        "01_normes/cahier_des_charges_consolide_wikidebia.md"
+        "01_normes/cahier_des_charges_consolide_wikidebia.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
-      "note": null
+      "note": "Selective and detached scopes: § 3.2."
     },
     {
       "id": "FIL-012",
@@ -3762,7 +3770,7 @@
         "owner decision 2026-11-24"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/schema_graphe_registre_wikidebia.md"
       ],
       "note": "Corpus-specific historical decisions remain only in archived provenance documents and in the corpus packages concerned. Owner decision 2026-11-24: page creation-date fields retired; documentary dates and technical timestamps unaffected."
@@ -4069,7 +4077,7 @@
       ],
       "normative_files": [
         "01_normes/history/WIKIDEBIA_NORME_CONSOLIDEE_1.1.9.md",
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "Reporting-voice signals are review candidates, not automatic errors."
     },
@@ -4086,7 +4094,7 @@
       "normative_files": [
         "01_normes/history/WIKIDEBIA_NORME_CONSOLIDEE_1.1.9.md",
         "01_normes/workflow_production_wikidebia.md",
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -4175,7 +4183,7 @@
         "owner clarification 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -4189,7 +4197,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -4203,7 +4211,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -4217,7 +4225,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -4231,7 +4239,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -4245,7 +4253,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -4259,7 +4267,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -4273,7 +4281,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -4287,7 +4295,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -4301,7 +4309,7 @@
         "delivery audit 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -4315,7 +4323,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -4330,7 +4338,7 @@
         "delivery audit 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -4345,7 +4353,7 @@
         "delivery audit 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": null
@@ -4360,7 +4368,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": null
@@ -4375,7 +4383,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": null
@@ -4390,7 +4398,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": null
@@ -4405,7 +4413,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -4419,7 +4427,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -4434,7 +4442,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": null
@@ -4449,7 +4457,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -4463,7 +4471,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -4492,7 +4500,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -4506,7 +4514,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -4520,7 +4528,7 @@
         "owner decision 2026-07-28"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -4534,7 +4542,7 @@
         "owner decision 2026-07-29"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": null
@@ -4549,7 +4557,7 @@
         "owner decision 2026-07-29"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": null
@@ -4564,7 +4572,7 @@
         "owner decision 2026-07-29"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": null
@@ -4579,7 +4587,7 @@
         "owner decision 2026-07-29"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": null
@@ -4594,7 +4602,7 @@
         "owner decision 2026-07-29"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": null
@@ -4609,7 +4617,7 @@
         "owner decision 2026-07-29"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": null
@@ -4624,7 +4632,7 @@
         "owner decision 2026-07-29"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -4638,7 +4646,7 @@
         "owner decision 2026-07-29"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -4653,7 +4661,7 @@
         "owner decision 2026-11-24"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/structures_mediawiki_wikidebia.md"
       ],
       "note": "Bare years remain valid when only the year is known. Owner decision 2026-11-24: page creation-date fields retired; documentary dates and technical timestamps unaffected."
@@ -4668,7 +4676,7 @@
         "owner correction 2026-07-30"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/structures_mediawiki_wikidebia.md"
       ],
       "note": "Named references are permitted when their first definition contains direct textual wikicode; self-closing reuse remains allowed."
@@ -4684,7 +4692,7 @@
         "owner decision 2026-08-06 — documentation, introduction and displayed titles"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": "Active wording reconciled with sections 7.1 and 8.1 of the consolidated norm. Historical snapshots and changelogs are unchanged; no new editorial rule is introduced."
@@ -4699,7 +4707,7 @@
         "owner decision 2026-07-30"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": "The ledger records null when no common acronym applies."
@@ -4714,7 +4722,7 @@
         "owner decision 2026-07-30"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/structures_mediawiki_wikidebia.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
@@ -4730,7 +4738,7 @@
         "owner decision 2026-07-30"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -4745,7 +4753,7 @@
         "owner decision 2026-07-30"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -4760,7 +4768,7 @@
         "owner decision 2026-07-30"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -4775,7 +4783,7 @@
         "owner decision 2026-07-30"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/cahier_des_charges_consolide_wikidebia.md"
       ],
       "note": null
@@ -4790,7 +4798,7 @@
         "owner decision 2026-07-30"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/cahier_des_charges_consolide_wikidebia.md"
       ],
       "note": null
@@ -4805,7 +4813,7 @@
         "owner decision 2026-07-30"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -4820,7 +4828,7 @@
         "owner decision 2026-07-30"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -4835,7 +4843,7 @@
         "owner decision 2026-07-30"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -4850,7 +4858,7 @@
         "owner decision 2026-07-30"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/cahier_des_charges_consolide_wikidebia.md"
       ],
       "note": null
@@ -4865,7 +4873,7 @@
         "owner correction 2026-07-31"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -4880,7 +4888,7 @@
         "owner specification 2026-07-31 — published corpus reprise"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/schema_graphe_registre_wikidebia.md"
       ],
       "note": null
@@ -4895,7 +4903,7 @@
         "owner specification 2026-07-31 — published corpus reprise"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -4910,7 +4918,7 @@
         "owner specification 2026-07-31 — published corpus reprise"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -4925,7 +4933,7 @@
         "owner specification 2026-07-31 — published corpus reprise"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/cahier_des_charges_consolide_wikidebia.md"
       ],
       "note": null
@@ -4940,7 +4948,7 @@
         "owner specification 2026-07-31 — published corpus reprise"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -4955,7 +4963,7 @@
         "owner specification 2026-07-31 — published corpus reprise"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/cahier_des_charges_consolide_wikidebia.md"
       ],
       "note": null
@@ -4970,7 +4978,7 @@
         "owner specification 2026-07-31 — published corpus reprise"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/structures_mediawiki_wikidebia.md"
       ],
       "note": null
@@ -4985,7 +4993,7 @@
         "owner specification 2026-07-31 — published corpus reprise"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/schema_graphe_registre_wikidebia.md"
       ],
       "note": null
@@ -5000,7 +5008,7 @@
         "owner specification 2026-07-31 — published corpus reprise"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/schema_graphe_registre_wikidebia.md"
       ],
       "note": null
@@ -5015,7 +5023,7 @@
         "owner specification 2026-07-31 — published corpus reprise"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -5030,7 +5038,7 @@
         "owner specification 2026-07-31 — published corpus reprise"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -5045,7 +5053,7 @@
         "owner specification 2026-07-31 — published corpus reprise"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -5060,7 +5068,7 @@
         "owner specification 2026-07-31 — published corpus reprise"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/cahier_des_charges_consolide_wikidebia.md"
       ],
       "note": null
@@ -5075,7 +5083,7 @@
         "owner specification 2026-07-31 — published corpus reprise"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -5090,7 +5098,7 @@
         "owner specification 2026-07-31 — published corpus reprise"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/cahier_des_charges_consolide_wikidebia.md"
       ],
       "note": null
@@ -5105,7 +5113,7 @@
         "owner specification 2026-07-31 — published corpus reprise"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/schema_graphe_registre_wikidebia.md"
       ],
       "note": null
@@ -5120,7 +5128,7 @@
         "owner specification 2026-07-31 — published corpus reprise"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/cahier_des_charges_consolide_wikidebia.md"
       ],
       "note": null
@@ -5135,7 +5143,7 @@
         "owner decision 2026-08-01"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": null
@@ -5151,7 +5159,7 @@
         "owner decision 2026-08-07"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/structures_mediawiki_wikidebia.md"
       ],
       "note": "FR→EN translation is the explicit exception to the ordinary new-page omission rule."
@@ -5167,7 +5175,7 @@
         "owner decision 2026-11-30 — author list and impersonal argument summary"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": null
@@ -5182,7 +5190,7 @@
         "owner decision 2026-08-01"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -5198,7 +5206,7 @@
         "owner decision 2026-11-30 — author list and impersonal argument summary"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/structures_mediawiki_wikidebia.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
@@ -5214,7 +5222,7 @@
         "owner decision 2026-08-01 — displayed-title intelligibility"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md",
         "01_normes/schema_graphe_registre_wikidebia.md"
       ],
@@ -5230,7 +5238,7 @@
         "owner decision 2026-08-01 — displayed-title concision"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md",
         "01_normes/schema_graphe_registre_wikidebia.md"
       ],
@@ -5247,7 +5255,7 @@
         "owner clarification 2026-10-20 — generation rules do not rewrite translated or existing displayed titles"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": "Implemented by WDV-EDT-021 in validator 0.4.21."
@@ -5262,7 +5270,7 @@
         "owner decision 2026-08-01 — graph placement"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/schema_graphe_registre_wikidebia.md"
       ]
     },
@@ -5276,7 +5284,7 @@
         "owner decision 2026-08-01 — displayed-title concision"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": "Implemented by WDV-EDT-001 and WDV-EDT-012 in validator 0.4.24."
@@ -5291,7 +5299,7 @@
         "owner decision 2026-08-01 — graph placement"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md",
         "01_normes/schema_graphe_registre_wikidebia.md"
       ]
@@ -5306,7 +5314,7 @@
         "owner decision 2026-08-01 — graph placement"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
@@ -5321,7 +5329,7 @@
         "owner decision 2026-08-01 — graph placement"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/schema_graphe_registre_wikidebia.md"
       ]
     },
@@ -5335,7 +5343,7 @@
         "owner decision 2026-08-02 — debate subject labels"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": null
@@ -5350,7 +5358,7 @@
         "owner decision 2026-08-02 — complete-topic capitalization"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/structures_mediawiki_wikidebia.md"
       ],
       "note": null
@@ -5365,7 +5373,7 @@
         "owner decision 2026-08-02 — documentary metadata"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md",
         "01_normes/structures_mediawiki_wikidebia.md"
       ],
@@ -5381,7 +5389,7 @@
         "owner decision 2026-08-12 — individualized edit summaries for validated corpus updates"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": "Historical signed plans without the page-specific summary contract remain readable for compatibility."
@@ -5396,7 +5404,7 @@
         "owner decision 2026-08-02 — one-file upgrade regression"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -5411,7 +5419,7 @@
         "owner decision 2026-08-02"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": "Uses WDV-EDT-018 and WDV-DOC-004."
@@ -5426,7 +5434,7 @@
         "owner decision 2026-08-02 — Wikipedia hover links"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": null
@@ -5441,7 +5449,7 @@
         "owner decision 2026-08-02 — Wikipedia hover links"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md",
         "01_normes/structures_mediawiki_wikidebia.md"
       ],
@@ -5457,7 +5465,7 @@
         "owner decision 2026-08-02 — Wikipedia hover links"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md",
         "01_normes/structures_mediawiki_wikidebia.md"
       ],
@@ -5473,7 +5481,7 @@
         "owner decision 2026-08-02 — Wikipedia hover links"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/structures_mediawiki_wikidebia.md"
       ],
       "note": null
@@ -5488,7 +5496,7 @@
         "owner decision 2026-08-02 — Wikipedia hover links"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -5503,7 +5511,7 @@
         "owner decision 2026-08-02 — Wikipedia hover links"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": "Implemented by WDV-MWK-020 and WDV-EDT-013/017 in validator 0.4.26."
@@ -5518,7 +5526,7 @@
         "owner decision 2026-08-02 — safe remote update execution"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -5533,7 +5541,7 @@
         "owner decision 2026-08-02 — safe remote update execution"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -5547,7 +5555,7 @@
         "owner decision 2026-08-02 — safe remote update execution"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": "Enforced independently by the manager and signed-plan executor."
@@ -5562,7 +5570,7 @@
         "owner decision 2026-08-02 — safe remote update execution"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": "The attestation is blocked by any divergence after planning."
@@ -5577,7 +5585,7 @@
         "owner decision 2026-08-02 — safe remote update execution"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -5592,7 +5600,7 @@
         "owner decision 2026-08-02 — safe remote update execution"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -5607,7 +5615,7 @@
         "owner decision 2026-08-02 — safe remote update execution"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": "Implemented by kit 2.2.13 tests and release integrity checks; 1.2.26 supersedes the all-skip detail of 1.2.25."
@@ -5622,7 +5630,7 @@
         "owner decision 2026-08-02 — no-change attestation and deferred scopes"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -5637,7 +5645,7 @@
         "owner decision 2026-08-02 — no-change attestation and deferred scopes"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -5652,7 +5660,7 @@
         "owner decision 2026-08-02 — no-change attestation and deferred scopes"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -5667,7 +5675,7 @@
         "owner decision 2026-08-02 — no-change attestation and deferred scopes"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -5682,7 +5690,7 @@
         "owner decision 2026-08-02 — no-change attestation and deferred scopes"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -5697,7 +5705,7 @@
         "owner decision 2026-08-02 — no-change attestation and deferred scopes"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": "Implemented by kit 2.2.13 regression tests."
@@ -5712,23 +5720,24 @@
         "owner decision 2026-08-03 — bilingual rendering and interlanguage links"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "Implemented by kit 2.10.0."
     },
     {
       "id": "RND-002",
       "domain": "rendering",
-      "statement": "French pages require exactly one interlanguage link only when English translation is ready or published; deferred French pages omit it.",
+      "statement": "Render new French interlanguage links only for the exact selected English equivalents; publish the additions only after public English verification. Excluded and deferred pages receive no new link, and existing links are preserved.",
       "disposition": "modified",
       "enforcement": "validator WDV-MWK controls+tests",
       "sources": [
-        "owner decision 2026-08-03 — bilingual rendering and interlanguage links"
+        "owner decision 2026-08-03 — bilingual rendering and interlanguage links",
+        "owner decision — selective and standalone English translation (#257)"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
-      "note": "The unconditional immediate-link rule is replaced by norm 1.2.34."
+      "note": "The unconditional immediate-link rule is replaced by norm 1.2.34. Selective and detached scopes: § 3.2."
     },
     {
       "id": "RND-003",
@@ -5743,7 +5752,7 @@
         "owner decision 2026-11-29 — canonical Citation warning"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "English names remain mandatory: citation→quote, auteurs→authors, ouvrage→work, numéro→issue, localisation→location, édition→publisher, lieu→place, lien→link, avertissements→warnings."
     },
@@ -5758,7 +5767,7 @@
         "owner decision 2026-11-26 — prepared and integrated published citation recovery"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "Duplicate warning insertion and unsupported removal of historical warnings are forbidden."
     },
@@ -5772,7 +5781,7 @@
         "owner decision 2026-08-04 — complete localization of English wikicode"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/structures_mediawiki_wikidebia.md"
       ],
       "note": "French templates or parameter names in English introduction, summaries, relations, references or quotes are blocking."
@@ -5797,7 +5806,7 @@
         "owner decision 2026-08-04 — keyword capitalization"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "Examples: revenu is lowercase; Dieu and ONU retain canonical capitals."
     },
@@ -5811,7 +5820,7 @@
         "owner decision 2026-08-05"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": "Context-only or objection-only material does not qualify as an Argument reference."
@@ -5826,7 +5835,7 @@
         "owner decision 2026-08-05 — deferred English translation"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": null
@@ -5841,7 +5850,7 @@
         "owner decision 2026-08-05 — deferred English translation"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": null
@@ -5856,7 +5865,7 @@
         "owner decision 2026-08-05 — deferred English translation"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/schema_graphe_registre_wikidebia.md"
       ],
       "note": null
@@ -5872,7 +5881,7 @@
         "owner decision 2026-11-24"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": "Owner decision 2026-11-24: page creation-date fields retired; documentary dates and technical timestamps unaffected."
@@ -5887,7 +5896,7 @@
         "owner decision 2026-08-05 — deferred English translation"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": "Absence of the explicit declaration remains strict."
@@ -5903,7 +5912,7 @@
         "owner decision 2026-11-24"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/schema_graphe_registre_wikidebia.md"
       ],
       "note": "Owner decision 2026-11-24: page creation-date fields retired; documentary dates and technical timestamps unaffected."
@@ -5918,7 +5927,7 @@
         "owner decision 2026-08-05"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "note": "Remplacé par la révision 1.2.42 : aucune proportion minimale de titres affichés distincts n’est exigée."
@@ -5933,7 +5942,7 @@
         "owner decision 2026-08-05 — atomic keywords and summary originality"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "Lexicalized expressions remain possible only through a page-specific controlled-vocabulary exception."
     },
@@ -5948,7 +5957,7 @@
         "owner decision 2026-08-06 — semantic keyword decomposition"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "“lois de la nature” is a compliant example when the exception is documented."
     },
@@ -5963,7 +5972,7 @@
         "owner decision 2026-08-06 — semantic keyword decomposition"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -5978,7 +5987,7 @@
         "owner decision 2026-08-06 — semantic keyword decomposition"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -5993,7 +6002,7 @@
         "owner decision 2026-08-06 — semantic keyword decomposition"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -6007,7 +6016,7 @@
         "owner decision 2026-08-06 — semantic keyword decomposition"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "‘psychologie religieuse’ becomes ‘psychologie’ and ‘religion’, while ‘argument d'autorité’ remains a lexicalized atomic category."
     },
@@ -6021,7 +6030,7 @@
         "owner decision 2026-08-06 — historical content preservation"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -6035,7 +6044,7 @@
         "owner decision 2026-08-06 — historical content preservation"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -6049,7 +6058,7 @@
         "owner decision 2026-08-06 — documentation, introduction and displayed titles"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "Aucun quota minimal ne s’applique à un paramètre documentaire individuel."
     },
@@ -6063,7 +6072,7 @@
         "owner decision 2026-08-06 — documentation, introduction and displayed titles"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -6077,7 +6086,7 @@
         "owner decision 2026-08-06 — documentation, introduction and displayed titles"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "Remplacé par EDT-061 et la révision 1.2.43 : la rubrique d’enjeux est obligatoire, mais doit rester concrète et non redondante."
     },
@@ -6091,7 +6100,7 @@
         "owner decision 2026-08-06 — documentation, introduction and displayed titles"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -6105,7 +6114,7 @@
         "owner decision 2026-08-06 — documentation, introduction and displayed titles"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -6119,7 +6128,7 @@
         "owner decision 2026-08-06 — mandatory stakes subsection"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "La présence du titre est automatique; la concrétisation et la non-redondance sont attestées dans la revue."
     },
@@ -6133,7 +6142,7 @@
         "owner decision 2026-08-06 — reference-note punctuation"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "La ponctuation de la phrase principale est placée après l’appel de note."
     },
@@ -6147,7 +6156,7 @@
         "owner decision 2026-08-06 — local consistency of Wikipedia hover links"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "La règle porte sur la cohérence locale, sans quota global de liens."
     },
@@ -6161,7 +6170,7 @@
         "owner decision 2026-08-06 — local consistency of Wikipedia hover links"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -6175,7 +6184,7 @@
         "owner decision 2026-08-06 — exhaustive review of complex notions in introductions"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "Cette exigence remplace le mécanisme principal fondé sur les seuls groupes de notions voisines."
     },
@@ -6189,7 +6198,7 @@
         "owner decision 2026-08-06 — exhaustive review of complex notions in introductions"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -6203,7 +6212,7 @@
         "owner decision 2026-08-07 — distinguish creation from modification and preserve existing parameters"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "Une suppression exige une décision explicite page/paramètre ou une exception spécialisée."
     },
@@ -6217,7 +6226,7 @@
         "owner decision 2026-08-07 — preserve warnings and existing metadata"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -6231,7 +6240,7 @@
         "owner decision 2026-08-07 — no silent parameter deletion"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -6245,7 +6254,7 @@
         "owner decision 2026-08-07 — argument name discovery"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
       "validator_controls": [
@@ -6306,7 +6315,7 @@
         "owner decision 2026-11-26 — prepared and integrated published citation recovery"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6319,7 +6328,7 @@
         "user decision"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": "Introduit en 1.2.54."
@@ -6334,7 +6343,7 @@
         "user decision"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "Les valeurs existantes restent acceptées pour la reproductibilité."
     },
@@ -6348,7 +6357,7 @@
         "user decision"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "La compatibilité technique ne réduit pas les normes éditoriales courantes."
     },
@@ -6362,7 +6371,7 @@
         "owner decision 2026-08-07"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md"
       ],
       "note": "Technical remote-publication checks remain separate and may still inspect the target revision."
@@ -6377,7 +6386,7 @@
         "owner decision 2026-08-07"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md"
       ],
       "note": null
@@ -6392,7 +6401,7 @@
         "owner decision 2026-08-07"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md"
       ],
       "note": null
@@ -6407,7 +6416,7 @@
         "owner decision 2026-08-07"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
@@ -6423,7 +6432,7 @@
         "owner decision 2026-08-07"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md",
         "01_normes/profils_rendu_wikidebia.md"
       ],
@@ -6439,7 +6448,7 @@
         "owner decision 2026-08-07"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -6453,7 +6462,7 @@
         "owner decision 2026-08-07"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6466,7 +6475,7 @@
         "owner decision 2026-08-07"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -6480,7 +6489,7 @@
         "owner decision 2026-08-09 — differential translation validation"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "Creation mode remains absolute; translation mode compares target form to the validated source form."
     },
@@ -6494,7 +6503,7 @@
         "owner decision 2026-08-09 — differential translation validation"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6507,7 +6516,7 @@
         "translation audit lessons 2026-08-09"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6520,7 +6529,7 @@
         "translation audit lessons 2026-08-09"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6533,7 +6542,7 @@
         "owner clarification 2026-08-09"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6546,7 +6555,7 @@
         "translation audit lessons 2026-08-09"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6560,7 +6569,7 @@
         "owner decision 2026-11-26 — prepared and integrated published citation recovery"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6573,7 +6582,7 @@
         "owner decision 2026-08-09"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6586,7 +6595,7 @@
         "translation audit lessons 2026-08-09"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6599,7 +6608,7 @@
         "translation audit lessons 2026-08-09"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6612,7 +6621,7 @@
         "translation audit lessons 2026-08-09"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6625,7 +6634,7 @@
         "translation audit lessons 2026-08-09"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6638,7 +6647,7 @@
         "Correctif du 9 août 2026 — extension de la validation différentielle"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6651,7 +6660,7 @@
         "Correctif du 9 août 2026 — extension de la validation différentielle"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6664,7 +6673,7 @@
         "Correctif du 9 août 2026 — extension de la validation différentielle"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6677,7 +6686,7 @@
         "Correctif du 9 août 2026 — extension de la validation différentielle"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6690,7 +6699,7 @@
         "Correctif du 9 août 2026 — extension de la validation différentielle"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6703,7 +6712,7 @@
         "Décision du 9 août 2026 — registre documentaire global, statuts multicouches et moteur sémantique"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6716,7 +6725,7 @@
         "Décision du 9 août 2026 — registre documentaire global, statuts multicouches et moteur sémantique"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6729,7 +6738,7 @@
         "Décision du 9 août 2026 — registre documentaire global, statuts multicouches et moteur sémantique"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6742,7 +6751,7 @@
         "Décision du 9 août 2026 — registre documentaire global, statuts multicouches et moteur sémantique"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6755,7 +6764,7 @@
         "Décision du 9 août 2026 — registre documentaire global, statuts multicouches et moteur sémantique"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6768,7 +6777,7 @@
         "Décision du 9 août 2026 — registre documentaire global, statuts multicouches et moteur sémantique"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6781,7 +6790,7 @@
         "Décision du 9 août 2026 — provenance de recherche et scellement transactionnel"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6794,7 +6803,7 @@
         "Décision du 9 août 2026 — provenance de recherche et scellement transactionnel"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6807,7 +6816,7 @@
         "Décision du 9 août 2026 — provenance de recherche et scellement transactionnel"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6821,7 +6830,7 @@
         "owner decision 2026-11-26 — prepared and integrated published citation recovery"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6834,7 +6843,7 @@
         "Décision du 9 août 2026 — régressions, portée des noms et revue adaptative"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6847,7 +6856,7 @@
         "Décision du 9 août 2026 — régressions, portée des noms et revue adaptative"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6860,7 +6869,7 @@
         "Décision du 9 août 2026 — régressions, portée des noms et revue adaptative"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6873,7 +6882,7 @@
         "Décision du 9 août 2026 — régressions, portée des noms et revue adaptative"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6886,7 +6895,7 @@
         "owner-approved regression audit 2026-08-09"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "Introduced after differential comparison with the initial 1.2.55 package found missing consolidated-history snapshots."
     },
@@ -6900,7 +6909,7 @@
         "owner-approved regression audit 2026-08-09"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "Prevents schema/version drift hidden by unit-test monkeypatching."
     },
@@ -6914,7 +6923,7 @@
         "owner decision 2026-08-09 — future translation publication conventions"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": "The history link supplements but never replaces the French-page interlanguage link required once English is ready or published."
@@ -6929,7 +6938,7 @@
         "owner decision 2026-08-09 — future translation publication conventions"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "Applies to new interlanguage-link operations and does not rewrite historical summaries."
     },
@@ -6943,7 +6952,7 @@
         "owner decision 2026-08-09 — future translation publication conventions"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": null
     },
@@ -6957,7 +6966,7 @@
         "owner decision 2026-08-10 — English translation creation metadata"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6971,7 +6980,7 @@
         "owner decision 2026-11-24"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "Owner decision 2026-11-24: page creation-date fields retired; documentary dates and technical timestamps unaffected."
     },
@@ -6985,7 +6994,7 @@
         "reconciliation decision 2026-08-10 — translation branch + publication branch"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -6998,7 +7007,7 @@
         "owner decision 2026-08-10 — semantic equivalence and convergence safeguards"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7011,7 +7020,7 @@
         "owner decision 2026-08-10 — semantic equivalence and convergence safeguards"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7024,7 +7033,7 @@
         "owner decision 2026-08-10 — semantic equivalence and convergence safeguards"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7037,7 +7046,7 @@
         "owner decision 2026-08-10 — semantic equivalence and convergence safeguards"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7050,7 +7059,7 @@
         "owner decision 2026-08-10 — semantic equivalence and convergence safeguards"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7063,7 +7072,7 @@
         "owner decision 2026-08-10 — semantic equivalence and convergence safeguards"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7076,7 +7085,7 @@
         "owner decision 2026-08-10 — semantic equivalence and convergence safeguards"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7089,7 +7098,7 @@
         "owner decision 2026-08-10 — semantic equivalence and convergence safeguards"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7102,7 +7111,7 @@
         "owner decision 2026-08-10 — semantic equivalence and convergence safeguards"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7115,7 +7124,7 @@
         "owner decision 2026-08-10 — semantic equivalence and convergence safeguards"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7128,7 +7137,7 @@
         "owner decision 2026-08-10 — semantic regression corpus and idiomatic form review"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7141,7 +7150,7 @@
         "owner decision 2026-08-10 — semantic regression corpus and idiomatic form review"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7154,7 +7163,7 @@
         "owner decision 2026-08-10 — semantic regression corpus and idiomatic form review"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7167,7 +7176,7 @@
         "owner decision 2026-08-10 — semantic regression corpus and idiomatic form review"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7180,7 +7189,7 @@
         "owner decision 2026-08-10 — semantic regression corpus and idiomatic form review"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7193,7 +7202,7 @@
         "owner decision 2026-08-10 — semantic equivalence and convergence safeguards"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7206,7 +7215,7 @@
         "owner decision 2026-08-10 — semantic equivalence and convergence safeguards"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7219,7 +7228,7 @@
         "owner decision 2026-08-10 — template parameter renaming"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/structures_mediawiki_wikidebia.md",
         "01_normes/profils_rendu_wikidebia.md"
       ]
@@ -7234,7 +7243,7 @@
         "owner decision 2026-08-10 — template parameter renaming"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7248,7 +7257,7 @@
         "owner decision 2026-08-11 — ergonomic orchestration of ChatGPT editorial reviews"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7262,7 +7271,7 @@
         "owner decision 2026-08-11 — ergonomic orchestration of ChatGPT editorial reviews"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7276,7 +7285,7 @@
         "owner decision 2026-08-11 — ergonomic orchestration of ChatGPT editorial reviews"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7290,7 +7299,7 @@
         "owner decision 2026-08-11 — ergonomic orchestration of ChatGPT editorial reviews"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7304,7 +7313,7 @@
         "owner decision 2026-08-11 — ergonomic orchestration of ChatGPT editorial reviews"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7318,7 +7327,7 @@
         "owner decision 2026-08-11 — ergonomic orchestration of ChatGPT editorial reviews"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7332,7 +7341,7 @@
         "owner decision 2026-08-11 — ergonomic orchestration of ChatGPT editorial reviews"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7346,7 +7355,7 @@
         "owner decision 2026-08-11 — ergonomic pre-review validation and technical diagnostics"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7360,7 +7369,7 @@
         "owner decision 2026-08-11 — ergonomic pre-review validation and technical diagnostics"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7374,7 +7383,7 @@
         "owner decision 2026-08-11 — ergonomic pre-review validation and technical diagnostics"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7388,7 +7397,7 @@
         "owner decision 2026-08-11 — rejected graph review correction loop"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7402,7 +7411,7 @@
         "owner decision 2026-08-11 — rejected graph review correction loop"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7416,7 +7425,7 @@
         "owner decision 2026-08-11 — rejected graph review correction loop"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7430,7 +7439,7 @@
         "owner decision 2026-08-11 — executable graph review actions"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7444,7 +7453,7 @@
         "owner decision 2026-08-11 — duplicate redirection and summaries"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7458,7 +7467,7 @@
         "owner decision 2026-08-11 — individualized graph edit summaries"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7471,7 +7480,7 @@
         "owner decision 2026-08-11 — one-command reviewed graph execution"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7485,7 +7494,7 @@
         "owner decision 2026-08-11 — safe legacy reviewed ZIP compatibility"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7517,16 +7526,18 @@
     {
       "id": "PUB-050",
       "domain": "publication",
-      "statement": "After French content/classification review is finalized and applied, a second signed French checkpoint publishes only classification/content deltas against the state attested by the graph/title checkpoint; move, redirect and delete are forbidden, and an attested receipt is required before English translation.",
+      "statement": "For a debate Work, the second signed French content checkpoint publishes only classification/content deltas against the attested first checkpoint; move, redirect and delete are forbidden, and normalization proof precedes English scope review. A detached request for existing public arguments uses exact reviewed source revisions and preservation evidence, never fictitious French checkpoints.",
       "disposition": "active",
       "enforcement": "kit+tests",
       "sources": [
-        "owner decision 2026-08-12 — publish validated French corrections before English translation"
+        "owner decision 2026-08-12 — publish validated French corrections before English translation",
+        "owner decision — selective and standalone English translation (#257)"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
-      ]
+      ],
+      "note": "Selective and detached scopes: § 3.2."
     },
     {
       "id": "GOV-015",
@@ -7538,7 +7549,7 @@
         "owner decision 2026-08-12 — incoming review UX"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7552,7 +7563,7 @@
         "owner decision 2026-08-12 — sources_working early validation"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7565,7 +7576,7 @@
         "owner decision 2026-08-12 — two French publication checkpoints before translation"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7579,7 +7590,7 @@
         "owner decision 2026-08-12 — explicit consent for historical text changes"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md",
         "01_normes/profils_rendu_wikidebia.md"
       ]
@@ -7594,7 +7605,7 @@
         "owner decision 2026-08-12 — explicit consent for historical text changes"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7608,7 +7619,7 @@
         "owner decision 2026-08-12 — explicit consent for historical text changes"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7621,7 +7632,7 @@
         "owner decision 2026-08-12 — explicit consent for historical text changes"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7635,7 +7646,7 @@
         "owner decision 2026-08-12 — explicit consent for historical text changes"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7649,7 +7660,7 @@
         "owner decision 2026-08-12 — explicit consent for historical text changes"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7663,7 +7674,7 @@
         "owner decision 2026-08-12 — explicit consent for historical text changes"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7677,7 +7688,7 @@
         "owner decision 2026-08-12 — explicit consent for historical text changes"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7691,7 +7702,7 @@
         "owner decision 2026-08-12 — selected final value after historical-text authorization"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7705,7 +7716,7 @@
         "owner decision 2026-08-12 — selected final value after historical-text authorization"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7719,7 +7730,7 @@
         "owner decision 2026-08-12 — selected final value after historical-text authorization"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7733,7 +7744,7 @@
         "owner decision 2026-08-12 — source-provenance-aware translation and historical classification"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
@@ -7748,7 +7759,7 @@
         "owner decision 2026-08-12 — source-provenance-aware translation"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ]
     },
@@ -7762,7 +7773,7 @@
         "owner decision 2026-08-12 — differential source provenance"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ]
     },
     {
@@ -7775,7 +7786,7 @@
         "owner decision 2026-11-26 — prepared and integrated published citation recovery"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": "A shared Argument page is one page; the FR/EN pair is not a duplicate. A partial index does not establish absence."
@@ -7790,7 +7801,7 @@
         "owner decision 2026-11-26 — prepared and integrated published citation recovery"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md"
       ],
       "note": "V1 receipts alone do not establish documentary scope. No retroactive collection of historical Works, new MediaWiki parameters, or credit estimates."
     },
@@ -7804,11 +7815,101 @@
         "owner decision 2026-11-27 — French keyboard-friendly titles"
       ],
       "normative_files": [
-        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
         "01_normes/profils_rendu_wikidebia.md",
         "01_normes/workflow_production_wikidebia.md"
       ],
       "note": "WDV-GRA-016; no global Unicode compatibility normalization."
+    },
+    {
+      "id": "BI-009",
+      "domain": "bilingual",
+      "statement": "Review relevance at debate, page and occurrence level before English documentary or translation preparation. Include uncertain cases; national specificity or documentary difficulty alone is insufficient. Motivate exclusions, apply symmetric criteria without quotas and never inherit exclusion automatically to descendants.",
+      "disposition": "active",
+      "enforcement": "automatic+human",
+      "sources": [
+        "owner decision — selective and standalone English translation (#257)"
+      ],
+      "normative_files": [
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
+        "01_normes/workflow_production_wikidebia.md"
+      ],
+      "note": "Scoped controls; historical evidence remains unchanged."
+    },
+    {
+      "id": "BI-010",
+      "domain": "bilingual",
+      "statement": "Seal the explicit English projection against immutable French locks. Validate decision coverage, accessible retained pages or explicit standalone selection, exact relations, stable identities, polarity, cycles and collisions. Reuse decisions only for matching content and context; revise scope explicitly and do not claim exhaustive coverage of deferred or partial output.",
+      "disposition": "active",
+      "enforcement": "automatic+human",
+      "sources": [
+        "owner decision — selective and standalone English translation (#257)"
+      ],
+      "normative_files": [
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
+        "01_normes/workflow_production_wikidebia.md"
+      ],
+      "note": "Scoped controls; historical evidence remains unchanged."
+    },
+    {
+      "id": "BI-011",
+      "domain": "bilingual",
+      "statement": "Support direct argument-title requests, existing-parent insertions and link-only review without requiring a complete debate. Bind detached translation to genuine public French revisions, exact bytes and preservation/omission review; require identity discovery, canonical editorial/quote controls, two-pass convergence and independent render validation. Never fabricate normalization or corpus evidence.",
+      "disposition": "active",
+      "enforcement": "automatic+human",
+      "sources": [
+        "owner decision — selective and standalone English translation (#257)"
+      ],
+      "normative_files": [
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
+        "01_normes/workflow_production_wikidebia.md"
+      ],
+      "note": "Scoped controls; historical evidence remains unchanged."
+    },
+    {
+      "id": "BI-012",
+      "domain": "bilingual",
+      "statement": "Existing-English insertions are exact reviewed additive deltas with verified equivalence, contextual function, shared-parent impact and cycle checks. Existing pages are not rewritten as translations; exclusions do not authorize any remote deletion or link removal. Previously untranslated children are first translated and publicly verified, then reconsidered in the original context.",
+      "disposition": "active",
+      "enforcement": "automatic+human",
+      "sources": [
+        "owner decision — selective and standalone English translation (#257)"
+      ],
+      "normative_files": [
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
+        "01_normes/workflow_production_wikidebia.md"
+      ],
+      "note": "Scoped controls; historical evidence remains unchanged."
+    },
+    {
+      "id": "BI-013",
+      "domain": "bilingual",
+      "statement": "Scope-bound publication needs explicit exact-plan authorization and fresh dependency, account, revision and public visibility checks. New English pages are create-only and public before additive French links; resume only exact attested own edits and preserve prior inventory outside the scope. Detached receipts are not complete corpus inventories. Implementation-only upgrades may reuse authorization only under exact revalidation.",
+      "disposition": "active",
+      "enforcement": "automatic+human",
+      "sources": [
+        "owner decision — selective and standalone English translation (#257)"
+      ],
+      "normative_files": [
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
+        "01_normes/workflow_production_wikidebia.md"
+      ],
+      "note": "Scoped controls; historical evidence remains unchanged."
+    },
+    {
+      "id": "BI-014",
+      "domain": "bilingual",
+      "statement": "Use the common receipt-first quotation resolver for selected new translations only. Authenticated historical preparation remains distinct from current publication freshness; do not treat an incomplete or stale registry view as proof of absence. Preserve documentary, quote completeness, uniqueness and current-registry gates.",
+      "disposition": "active",
+      "enforcement": "automatic+human",
+      "sources": [
+        "owner decision — selective and standalone English translation (#257)"
+      ],
+      "normative_files": [
+        "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
+        "01_normes/workflow_production_wikidebia.md"
+      ],
+      "note": "Scoped controls; historical evidence remains unchanged."
     }
   ],
   "source_aliases": {
@@ -8270,26 +8371,31 @@
     ],
     "owner decision 2026-11-26 — prepared and integrated published citation recovery": [
       "00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md",
-      "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+      "01_normes/history/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
       "01_normes/workflow_production_wikidebia.md"
     ],
     "owner decision 2026-11-27 — French keyboard-friendly titles": [
       "00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md",
-      "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+      "01_normes/history/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
     ],
     "owner decision 2026-11-13 — localize publication place in Quote": [
       "00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md",
-      "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+      "01_normes/history/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
       "01_normes/profils_rendu_wikidebia.md"
     ],
     "owner decision 2026-11-29 — canonical Citation warning": [
       "00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md",
-      "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+      "01_normes/history/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
     ],
     "owner decision 2026-11-30 — author list and impersonal argument summary": [
       "00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md",
-      "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+      "01_normes/history/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md"
+    ],
+    "owner decision — selective and standalone English translation (#257)": [
+      "00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md",
+      "01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
+      "01_normes/workflow_production_wikidebia.md"
     ]
   },
-  "normative_revision": "1.2.94"
+  "normative_revision": "1.2.95"
 }

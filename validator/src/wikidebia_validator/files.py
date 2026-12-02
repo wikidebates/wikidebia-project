@@ -6,6 +6,7 @@ from typing import Any
 
 from .graph import state_at_least
 from .package import PackageContext
+from .translation import selected_english_population
 
 
 def validate_hash(ctx: PackageContext, rel: str, declared: str | None, *, required: bool = False) -> None:
@@ -64,11 +65,17 @@ def validate_files(ctx: PackageContext) -> None:
         for lang in ("fr", "en"):
             reg_pages[(n.get("id"), lang)] = ((n.get("pages") or {}).get(lang) or {})
     page_map = {(p.get("page_id"), p.get("language")): p for p in pages}
+    selection = selected_english_population(ctx)
     for key, rec in reg_pages.items():
         generation = rec.get("generation") or {}
         file_rec = rec.get("file") or {}
         page = page_map.get(key)
         generated = generation.get("status") in {"generated", "validated"} or file_rec.get("status") in {"present", "validated"}
+        if key[1] == "en" and selection is not None and (
+                key[0] not in selection["translated"] and (key[0] != debate_id or selection.get("standalone"))):
+            if page:
+                ctx.report.error("WDV-FS-006", f"Page anglaise exclue ou réutilisée générée : {key[0]}", path="manifest.json")
+            continue
         if generated and not page:
             ctx.report.error("WDV-FS-004", f"Page {key[0]}/{key[1]} générée dans le registre mais absente du manifeste", path="manifest.json")
             continue

@@ -1,3 +1,7 @@
+# Wikidéb’IA Validator 0.4.113
+
+Traduction sélective et autonome, insertion et liens interlangues seuls (#257). Norme 1.2.95 / validateur 0.4.113 / kit 2.16.55. Contrôles indépendants de projection, delta additif et paquet de rendu autonome.
+
 # Wikidéb’IA Validator 0.4.112
 
 Compatibilité contrôlée avec les neuf témoins externes préparés. Norme 1.2.94 / kit 2.16.54 ; aucune autorisation de réutilisation déduite du fournisseur.
