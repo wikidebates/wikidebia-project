@@ -1,10 +1,10 @@
 {
   "artifact": "wikidebia-normes",
-  "version": "1.2.94",
-  "normative_revision": "1.2.94",
+  "version": "1.2.95",
+  "normative_revision": "1.2.95",
   "stable_archive_name": "wikidebia-normes.zip",
   "version_source": "VERSIONS.json",
-  "declared_file_count": 342,
+  "declared_file_count": 343,
   "declared_test_count": 0,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
@@ -14,27 +14,27 @@
     {
       "path": "CAPABILITIES.json",
       "size_bytes": 1602,
-      "sha256": "fbb03750caeefe7f34f3dc963844a9b729e5925d4060116b313852360b477ed8"
+      "sha256": "e7de82ad2a7fb2c1a9cb37226b2a5163da0fd66803461508f9ed941cb7f39516"
     },
     {
       "path": "COMPATIBILITY.json",
       "size_bytes": 558,
-      "sha256": "07439f59d23934abb60d07af027b165e340bd807d4636f5362cb4d215164f8d1"
+      "sha256": "d953e9ab9c16d942ffc62546772a0883531a07bcb573bc5f4c81ccc612a7bcbe"
     },
     {
       "path": "README.md",
-      "size_bytes": 5549,
-      "sha256": "9358cd77f8348eaf1cc12283b17f16b68003393b6818505b644ec3bda4c813fe"
+      "size_bytes": 5796,
+      "sha256": "4fa29ffab1489206d81d280bd9f649440448659ef3415e8e0445f868977aba11"
     },
     {
       "path": "TEST_REPORT.txt",
-      "size_bytes": 1051,
-      "sha256": "5d2eecafa788f87d7ecd61c3f095f3e30df4d5d4f744d2608dc3678e3c90e306"
+      "size_bytes": 588,
+      "sha256": "db1d8df3aa4142f886ba7a85d7c400c8f6ed0b3cce46f33fdaa24f72504f5dff"
     },
     {
       "path": "VERSIONS.json",
       "size_bytes": 69,
-      "sha256": "b1593db567370f05154a49d4d984b53c908626330e93e58312a0931f10fbcb9c"
+      "sha256": "031e4f55558b63c54d3df4aec0f1e77e6c33974299f9430a29a141d669206829"
     },
     {
       "path": "branch_history/publication_branch_github_8b46816_1.2.60_0.4.64_2.15.45/MIGRATION_1.2.56.md",
@@ -1148,23 +1148,23 @@
     },
     {
       "path": "normative_reference/01_normes/CHANGELOG_NORMATIF.md",
-      "size_bytes": 61576,
-      "sha256": "80e2f8fcd5714baad8adad2acbfe1bbc298e393d80faf4b66d930ddd3f5769ac"
+      "size_bytes": 62284,
+      "sha256": "a91bdff2382138aff1cf66b69885b98b79d404729a0c99a49ce1348c9a9fbab3"
     },
     {
       "path": "normative_reference/01_normes/MATRICE_TRACEABILITE_DESIDERATA.md",
-      "size_bytes": 39147,
-      "sha256": "5b162eb3617bdfd4f8c0cb8ab121bde526747b948d1545e3a101833b0716a6aa"
+      "size_bytes": 39350,
+      "sha256": "c8e9c9ba933bc84fa8efae537fdf8a781d505696eded1a790ef0db9c20f1b6e0"
     },
     {
       "path": "normative_reference/01_normes/WIKIDEBIA_NORME_ACTIVE.md",
-      "size_bytes": 130412,
-      "sha256": "f3065ad72b1f2e1f72b8dfb07ff77d79b3119ba90145dc5fa69f20309fd766f1"
+      "size_bytes": 131021,
+      "sha256": "3f0d393e4af55a436a57941135ea392d4b398d335d5179677b00037232dbe72f"
     },
     {
-      "path": "normative_reference/01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
-      "size_bytes": 130988,
-      "sha256": "0b085ca89093e9e5da81229028d1f191399aedb8d122640d379e22142ba58543"
+      "path": "normative_reference/01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
+      "size_bytes": 131597,
+      "sha256": "290ceccf55c1defe59dd0db639fa4254be97711cf3de2546c4723ec33ea9c2a9"
     },
     {
       "path": "normative_reference/01_normes/cahier_des_charges_consolide_wikidebia.md",
@@ -1677,6 +1677,11 @@
       "sha256": "e74433fd9d2bcd30e4e3f1c8eaa4c063de4ef1a12c1a7b7b7569a9361c2661ec"
     },
     {
+      "path": "normative_reference/01_normes/history/WIKIDEBIA_NORME_CONSOLIDEE_1.2.94.md",
+      "size_bytes": 126271,
+      "sha256": "3cbd9ed3bf07f10f1ad0969b8d1847088425f79f6800e1275dae3be10c4fef8b"
+    },
+    {
       "path": "normative_reference/01_normes/history/WORKFLOW_PRODUCTION_WIKIDEBIA_1.2.1.md",
       "size_bytes": 52450,
       "sha256": "34082ca0fb54799321973817570e3f24bb3842d1577e8a65f5d98f4b01b8f50c"
@@ -1703,8 +1708,8 @@
     },
     {
       "path": "normative_reference/01_normes/requirements_catalog_wikidebia.json",
-      "size_bytes": 331449,
-      "sha256": "c71333454ddbb182ff502212f0697ff6fcf2d5aa6d7fc7df4109d345a51978f8"
+      "size_bytes": 331763,
+      "sha256": "fb800579826dcbff172b28cf4380d913e18fc8a721c2c62a86bc601fe53f0686"
     },
     {
       "path": "normative_reference/01_normes/schema_graphe_registre_wikidebia.md",
@@ -1718,8 +1723,8 @@
     },
     {
       "path": "normative_reference/01_normes/workflow_production_wikidebia.md",
-      "size_bytes": 47676,
-      "sha256": "496ba73cd590ecf37d886b4f17afd35ad58e4eb5cac34ddd97360687f745a210"
+      "size_bytes": 47919,
+      "sha256": "c711ef5816fccc7879781020e167a80bf5ee09432c8e94de8eaa8ad1eb6f222c"
     }
   ]
 }

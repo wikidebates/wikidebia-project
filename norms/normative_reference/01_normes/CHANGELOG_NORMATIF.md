@@ -848,3 +848,9 @@ Toutes les exigences 1.1.6 restent actives sauf contradiction explicite ci-dessu
 - Inscrit GOV-017 : décisions et autorisations durables, diagnostics proportionnés, reprise automatique, caches facultatifs et contrôles différentiels, sans abandon des gardes de contenu et de révision.
 - RND-010 et RND-011 : distingue ancienneté du transport/de l'index et validité documentaire ; conserve les observations réelles, les conflits connus et les conditions de droits. Aucune nouvelle collecte ni expiration artificielle imposée à la reprise.
 - Distingue publication attestée et visibilité publique ; permet la progression des Arguments indépendants dans les périmètres anglais et français interlangue implémentés. Les archives historiques restent intactes. La révision officielle suivante sera établie lors de la livraison coordonnée.
+
+## 1.2.95 — 2 décembre 2026 — continuité opérationnelle
+
+- Versionne la consolidation GOV-017, RND-010 et RND-011 ; réutilisation des preuves et décisions valides, reprise automatique, contrôles différentiels, publication indépendante et diagnostics proportionnés.
+- La sélection normative facultative revient à la norme complète si sa classification diverge. L'installation des composants de confiance ne rejoue plus les suites de développement, qui restent obligatoires en CI ; intégrité, compatibilité, miroir normatif et sauvegardes préservés.
+- Validateur 0.4.113, kit 2.16.55. L'archive 1.2.94 reproduit exactement la révision précédant la consolidation candidate (b7a133ef).

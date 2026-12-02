@@ -163,7 +163,7 @@ Une opération W11 peut sélectionner uniquement `fr`. En mode `deferred`, elle 
 Après chaque génération ou correction de pages, rechercher récursivement la séquence `}}` suivie d’un ou plusieurs retours à la ligne puis de `{{`, avec d’éventuels espaces ou tabulations. Remplacer chaque occurrence par `}}{{` avant de régénérer les agrégats et les empreintes. Les portées `wikicode` et le préflight du kit bloquent toute occurrence résiduelle.
 ## 18. Installation, mises à jour et sauvegarde Git
 
-L’installation est portable et pilotée par le lanceur racine `wikidebia`. Les composants entrants sont déposés dans `updates/`; `./wikidebia update` les vérifie, les teste, archive les versions précédentes dans `archives/updates/`, remplace les composants, vide `updates/` et synchronise le dépôt Git lorsque `origin` est configuré.
+L’installation est portable et pilotée par le lanceur racine `wikidebia`. Les composants entrants sont déposés dans `updates/`; `./wikidebia upgrade` vérifie l'intégrité, la compatibilité et la concordance normative des composants de confiance, archive les versions précédentes dans `archives/updates/`, remplace les composants, vide `updates/` et synchronise le dépôt Git lorsque `origin` est configuré. Les suites de développement sont exécutées en CI ; `--full-tests` permet de les rejouer explicitement avant installation, sans les imposer à chaque mise à niveau.
 
 Le dépôt suit les sources génériques et la documentation, mais ignore `private/`, `corpus/`, `archives/`, `updates/`, `incoming/`, `logs/`, `plans/`, `.state/` et `.venv/`. Les secrets Pywikibot résident dans `private/pywikibot/`. Aucun rapport ou fichier persistant ne contient le chemin absolu de l’installation.
 

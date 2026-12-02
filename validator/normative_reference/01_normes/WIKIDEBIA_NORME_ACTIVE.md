@@ -1,7 +1,7 @@
-# Norme opérationnelle active Wikidéb’IA 1.2.94
+# Norme opérationnelle active Wikidéb’IA 1.2.95
 
 **Statut : source normative active unique.**  
-**Date d’effet :** 30 novembre 2026
+**Date d’effet :** 2 décembre 2026
 
 Cette norme contient uniquement les règles actuellement applicables. Les textes de révisions remplacées, snapshots et anciennes formulations sont conservés dans `history/` et dans les changelogs, qui sont informatifs et immuables. Les numéros de norme, validateur, kit et producteur servent à la provenance, à la reproductibilité, à l’installation et aux migrations ; ils ne sélectionnent aucune règle éditoriale.
 
@@ -27,6 +27,8 @@ La progression utile prime sur le renouvellement des preuves techniques. Un cont
 - Dans la publication finale anglaise et les plans français exclusivement interlangues, un conflit définitif local sur un Argument diffère cette page et permet les autres écritures indépendantes autorisées. Le journal conserve les résultats exacts ; aucune clôture complète ni lien français final prématuré n'est attesté. Le Débat, les erreurs générales, les écritures incertaines, les opérations de graphe et les suppressions gardent leurs protections. Ne jamais écraser une modification humaine pour débloquer le lot.
 - Distinguer les écritures attestées de la visibilité publique : lorsque les deux reçus d'écriture bilingues sont valides et liés aux plans, une indisponibilité de la lecture publique ne bloque pas la clôture. Signaler « visibilité publique non confirmée » ; une divergence publique effectivement constatée exige une correction ciblée. Réutiliser les observations déjà acquises ; un audit ultérieur reste facultatif et en lecture seule.
 - Le workflow normal constitue le point d'entrée de reprise. Les nouveaux contrôles techniques doivent être proportionnés à un risque identifié, réutiliser les journaux existants et éviter les confirmations, reçus et commandes redondants. Les tests de continuité vérifient la reprise et la non-répétition plutôt qu'un renouvellement purement formel des preuves.
+- Les extraits normatifs ciblés sont une aide facultative : si leur classement manque, est invalide ou n'est plus compatible avec la norme, lire la norme active complète sans bloquer la préparation. Une norme effectivement illisible reste une erreur.
+- Installer des composants de confiance avec vérification de leur intégrité, de leur compatibilité et de la concordance normative, en conservant les sauvegardes. La CI complète reste obligatoire pour les changements de développement ; l'installation ordinaire ne rejoue pas ces suites. `upgrade --full-tests` permet un diagnostic complet explicite.
 
 ## Contrats canoniques issus des corrections récentes
 

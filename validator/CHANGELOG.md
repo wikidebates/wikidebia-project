@@ -1,3 +1,8 @@
+## 0.4.113 — 2 décembre 2026 — continuité opérationnelle
+
+- Contrôle indépendant des preuves historiques durables d'unicité et des entrées réellement pertinentes. Réutilisation facultative des contrôles locaux des pages inchangées ; dépendances et constats restent contrôlés.
+- Miroir normatif 1.2.95, kit 2.16.55 ; aucune règle éditoriale supprimée.
+
 ## 0.4.112 — 30 novembre 2026 — citations publiées externes préparées
 
 - Admet uniquement les neuf adresses anglaises déjà contrôlées par le résolveur épinglé. Les contrôles de provenance, d'intégrité, de complétude, d'attribution, de droits et d'unicité restent obligatoires. Norme 1.2.94, kit 2.16.54.

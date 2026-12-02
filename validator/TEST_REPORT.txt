@@ -1,8 +1,8 @@
-Wikidéb’IA Validator 0.4.112 — rapport de tests
+Wikidéb’IA Validator 0.4.113 — rapport de tests
 
 Tests pytest : 1241 réussis
-Norme active : 1.2.94
-Kit recommandé : 2.16.54
+Norme active : 1.2.95
+Kit recommandé : 2.16.55
 
 Render preflight historical evidence : PASSED ; provenance historique et contenu nouveau restent distingués.
 Keyword multiword exception : PASSED ; une exception contrôlée autorise la locution longue sans désactiver l’atomicité.
@@ -38,3 +38,5 @@ Réconciliation des deux chantiers : 1233 tests attendus sur l'arbre commun ; CI
 Preuve d'unicité historique : un cas supplémentaire reproduit un audit portant sur un index vieux de 72 h sans prétendre qu'il est actuel. Compteur candidat 1235 à confirmer en CI.
 
 Contrôles locaux différentiels : six nouveaux cas vérifient l'identité des rapports, la revalidation du seul texte modifié pour les contrôles indépendants, le maintien des contrôles contextuels et des anomalies, ainsi que l'indisponibilité ou l'invalidation du cache. Compteur candidat 1241 à confirmer par la CI.
+
+Livraison coordonnée : 1241 tests du validateur réussis sur la PR #274 fusionnée ; CI complète de l'arbre versionné requise avant diffusion.
