@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import pytest
 import json
 import hashlib
 import unicodedata
@@ -9,7 +10,8 @@ from wikidebia_validator.package import PackageContext
 from wikidebia_validator.report import Report
 
 
-def test_independent_validator_recomputes_final_quote_audit(tmp_path):
+@pytest.mark.parametrize("age_hours", [0, 72])
+def test_independent_validator_recomputes_final_quote_audit(tmp_path, age_hours):
     def write(rel,value):
         path=tmp_path/rel
         path.parent.mkdir(parents=True,exist_ok=True)
@@ -20,11 +22,12 @@ def test_independent_validator_recomputes_final_quote_audit(tmp_path):
     now=datetime.now(timezone.utc)
     idx={"schema":q.SCHEMA,"algorithm":q.ALGORITHM,
          "unicode_version":unicodedata.unidata_version,"language":"en","status":q.COMPLETE,
-         "started_utc":now.isoformat(),"finished_utc":now.isoformat(),
+         "started_utc":(now-timedelta(hours=age_hours)).isoformat(),
+         "finished_utc":(now-timedelta(hours=age_hours)).isoformat(),
          "template_titles":[q.ROOTS["en"]],"pages_enumerated":0,"pages":[],"issues":{}}
     args=[{"id":"A0001","canonical_title":"A title","citations":[
         {"id":"A0001-C001","quote":"New quote.","parameters":[{"name":"quote","value":"New quote."}]}]}]
-    audit=q.final_audit(args,idx,q.digest(idx),lock_sha,now=now)
+    audit=q.final_audit(args,idx,q.digest(idx),lock_sha,now=now,require_fresh=False)
     en={"arguments":args,"quote_duplicate_audit":audit}
     write("data/en_translation_lock.json",{"citation_translation_policy":{
         "quote_duplicate_audit_sha256":audit["audit_sha256"]}})

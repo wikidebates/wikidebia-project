@@ -156,7 +156,7 @@ def test_verified_update_and_migrated_skip():
     assert proof["proof_kind"]=="verified_plan_creation"
 
 
-def test_resume_gate_requires_new_snapshot_and_preserves_release(tmp_path):
+def test_resume_gate_reuses_authorized_snapshot_and_checks_newer_conflicts(tmp_path,capsys):
     root=tmp_path/"release"
     workspace=tmp_path/"work"
     workspace.mkdir()
@@ -179,8 +179,12 @@ def test_resume_gate_requires_new_snapshot_and_preserves_release(tmp_path):
     p=Publisher()
     plan=plan_for(args)
     at=NOW+timedelta(days=2)
-    with pytest.raises(q.QuoteIndexError,match="fresh_index_required"):
-        resume.audit(workspace,root,authorization,plan,p,now=at)
+    historical_result=resume.audit(workspace,root,authorization,plan,p,now=at)
+    assert historical_result["index_reused"] is True
+    assert historical_result["audit"]==historical
+    assert p.adapter.read_calls==0
+    assert "changements ultérieurs non vérifiés" in capsys.readouterr().err
+    assert not list((workspace/"audits/quote-resolver/published-quotes/resume-audit").glob("*.json"))
     index=snapshot([(5,a["canonical_title"],42,"A passage.")])
     index.update(started_utc=(at-timedelta(minutes=2)).isoformat(),
                  finished_utc=(at-timedelta(minutes=1)).isoformat())
@@ -190,7 +194,12 @@ def test_resume_gate_requires_new_snapshot_and_preserves_release(tmp_path):
     own(p,plan["actions"][0],a)
     before={f.relative_to(root):f.read_bytes() for f in root.rglob("*") if f.is_file()}
     sealed=deepcopy(authorization)
+    # A completed newer index is used even if a subsequent refresh is pending.
+    from wikidebia_quote_index_stage import begin_refresh, pending_refresh
+    begin_refresh(workspace,now=at)
     result=resume.audit(workspace,root,authorization,plan,p,now=at)
+    assert result["index_reused"] is False
+    assert pending_refresh(workspace)==at
     assert result["audit"]["status"]=="clear_exact_literal_scope"
     assert result["authorization_sha256"]==authorization["authorization_sha256"]
     assert authorization==sealed
@@ -203,8 +212,9 @@ def test_resume_gate_requires_new_snapshot_and_preserves_release(tmp_path):
                  finished_utc=(later-timedelta(minutes=1)).isoformat())
     path.write_text(json.dumps(index))
     select_refresh(workspace,path,q.digest(index),now=later)
+    # Even an old newer snapshot must not be bypassed to hide its collision.
     with pytest.raises(q.QuoteIndexError,match="exact_duplicates"):
-        resume.audit(workspace,root,authorization,plan,p,now=later)
+        resume.audit(workspace,root,authorization,plan,p,now=later+timedelta(days=2))
     assert len(list((workspace/"audits/quote-resolver/published-quotes/resume-audit").glob("*.json")))==2
 
 

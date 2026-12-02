@@ -697,3 +697,8 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 
 - Diffère les conflits locaux définitifs d'Arguments dans un plan français exclusivement interlangue et poursuit ses autres ajouts autorisés. Réutilise le journal existant, avec un sous-ensemble ordonné exact du plan et les identifiants différés.
 - Aucun écrasement de modification humaine, reçu complet ou inventaire anticipé. Les erreurs générales, la page Débat, les écritures incertaines, les changements du graphe et les suppressions gardent leurs protections.
+
+## Continuité opérationnelle : preuves d'unicité sans expiration — 2 décembre 2026
+
+- Les revues, la préparation et la reprise de publication utilisent le dernier index complet intègre disponible, sans imposer une ancienneté maximale de 24 h ni bloquer sur le seul marqueur d'une collecte interrompue. Le rapport d'origine et sa date restent immuables ; les changements ultérieurs inconnus sont signalés. Une collecte explicite et un audit strict gardent leurs propres exigences.
+- Supprime le délai arbitraire de cinq minutes entre audit et autorisation, tout en vérifiant leur chronologie et les liens de contenu. La reprise ne requiert plus une collecte postérieure à l'autorisation si aucune observation plus récente n'est disponible. Les conflits connus, les index incomplets ou altérés et les révisions d'auto-exclusion non attribuables restent bloquants. Le validateur indépendant reproduit le même contrat.

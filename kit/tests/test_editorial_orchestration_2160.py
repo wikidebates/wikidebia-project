@@ -1945,7 +1945,7 @@ def _fresh_quote_index_fixture(workspace, tmp_path, *, age_hours=1):
 
 
 @pytest.mark.parametrize("case", ["inactive", "no_quotes", "legacy_sealed", "fresh",
-                                  "missing", "stale", "collect", "failed_collect"])
+                                  "missing", "stale", "stale_pending", "collect", "failed_collect"])
 def test_active_quote_index_workflow_preflight(tmp_path, monkeypatch, case):
     import wikidebia_published_quote_contract as contract
     import wikidebia_quote_index_contract as index
@@ -1966,8 +1966,10 @@ def test_active_quote_index_workflow_preflight(tmp_path, monkeypatch, case):
         review["status"] = "approved"
     before = json.dumps(review, sort_keys=True)
     selected = None
-    if case in {"fresh", "stale"}:
-        selected = _fresh_quote_index_fixture(workspace, tmp_path, age_hours=25 if case == "stale" else 1)
+    if case in {"fresh", "stale", "stale_pending"}:
+        selected = _fresh_quote_index_fixture(workspace, tmp_path, age_hours=25 if case != "fresh" else 1)
+        if case == "stale_pending":
+            stage.begin_refresh(workspace)
 
     calls = []
     def collect(base, resolver_root, **kwargs):
@@ -1979,7 +1981,7 @@ def test_active_quote_index_workflow_preflight(tmp_path, monkeypatch, case):
     monkeypatch.setattr(collector, "collect", collect)
     if case in {"collect", "failed_collect"}:
         monkeypatch.setenv("WIKIDEBIA_QUOTE_RESOLVER_ROOT", str(tmp_path / "resolver"))
-    if case in {"missing", "stale", "failed_collect"}:
+    if case in {"missing", "failed_collect"}:
         with pytest.raises(wf.QuoteIndexPreparationError, match="citations"):
             wf._ensure_active_quote_index(project, state, workspace, review)
     else:
@@ -1988,7 +1990,7 @@ def test_active_quote_index_workflow_preflight(tmp_path, monkeypatch, case):
             assert actual == stage.latest_selected_sha(workspace)
             assert actual is not None
         else:
-            assert actual == (selected if case == "fresh" else None)
+            assert actual == selected
     assert len(calls) == int(case in {"collect", "failed_collect"})
     if case == "failed_collect":
         assert stage.pending_refresh(workspace) is not None
