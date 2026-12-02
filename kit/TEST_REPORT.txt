@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.55 — rapport de tests
 
-Tests pytest : 2394 réussis
+Tests pytest : 2400 réussis
 Norme : 1.2.95
 Validateur : 0.4.113
 
@@ -105,3 +105,7 @@ Contexte normatif : repli vers la norme intégrale si le classement facultatif m
 Mise à niveau légère : six cas nouveaux (versions propres, anti-rétrogradation, diagnostic complet facultatif et miroir divergent). Compteur candidat à confirmer sur l'arbre final par la CI ; aucune publication réelle.
 
 Livraison coordonnée de continuité : 2394 tests kit et export réussis sur la PR #274 fusionnée. L'arbre versionné doit réussir la CI complète avant diffusion ; aucune publication wiki réelle.
+
+Reprise documentaire incrémentale : cinq cas nouveaux sur la compatibilité des reçus français, la réutilisation des preuves locales explicites et la reprise mixte. Compteur candidat à confirmer en CI ; aucune publication réelle.
+
+Un cas supplémentaire vérifie les compteurs résiduels et le diagnostic sans attente obligatoire hors Codex.

@@ -48,3 +48,7 @@ Ces règles s’appliquent à toutes les sessions. Les procédures spécifiques 
 - **Mesure expérimentale :** utiliser les protocoles ponctuels dédiés, sans imposer l’instrumentation aux travaux ordinaires ni inférer des économies de crédits à partir des octets.
 
 Pour toute règle spécialisée non détaillée ici, consulter **avant l’action** la section correspondante de [docs/AGENT_PROCEDURES.md](docs/AGENT_PROCEDURES.md). Le présent fichier conserve les interdits et frontières permanents ; le guide détaille les procédures par métier.
+
+### Reprise documentaire sans boucle
+
+Dans un Work anglais en attente, exploiter chaque candidat indépendamment. Une correspondance réservée n'est pas encore une preuve de passage ; une attestation portable absente n'annule pas une revue locale explicite admissible. Utiliser les outils du kit, compléter seulement les faits documentaires réellement manquants et conserver les résultats acquis. Ne pas répéter des synchronisations ou recherches identiques en l'absence de donnée nouvelle ; ne pas demander au propriétaire une intervention technique de routine. Le registre externe est une aide à la réutilisation, pas une justification pour attendre indéfiniment. Ne jamais fabriquer de texte, de preuve, de droits ni d'autorisation de publication. Les pages encore incomplètes restent au stade de brouillon jusqu'au contrôle applicable.

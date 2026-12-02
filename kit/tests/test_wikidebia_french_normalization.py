@@ -277,3 +277,26 @@ def test_revision_metadata_requests_no_wikitext(monkeypatch):
     assert calls[0]["rvprop"] == ["ids|slotsha1|contentmodel"]
     assert result["slot_sha1"] == "a" * 40 and result["content_hidden"] is False
     assert result["revision_id"] == 31 and "text" not in result
+
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_sealed_normalization_survives_version_only_upgrade(tmp_path, monkeypatch, changed):
+    project, _, work_id = make_french_locked(tmp_path)
+    workspace, revisions = fixture_french_wiki(project, DEBATE, work_id)
+    with fake_wiki(revisions):
+        translation.prepare_french_normalization(project, DEBATE, work_id)
+        complete_fixture_french_normalization(workspace)
+        translation.prepare_review(project, DEBATE, work_id)
+    path = workspace / normalization.RECEIPT_PATH
+    before = path.read_bytes()
+    receipt = load_json(path)
+    monkeypatch.setattr(normalization, "NORM_VERSION", "99.0.0")
+    if changed:
+        monkeypatch.setitem(normalization.CRITERIA, "documentation", "Changed applicable criterion.")
+        with pytest.raises(normalization.FrenchNormalizationError, match="documentation"):
+            build_worklist(project, DEBATE, work_id)
+    else:
+        build_worklist(project, DEBATE, work_id)
+        assert load_json(path)["receipt_sha256"] == receipt["receipt_sha256"]
+    assert path.read_bytes() == before

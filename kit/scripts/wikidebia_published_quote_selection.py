@@ -102,9 +102,10 @@ def select_draft(review, lock_sha, items, owners, french_arguments, evidence_row
         if all(row.get(k)==v for k,v in updates.items()):
             unchanged.append(cid)
             continue
-        deferred = ((deferred_candidates or {}).get(cid) == evidence["candidate_sha256"]
-                    and "documentary_proof" in evidence
-                    and (portable_hashes or {}).get(cid) == evidence["evidence_sha256"])
+        # The deferred plan is occurrence-bound; a complete explicit local
+        # review is as valid as a portable review here. Portable proofs still
+        # require the current registry result checked above.
+        deferred = (deferred_candidates or {}).get(cid) == evidence["candidate_sha256"]
         if ((translation.get("status") != "pending"
                 and not (deferred and translation.get("status") == "approved"))
                 or row != _blank_citation(source)):
@@ -335,8 +336,7 @@ def matching_attested_evidence(workspace, draft, lock_sha, items, owners, candid
             outcomes[cid] = "withdrawal_preserved"
             continue
         trans, row = rows.get(cid, ({}, {}))
-        deferred = (cid in portable_hashes
-                    and (deferred_candidates or {}).get(cid) == candidate_hashes[cid])
+        deferred = (deferred_candidates or {}).get(cid) == candidate_hashes[cid]
         if ((trans.get("status") == "pending" or (deferred and trans.get("status") == "approved"))
                 and row.get("source") is not None and row == _blank_citation(row["source"])):
             if cid in registry_blocked:

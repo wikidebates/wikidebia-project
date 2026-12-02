@@ -566,19 +566,30 @@ ne finalise pas la revue et n'avance pas les écritures. La couverture des
 citations, les sources françaises et les preuves déjà sélectionnées restent
 contrôlées. Il ne faut pas déclarer prématurément les attestations globales.
 
-Après enregistrement des preuves manquantes hors Codex, la reprise du même
-workflow vérifie le reçu local, les empreintes du brouillon et des sources,
-le contexte et le verrou français. Elle consulte uniquement les candidats
-conservés et n'effectue pas une nouvelle recherche de correspondance.
-Si tous les dossiers portables sont admissibles et non concurrents, les
-citations sont sélectionnées mécaniquement dans le brouillon conservé et
-un nouveau ZIP est produit avec `reports/en_quote_documentary_resume.json`.
-Ne compléter que les attestations encore manquantes, notamment les secondes
-revues explicitement requises ; ne pas recommencer la traduction. Sinon,
-le brouillon reste en attente. Le traitement des droits contextuels ou des
-refus ne devient pas une traduction IA implicite. Ce parcours suppose un
-registre enrichi disponible et le workflow de haut niveau ; les anciens
-Works et le V1 seul conservent leur contrat.
+La reprise du même workflow vérifie le reçu local, les empreintes du
+brouillon et des sources, le contexte et le verrou français. Elle consulte
+uniquement les candidats conservés et les correspondances réservées, sans
+nouvelle recherche répétée. Chaque preuve admissible est intégrée
+immédiatement, même lorsqu'une autre occurrence reste en attente. Le
+checkpoint existant est actualisé avec le périmètre résiduel, sans nouveau
+ZIP intermédiaire. Les preuves locales v1 explicitement revues et liées
+au candidat exact peuvent être sélectionnées lorsque la consultation du
+registre signale seulement des attestations manquantes ; un refus, une
+révocation ou une concurrence connue reste bloquant pour l'occurrence.
+Le producteur externe n'est donc pas le seul moyen de terminer la revue
+d'un candidat déjà revalidé. Utiliser les fiches de revue existantes :
+édition, droits et complétude doivent être effectivement vérifiés, jamais
+déduits de la présence d'un reçu ou d'un URL. Si le passage lui-même manque,
+la réservation reste distincte d'une preuve de citation.
+
+Lorsque le périmètre résiduel est vide, le nouveau ZIP contient
+`reports/en_quote_documentary_resume.json` et la liste cumulée des
+occurrences sélectionnées et des éventuelles secondes revues à compléter.
+Un résultat sans progrès ne déclenche pas une nouvelle campagne de
+recherche ni une réédition du paquet. Ne pas recommencer la traduction,
+ni convertir un refus documentaire en traduction IA implicite.
+Ce parcours suppose encore un registre enrichi disponible pour examiner
+les preuves portables ; les anciens Works et le V1 seul conservent leur contrat.
 
 ### Fragments autorisés au transfert : V3
 
