@@ -2083,6 +2083,9 @@ def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, c
             context.append(semantic_findings)
         if page_preflight:
             context.append(PAGE_PREFLIGHT_REPORT)
+            report = load_json(workspace / PAGE_PREFLIGHT_REPORT, "diagnostic des arguments anglais")
+            if report.get("scope") == "individual_and_quote_duplicate_checks":
+                context.append("reports/en_quote_duplicate_audit.json")
             if not state.get("pending_review"):
                 editable_review = _prepare_page_correction(workspace, review)
     counts = {"arguments": len(review.get("arguments") or []), "review_units": len(review.get("review_units") or [])}
@@ -3204,6 +3207,19 @@ def import_review(
                     # The verified return is useful even if some pages still
                     # need editorial work. Keep it and issue a focused
                     # correction package, not a rollback/reimport loop.
+                    previous_report = backup / PAGE_PREFLIGHT_REPORT
+                    if (review_type == "en_translation_correction"
+                            and previous_report.is_file()
+                            and load_json(previous_report, "diagnostic précédent") == exc.report
+                            and load_json(backup / EN_REVIEW_PATH, "brouillon précédent")
+                                == load_json(base / EN_REVIEW_PATH, "brouillon corrigé")
+                            and load_json(backup / EN_SOURCES_PATH, "sources précédentes")
+                                == load_json(base / EN_SOURCES_PATH, "sources corrigées")):
+                        raise WorkflowError(
+                            "Correction anglaise sans progrès : mêmes valeurs et mêmes blocages. "
+                            "Le paquet actuel et le brouillon acquis sont conservés ; "
+                            "corriger les cas listés dans " + PAGE_PREFLIGHT_REPORT
+                        ) from exc
                     state["translation_page_preflight"] = {
                         "locally_ready_arguments": exc.report["ready_count"],
                         "blocked_arguments": exc.report["blocked_count"],
