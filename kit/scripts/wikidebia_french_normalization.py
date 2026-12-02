@@ -308,6 +308,16 @@ def verify_live_pages(pages: list[dict[str, Any]], *, receipt_path: Path | None 
         write_json(receipt_path, receipt)
 
 
+def _same_normalization_binding(report: Mapping[str, Any], binding: Mapping[str, Any]) -> bool:
+    # The producer's version is provenance; all applicable criteria and the
+    # exact source/revisions are still checked by _validate_report.
+    revision = report.get("normative_revision")
+    return (isinstance(revision, str)
+            and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", revision) is not None
+            and all(report.get(key) == value for key, value in binding.items()
+                    if key != "normative_revision"))
+
+
 def prepare_normalization(
     project_root: Path, workspace: Path, source: Path, meta: Mapping[str, Any], *, overwrite: bool,
 ) -> dict[str, Any]:
@@ -316,7 +326,7 @@ def prepare_normalization(
     verify_live_pages(binding["pages"], receipt_path=workspace / LIVE_PAGES_RECEIPT_PATH)
     if path.exists() and not overwrite:
         existing = load_json(path, "revue de normalisation française")
-        if any(existing.get(key) != value for key, value in binding.items()):
+        if not _same_normalization_binding(existing, binding):
             raise FrenchNormalizationError("La base française a changé. Régénérer la revue avec --prepare-normalization --overwrite-review")
     else:
         write_json(path, {
@@ -359,7 +369,7 @@ def _validate_report(
 ) -> None:
     if set(report) != {*binding, "reviewer", "criteria"}:
         raise FrenchNormalizationError("Structure de la revue de normalisation française invalide")
-    if any(report.get(key) != value for key, value in binding.items()):
+    if not _same_normalization_binding(report, binding):
         raise FrenchNormalizationError(f"La revue française porte sur une autre source. Relancer {prepare_command} --overwrite-review")
     results = report.get("criteria")
     if not isinstance(results, dict) or set(results) != set(CRITERIA):

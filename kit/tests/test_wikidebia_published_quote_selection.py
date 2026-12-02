@@ -587,3 +587,27 @@ def test_portable_recovery_cannot_reuse_stale_or_contrary_reviews(tmp_path, monk
     with pytest.raises(bridge.QuoteBridgeError, match="requires_current_registry_result"):
         selection.select_draft(draft, LOCK, [src], {cid: "A0001"}, [content], [portable])
 
+
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_deferred_blank_row_can_reuse_explicit_local_review(tmp_path, blocked):
+    draft, src, content, proof = draft_fixture()
+    cid = src["id"]
+    hashes = {cid: proof["candidate_sha256"]}
+    draft["arguments"][0]["translation"]["status"] = "approved"
+    before = deepcopy(draft)
+    review.write_private(tmp_path, proof, "evidence")
+    found, states, errors = selection.matching_attested_evidence(
+        tmp_path, draft, LOCK, [src], {cid: "A0001"}, hashes,
+        registry_blocked=[cid] if blocked else [], deferred_candidates=hashes)
+    assert errors == 0
+    if blocked:
+        assert found == [] and states[cid] == "registry_documentary_review_required"
+    else:
+        updated, summary = selection.select_draft(
+            draft, LOCK, [src], {cid: "A0001"}, [content], found,
+            deferred_candidates=hashes)
+        assert summary["selected"] == [cid]
+        assert updated["arguments"][0]["translation"]["citations"][0]["published_quote_evidence"] == proof
+    assert draft == before

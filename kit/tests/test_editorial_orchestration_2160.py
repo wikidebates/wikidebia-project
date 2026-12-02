@@ -2211,3 +2211,85 @@ def test_documentary_resume_queries_only_saved_candidates_and_preserves_draft(tm
             assert wf.QUOTE_DOCUMENTARY_RESUME in context and wf.QUOTE_DOCUMENTARY_PLAN not in context
     assert (base / wf.EN_SOURCES_PATH).read_bytes() == sources
 
+
+
+
+def test_documentary_resume_integrates_ready_candidate_even_if_reserved_one_is_pending(tmp_path, monkeypatch):
+    from copy import deepcopy
+    import wikidebia_quote_bridge as bridge
+    import wikidebia_quote_auto as auto
+    import wikidebia_published_quote_review as published
+    from wikidebia_translation_review import _blank_citation
+    from test_wikidebia_published_quote_review import fixture, portable_fixture
+    from test_wikidebia_quote_bridge import item, request, envelope
+
+    project, base, pending, draft, src, french, candidate, lock = _deferred_documentary_fixture(tmp_path, monkeypatch)
+    state = wf.import_review(project, "debat_test", _return_deferred_documentary(tmp_path, project, pending))
+    cid = src["id"]
+    other, row = fixture(source_item=item("A0001-C002"))
+    other_id = other["id"]
+    assert other_id != cid
+    req = request(other)
+    req["source_lock_sha256"] = lock
+    handoff = envelope(req, [row])
+    second, = published.prepare(req, handoff, bridge.digest(handoff), lock, [other], {other_id: "A0001"})
+    second_sha = bridge.digest(second)
+    published.write_private(base, second, "candidate")
+    source = {"id": other_id, "source_template": other["source_template"],
+              "source_parameters": deepcopy(other["source_parameters"]),
+              "citation": other["source_parameters"][0]["value"]}
+    french["citations"].append(source)
+    current = common.load_json(base / wf.EN_REVIEW_PATH)
+    trans = current["arguments"][0]["translation"]
+    trans["french"]["content"] = deepcopy(french)
+    trans["citations"].append(_blank_citation(source))
+    common.write_json(base / wf.EN_REVIEW_PATH, current)
+    receipt = state["quote_documentary_deferred"]
+    receipt["plan"]["known_correspondence_hashes"] = {other_id: "e"*64}
+    receipt["review_file_sha256"] = wf._sha256_file(base / wf.EN_REVIEW_PATH)
+    receipt["counts"]["quote_documentary_pending"] = 2
+    receipt.pop("receipt_sha256")
+    receipt["receipt_sha256"] = wf.canonical_json_sha256(receipt)
+    common.write_json(base / wf.QUOTE_DOCUMENTARY_PLAN, receipt["plan"])
+    wf._save_workflow(project, state)
+
+    monkeypatch.setattr(wf, "_current_workspace_meta", lambda *a: (base, {"status": "en_translation_review_ready"}))
+    monkeypatch.setattr(bridge, "_snapshot_inputs", lambda *a: (base, lock, (base, {}, {}, {"arguments": [french]}, {})))
+    monkeypatch.setattr(bridge, "locked_items", lambda *a: ([src, other], {cid: "A0001", other_id: "A0001"}))
+    monkeypatch.setattr(auto, "_configured_registry", lambda *a, **kw: (base, base, "prepared", None, "local"))
+    attempts, queries = [], []
+    def prepare(*args, **kwargs):
+        assert kwargs["citation_ids"] == {other_id}
+        attempts.append(other_id)
+        return {"candidate_hashes": {} if len(attempts) == 1 else {other_id: second_sha}}
+    monkeypatch.setattr(auto, "prepare_configured", prepare)
+    def query(*args, **kwargs):
+        candidates = args[3]
+        ids = [c["item"]["id"] for c in candidates]
+        queries.append(ids)
+        return {"evidence": {c["item"]["id"]: portable_fixture(c) for c in candidates},
+                "pending": {}, "blocked_local": []}
+    monkeypatch.setattr(published, "query_portable_reviews", query)
+    outgoing = project / pending["package_path"]
+    old_archive = outgoing.read_bytes()
+    old_sources = (base / wf.EN_SOURCES_PATH).read_bytes()
+
+    progress = wf._resume_documentary_translation(project, state)
+    assert progress["phase"] == wf.QUOTE_DOCUMENTARY_PHASE and progress["pending_review"] is None
+    reduced = progress["quote_documentary_deferred"]
+    assert reduced["plan"]["candidate_hashes"] == {}
+    assert reduced["plan"]["known_correspondence_hashes"] == {other_id: "e"*64}
+    assert reduced["selected"] == [cid]
+    assert reduced["counts"]["quote_documentary_pending"] == 1
+    assert wf._load_workflow(project, "debat_test") == progress
+    assert outgoing.read_bytes() == old_archive
+    result = common.load_json(base / wf.EN_REVIEW_PATH)
+    assert result["arguments"][0]["translation"]["citations"][0]["status"] == "approved"
+    assert result["arguments"][0]["translation"]["citations"][1]["status"] == "pending"
+
+    finished = wf._resume_documentary_translation(project, progress)
+    assert queries == [[cid], [other_id]]
+    assert finished["status"] == "awaiting_review"
+    assert finished["quote_documentary_completed"]["selected"] == sorted([cid, other_id])
+    assert "quote_documentary_deferred" not in finished
+    assert (base / wf.EN_SOURCES_PATH).read_bytes() == old_sources

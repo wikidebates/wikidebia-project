@@ -732,7 +732,7 @@ def _instructions(review_type: str, debate_id: str, work_id: str | None, editabl
             "Pour un résumé historique, un ratio EN/FR hors 0,60–1,45 est un signal de revue et non un objectif de réécriture ; attestez l’équivalence et fournissez `summary_ratio_exception_rationale` lorsque le ratio reste hors plage.",
             "Avant de traduire les citations MIA, suivre GUIDE_QUOTE_RESOLVER_BRIDGE.md : mode anticipé ou intégré avec le même registre de reçus. Une preuve contestée doit être signalée; aucune panne ni absence de reçu ne prouve l'absence d'une traduction publiée.",
             "Si la préparation automatique des citations est configurée, consultez d’abord le bilan privé quote_preparation du Work. Les preuves complètes exactement réutilisées sont déjà intégrées avant le ZIP : ne recherchez ni retraduisez ni refaites leurs revues d’édition, d’attribution, de droits ou de complétude. Pour les autres, distinguez correspondance manquante, revalidation échouée et attestation documentaire réellement absente; ne transformez pas un problème de droits en recherche de correspondance. Conservez les cas non résolus en attente et poursuivez les autres champs; n’étendez pas spontanément le mandat Codex à de nouvelles recherches de droits. La finalisation reste soumise aux preuves requises. Toute nouvelle sélection dans un ZIP déjà préparé utilise le remplacement contrôlé du guide.",
-            "Dans le contexte reports/en_quote_documentary_pending.json, les identifiants de candidate_hashes et known_correspondence_hashes correspondent à des passages déjà retrouvés ou des dossiers réservés, mais non sélectionnés. Laissez exactement leurs lignes de citation vierges, sans traduction IA ni nouvelle recherche. Complétez les autres champs, conservez la revue au statut draft et ne déclarez pas les attestations globales acquises si elles ne le sont pas. Le kit conservera ce brouillon en attente, sans finalisation. Si reports/en_quote_documentary_resume.json est présent, les citations indiquées ont été intégrées mécaniquement dans le brouillon conservé : ne refaites aucun champ déjà traité; complétez uniquement les attestations encore manquantes, dont les secondes revues explicitement indiquées.",
+            "Dans le contexte reports/en_quote_documentary_pending.json, les identifiants de candidate_hashes et known_correspondence_hashes correspondent à des passages déjà retrouvés ou des dossiers réservés, mais non sélectionnés. Laissez leurs lignes de citation vierges dans ce ZIP, sans traduction IA ni nouvelle recherche répétée. Complétez les autres champs, conservez la revue au statut draft et ne déclarez pas les attestations globales acquises si elles ne le sont pas. Le kit intégrera ensuite chaque preuve admissible indépendamment, y compris les revues documentaires locales explicites lorsque le registre signale seulement une absence de preuve. Ne demandez pas au propriétaire de resynchroniser un registre inchangé ; traiter les lacunes résiduelles et conserver les résultats acquis. Si reports/en_quote_documentary_resume.json est présent, les citations indiquées ont été intégrées mécaniquement dans le brouillon conservé : ne refaites aucun champ déjà traité; complétez uniquement les attestations encore manquantes, dont les secondes revues explicitement indiquées.",
             "Conservez exactement published_quote_contract, quote_uniqueness_policy, quote_public_index_sha256 et published_quote_withdrawals ainsi que translation_origin, published_quote_evidence et les valeurs traduites de chaque citation publiée présélectionnée. Ne refaites pas les attestations explicites déjà reprises; complétez uniquement celles réellement manquantes (dont la seconde revue motivée si ratio lexical faible), et signalez une preuve contestée au lieu de la supprimer ou de la remplacer dans le ZIP. Toute nouvelle sélection se fait localement.",
             "Dans tous les titres anglais, utilisez exclusivement l’apostrophe droite ASCII `'` pour les possessifs et contractions. Les apostrophes typographiques `’`, `‘`, `ʼ` ou `＇` sont non conformes, y compris dans la traduction d’un titre historique.",
             "Pour toute nouvelle source ajoutée dans `data/sources_en_working.json`, renseignez `verification.verified_at`, `verification.primary_source` (booléen explicite) et `verification.notes` en plus des attestations de langue/auteur. Les anciennes clés `checked_at`, `method` et `note` ne doivent plus être émises par un nouveau paquet ; elles restent lisibles uniquement pour compatibilité avec une revue déjà préparée.",
@@ -1757,8 +1757,10 @@ def _resume_documentary_translation(project_root, state):
     """Resume only the deferred occurrences, preserving the imported draft.
 
     All candidates are already revalidated and content-addressed. Consult the
-    current registry, not the source corpus, and issue a continuation ZIP only
-    once all deferred passages can be selected with complete portable proof.
+    current registry, not the source corpus. Integrate every independently
+    verified passage immediately, including complete explicit local reviews
+    when the registry reports only missing attestations. Keep a reduced plan
+    for the residual cases; issue the continuation ZIP once it is empty.
     """
     from wikidebia_corpus_build import exclusive_lock
     import wikidebia_quote_bridge as bridge
@@ -1801,10 +1803,11 @@ def _resume_documentary_translation(project_root, state):
         items, owners = bridge.locked_items(*inputs)
         indexed = bridge.unique_rows(items, "id")
         hashes = dict(plan["candidate_hashes"])
-        known = plan.get("known_correspondence_hashes", {})
+        known = dict(plan.get("known_correspondence_hashes", {}))
         if not hashes and not known:
             raise WorkflowError("Reprise documentaire vide")
         settings = None
+        ready = {}
         if known:
             settings = _configured_registry(project_root, os.environ, require_enriched_remote=True)
             if settings is None:
@@ -1818,9 +1821,12 @@ def _resume_documentary_translation(project_root, state):
             resolved = prepare_configured(project_root, debate, work, citation_ids=set(known),
                 registry_settings=settings, query_documentary=False)
             ready = (resolved or {}).get("candidate_hashes", {})
-            if set(ready) != set(known):
-                return state
+            if not set(ready) <= set(known):
+                raise WorkflowError("Correspondance de reprise hors périmètre")
             hashes.update(ready)
+            known = {cid: sha for cid, sha in known.items() if cid not in ready}
+        if not hashes:
+            return state
         candidates = []
         directory = workspace / "audits/quote-resolver/published-quotes/candidate"
         for cid, sha in sorted(hashes.items()):
@@ -1842,9 +1848,12 @@ def _resume_documentary_translation(project_root, state):
         resolver, registry_state, _, _, _ = settings
         outcome = published.query_portable_reviews(project_root, resolver, registry_state, candidates,
             target_policy_sha256=contract.documentary_policy_sha256(), as_of=contract.documentary_today())
-        if set(outcome["evidence"]) != set(hashes) or outcome["pending"] or outcome["blocked_local"]:
-            # Leave the original draft, its sources and receipt byte-identical.
-            return state
+        available = set(outcome["evidence"])
+        pending = set(outcome["pending"])
+        blocked_local = set(outcome["blocked_local"])
+        if (available & pending or available | pending != set(hashes)
+                or not blocked_local <= pending):
+            raise WorkflowError("Résultat documentaire de reprise hors périmètre")
         portable_hashes = {}
         for cid, wrapper in outcome["evidence"].items():
             proof = contract.lockable_portable_evidence(wrapper)
@@ -1854,30 +1863,36 @@ def _resume_documentary_translation(project_root, state):
             portable_hashes[cid] = proof["evidence_sha256"]
         evidence, outcomes, errors = selection.matching_attested_evidence(
             workspace, draft, lock, items, owners, hashes, portable_hashes=portable_hashes,
-            registry_blocked=[], deferred_candidates=hashes)
-        if errors or len(evidence) != len(hashes):
+            registry_blocked=sorted(blocked_local), deferred_candidates=hashes)
+        if errors:
             return state
-        updated, summary = selection.select_draft(draft, lock, items, owners,
-            inputs[3].get("arguments") or [], evidence, portable_hashes=portable_hashes,
-            deferred_candidates=hashes)
-        if set(summary["selected"]) != set(hashes):
-            raise WorkflowError("La reprise documentaire ne couvre pas exactement les citations en attente")
-        # Reissue the original review type with the existing editorial work.
-        # Global attestation and exceptional low-ratio reviews must still be
-        # completed explicitly; never fabricate them to avoid a second ZIP.
+        updated = draft
+        summary = {"selected": [], "second_review_required": []}
+        if evidence:
+            updated, summary = selection.select_draft(draft, lock, items, owners,
+                inputs[3].get("arguments") or [], evidence, portable_hashes=portable_hashes,
+                deferred_candidates=hashes)
+        selected = set(summary["selected"])
+        if not selected <= set(hashes):
+            raise WorkflowError("Sélection documentaire hors périmètre")
+        if not selected and not ready:
+            return state
+        remaining = {cid: sha for cid, sha in hashes.items() if cid not in selected}
+        cumulative = sorted(set(receipt.get("selected", [])) | selected)
+        second_reviews = sorted(set(receipt.get("second_review_required", []))
+                                | set(summary["second_review_required"]))
         resumed = copy.deepcopy(state)
-        resumed.pop("quote_documentary_deferred")
-        resumed["phase"] = receipt["review_type"]
-        resumed["status"] = "running"
-        resumed["quote_documentary_completed"] = {
-            "receipt_sha256": receipt["receipt_sha256"],
-            "selected": summary["selected"], "second_review_required": summary["second_review_required"]}
         continuation = {"schema": "wikidebia-quote-documentary-resume-1",
-                        "selected": summary["selected"], "second_review_required": summary["second_review_required"],
+                        "selected": cumulative, "second_review_required": second_reviews,
                         "publication_authorized": False}
+        residual_plan = {**plan, "candidate_hashes": remaining}
+        if "known_correspondence_hashes" in plan:
+            residual_plan["known_correspondence_hashes"] = known
+        incomplete = bool(remaining or known)
         old_archive = project_root / "outgoing" / (debate + "_" + receipt["review_type"] + ".zip")
         report = workspace / QUOTE_DOCUMENTARY_RESUME
-        originals = (path, report, old_archive, _workflow_path(project_root, debate))
+        plan_path = workspace / QUOTE_DOCUMENTARY_PLAN
+        originals = (path, report, plan_path, old_archive, _workflow_path(project_root, debate))
         with tempfile.TemporaryDirectory(prefix=".documentary-resume-", dir=workspace.parent) as name:
             saved = []
             for i, original in enumerate(originals):
@@ -1891,15 +1906,39 @@ def _resume_documentary_translation(project_root, state):
                 raise WorkflowError("Le brouillon documentaire conservé a changé hors reprise")
             # CAS outside the rollback handler: a failed compare must never
             # restore a stale draft on top of an unrelated concurrent edit.
-            selection._write_draft(path, updated, before)
+            if selected:
+                selection._write_draft(path, updated, before)
             try:
-                write_json(report, continuation)
-                create_review_package(project_root, resumed, review_type=receipt["review_type"], base=workspace,
-                    editable_paths=[EN_REVIEW_PATH, EN_SOURCES_PATH],
-                    context_paths=[*[row["target_path"] for row in receipt["context_files"]
-                                     if row["target_path"] != QUOTE_DOCUMENTARY_RESUME], QUOTE_DOCUMENTARY_RESUME],
-                    counts={**receipt["counts"], "quote_documentary_pending": 0,
-                            "quote_documentary_resumed": len(hashes)})
+                if incomplete:
+                    # Reuse the existing checkpoint contract. No new review
+                    # package, external authorization or full-corpus replay.
+                    reduced = {**receipt, "plan": residual_plan,
+                               "review_file_sha256": _sha256_file(path),
+                               "selected": cumulative, "second_review_required": second_reviews,
+                               "counts": {**receipt["counts"],
+                                          "quote_documentary_pending": len(remaining) + len(known),
+                                          "quote_documentary_resumed": len(cumulative)}}
+                    reduced.pop("receipt_sha256")
+                    reduced["receipt_sha256"] = canonical_json_sha256(reduced)
+                    resumed["quote_documentary_deferred"] = reduced
+                    write_json(plan_path, residual_plan)
+                    _save_workflow(project_root, resumed)
+                else:
+                    # Only the residual set is empty: no early finalization
+                    # or implicit approval of exceptional completeness checks.
+                    resumed.pop("quote_documentary_deferred")
+                    resumed["phase"] = receipt["review_type"]
+                    resumed["status"] = "running"
+                    resumed["quote_documentary_completed"] = {
+                        "receipt_sha256": receipt["receipt_sha256"],
+                        "selected": cumulative, "second_review_required": second_reviews}
+                    write_json(report, continuation)
+                    create_review_package(project_root, resumed, review_type=receipt["review_type"], base=workspace,
+                        editable_paths=[EN_REVIEW_PATH, EN_SOURCES_PATH],
+                        context_paths=[*[row["target_path"] for row in receipt["context_files"]
+                                         if row["target_path"] != QUOTE_DOCUMENTARY_RESUME], QUOTE_DOCUMENTARY_RESUME],
+                        counts={**receipt["counts"], "quote_documentary_pending": 0,
+                                "quote_documentary_resumed": len(cumulative)})
             except Exception:
                 for original, backup in saved:
                     if backup.exists():
