@@ -85,6 +85,8 @@ from wikidebia_translation_review import (
     TranslationQuoteIndexRequired,
     TranslationReviewError,
     verify_semantic_convergence_receipt,
+    semantic_scope_coverage,
+    next_semantic_scope,
     prepare_french_normalization,
     prepare_review as prepare_translation_review,
     finalize_review as finalize_translation_review,
@@ -93,7 +95,9 @@ from wikidebia_translation_review import (
     collect_english_title_format_findings,
     collect_english_documentary_findings,
 )
-from wikidebia_semantic_convergence import record_pass as record_semantic_pass
+from wikidebia_semantic_convergence import (
+    record_pass as record_semantic_pass, refresh_scoped_receipt,
+)
 from wikidebia_render import render_workspace
 from wikidebia_release import release_workspace
 from wikidebia_final_publication import (
@@ -111,6 +115,8 @@ apply_metadata_review = apply_title_review
 PACKAGE_SCHEMA = "wikidebia-chatgpt-review-package-1.0"
 WORKFLOW_SCHEMA = "wikidebia-editorial-orchestration-1.0"
 SEMANTIC_RESPONSE_SCHEMA = "wikidebia-semantic-review-response-1.0"
+SEMANTIC_SCOPE_PATH = "reviews/en/semantic_scope.json"
+SEMANTIC_RECEIPT_PATH = "reviews/en/semantic_convergence_review.json"
 DIAGNOSTIC_SCHEMA = "wikidebia-workflow-diagnostic-package-1.0"
 ALLOWED_METHOD_FAMILIES = {
     "proposition_by_proposition",
@@ -747,6 +753,11 @@ def _instructions(review_type: str, debate_id: str, work_id: str | None, editabl
             "Toute référence bibliographique utilisée sur la page Debate doit renseigner `document_kind` et, dans l’usage Debate, `documentary_scope=foundational_work` ou `broad_synthesis`, avec une justification de sélection spécifique. Une source trop étroite doit être retirée de la bibliographie générale plutôt que requalifiée artificiellement.",
             "Pour une source Web ou vidéo ayant un auteur, renseignez `verification.authorship_verified=true` uniquement après vérification explicite. Si `authors` reproduit le nom du site, revérifiez l’attribution : omettez l’auteur lorsqu’aucune responsabilité distincte n’est créditée au lieu de recopier mécaniquement le site.",
         ]
+    if review_type in {"semantic_convergence_1", "semantic_convergence_2"}:
+        lines += [
+            "",
+            "Lorsque context/reviews/en/semantic_scope.json est présent, relisez toutes et seulement les pages de page_ids, avec les textes source/cible et les preuves de revue fournis. Choisissez une famille de méthode absente de forbidden_method_families. Chaque erreur certaine doit avoir un constat distinct avec page_id (debate pour le débat principal), field et issue. Un constat non localisable impose une reprise globale. Ne recommencez pas la revue des pages hors périmètre.",
+        ]
     if review_type == "en_documentation_correction":
         lines += [
             "",
@@ -1355,9 +1366,42 @@ def _semantic_response_template(review_type: str) -> dict[str, Any]:
     }
 
 
+def _semantic_batch(workspace, review, pass_number):
+    receipt_path = workspace / SEMANTIC_RECEIPT_PATH
+    receipt = load_json(receipt_path, "reçu de convergence") if receipt_path.is_file() else None
+    if receipt is not None and receipt.get("schema_version") != "1.2":
+        # Complete already-started legacy global passes without changing their meaning.
+        if pass_number == 2:
+            return False, None
+        receipt = None
+    elif receipt is None and pass_number == 2:
+        return False, None
+    try:
+        scope = next_semantic_scope(review, receipt)
+    except (TranslationReviewError, ValueError, TypeError, KeyError, AttributeError):
+        return False, None
+    if scope is not None:
+        selected = set(scope["page_ids"])
+        scope["review_items"] = [row for row in review.get("arguments") or [] if row.get("id") in selected]
+        if "debate" in selected:
+            scope["debate_review"] = review.get("debate")
+    return True, scope
+
+
 def _prepare_semantic_package(project_root: Path, state: dict[str, Any], pass_number: int) -> dict[str, Any]:
     workspace, meta = _current_workspace_meta(project_root, state)
+    review = load_json(workspace / EN_REVIEW_PATH, "revue anglaise")
+    scoped, scope = _semantic_batch(workspace, review, pass_number)
     response_rel = "reviews/en/semantic_review_response.json"
+    if scoped:
+        if scope is None:
+            refresh_scoped_receipt(project_root, str(state["debate_id"]), str(state["work_id"]))
+            state["phase"] = "apply_render_release"
+            _save_workflow(project_root, state)
+            return {}
+        pass_number = scope["pass_number"]
+        state["phase"] = f"semantic_convergence_{pass_number}"
+        write_json(workspace / SEMANTIC_SCOPE_PATH, scope)
     write_json(workspace / response_rel, _semantic_response_template(f"semantic_convergence_{pass_number}"))
     context = [
         "reviews/en/translation_review.json",
@@ -1368,15 +1412,23 @@ def _prepare_semantic_package(project_root: Path, state: dict[str, Any], pass_nu
         "content-reviewed-copy/data/sources.json",
         "content-reviewed-copy/data/registre_debat.json",
     ]
-    if pass_number == 2:
-        context.append("reviews/en/semantic_convergence_review.json")
+    counts = {"pass_number": pass_number}
+    if scoped:
+        # The scoped payload includes the exact semantic projection and the
+        # corresponding reviewed rows. No need to resend the full English review.
+        context = [SEMANTIC_SCOPE_PATH, "content-reviewed-copy/data/registre_debat.json"]
+        if (workspace / SEMANTIC_RECEIPT_PATH).is_file():
+            context.append(SEMANTIC_RECEIPT_PATH)
+        counts.update(semantic_pages=len(scope["page_ids"]), already_converged=scope["already_converged"])
+    elif pass_number == 2:
+        context.append(SEMANTIC_RECEIPT_PATH)
     return create_review_package(
         project_root, state,
         review_type=f"semantic_convergence_{pass_number}",
         base=workspace,
         editable_paths=[response_rel],
         context_paths=context,
-        counts={"pass_number": pass_number},
+        counts=counts,
     )
 
 
@@ -1994,7 +2046,7 @@ def _page_correction_ids(review, report):
     ids = [row.get("id") for row in items]
     pending = [row.get("page_id") for row in blocked]
     combined = ready + pending
-    if (not ready or (not pending and not report.get("documentary_blockers"))
+    if (not ready or (not pending and not report.get("documentary_blockers") and not report.get("debate_error"))
             or any(not isinstance(pid, str) or not pid for pid in ids + combined)
             or len(ids) != len(set(ids)) or len(combined) != len(set(combined))
             or set(ids) != set(combined)):
@@ -2152,6 +2204,13 @@ def _reopen_translation_after_findings(project_root: Path, state: dict[str, Any]
     review = load_json(review_path, "revue anglaise")
     convergence = workspace / "reviews/en/semantic_convergence_review.json"
     keep_convergence = False
+    if findings.get("scoped_semantic_findings") is True and convergence.is_file():
+        try:
+            receipt = load_json(convergence, "reçu de convergence par page")
+            semantic_scope_coverage(receipt, review)
+            keep_convergence = True
+        except (TranslationReviewError, ValueError, OSError, TypeError, KeyError, AttributeError):
+            pass
     if (findings.get("source_review_type") == "post_convergence_documentary_preflight"
             and convergence.is_file()):
         try:
@@ -2168,6 +2227,23 @@ def _reopen_translation_after_findings(project_root: Path, state: dict[str, Any]
     review["status"] = "draft"
     write_json(review_path, review)
     write_json(workspace / "reviews/en/semantic_convergence_findings.json", dict(findings))
+    if keep_convergence and findings.get("scoped_semantic_findings") is True:
+        failed = set(findings["failed_page_ids"])
+        ids = [row["id"] for row in review["arguments"]]
+        blocked = [{"page_id": pid, "error": "Constat sémantique certain", "citations": []}
+                   for pid in ids if pid in failed]
+        ready = [pid for pid in ids if pid not in failed]
+        report = {"schema": "wikidebia-en-translation-page-preflight-1",
+                  "debate_id": state["debate_id"], "work_id": state["work_id"],
+                  "status": "incomplete", "scope": "semantic_page_findings",
+                  "locally_ready": ready, "blocked": blocked, "ready_count": len(ready),
+                  "blocked_count": len(blocked), "finalized": False, "publication_authorized": False}
+        if "debate" in failed:
+            report["debate_error"] = "Constat sémantique certain sur Debate"
+        write_json(workspace / PAGE_PREFLIGHT_REPORT, report)
+        state["translation_page_preflight"] = {
+            "locally_ready_arguments": len(ready), "blocked_arguments": len(blocked),
+        }
     if not keep_convergence:
         convergence.unlink(missing_ok=True)
     meta = copy.deepcopy(meta)
@@ -2234,8 +2310,13 @@ def _finalize_english_return(project_root: Path, state: dict[str, Any], workspac
                 receipt = load_json(convergence, "reçu de convergence précédent")
                 if (current.get("status") == "approved"
                         and current.get("review_sha256") == translation_review_sha256(current)):
-                    verify_semantic_convergence_receipt(receipt, current)
-                    state["phase"] = "apply_render_release"
+                    if receipt.get("schema_version") == "1.2":
+                        refreshed = refresh_scoped_receipt(project_root, str(state["debate_id"]), str(state["work_id"]))
+                        if refreshed["status"] == "converged":
+                            state["phase"] = "apply_render_release"
+                    else:
+                        verify_semantic_convergence_receipt(receipt, current)
+                        state["phase"] = "apply_render_release"
             except (TranslationReviewError, ValueError, OSError, TypeError, KeyError, AttributeError):
                 # No invented replacement proof. Restart the normal two
                 # passes when the retained receipt is not reusable.
@@ -2453,11 +2534,10 @@ def _mechanical_advance(
             if state.pop("french_normalization_blocker", None) is not None:
                 _save_workflow(project_root, state)
             return state
-        if phase == "semantic_convergence_1":
-            _prepare_semantic_package(project_root, state, 1)
-            return state
-        if phase == "semantic_convergence_2":
-            _prepare_semantic_package(project_root, state, 2)
+        if phase in {"semantic_convergence_1", "semantic_convergence_2"}:
+            _prepare_semantic_package(project_root, state, int(phase[-1]))
+            if state["phase"] == "apply_render_release":
+                continue
             return state
         if phase == "en_translation_finalize":
             if (not state.get("work_id") or not state.get("french_graph_publication")
@@ -3304,12 +3384,30 @@ def import_review(
                 raise WorkflowError("new_certain_errors doit être un entier") from exc
             if errors < 0:
                 raise WorkflowError("new_certain_errors ne peut pas être négatif")
+            findings = response.get("findings") or []
+            scope_args = {}
+            localized = False
+            if any(row.get("target_path") == SEMANTIC_SCOPE_PATH for row in manifest.get("context_files") or []):
+                review = load_json(base / EN_REVIEW_PATH, "revue anglaise scellée")
+                scoped, expected = _semantic_batch(base, review, int(review_type[-1]))
+                actual = load_json(base / SEMANTIC_SCOPE_PATH, "périmètre sémantique")
+                if not scoped or expected is None or actual != expected:
+                    raise WorkflowError("Périmètre sémantique modifié depuis la préparation")
+                if family in actual["forbidden_method_families"]:
+                    raise WorkflowError("Choisir une famille de méthode indépendante pour les pages de ce lot")
+                scope_ids = actual["page_ids"]
+                failed = []
+                if errors:
+                    ids = [row.get("page_id", row.get("entity_id")) if isinstance(row, dict) else None
+                           for row in findings] if isinstance(findings, list) else []
+                    localized = len(ids) == errors and all(isinstance(pid, str) and pid in scope_ids for pid in ids)
+                    failed = [pid for pid in scope_ids if not localized or pid in ids]
+                scope_args = {"scoped_page_ids": scope_ids, "failed_page_ids": failed}
             result = record_semantic_pass(
                 project_root, debate_id, str(state["work_id"]), method_family=family,
                 method=str(response["method"]), reviewer=str(response["reviewer"]),
-                note=str(response.get("note") or ""), new_certain_errors=errors,
+                note=str(response.get("note") or ""), new_certain_errors=errors, **scope_args,
             )
-            findings = response.get("findings") or []
             if errors > 0:
                 _reopen_translation_after_findings(project_root, state, {
                     "schema": "wikidebia-semantic-convergence-findings-1.0",
@@ -3319,8 +3417,12 @@ def import_review(
                     "source_review_type": review_type,
                     "new_certain_errors": errors,
                     "findings": findings,
+                    "scoped_semantic_findings": localized,
+                    "failed_page_ids": scope_args.get("failed_page_ids", []),
                 })
                 state["phase"] = "en_translation_correction"
+            elif scope_args:
+                state["phase"] = "apply_render_release" if result.get("status") == "converged" else "semantic_convergence_1"
             elif review_type == "semantic_convergence_1":
                 state["phase"] = "semantic_convergence_2"
             else:
