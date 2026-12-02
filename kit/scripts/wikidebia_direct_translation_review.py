@@ -217,7 +217,9 @@ def _verify_finalized(root, request_sha, ident):
     finalized = _load(workspace, str(_final_path(workspace, ident).relative_to(workspace)))
     values, lock_sha, published = _validate_values(workspace, lock, draft, working, expected)
     audit = finalized.get("quote_duplicate_audit")
-    _require(audit is not None or not _quote_required(draft, values, published), "Required quote audit missing")
+    _require(audit is not None or (not _quote_required(draft, values, published)
+                                   and draft.get("quote_public_index_sha256") is None),
+             "Required quote audit missing")
     if audit is not None:
         verify_final_audit(audit, values["arguments"], stored_index(workspace, audit["index_sha256"]), lock_sha)
     _require(finalized == _sealed(draft, values, ident, working, audit, finalized["finalized_at"]),
@@ -305,6 +307,7 @@ def record_pass(root, request_sha, ident, *, method_family, method, reviewer, no
 
 def build_render(workspace, request_sha, lock, review, receipt):
     from wikidebia_render import _render_argument
+    _verify_convergence(receipt, review, request_sha, require_converged=True)
     values = review["final_values"]
     sources = {row["id"]: row for row in values["sources"]}
     pages = []
@@ -382,8 +385,6 @@ def recover_quotes(root, request_sha, report, *, client=None):
         portable = report.get("portable_reuse") or {}
         hashes = portable.get("evidence_hashes") or {}
         blocked = portable.get("blocked_local") or []
-        if isinstance(blocked, dict):
-            blocked = list(blocked)
         evidence, outcomes, unreadable = quote_selection.matching_attested_evidence(
             workspace, draft, lock_sha, items, owners, report["candidate_hashes"],
             portable_hashes=hashes, registry_blocked=blocked)
