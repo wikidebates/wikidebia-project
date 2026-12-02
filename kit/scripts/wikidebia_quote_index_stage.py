@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import sys
 from pathlib import Path
 import tempfile
 
@@ -34,7 +35,7 @@ def load_index(path):
 def stage(workspace, path, expected_sha, *, now=None):
     from wikidebia_published_quote_review import write_private
     value = load_index(path)
-    contract.validate(value, expected_sha, "en", now=now)
+    contract.validate(value, expected_sha, "en", now=now, require_fresh=False)
     return write_private(workspace, value, "public-index")
 
 
@@ -115,7 +116,7 @@ def pending_refresh(workspace):
 
 
 def begin_refresh(workspace, *, now=None):
-    """An attempted collection may not silently fall back to old evidence."""
+    """Record an attempt; it cannot erase or renew completed observations."""
     workspace = _checked_workspace(workspace)
     now = now or datetime.now(timezone.utc)
     previous = pending_refresh(workspace)
@@ -130,6 +131,28 @@ def begin_refresh(workspace, *, now=None):
 def require_refresh_complete(workspace):
     if pending_refresh(workspace) is not None:
         raise contract.QuoteIndexError("public_quote_refresh_pending")
+
+
+def check_available_index(workspace, value, expected_sha, *, now=None):
+    """Use a complete, verified snapshot; report age and unfinished refresh.
+
+    Neither a failed refresh nor age alone establishes new conflicts.
+    Integrity, coverage, timestamps and actual duplicates remain mandatory.
+    The warning never claims current public absence of duplicates.
+    """
+    now = now or datetime.now(timezone.utc)
+    coverage = contract.validate(value, expected_sha, "en", now=now, require_fresh=False)
+    pending = pending_refresh(workspace)
+    if coverage["stale"] or pending is not None:
+        reasons = []
+        if coverage["stale"]:
+            reasons.append(f'index âgé de {coverage["age_hours_at_check"]:.1f} h')
+        if pending is not None:
+            reasons.append("actualisation inachevée")
+        print("Avertissement citations : " + ", ".join(reasons)
+              + " ; contrôle limité au dernier index complet disponible, changements ultérieurs non vérifiés.",
+              file=sys.stderr)
+    return coverage
 
 
 def latest_selected_sha(workspace, fallback=None, *, allow_pending=False):
@@ -171,8 +194,8 @@ def select_refresh(workspace, path, expected_sha, *, now=None):
         raise contract.QuoteIndexError("public_quote_refresh_predates_attempt")
     _write_pointer(refresh_path(workspace),
                    {"schema":"wikidebia-quote-index-refresh-1","index_sha256":expected_sha})
-    # A crash between selecting and clearing is conservatively blocked; a
-    # retry of the same newly collected index clears it idempotently.
+    # A crash between selecting and clearing leaves an informative marker;
+    # a retry of the same newly collected index clears it idempotently.
     if started is not None:
         pending_path(workspace).unlink()
     return artifact
@@ -187,7 +210,6 @@ def verify_current(workspace, audit, arguments, original_index, lock_sha, *, now
     """
     from wikidebia_published_quote_review import write_private
     contract.verify_final_audit(audit,arguments,original_index,lock_sha,now=now)
-    require_refresh_complete(workspace)
     selected = _selected_refresh(workspace)
     value, expected = original_index,audit["index_sha256"]
     if selected is not None:
@@ -198,7 +220,12 @@ def verify_current(workspace, audit, arguments, original_index, lock_sha, *, now
             raise contract.QuoteIndexError("public_quote_refresh_same_time_conflict")
         if finish >= before:
             value,expected = candidate,selected
-    result = contract.final_audit(arguments,value,expected,lock_sha,now=now)
+    check_available_index(workspace,value,expected,now=now)
+    if expected == audit["index_sha256"]:
+        # The original decision was just independently reproduced. Do not
+        # regenerate a technical receipt merely to update its timestamp.
+        return audit
+    result = contract.final_audit(arguments,value,expected,lock_sha,now=now,require_fresh=False)
     if result["scope_sha256"] != audit["scope_sha256"]:
         raise contract.QuoteIndexError("public_quote_refresh_scope_changed")
     write_private(workspace,result,"final-audit")
@@ -278,8 +305,7 @@ def authorized_package_audit(workspace, root, authorization, *, now=None):
         reissued = datetime.fromisoformat(authorization["authorized_at"])
         original_check = datetime.fromisoformat(original["checked_at"])
         if (any(t.tzinfo is None for t in (checked,authorized,original_check,reissued))
-                or not original_check <= checked <= authorized <= reissued
-                or (authorized-checked).total_seconds() > 300):
+                or not original_check <= checked <= authorized <= reissued):
             raise ValueError()
     except (ValueError,TypeError,KeyError) as exc:
         raise contract.QuoteIndexError("authorized_quote_audit_timestamp_mismatch") from exc
@@ -300,7 +326,7 @@ def main(argv=None):
     p.add_argument("--index", type=Path, required=True)
     p.add_argument("--sha256", required=True)
     p.add_argument("--refresh",action="store_true",
-                   help="Select a fresh index for subsequent technical gates; do not reopen translation")
+                   help="Select a complete newer index for subsequent checks; do not reopen translation")
     a = p.parse_args(argv)
     try:
         project = a.project_root.resolve()

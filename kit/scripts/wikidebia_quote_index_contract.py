@@ -58,7 +58,7 @@ def _title(value):
 
 
 def validate(value, expected_sha, lang, *, allow_partial=False, now=None,
-             max_age_hours=24):
+             max_age_hours=24, require_fresh=True):
     if (not is_digest(expected_sha) or not isinstance(value, dict)
             or digest(value) != expected_sha):
         raise QuoteIndexError("public_index_digest_mismatch")
@@ -130,8 +130,11 @@ def validate(value, expected_sha, lang, *, allow_partial=False, now=None,
     if complete and (ROOTS[lang] not in titles or len(pages)!=value["pages_enumerated"]
                      or any(issues.values()) or invalid):
         raise QuoteIndexError("contradictory_public_index_coverage")
-    if (not complete or stale) and not allow_partial:
-        raise QuoteIndexError("public_index_stale" if stale else "public_index_incomplete")
+    if not allow_partial:
+        if not complete:
+            raise QuoteIndexError("public_index_incomplete")
+        if stale and require_fresh:
+            raise QuoteIndexError("public_index_stale")
     return {"index_sha256": expected_sha, "status": value["status"],
             "started_utc": value["started_utc"], "finished_utc": value["finished_utc"],
             "age_hours_at_check": round(age.total_seconds()/3600,3), "stale": stale,
@@ -238,7 +241,8 @@ def _ref(row):
     return {"page_id":row["page_id"],"citation_id":row["citation_id"]}
 
 
-def final_audit(arguments, index, expected_sha, source_lock_sha, *, now=None, resume_pages=None):
+def final_audit(arguments, index, expected_sha, source_lock_sha, *, now=None, resume_pages=None,
+                require_fresh=True):
     """Audit ALL selected EN quotes, not just retrieved published passages.
 
     Exact literal collisions block new selections; token-identical variants
@@ -249,7 +253,7 @@ def final_audit(arguments, index, expected_sha, source_lock_sha, *, now=None, re
     if not is_digest(source_lock_sha):
         raise QuoteIndexError("invalid_final_quote_source_lock")
     now = now or datetime.now(timezone.utc)
-    coverage = validate(index, expected_sha, "en", now=now)
+    coverage = validate(index, expected_sha, "en", now=now, require_fresh=require_fresh)
     scope = _final_occurrences(arguments)
     # Resume exclusions are derived ONLY by the read-only publication gate.
     # They are deliberately not part of the historic semantic audit schema.
@@ -352,7 +356,10 @@ def verify_final_audit(audit, arguments, index, source_lock_sha, *, fresh=False,
     if (checked.tzinfo is None or current.tzinfo is None
             or checked > current + timedelta(minutes=5)):
         raise QuoteIndexError("invalid_final_quote_audit_timestamp")
-    derived = final_audit(arguments,index,audit["index_sha256"],source_lock_sha,now=checked)
+    # Reproduce the actual immutable decision against its dated index.
+    # An explicitly requested current audit retains the strict age limit.
+    derived = final_audit(arguments,index,audit["index_sha256"],source_lock_sha,
+                          now=checked,require_fresh=False)
     if derived != audit:
         raise QuoteIndexError("final_quote_audit_mismatch")
     if derived["status"] != "clear_exact_literal_scope":

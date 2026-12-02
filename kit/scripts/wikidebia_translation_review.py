@@ -2784,7 +2784,7 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
     # because the draft lacks a copied pointer. Already sealed legacy reviews
     # returned above remain readable without retroactive attestations.
     from wikidebia_quote_index_contract import final_audit, QuoteIndexError, UNIQUENESS_POLICY
-    from wikidebia_quote_index_stage import stored_index, latest_selected_sha
+    from wikidebia_quote_index_stage import stored_index, latest_selected_sha, check_available_index
     quote_index_sha = review.get("quote_public_index_sha256")
     quote_audit = None
     has_quotes = any(arg.get("citations") for arg in final_arguments)
@@ -2794,13 +2794,16 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
     required = has_published or (ACTIVE and has_quotes) or declared
     try:
         if has_quotes or required or quote_index_sha is not None or "quote_duplicate_audit" in review:
-            quote_index_sha = latest_selected_sha(workspace, quote_index_sha)
+            quote_index_sha = latest_selected_sha(workspace, quote_index_sha, allow_pending=True)
             if quote_index_sha is None:
                 if required or "quote_duplicate_audit" in review:
                     raise QuoteIndexError("missing_public_quote_index")
             else:
-                quote_audit = final_audit(final_arguments, stored_index(workspace, quote_index_sha),
-                                          quote_index_sha, sha256_bytes((source/"data/fr_content_lock.json").read_bytes()))
+                index = stored_index(workspace, quote_index_sha)
+                check_available_index(workspace, index, quote_index_sha)
+                quote_audit = final_audit(final_arguments, index, quote_index_sha,
+                                          sha256_bytes((source/"data/fr_content_lock.json").read_bytes()),
+                                          require_fresh=False)
     except (ValueError,OSError,KeyError,TypeError,AttributeError) as exc:
         reason = str(exc) if isinstance(exc,QuoteIndexError) else type(exc).__name__
         raise TranslationReviewError("Contrôle des doublons anglais : "+reason) from exc
