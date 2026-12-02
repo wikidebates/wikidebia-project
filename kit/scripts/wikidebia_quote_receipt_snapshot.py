@@ -36,7 +36,7 @@ FILENAME = "wikidebia-quote-receipts.enc"
 DEFAULT_URL = "https://fr.wikidebates.org/" + FILENAME
 MAGIC = b"WDBQR01\0"
 HEADER = struct.Struct(">8sQ12s")
-MAX_AGE_SECONDS = 1800  # Publication-time revocation check only.
+MAX_AGE_SECONDS = 1800  # Freshness indicator and explicit strict diagnostics.
 MAX_FUTURE_SECONDS = 60
 MAX_CIPHERTEXT = relay.MAX_BYTES + HEADER.size + 16
 
@@ -148,12 +148,14 @@ def snapshot_status(blob, source, *, now=None):
 
 def synchronize(project, resolver, state, url, key, *, require_fresh=False,
                 require_enriched_remote=False):
-    """Authenticate and import; cached ciphertext is preparation-only.
+    """Authenticate and import the latest available snapshot.
 
     Serialize remote imports and the authenticated high-water mark in the
-    private state. Never substitute a cache for an invalid response or a
-    publication-time check. An authenticated old file can prepare passages;
-    it is not evidence that the remote rights registry is current.
+    private state. Never substitute a cache for an invalid response or an
+    explicitly strict freshness check. Age alone is not an authenticity
+    failure. An authenticated old file is not evidence that the remote
+    rights registry is current; callers must retain the reported provenance
+    and age and check applicable documentary decisions.
     """
     import wikidebia_quote_auto as auto
 

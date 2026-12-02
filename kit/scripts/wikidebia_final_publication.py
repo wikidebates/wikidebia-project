@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -1230,7 +1231,13 @@ def _check_current_portable_package(project_root, release_copy, *, remote_execut
     from wikidebia_quote_bridge import QuoteBridgeError
     from wikidebia_published_quote_contract import PublishedQuoteError
     try:
-        return check_portable_package(project_root, release_copy, synchronize=synchronize)
+        result = check_portable_package(project_root, release_copy, synchronize=synchronize)
+        if result and result.get("registry_freshness_warning"):
+            snapshot = result["registry_snapshot"]
+            print("Avertissement citations : " + result["registry_freshness_warning"]
+                  + f" (source={snapshot['source']}, âge={snapshot['age_seconds']} s).",
+                  file=sys.stderr)
+        return result
     except (QuoteBridgeError, PublishedQuoteError, ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
         reason = str(exc) if isinstance(exc, (QuoteBridgeError, PublishedQuoteError)) else type(exc).__name__
         raise FinalPublicationError("Attestations portables à vérifier hors Codex : " + reason,
@@ -1551,6 +1558,7 @@ def publish_final_release(
     remote_started = authorization_path.is_file()
     resuming = remote_started
     verified_receipts = None
+    portable_check = None
     try:
         if remote_started:
             saved_preflight = load_json(state_dir / "preflight.json", "préflight de reprise")
@@ -1585,7 +1593,7 @@ def publish_final_release(
             )
             if baseline["fr"]["mode"] == PRESERVED_IMPORT_MODE:
                 _verify_preserved_preflight(release_copy, baseline, preflight)
-            _check_current_portable_package(project_root, release_copy, synchronize=True)
+            portable_check = _check_current_portable_package(project_root, release_copy, synchronize=True)
             quote_check = _quote_preflight(project_root,debate_id,work_id,release_copy)
             authorization = _authorization(state_dir, baseline, preflight, revalidation=revalidation,
                                            quote_check=quote_check)
@@ -1612,8 +1620,8 @@ def publish_final_release(
                 project_root, debate_id, release_copy, state_dir, baseline, plans, preflight, authorization
             )
             if resuming:
-                _check_current_portable_package(project_root, release_copy, remote_execution_started=True,
-                                                synchronize=True)
+                portable_check = _check_current_portable_package(
+                    project_root, release_copy, remote_execution_started=True, synchronize=True)
                 _fresh_quote_resume(project_root,debate_id,work_id,release_copy,authorization,plans)
         if verified_receipts is not None:
             en_receipt = verified_receipts[0]
@@ -1629,6 +1637,8 @@ def publish_final_release(
                 "status": "published", "completed_at": now_iso(), "counts": en_counts,
                 "plan_sha256": plans["en_plan"].get("plan_sha256"),
             }
+            if portable_check is not None:
+                en_receipt["portable_registry_check"] = portable_check
             en_receipt["receipt_sha256"] = _canonical(en_receipt, "receipt_sha256")
             write_json(en_receipt_path, en_receipt)
 
@@ -1732,6 +1742,8 @@ def publish_final_release(
             ),
             "remote_write_performed": True,
         }
+        if en_receipt.get("portable_registry_check") is not None:
+            receipt["portable_registry_check"] = copy.deepcopy(en_receipt["portable_registry_check"])
         receipt["receipt_sha256"] = _canonical(receipt, "receipt_sha256")
         write_json(completion_path, receipt)
         return receipt

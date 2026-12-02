@@ -409,7 +409,8 @@ def test_portable_preparation_queries_once_and_omits_redundant_review_template(t
     assert proof["evidence_sha256"] == entry["documentary_evidence_sha256"]
     assert not result["publication_authorized"]
 
-@pytest.mark.parametrize("case", ["unchanged", "later_day", "missing", "conflict", "changed", "missing_config"])
+@pytest.mark.parametrize("case", ["unchanged", "later_day", "missing", "conflict", "changed", "missing_config",
+                                  "fresh_snapshot", "old_snapshot", "cached_snapshot", "cached_conflict"])
 def test_final_portable_registry_check_reuses_only_current_identical_attestations(tmp_path, monkeypatch, case):
     from copy import deepcopy
     from test_wikidebia_published_quote_review import prepare, portable_fixture
@@ -428,6 +429,12 @@ def test_final_portable_registry_check_reuses_only_current_identical_attestation
     }]}]
     saved = deepcopy(arguments)
     calls = []
+    synchronized = case in {"fresh_snapshot", "old_snapshot", "cached_snapshot", "cached_conflict"}
+    meta = {"authenticated": True,
+            "source": "cache_unavailable" if case.startswith("cached_") else "remote",
+            "generated_at_unix": 1800000000,
+            "age_seconds": 60 if case == "fresh_snapshot" else 86400 * 7,
+            "authenticated_and_fresh": case == "fresh_snapshot"}
 
     def forbidden(*a, **kw):
         pytest.fail("No correspondence search or fresh handoff at final check")
@@ -436,8 +443,11 @@ def test_final_portable_registry_check_reuses_only_current_identical_attestation
     def settings(*a, **kw):
         calls.append("settings")
         assert kw["require_enriched_remote"] is True
-        assert kw["require_fresh"] is kw["synchronize"]
-        return None if case == "missing_config" else (tmp_path, tmp_path, "prepared", None, "local")
+        assert kw["synchronize"] is synchronized
+        assert kw["require_fresh"] is False
+        transfer = {"snapshot_status": meta} if synchronized else None
+        return None if case == "missing_config" else (tmp_path, tmp_path, "prepared", transfer,
+                                                       "encrypted_snapshot" if synchronized else "local")
 
     def lookup(*a, **kw):
         calls.append("query")
@@ -445,10 +455,10 @@ def test_final_portable_registry_check_reuses_only_current_identical_attestation
         assert kw["target_policy_sha256"] == contract.documentary_policy_sha256()
         result = {"evidence": {}, "pending": {}, "blocked_local": [],
                   "publication_authorized": False}
-        if case in ("missing", "conflict"):
+        if case in ("missing", "conflict", "cached_conflict"):
             result["pending"][cid] = ["passage:missing" if case == "missing"
                                       else "rights_document:competing_attestations"]
-            if case == "conflict":
+            if case != "missing":
                 result["blocked_local"] = [cid]
         else:
             current = deepcopy(wrapper["documentary_proof"])
@@ -471,16 +481,47 @@ def test_final_portable_registry_check_reuses_only_current_identical_attestation
     monkeypatch.setattr(auto.published, "query_portable_reviews", lookup)
     if case == "later_day":
         monkeypatch.setattr(contract, "documentary_today", lambda: "2026-12-01")
-    if case in ("unchanged", "later_day"):
-        result = auto.check_portable_registry(tmp_path, arguments, LOCK, environ={})
+    if case in ("unchanged", "later_day", "fresh_snapshot", "old_snapshot", "cached_snapshot"):
+        result = auto.check_portable_registry(tmp_path, arguments, LOCK, environ={}, synchronize=synchronized)
+        if synchronized:
+            assert result.pop("registry_snapshot") == meta
+            warning = result.pop("registry_freshness_warning", None)
+            assert bool(warning) is not meta["authenticated_and_fresh"]
+            if warning:
+                assert "révocations ultérieures non confirmées" in warning
         assert result == {"checked": 1, "publication_authorized": False,
                           "fresh_documentary_verification": False}
     else:
         with pytest.raises(auto.bridge.QuoteBridgeError, match=(
                 "configuration_required" if case == "missing_config" else "review_required")):
-            auto.check_portable_registry(tmp_path, arguments, LOCK, environ={})
+            auto.check_portable_registry(tmp_path, arguments, LOCK, environ={}, synchronize=synchronized)
     assert arguments == saved
     assert calls == (["settings"] if case == "missing_config" else ["settings", "query"])
+
+
+@pytest.mark.parametrize("fresh", [True, False])
+def test_final_publication_reports_snapshot_freshness_without_blocking(tmp_path, monkeypatch, capsys, fresh):
+    import wikidebia_final_publication as final
+
+    result = {"checked": 1, "publication_authorized": False,
+              "fresh_documentary_verification": False,
+              "registry_snapshot": {"authenticated": True, "source": "remote" if fresh else "cache_unavailable",
+                                    "age_seconds": 60 if fresh else 86400,
+                                    "authenticated_and_fresh": fresh}}
+    if not fresh:
+        result["registry_freshness_warning"] = "révocations ultérieures non confirmées"
+    def check(root, package, *, synchronize):
+        assert synchronize
+        return result
+    monkeypatch.setattr(auto, "check_portable_package", check)
+    assert final._check_current_portable_package(tmp_path, tmp_path / "release", synchronize=True) == result
+    output = capsys.readouterr()
+    assert output.out == ""
+    if fresh:
+        assert output.err == ""
+    else:
+        assert "Avertissement citations" in output.err
+        assert "cache_unavailable" in output.err and "86400" in output.err
 
 
 def test_final_portable_check_skips_private_registry_for_legacy_works(tmp_path, monkeypatch):
