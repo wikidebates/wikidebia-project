@@ -83,6 +83,8 @@ from wikidebia_translation_review import (
     PAGE_PREFLIGHT_REPORT,
     TranslationPagesIncomplete,
     TranslationQuoteIndexRequired,
+    TranslationReviewError,
+    verify_semantic_convergence_receipt,
     prepare_french_normalization,
     prepare_review as prepare_translation_review,
     finalize_review as finalize_translation_review,
@@ -750,7 +752,7 @@ def _instructions(review_type: str, debate_id: str, work_id: str | None, editabl
             "",
             "Cette correction est strictement documentaire. Ne modifiez aucun titre, résumé, champ Debate, section, keyword, citation ou preuve sémantique.",
             "Corrigez uniquement `data/sources_en_working.json` selon l’inventaire présent dans `context/reviews/en/semantic_convergence_findings.json`.",
-            "Le paquet rend `translation_review.json` en lecture seule. Après réimport, Wikidéb’IA refinalise la revue avec les mêmes valeurs sémantiques et redémarre la convergence parce que le reçu précédent était lié à l’ancienne empreinte complète de revue.",
+            "Le paquet rend `translation_review.json` en lecture seule. Après réimport, Wikidéb’IA refinalise la revue et réutilise les deux passes acquises à l'identique si le contenu sémantique du même Work est exactement inchangé. Sinon, les deux passes recommencent. Aucun reçu n'est réécrit.",
         ]
     lines += [
         "",
@@ -2148,15 +2150,29 @@ def _reopen_translation_after_findings(project_root: Path, state: dict[str, Any]
     workspace, meta = _current_workspace_meta(project_root, state)
     review_path = workspace / "reviews/en/translation_review.json"
     review = load_json(review_path, "revue anglaise")
+    convergence = workspace / "reviews/en/semantic_convergence_review.json"
+    keep_convergence = False
+    if (findings.get("source_review_type") == "post_convergence_documentary_preflight"
+            and convergence.is_file()):
+        try:
+            receipt = load_json(convergence, "reçu de convergence précédent")
+            # Verify against the still sealed original before reopening.
+            if (review.get("status") == "approved"
+                    and review.get("review_sha256") == translation_review_sha256(review)):
+                verify_semantic_convergence_receipt(receipt, review)
+                keep_convergence = True
+        except (TranslationReviewError, ValueError, OSError, TypeError, KeyError, AttributeError):
+            pass
     for key in ("review_sha256", "finalized_at", "semantic_content_sha256", "summary", "final_values", "semantic_review", "quote_duplicate_audit"):
         review.pop(key, None)
     review["status"] = "draft"
     write_json(review_path, review)
     write_json(workspace / "reviews/en/semantic_convergence_findings.json", dict(findings))
-    convergence = workspace / "reviews/en/semantic_convergence_review.json"
-    if convergence.exists():
-        convergence.unlink()
+    if not keep_convergence:
+        convergence.unlink(missing_ok=True)
     meta = copy.deepcopy(meta)
+    if not keep_convergence:
+        meta.pop("semantic_convergence", None)
     meta["status"] = "en_translation_review_ready"
     meta["english_translation_review"] = {
         "status": "prepared",
@@ -2211,6 +2227,19 @@ def _finalize_english_return(project_root: Path, state: dict[str, Any], workspac
         state.pop("quote_index_blocker", None)
         state.pop("translation_page_preflight", None)
         state["phase"] = "semantic_convergence_1"
+        convergence = workspace / "reviews/en/semantic_convergence_review.json"
+        if convergence.is_file():
+            try:
+                current = load_json(workspace / EN_REVIEW_PATH, "revue anglaise refinalisée")
+                receipt = load_json(convergence, "reçu de convergence précédent")
+                if (current.get("status") == "approved"
+                        and current.get("review_sha256") == translation_review_sha256(current)):
+                    verify_semantic_convergence_receipt(receipt, current)
+                    state["phase"] = "apply_render_release"
+            except (TranslationReviewError, ValueError, OSError, TypeError, KeyError, AttributeError):
+                # No invented replacement proof. Restart the normal two
+                # passes when the retained receipt is not reusable.
+                pass
         state["status"] = "running"
 
 
@@ -2474,9 +2503,9 @@ def _mechanical_advance(
                     "new_certain_errors": len(all_findings),
                     "findings": all_findings,
                 })
-                # A title defect changes semantic content and therefore exposes the
-                # full translation correction.  A source-only defect gets a narrower
-                # package where translation_review.json is read-only.
+                # A title defect invalidates the semantic passes. A source-only
+                # defect gets a narrower package and can retain the original
+                # convergence receipt, subject to exact semantic equality.
                 state["phase"] = "en_translation_correction" if title_findings else "en_documentation_correction"
                 state["status"] = "running"
                 state["updated_at"] = now_iso()

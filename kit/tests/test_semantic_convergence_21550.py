@@ -106,3 +106,51 @@ def test_receipt_is_bound_to_exact_semantic_content_hash(tmp_path: Path):
         pass
     else:
         raise AssertionError("receipt must not validate after semantic content mutation")
+
+
+def test_documentary_refinalization_reuses_exact_original_convergence(tmp_path):
+    import copy
+    import pytest
+    import wikidebia_review_workflow as wf
+    from test_wikidebia_translation_review import complete_semantic_convergence, common
+
+    project, workspace, work_id, sealed = _sealed(tmp_path)
+    complete_semantic_convergence(project, work_id)
+    receipt_path = workspace / "reviews/en/semantic_convergence_review.json"
+    receipt_bytes = receipt_path.read_bytes()
+    receipt = json.loads(receipt_bytes)
+    review_path = workspace / wf.EN_REVIEW_PATH
+    source_path = workspace / wf.EN_SOURCES_PATH
+    old = common.load_json(review_path)
+    state = {"debate_id": "debat_test", "work_id": work_id, "phase": "en_documentation_correction"}
+    wf._reopen_translation_after_findings(project, state, {
+        "source_review_type": "post_convergence_documentary_preflight", "findings": [],
+    })
+    assert receipt_path.read_bytes() == receipt_bytes
+    sources = common.load_json(source_path)
+    sources["sources"][0]["verification"]["notes"].append("Documentary metadata rechecked.")
+    common.write_json(source_path, sources)
+    wf._finalize_english_return(project, state, workspace, review_type="en_documentation_correction")
+    assert state["phase"] == "apply_render_release"
+    current = common.load_json(review_path)
+    assert current["review_sha256"] != old["review_sha256"]
+    assert current["semantic_content_sha256"] == old["semantic_content_sha256"]
+    assert receipt_path.read_bytes() == receipt_bytes
+    convergence.verify_receipt(receipt, current)
+    for change in ("work", "text", "receipt_binding", "schema"):
+        bad_review, bad_receipt = copy.deepcopy(current), copy.deepcopy(receipt)
+        if change == "work":
+            bad_review["work_id"] = "OTHER-WORK"
+        elif change == "text":
+            bad_review["final_values"]["arguments"][0]["summary"] += " changed"
+        elif change == "receipt_binding":
+            bad_receipt["passes"][0]["translation_review_sha256"] = current["review_sha256"]
+        else:
+            bad_receipt.update(schema="wikidebia-semantic-convergence-review-1.0", schema_version="1.0")
+        bad_review["review_sha256"] = translation.translation_review_sha256(bad_review)
+        bad_receipt["receipt_sha256"] = convergence.convergence_receipt_sha256(bad_receipt)
+        with pytest.raises(translation.TranslationReviewError):
+            translation.verify_semantic_convergence_receipt(bad_receipt, bad_review)
+    applied = translation.apply_review(project, "debat_test", work_id, current["review_sha256"])
+    assert applied["status"] == "en_translation_applied"
+    assert common.load_json(workspace / "translated-copy/reviews/en/semantic_convergence_review.json") == receipt

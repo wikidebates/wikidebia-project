@@ -127,7 +127,7 @@ Pour toute source nouvellement enregistrée, `verification` utilise directement 
 
 La finalisation anglaise contrôle désormais directement les métadonnées qui seront exigées dans le registre final, avant toute convergence sémantique. Toute bibliographie utilisée sur la page Debate renseigne `document_kind` et classe son usage comme `foundational_work` ou `broad_synthesis`; une source trop étroite est retirée de la bibliographie générale au lieu d'être requalifiée artificiellement. Pour les sources Web et vidéo, tout auteur conservé doit avoir `authorship_verified=true`. Une égalité auteur/site est revue explicitement : le nom du site n'est pas recopié comme auteur en l'absence d'une responsabilité distinctement créditée.
 
-Pour compatibilité avec un Work déjà convergé sous une version plus ancienne, la garde pré-application inventorie toutes les lacunes documentaires en une seule fois et ouvre `en_documentation_correction`. Ce paquet rend uniquement `data/sources_en_working.json` éditable ; les textes et preuves sémantiques restent en lecture seule. Après correction, la revue est refinalisée et les deux passes sémantiques recommencent, car le reçu historique reste lié à l'ancienne empreinte complète de revue même si le `semantic_content_sha256` textuel n'a pas changé.
+Pour compatibilité avec un Work déjà convergé sous une version plus ancienne, la garde pré-application inventorie toutes les lacunes documentaires en une seule fois et ouvre `en_documentation_correction`. Ce paquet rend uniquement `data/sources_en_working.json` éditable ; les textes et preuves sémantiques restent en lecture seule. Après correction, la revue est refinalisée. Les deux passes 1.1 sont réutilisées si le kit recalcule une charge sémantique strictement identique dans le même débat et Work, avec un reçu et une nouvelle revue intègres. Le reçu original et ses empreintes ne changent pas. Une modification sémantique ou un reçu non réutilisable impose deux nouvelles passes.
 
 ### Citations importées
 
@@ -172,7 +172,7 @@ La revue et le registre documentaire anglais sont scellés par SHA-256.
 
 ### 3.1 Convergence sémantique obligatoire
 
-Après la dernière correction et avant l’application, exécuter **deux passes sémantiques indépendantes** sur la revue finalisée. Elles doivent employer des méthodes distinctes, porter sur le même `semantic_content_sha256` et déclarer chacune `new_certain_errors=0`. Une passe qui trouve une erreur certaine invalide la chaîne précédente ; toute mutation ultérieure de la revue ou du contenu invalide le reçu.
+Après la dernière correction sémantique et avant l’application, disposer de **deux passes sémantiques indépendantes** sur la charge exacte de la revue finalisée. Elles doivent employer des méthodes distinctes, porter sur le même `semantic_content_sha256` et déclarer chacune `new_certain_errors=0`. Une passe qui trouve une erreur certaine ou une modification de cette charge invalide la chaîne précédente. Une refinalisation non sémantique du même Work peut réutiliser le reçu 1.1 original, sans réécriture, après recalcul de l'empreinte et vérification de l'identité, du scellement et des liaisons originelles.
 
 Exemple :
 

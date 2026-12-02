@@ -7082,7 +7082,7 @@
     {
       "id": "TRN-027",
       "domain": "translation",
-      "statement": "The semantic convergence receipt is separate from the reviewed artifact, canonically hashed and bound to both the translation-review hash and semantic-content hash. Any later semantic mutation invalidates it; its hash is propagated through the translation lock, release inventory/receipt and fresh-archive verification.",
+      "statement": "The semantic convergence receipt is separate from the reviewed artifact, canonically hashed and bound to the original translation-review hash and semantic-content hash. A later sealed review in the same debate and Work may reuse the unchanged 1.1 receipt only when its exact semantic payload is independently recomputed and matches, the current seal and original receipt are intact, and the original passes remain bound to the reviewed artifact. Any later semantic mutation or known semantic error invalidates it; its hash is propagated through the translation lock, release inventory/receipt and fresh-archive verification.",
       "disposition": "active",
       "enforcement": "kit+validator+schema+tests",
       "sources": [
