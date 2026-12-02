@@ -12,6 +12,7 @@
 - `./wikidebia doctor` : diagnostic local ; ajouter `--check-api` pour tester
   explicitement les API française et anglaise avec `x-wikidebia-access`, et
   `--check-auth` pour authentifier les deux comptes d’écriture sans modifier le wiki.
+  Ce diagnostic est facultatif : le workflow vérifie les accès au moment des opérations distantes, sans exiger de reçu pour les étapes locales.
 
 Sur le serveur Debian, les secrets Pywikibot résident dans `private/pywikibot/`.
 Dans un environnement Codex géré, ils sont injectés sous forme de variables

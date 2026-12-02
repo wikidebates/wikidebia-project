@@ -218,8 +218,8 @@
     },
     {
       "path": "CHANGELOG.md",
-      "size_bytes": 64112,
-      "sha256": "1e6ee6105f017ba70dbf077917fc04a0fb1cf9ef97f454f475d5175265d8a59b"
+      "size_bytes": 64771,
+      "sha256": "75b7b1e1def0bf650647412c620b7d3478942c970feea262e2b13aff3dc6d268"
     },
     {
       "path": "COMPATIBILITY.json",
@@ -308,8 +308,8 @@
     },
     {
       "path": "GUIDE_EDITORIAL_ORCHESTRATION.md",
-      "size_bytes": 17801,
-      "sha256": "40b1f7370ba4b224a06b27c0d4dc4670d90caf5e2d2a0f0419ed7be2b4089f1e"
+      "size_bytes": 18113,
+      "sha256": "3ab1d5c86d7f906e2dad5eac4abf99d2d9ce86b1a70198b2b785b0f6a08fb37c"
     },
     {
       "path": "GUIDE_EDITORIAL_REVIEW.md",
@@ -1183,8 +1183,8 @@
     },
     {
       "path": "TEST_REPORT.txt",
-      "size_bytes": 10535,
-      "sha256": "10ca553fc54f55ecf87eb22a9d2948baf19f14b679be3124cf640c23cfc8e7e2"
+      "size_bytes": 10929,
+      "sha256": "8637d061f48badab501241adff8d2c2160c6fa6be966ea0c6212424ee3e9b7ff"
     },
     {
       "path": "VERSIONS.json",
@@ -2043,8 +2043,8 @@
     },
     {
       "path": "scripts/wikidebia_review_workflow.py",
-      "size_bytes": 191474,
-      "sha256": "808dcd8fcf3ee98ddfb8337b6dce01d6adad37ace9be8e10e86092aae1e4eb6b"
+      "size_bytes": 189409,
+      "sha256": "ddb2e9530f7bebcf12989d8ed57af886117b4894b2ffe461062100c6283b44ef"
     },
     {
       "path": "scripts/wikidebia_semantic_convergence.py",
@@ -2228,8 +2228,8 @@
     },
     {
       "path": "tests/test_editorial_orchestration_2160.py",
-      "size_bytes": 113873,
-      "sha256": "a01f2b895447167004993227a42ef88421a13e145f0ac74af01f73b832e00e61"
+      "size_bytes": 113257,
+      "sha256": "df6676a44f5f1ce491309f9d61a2691b50e15ac52061604c355db9fcffde59ff"
     },
     {
       "path": "tests/test_english_render_documentary_early_findings.py",
@@ -2543,8 +2543,8 @@
     },
     {
       "path": "tests/test_wikidebia_access_preflight.py",
-      "size_bytes": 12194,
-      "sha256": "b72f7dc7fd2c930adb94acb4df96505126033d77063b8083b08ec3e732927baf"
+      "size_bytes": 12132,
+      "sha256": "d26165d27130ca6f6d2f0b8eb3d96d35597432a35406127997e95cb1734b1a3d"
     },
     {
       "path": "tests/test_wikidebia_approved_preflight.py",

@@ -94,122 +94,88 @@ def test_access_preflight_closes_language_after_read_only_failure(tmp_path: Path
     assert not any(event[0] in {"write", "move", "delete"} for event in adapter.events)
 
 
-def test_workflow_access_preflight_is_reused_until_contract_changes(tmp_path: Path, monkeypatch):
+def test_workflow_does_not_authenticate_before_local_advance(tmp_path, monkeypatch):
     project = _project(tmp_path)
     state = _state()
-    workflow._save_workflow(project, state)
     calls = []
 
-    def run(root):
-        calls.append(access.access_contract_sha256(root))
-        return access.run_access_preflight(
-            root,
-            adapter=FakeAdapter(),
-            checked_at=dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
-        )
+    def forbidden(*args, **kwargs):
+        pytest.fail("A local workflow must not authenticate either wiki")
 
-    monkeypatch.setattr(workflow, "run_access_preflight", run)
-    first = workflow._ensure_access_preflight(project, state)
-    second = workflow._ensure_access_preflight(project, dict(first))
-    assert len(calls) == 1
-    assert second["access_preflight"]["status"] == "ready"
+    def advance(root, current):
+        calls.append(current)
+        return current
 
-    (project / "config/wikidebia.local.json").write_text(json.dumps({
-        "expected_users": {"fr": "ChatGPT", "en": "AnotherBot"},
-    }), encoding="utf-8")
-    third = workflow._ensure_access_preflight(project, dict(second))
+    monkeypatch.setattr(access, "run_access_preflight", forbidden)
+    monkeypatch.setattr(workflow, "_mechanical_advance", advance)
+    first = workflow.start_workflow(project, state["debate_title"], debate_id=state["debate_id"])
+    second = workflow.start_workflow(project, state["debate_title"], debate_id=state["debate_id"])
     assert len(calls) == 2
-    assert third["access_preflight"]["contract_sha256"] != first["access_preflight"]["contract_sha256"]
+    assert "access_preflight" not in first
+    assert "access_preflight" not in second
 
 
-def test_workflow_rechecks_stale_access_receipt(tmp_path: Path, monkeypatch):
+def test_workflow_ignores_invalid_or_stale_diagnostic(tmp_path, monkeypatch):
     project = _project(tmp_path)
     state = _state()
     workflow._save_workflow(project, state)
-    calls = []
-
-    def run(root):
-        calls.append(len(calls))
-        checked_at = (
-            "2026-01-01T00:00:00+00:00"
-            if len(calls) == 1
-            else dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
-        )
-        return access.run_access_preflight(root, adapter=FakeAdapter(), checked_at=checked_at)
-
-    monkeypatch.setattr(workflow, "run_access_preflight", run)
-    first = workflow._ensure_access_preflight(project, state)
-    second = workflow._ensure_access_preflight(project, dict(first))
-
-    assert len(calls) == 2
-    assert second["access_preflight"]["checked_at"] != first["access_preflight"]["checked_at"]
+    receipt = workflow._workflow_root(project, state["debate_id"]) / "access-preflight.json"
+    old = access.run_access_preflight(project, adapter=FakeAdapter(),
+                                      checked_at="2026-01-01T00:00:00+00:00")
+    receipt.write_text(json.dumps(old), encoding="utf-8")
+    monkeypatch.setattr(access, "run_access_preflight",
+                        lambda *_: pytest.fail("Do not renew a diagnostic"))
+    monkeypatch.setattr(workflow, "_mechanical_advance", lambda root, current: current)
+    workflow.start_workflow(project, state["debate_title"], debate_id=state["debate_id"])
+    receipt.write_text("invalid json", encoding="utf-8")
+    workflow.start_workflow(project, state["debate_title"], debate_id=state["debate_id"])
+    assert receipt.read_text(encoding="utf-8") == "invalid json"
 
 
-def test_workflow_rechecks_when_managed_credential_presence_changes(tmp_path: Path, monkeypatch):
+def test_workflow_does_not_require_managed_credentials_for_local_work(tmp_path, monkeypatch):
     project = _project(tmp_path)
     state = _state()
-    workflow._save_workflow(project, state)
     for language in ("FR", "EN"):
-        monkeypatch.setenv(f"WIKIDEBIA_{language}_BOT_USERNAME", f"ChatGPT@Codex-{language}")
-        monkeypatch.setenv(f"WIKIDEBIA_{language}_BOT_PASSWORD", "placeholder")
-    calls = []
-
-    def run(root):
-        calls.append(access.access_contract_sha256(root))
-        return access.run_access_preflight(
-            root,
-            adapter=FakeAdapter(),
-            checked_at=dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
-        )
-
-    monkeypatch.setattr(workflow, "run_access_preflight", run)
-    first = workflow._ensure_access_preflight(project, state)
-    monkeypatch.delenv("WIKIDEBIA_EN_BOT_USERNAME")
-    second = workflow._ensure_access_preflight(project, dict(first))
-
-    assert len(calls) == 2
-    assert second["access_preflight"]["contract_sha256"] != first["access_preflight"]["contract_sha256"]
+        monkeypatch.delenv(f"WIKIDEBIA_{language}_BOT_USERNAME", raising=False)
+        monkeypatch.delenv(f"WIKIDEBIA_{language}_BOT_PASSWORD", raising=False)
+    monkeypatch.setattr(access, "run_access_preflight",
+                        lambda *_: pytest.fail("Do not authenticate for local work"))
+    monkeypatch.setattr(workflow, "_mechanical_advance", lambda root, current: current)
+    result = workflow.start_workflow(project, state["debate_title"], debate_id=state["debate_id"])
+    assert result["status"] == "running"
 
 
-def test_workflow_rechecks_fresh_access_at_publication_boundary(tmp_path: Path, monkeypatch):
+def test_workflow_publication_boundary_uses_actual_executor_not_global_diagnostic(tmp_path, monkeypatch):
     project = _project(tmp_path)
     state = _state()
+    state.update(phase="publication_prepared", status="publication_prepared", work_id="EDIT-TEST-001")
     workflow._save_workflow(project, state)
-    calls = []
-
-    def run(root):
-        calls.append(len(calls))
-        return access.run_access_preflight(
-            root,
-            adapter=FakeAdapter(),
-            checked_at=dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
-        )
-
-    monkeypatch.setattr(workflow, "run_access_preflight", run)
-    first = workflow._ensure_access_preflight(project, state)
-    at_publication = dict(first)
-    at_publication["phase"] = "final_publication"
-    second = workflow._ensure_access_preflight(project, at_publication)
-
-    assert len(calls) == 2
-    assert second["access_preflight"]["status"] == "ready"
+    monkeypatch.setattr(access, "run_access_preflight",
+                        lambda *_: pytest.fail("Do not duplicate the executor's access checks"))
+    def advance(root, current):
+        raise workflow.WorkflowError("actual_publication_boundary")
+    monkeypatch.setattr(workflow, "_mechanical_advance", advance)
+    with pytest.raises(workflow.WorkflowError, match="actual_publication_boundary"):
+        workflow.start_workflow(project, state["debate_title"], debate_id=state["debate_id"])
 
 
-def test_workflow_records_blocked_access_preflight(tmp_path: Path, monkeypatch):
+def test_workflow_recovers_legacy_blocked_access_without_claiming_success(tmp_path, monkeypatch):
     project = _project(tmp_path)
     state = _state()
+    diagnostic = {"status": "blocked", "error": "authentification anglaise refusee"}
+    state.update(status="blocked_access_preflight", access_preflight=diagnostic)
     workflow._save_workflow(project, state)
-
-    def blocked(_root):
-        raise access.AccessPreflightError("authentification anglaise refusée")
-
-    monkeypatch.setattr(workflow, "run_access_preflight", blocked)
-    with pytest.raises(workflow.WorkflowError, match="Diagnostic d’accès bilingue"):
-        workflow._ensure_access_preflight(project, state)
-
-    saved = workflow._load_workflow(project, "debat_test")
-    assert saved["status"] == "blocked_access_preflight"
-    assert saved["access_preflight"]["status"] == "blocked"
+    snapshot = tmp_path / "source.zip"
+    snapshot.write_bytes(b"fixture")
+    monkeypatch.setattr(access, "run_access_preflight",
+                        lambda *_: pytest.fail("Do not reauthenticate to recover local status"))
+    monkeypatch.setattr(workflow, "_mechanical_advance", lambda root, current: current)
+    saved = workflow.start_workflow(project, state["debate_title"], debate_id=state["debate_id"],
+                                    snapshot=snapshot)
+    assert saved["status"] == "running"
+    assert saved["access_preflight"] == diagnostic
+    assert (project / saved["snapshot_path"]).read_bytes() == b"fixture"
+    assert workflow._load_workflow(project, "debat_test") == saved
 
 
 @pytest.mark.parametrize("review_type,status", [
@@ -240,11 +206,11 @@ def test_resume_waiting_review_is_local(tmp_path, monkeypatch, review_type, stat
     def forbidden(*args, **kwargs):
         pytest.fail("Waiting review must not access the wiki or advance")
 
-    monkeypatch.setattr(workflow, "_ensure_access_preflight", forbidden)
+    monkeypatch.setattr(access, "run_access_preflight", forbidden)
     monkeypatch.setattr(workflow, "_mechanical_advance", forbidden)
     resumed = workflow.start_workflow(project, state["debate_title"], debate_id=state["debate_id"])
     assert resumed["pending_review"] == state["pending_review"]
-    assert resumed["status"] == status
+    assert resumed["status"] == "awaiting_review"
     assert resumed.get("access_preflight") == state.get("access_preflight")
 
 
@@ -252,7 +218,7 @@ def test_resume_waiting_review_is_local(tmp_path, monkeypatch, review_type, stat
     "missing_graph_checkpoint", "missing_content_checkpoint", "preserved_french_source",
     "publication_boundary", "legacy_checkpoint", "mismatched_work", "pending_remote_execution",
 ])
-def test_resume_that_can_advance_retains_access_preflight(tmp_path, monkeypatch, case):
+def test_resume_that_can_advance_reaches_real_workflow(tmp_path, monkeypatch, case):
     project = _project(tmp_path)
     state = _state()
     work = "EDIT-TEST-001"
@@ -279,14 +245,16 @@ def test_resume_that_can_advance_retains_access_preflight(tmp_path, monkeypatch,
     workflow._save_workflow(project, state)
     calls = []
 
-    def preflight(root, current):
-        calls.append("preflight")
-        raise workflow.WorkflowError("fixture_access_required")
+    def advance(root, current):
+        calls.append("advance")
+        raise workflow.WorkflowError("fixture_advance_required")
 
-    monkeypatch.setattr(workflow, "_ensure_access_preflight", preflight)
-    with pytest.raises(workflow.WorkflowError, match="fixture_access_required"):
+    monkeypatch.setattr(access, "run_access_preflight",
+                        lambda *_: pytest.fail("No global access preflight"))
+    monkeypatch.setattr(workflow, "_mechanical_advance", advance)
+    with pytest.raises(workflow.WorkflowError, match="fixture_advance_required"):
         workflow.start_workflow(project, state["debate_title"], debate_id=state["debate_id"])
-    assert calls == ["preflight"]
+    assert calls == ["advance"]
 
 
 def test_resume_existing_translation_is_local(tmp_path, monkeypatch):
@@ -299,7 +267,7 @@ def test_resume_existing_translation_is_local(tmp_path, monkeypatch):
     def forbidden(*a, **kw):
         pytest.fail("Completed existing translation must not run access preflight or advance")
 
-    monkeypatch.setattr(workflow, "_ensure_access_preflight", forbidden)
+    monkeypatch.setattr(access, "run_access_preflight", forbidden)
     monkeypatch.setattr(workflow, "_mechanical_advance", forbidden)
     resumed = workflow.start_workflow(project, state["debate_title"], debate_id=state["debate_id"])
     assert resumed["status"] == "completed_existing_translation"

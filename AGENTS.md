@@ -23,6 +23,8 @@ Ces règles s’appliquent à toutes les sessions. Les procédures spécifiques 
 
 ## Vérifications proportionnées pour économiser les crédits
 
+- **Continuité opérationnelle :** une opération locale ne doit pas dépendre d'un diagnostic réseau, de la fraîcheur d'une observation ni d'une preuve technique sans effet sur son contenu. Réutiliser les décisions acquises et ne vérifier l'accès distant qu'au moment de l'opération qui le nécessite. Conserver les protections réelles contre l'écrasement concurrent, la mauvaise identité et les écritures non autorisées. Ne pas renouveler un diagnostic d'accès seulement pour débloquer un Work ; relancer le workflow ordinaire.
+
 - **Développement local :** commencer par le diff Git et les seuls fichiers concernés ; utiliser `./wikidebia test-changed --base origin/main` pour proposer les tests, puis `--execute` lorsque les chemins proposés existent. Si un chemin de test est absent, corriger la sélection ou exécuter la suite concernée : ne pas relancer en boucle une commande vouée à échouer.
 - `git diff --check` reste systématique. Exécuter les tests locaux ciblés après stabilisation des changements, pas après chaque lecture. Les changements transversaux ou sensibles (authentification, secrets, publication, schémas, vérification des signatures) exigent une couverture élargie. **La CI complète des PR et les contrôles de livraison restent obligatoires.**
 - Ne pas lancer `doctor --check-api` ou `--check-auth` pour une modification purement hors ligne : ces diagnostics distants se justifient par une opération ou un problème d’accès. Ils ne remplacent jamais les vérifications au moment d’une écriture wiki.
