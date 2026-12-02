@@ -156,9 +156,12 @@ def build_packet(
         review.get("french_normalization_receipt_sha256") or (meta.get("artifacts") or {}).get("english_translation_review")
     ):
         verify_bound_normalization(project_root, workspace, source, meta, review)
+    from wikidebia_translation_scope import verify_draft_scope
+    selection = verify_draft_scope(project_root, workspace, meta, source, review)
     if reuse_memory:
         reuse_review(project_root, debate_id, work_id, memory_root)
         review = load_json(workspace / "reviews/en/translation_review.json", "revue anglaise")
+        verify_draft_scope(project_root, workspace, meta, source, review)
     if review.get("status") == "approved":
         claimed = str(review.get("review_sha256") or "")
         if not claimed or claimed != translation_review_sha256(review):
@@ -224,7 +227,7 @@ def build_packet(
     vocabulary = [
         copy.deepcopy(row) for row in review.get("vocabulary") or []
         if isinstance(row, Mapping) and any(
-            isinstance(usage, Mapping) and str(usage.get("page_id")) in page_set
+            isinstance(usage, Mapping) and str(usage.get("page_id") or usage.get("entity_id")) in page_set
             for usage in row.get("usages") or []
         )
     ]
@@ -241,6 +244,7 @@ def build_packet(
         "work_id": work_id,
         "unit": unit,
         "review_status": review.get("status"),
+        **({"translation_scope_receipt_sha256": selection["receipt_sha256"]} if selection else {}),
         "translation_review_sha256": review.get("review_sha256"),
         "translation_review_content_sha256": sha256_bytes(canonical_json(review)),
         "prepared_content_reviewed_copy_sha256": review.get("prepared_content_reviewed_copy_sha256"),

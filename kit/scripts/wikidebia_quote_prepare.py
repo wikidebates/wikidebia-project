@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -104,9 +105,27 @@ def _inspect_result(state, request, result, lock_sha, items, owners,
     return (report, handoff) if include_handoff else report
 
 
+def _source_reader(project, debate, work, snapshot_provider, lock_id):
+    """A detached caller supplies a verified snapshot and transaction lock.
+    
+    Never reinterpret a detached identifier as a debate or Work. Ordinary
+    callers retain their original validation, lock and snapshot contract.
+    """
+    if snapshot_provider is None:
+        if lock_id is not None:
+            raise bridge.QuoteBridgeError("unexpected_detached_lock")
+        debate, work = validate_debate_id(debate), validate_work_id(work)
+        return debate, lambda: bridge.snapshot(project, debate, work)
+    if (debate is not None or work is not None or not callable(snapshot_provider)
+            or not isinstance(lock_id, str)
+            or not re.fullmatch(r"direct-translation-[0-9a-f]{64}", lock_id)):
+        raise bridge.QuoteBridgeError("invalid_detached_quote_source")
+    return lock_id, snapshot_provider
+
+
 def prepare(project, debate, work, *, resolver_root, state, mode, page_ids=(),
             batch_size=200, audit_budget=500, retrieval_budget=300, timeout=600,
-            citation_ids=None):
+            citation_ids=None, snapshot_provider=None, lock_id=None):
     """Export, resolve and inspect all selected batches with shared budgets.
 
     A prepared-only miss stays an abstention; no automatic integrated retry.
@@ -118,10 +137,10 @@ def prepare(project, debate, work, *, resolver_root, state, mode, page_ids=(),
             or type(timeout) is not int or not 1 <= timeout <= 1800
             or type(batch_size) is not int or not 1 <= batch_size <= bridge.MAX_ITEMS):
         raise bridge.QuoteBridgeError("invalid_resolver_limits")
-    debate, work = validate_debate_id(debate), validate_work_id(work)
     project, resolver_root = Path(project).resolve(), Path(resolver_root).resolve()
-    with exclusive_lock(project, debate, "quote_prepare"):
-        workspace, lock_sha, items, owners = bridge.snapshot(project, debate, work)
+    lock, read_source = _source_reader(project, debate, work, snapshot_provider, lock_id)
+    with exclusive_lock(project, lock, "quote_prepare"):
+        workspace, lock_sha, items, owners = read_source()
         if citation_ids is not None:
             wanted = set(citation_ids)
             if not wanted <= {item["id"] for item in items}:
@@ -154,7 +173,7 @@ def prepare(project, debate, work, *, resolver_root, state, mode, page_ids=(),
                     row["request_path"] = str(path)
                     reports.append(row)
                     state_counts.update(row["states"])
-        current = bridge.snapshot(project, debate, work)
+        current = read_source()
         if citation_ids is not None:
             current = (current[0], current[1],
                        [item for item in current[2] if item["id"] in wanted],
@@ -173,7 +192,7 @@ def prepare(project, debate, work, *, resolver_root, state, mode, page_ids=(),
 
 def prepare_receipt_first_wave(project, debate, work, *, resolver_root, state, mode,
                                citation_ids, batch_size=200, audit_budget=500,
-                               retrieval_budget=300, timeout=1800):
+                               retrieval_budget=300, timeout=1800, snapshot_provider=None, lock_id=None):
     """Inspect a single-process Work wave, preserving individual handoffs.
 
     The pinned producer shares its fresh audit and loader only for this
@@ -186,11 +205,11 @@ def prepare_receipt_first_wave(project, debate, work, *, resolver_root, state, m
                    for n in (audit_budget, retrieval_budget))
             or type(timeout) is not int or not 1 <= timeout <= 1800):
         raise bridge.QuoteBridgeError("invalid_resolver_limits")
-    debate, work = validate_debate_id(debate), validate_work_id(work)
     project, resolver_root = Path(project).resolve(), Path(resolver_root).resolve()
+    lock, read_source = _source_reader(project, debate, work, snapshot_provider, lock_id)
     wanted = set(citation_ids)
-    with exclusive_lock(project, debate, "quote_prepare_wave"):
-        snapshot = bridge.snapshot(project, debate, work)
+    with exclusive_lock(project, lock, "quote_prepare_wave"):
+        snapshot = read_source()
         workspace, lock_sha, all_items, owners = snapshot
         if not wanted <= {item["id"] for item in all_items}:
             raise bridge.QuoteBridgeError("unknown_citation_selection")
@@ -274,7 +293,7 @@ def prepare_receipt_first_wave(project, debate, work, *, resolver_root, state, m
                 raise bridge.QuoteBridgeError("resolver_wave_search_coverage_mismatch")
             searched = [inspect(req, summary, "integrated")[0]
                         for req, summary in zip(followups, wave["search"])]
-        if bridge.snapshot(project, debate, work) != snapshot:
+        if read_source() != snapshot:
             raise bridge.QuoteBridgeError("resolver_source_changed_during_preparation")
         return phase(lookup, "prepared"), phase(searched, "integrated") if searched else None
 

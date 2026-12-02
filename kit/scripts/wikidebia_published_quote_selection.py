@@ -46,14 +46,22 @@ def read_evidence(workspace, path):
 
 
 def select_draft(review, lock_sha, items, owners, french_arguments, evidence_rows, *,
-                 portable_hashes=None, deferred_candidates=None):
+                 portable_hashes=None, deferred_candidates=None, detached_source_sha256=None):
     """Return a new draft after ALL selections validate; never modify input.
 
     Idempotent for an already selected identical proposal. Never overwrite a
     partially translated/approved row, never select a winner between two
     receipts, and never change the source or the status of an argument.
     """
-    if (review.get("schema") != TRANSLATION_REVIEW_SCHEMA
+    if detached_source_sha256 is None:
+        valid_schema = review.get("schema") == TRANSLATION_REVIEW_SCHEMA
+    else:
+        from wikidebia_direct_translation_source import DRAFT_SCHEMA
+        valid_schema = (bridge.is_digest(detached_source_sha256)
+                        and review.get("schema") == DRAFT_SCHEMA
+                        and review.get("review_mode") == "detached_arguments"
+                        and review.get("source_sha256") == detached_source_sha256)
+    if (not valid_schema
             or review.get("status") != "draft" or review.get("review_sha256") is not None
             or any(k in review for k in ("final_values","semantic_content_sha256","quote_duplicate_audit"))):
         fail("published_quote_selection_requires_unsealed_draft")

@@ -1844,6 +1844,11 @@ class RemoteUpdatePlanner:
         self.debate_id = str(config["debate_id"])
         self.languages = tuple(config.get("languages") or ("fr", "en"))
         self.interlanguage_only = config.get("interlanguage_only") is True
+        from wikidebia_translation_scope import publication_population, RelevanceError
+        try:
+            self.selected_population = publication_population(self.corpus_root, self.manifest)
+        except (RelevanceError, OSError, KeyError, TypeError) as exc:
+            raise UpdateError("Périmètre de publication sélective invalide : " + str(exc)) from exc
         self.interlanguage_retargets = {
             str(page_id): str(title)
             for page_id, title in (config.get("interlanguage_retargets") or {}).items()
@@ -1869,6 +1874,7 @@ class RemoteUpdatePlanner:
             allow_preserved=self.config.get("preserved_source_publication") is True,
         ).resolve(self.languages)
         self.new_pages = self._new_pages()
+        self.selected_reuse_observations = []
 
     def _resolve(self, value: str | Path) -> Path:
         path = Path(value).expanduser()
@@ -2047,6 +2053,8 @@ class RemoteUpdatePlanner:
             pid = str(row.get("page_id") or "")
             if not pid:
                 raise UpdateError("page_id absent dans le nouveau manifeste")
+            if getattr(self, "selected_population", None) is not None and pid not in self.selected_population["publication_ids"][language]:
+                continue
             key = page_key(language, pid)
             if key in result:
                 raise UpdateError(f"Page dupliquée : {language}/{pid}")
@@ -2054,7 +2062,8 @@ class RemoteUpdatePlanner:
             if not source.is_file():
                 raise UpdateError(f"Fichier de page absent : {source}")
             text = source.read_text(encoding="utf-8")
-            if not self.interlanguage_only and set(top_level_parameter_map(text, language, str(row.get("page_type") or "unknown"))[2]) & {"date-création", "creation-date"}:
+            selected_fr = getattr(self, "selected_population", None) is not None and language == "fr"
+            if not self.interlanguage_only and not selected_fr and set(top_level_parameter_map(text, language, str(row.get("page_type") or "unknown"))[2]) & {"date-création", "creation-date"}:
                 raise UpdateError(f"Paramètre de date de création obsolète : {language}/{pid}; reconstruire le corpus")
             proposed = {
                 "language": language,
@@ -2815,6 +2824,10 @@ class RemoteUpdatePlanner:
         return matches[0] if matches else None
 
     def build_plan(self, *, mode: str = "all") -> dict[str, Any]:
+        selected = getattr(self, "selected_population", None)
+        if selected is not None and mode == "only_delete":
+            raise UpdateError("Une traduction sélective n’autorise aucune suppression")
+        self.selected_reuse_observations = []
         report = self._validate_new_corpus()
         buckets: dict[str, list[dict[str, Any]]] = {name: [] for name in OPERATIONS}
         comparisons: list[dict[str, Any]] = []
@@ -2835,6 +2848,8 @@ class RemoteUpdatePlanner:
                 # No remote snapshot is retained across languages or plans.
                 self._planning_snapshot = None
                 self.adapter.close_language()
+        if selected is not None:
+            self._protect_selected_operations(buckets)
         for name in OPERATIONS:
             buckets[name].sort(key=lambda row: (row.get("language", ""), row.get("phase", 99), row.get("page_type", ""), row.get("page_id", ""), row.get("title", "")))
         plan: dict[str, Any] = {
@@ -2860,8 +2875,51 @@ class RemoteUpdatePlanner:
                 "remote_revision_rechecked_before_each_mutation",
             ],
         }
+        if selected is not None:
+            from wikidebia_translation_scope import publication_binding
+            plan["state_source"] = {**plan["state_source"], "translation_scope": publication_binding(selected),
+                                    "selected_reuse_observations": self.selected_reuse_observations}
+            plan["preconditions"].extend(["selected_translation_scope_bound",
+                                          "implicit_retirements_forbidden", "selective_read_only"])
         plan["plan_sha256"] = sha_object(plan)
         return plan
+
+    def _protect_selected_operations(self, buckets):
+        # The same ordinary planner remains responsible for creating candidate
+        # operations. A selected translation may not reinterpret omitted
+        # material as a retirement or as a replacement of existing EN pages.
+        selected = self.selected_population
+        norm = load_json(self.corpus_root / "reviews/fr/translation_normalization_receipt.json")
+        baselines = {r["page_id"]: r for r in norm["pages"]}
+        for category in ("create", "update", "move", "redirect", "delete", "skip"):
+            allowed = []
+            for row in buckets[category]:
+                lang, pid = row["language"], str(row["page_id"])
+                if pid not in selected["publication_ids"][lang]:
+                    raise UpdateError("Opération distante hors périmètre sélectif")
+                reason = None
+                if category in {"move", "redirect", "delete"}:
+                    reason = "La sélection de traduction n’autorise ni déplacement, ni redirection, ni suppression"
+                elif lang == "en" and category == "update":
+                    reason = "Mise à jour anglaise existante à autoriser séparément"
+                elif lang == "en" and category == "skip" and row.get("remote_sha256") != self.new_pages[(lang, pid)]["content_sha256"]:
+                    reason = "Réutilisation anglaise différente du rendu verrouillé"
+                elif lang == "fr":
+                    baseline = baselines["debate" if row["page_type"] == "debate" else pid]
+                    revision = row.get("observed_revision_id")
+                    if category == "create":
+                        reason = "La traduction sélective ne crée aucune page française"
+                    elif (revision != baseline["revision_id"]
+                          or row.get("remote_sha256") != baseline["content_sha256"]):
+                        reason = "Révision française différente de la normalisation verrouillée"
+                    elif category == "update" and row.get("edit_summary_policy") != "french_interlanguage_addition":
+                        reason = "Delta français autre que le seul lien interlangue"
+                if reason:
+                    row = {**row, "justification": reason, "phase": 0}
+                    buckets["manual_review"].append(row)
+                else:
+                    allowed.append(row)
+            buckets[category] = allowed
 
     def _base_operation(self, *, language: str, page_id: str, page_type: str, title: str, justification: str) -> dict[str, Any]:
         return {
@@ -2898,12 +2956,20 @@ class RemoteUpdatePlanner:
     ) -> None:
         old = {key: value for key, value in self.state.items() if key[0] == language}
         new = {key: value for key, value in self.new_pages.items() if key[0] == language}
+        if getattr(self, "selected_population", None) is not None:
+            # Even mode=all is a selective translation, not a retirement
+            # campaign. Keep excluded/reused historical pages outside every
+            # operation and outside prefetch, including legacy migrations.
+            old = {key: value for key, value in old.items() if key in new}
+            include_retirements = False
         handled_old: set[tuple[str, str]] = set()
+        reuse = ((self.selected_population or {}).get("reused_page_obligations") or {}
+                 if language == "en" and getattr(self, "selected_population", None) is not None else {})
         titles = sorted({
             page.title for page in old.values()
         } | {
             str(page["title"]) for page in new.values()
-        })
+        } | {str(row["title"]) for row in reuse.values()})
         prefetch = getattr(self.adapter, "prefetch_pages", None)
         if callable(prefetch):
             # RecordingAdapter owns its signed checkpoint and replay cache.
@@ -2921,16 +2987,37 @@ class RemoteUpdatePlanner:
                         raise UpdateError(f"Réponse MediaWiki invalide pendant le plan : {title}")
                 self._planning_snapshot = dict(snapshot)
 
+        if reuse:
+            from wikidebia_selected_remote_compare import classify_reused
+            nodes = {r["id"]: r for r in self._registry()["graph"]["nodes"]}
+            for pid, obligation in sorted(reuse.items()):
+                exists, revision, text = self._read_planning_page(obligation["title"])
+                observation = {"exists": exists, "revision_id": revision, "text": text,
+                               "redirect": is_redirect(text), "canonical_title": obligation["title"]}
+                checked = classify_reused(obligation, nodes[pid]["pages"]["en"]["wiki"], observation)
+                self.selected_reuse_observations.append(checked)
+                if checked["action"] != "reuse_unchanged":
+                    op = self._base_operation(language="en", page_id=pid, page_type="argument",
+                                              title=obligation["title"],
+                                              justification="Réutilisation anglaise non vérifiée : " + checked["reason"])
+                    op.update(observed_revision_id=revision,
+                              remote_sha256=sha_text(text) if exists else None, phase=0)
+                    buckets["manual_review"].append(op)
         # Current corpus pages: create, skip, controlled update, move, or review.
         for key, proposed in new.items():
             prior = old.get(key)
+            if getattr(self, "selected_population", None) is not None and prior and prior.title != proposed["title"]:
+                op = self._base_operation(language=language, page_id=proposed["page_id"], page_type=proposed["page_type"],
+                                          title=proposed["title"], justification="Titre historique divergent : aucune migration implicite")
+                buckets["manual_review"].append(op)
+                continue
             if prior and prior.title != proposed["title"] and not self.interlanguage_only:
                 self._plan_move(prior, proposed, buckets, comparisons)
                 handled_old.add(key)
                 continue
             exists, revision_id, remote_text = self._read_planning_page(proposed["title"])
-            if self.interlanguage_only:
-                if not exists:
+            if self.interlanguage_only or (getattr(self, "selected_population", None) is not None and language == "fr"):
+                if not exists and getattr(self, "selected_population", None) is None:
                     imported = self._imported_interlanguage_page(proposed)
                     if imported is not None:
                         proposed, revision_id, remote_text = imported
@@ -3422,6 +3509,21 @@ class PlanExecutor:
         return path.resolve() if path.is_absolute() else (self.project_root / path).resolve()
 
     def verify_plan(self, plan: dict[str, Any], confirmation: str) -> None:
+        # Selected execution is available only through the ordinary paired
+        # final authorization and completed EN receipt, never a generic plan.
+        self._selected_transaction = None
+        from wikidebia_translation_scope import APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH
+        if ((self.manifest.get("editorial_controls") or {}).get("translation_scope_application")
+                or any((self.corpus_root / rel).exists() or (self.corpus_root / rel).is_symlink()
+                       for rel in (APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH))):
+            from wikidebia_selected_publication import verify_selected_transaction
+            try:
+                self._selected_transaction = verify_selected_transaction(
+                    self.project_root, self.corpus_root, self.config_path, self.config, plan, language="fr")
+                if self._selected_transaction is None:
+                    raise ValueError("Missing selected scope")
+            except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                raise PlanConflict("Publication sélective interdite hors circuit bilingue signé : " + str(exc)) from exc
         unsigned = dict(plan)
         claimed = unsigned.pop("plan_sha256", None)
         if not claimed or claimed != sha_object(unsigned) or confirmation != claimed:
@@ -3719,10 +3821,22 @@ class PlanExecutor:
             finally:
                 self.adapter.close_language()
 
+    def _require_public_english(self) -> None:
+        transaction = getattr(self, "_selected_transaction", None)
+        if transaction is not None:
+            from wikidebia_selected_publication import verify_public_english_before_french
+            try:
+                verify_public_english_before_french(transaction)
+            except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                raise PlanConflict("Cibles anglaises non vérifiées publiquement : " + str(exc)) from exc
+
     def execute(self, plan: dict[str, Any], confirmation: str, *, only_delete: bool = False, no_delete: bool = False) -> dict[str, Any]:
         if only_delete and no_delete:
             raise UpdateError("--only-delete et --no-delete sont incompatibles")
         self.verify_plan(plan, confirmation)
+        if getattr(self, "_selected_transaction", None) is not None and (only_delete or no_delete):
+            raise PlanConflict("Filtrage interdit pour la transaction sélective autorisée")
+        self._require_public_english()
         selected = self._selected_operations(plan, only_delete=only_delete, no_delete=no_delete)
         if not selected:
             raise PlanConflict("Le plan ne contient aucune opération exécutable")
@@ -3832,6 +3946,7 @@ class PlanExecutor:
         operations = plan.get("operations") or {}
         if any(operations.get(name) for name in ("create", "update", "move", "redirect", "delete")):
             raise PlanConflict("L’attestation no_changes exige un plan sans opération mutante")
+        self._require_public_english()
         results: list[dict[str, Any]] = []
         for language in self.languages:
             user = str(self.config["sites"][language]["expected_user"])
@@ -4707,6 +4822,7 @@ class PlanExecutor:
         if receipt.get("execution_mode") != expected_execution_mode:
             return None
         self._verify_completed_receipt(plan, receipt, expected_execution_mode)
+        self._require_public_english()
         lock = self._acquire_lock()
         lock_heartbeat_handle = self._start_lock_heartbeat(lock)
         try:
@@ -4737,8 +4853,12 @@ class PlanExecutor:
         if not has_mutation and not allow_no_changes:
             raise PlanConflict("Écriture de l’état publié interdite : aucune opération exécutable n’a été appliquée")
 
+        from wikidebia_translation_scope import publication_population
+        selected = publication_population(self.corpus_root, self.manifest)
         previous_state: dict[tuple[str, str], StatePage] = {}
-        if preserve_pending_deletes:
+        if selected is not None and any(operations.get(k) for k in ("delete", "redirect", "move", "create")):
+            raise PlanConflict("Inventaire sélectif : opération hors ajout interlangue")
+        if preserve_pending_deletes and selected is None:
             inventory_root = self.config.get("state_inventory_root")
             resolved_inventory_root = self._resolve(inventory_root) if inventory_root else None
             previous_state, _ = StateResolver(
@@ -4762,7 +4882,7 @@ class PlanExecutor:
                 pending = [
                     (page_id, prior)
                     for (prior_language, page_id), prior in previous_state.items()
-                    if preserve_pending_deletes
+                    if preserve_pending_deletes and selected is None
                     and prior_language == language
                     and page_id not in active_ids
                     and (language, page_id) in pending_delete_ids
@@ -4804,7 +4924,7 @@ class PlanExecutor:
                         "status": "published",
                     })
 
-                if preserve_pending_deletes:
+                if preserve_pending_deletes and selected is None:
                     for page_id, prior in pending:
                         exists, revision_id, remote_text = observed[prior.title]
                         if not exists or revision_id is None or sha_text(remote_text) != prior.content_sha256:
@@ -4818,6 +4938,14 @@ class PlanExecutor:
                             "status": "pending_delete",
                         })
 
+                if selected is not None:
+                    from wikidebia_selected_publication import preserve_prior_inventory
+                    prior_path = self.state_dir / self.debate_id / language / "latest.json"
+                    if prior_path.is_symlink():
+                        raise PlanConflict("Inventaire publié antérieur non sûr")
+                    prior = load_json(prior_path) if prior_path.is_file() else None
+                    pages = preserve_prior_inventory(prior, pages, debate_id=self.debate_id,
+                                                     language=language, selected_ids=selected["publication_ids"][language])
                 state: dict[str, Any] = {
                     "state_version": STATE_VERSION,
                     "debate_id": self.debate_id,

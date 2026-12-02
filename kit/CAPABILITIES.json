@@ -4,9 +4,9 @@
   "component": "kit",
   "release_source": "VERSIONS.json",
   "release": {
-    "norm": "1.2.94",
-    "validator": "0.4.112",
-    "kit": "2.16.54"
+    "norm": "1.2.95",
+    "validator": "0.4.113",
+    "kit": "2.16.55"
   },
   "emits": {
     "publication_plan": [
@@ -102,6 +102,30 @@
     "final_publication_receipt": [
       {
         "schema": "wikidebia-final-publication-receipt-1.0",
+        "schema_version": "1.0"
+      }
+    ],
+    "translation_relevance_review": [
+      {
+        "schema": "wikidebia-translation-relevance-review-1.0",
+        "schema_version": "1.0"
+      }
+    ],
+    "approved_translation_scope": [
+      {
+        "schema": "wikidebia-approved-translation-scope-1.0",
+        "schema_version": "1.0"
+      }
+    ],
+    "detached_translation_render_packet": [
+      {
+        "schema": "wikidebia-detached-translation-render-packet-1.0",
+        "schema_version": "1.0"
+      }
+    ],
+    "public_translation_request": [
+      {
+        "schema": "wikidebia-public-translation-request-1.0",
         "schema_version": "1.0"
       }
     ]
@@ -218,7 +242,13 @@
     "shared_receipt_first_wave": "1.0",
     "deferred_documentary_translation": "1.0",
     "encrypted_quote_registry_v3": "1.0",
-    "encrypted_quote_registry_v4_prepared_correspondences": "1.0"
+    "encrypted_quote_registry_v4_prepared_correspondences": "1.0",
+    "selective_translation_scope": "1.0",
+    "direct_translation_request": "1.0",
+    "detached_argument_translation": "1.0",
+    "detached_interlanguage_publication": "1.0",
+    "detached_occurrence_insertion": "1.0",
+    "durable_quote_snapshot_preparation": "1.0"
   },
   "features": [
     "page_specific_remote_update_edit_summary",
@@ -227,6 +257,11 @@
     "historical_summary_introduction_preservation",
     "historical_editorial_parameter_presence",
     "english_documentary_preconvergence_gate",
-    "published_quote_provenance_active"
+    "published_quote_provenance_active",
+    "selective_translation_scope",
+    "detached_argument_translation",
+    "detached_interlanguage_publication",
+    "detached_occurrence_insertion",
+    "durable_quote_snapshot_preparation"
   ]
 }

@@ -75,6 +75,11 @@
       "rationale": "Exact active text; applicable during the listed creation stages."
     },
     {
+      "heading": "### 3.2 Périmètre anglais choisi et traductions ponctuelles",
+      "stages": [],
+      "rationale": "English scope selection and detached translation, insertion and link-only publication; outside from-scratch French creation. The complete French graph remains authoritative."
+    },
+    {
       "heading": "## 4. Titres canoniques et titres affichés",
       "stages": [
         "graphe",

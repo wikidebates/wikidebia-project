@@ -443,3 +443,11 @@ Dans le modèle français `{{Citation}}`, le paramètre canonique facultatif d'a
 - Conserver le registre privé et les reçus existants ; mutualiser les attestations d'édition et de droits seulement à leur portée documentaire vérifiée. Ne pas recenser rétroactivement les anciens Works.
 - Récupérer mécaniquement les preuves complètes avant le ZIP et la mémoire générique ; ne pas refaire le travail documentaire dans Codex. Réserver les passages incomplets et conserver le brouillon, sans traduction IA de remplacement.
 - Distinguer droits de publication, conservation et transfert. Conserver la vérification fraîche et indépendante, la complétude, les secondes revues de faible ratio, la convergence et l'unicité. Ne pas mesurer ni estimer les crédits sans API.
+
+## Issue #257 — pertinence de la traduction anglaise et opérations ponctuelles
+
+- Ne plus imposer une reproduction exhaustive du graphe français ; retenir les pages et occurrences utiles selon trois niveaux de pertinence, avec présomption d'inclusion en cas de doute, sans quotas ni exclusion automatique des descendants.
+- Distinguer identité, contexte et statut de traduction. Faire approuver une projection anglaise liée à la source immuable avant les travaux documentaires ; mémoriser les décisions dans leur contexte exact.
+- Prévoir les demandes de pages autonomes, l'ajout à un parent anglais existant et les liens entre équivalents. Utiliser les primitives existantes et les preuves de révisions réelles, pas un débat fictif.
+- Les exclusions ne sont jamais des ordres de retrait des pages ou liens publiés. Préserver la fidélité, les deux passes sémantiques, les contrôles documentaires, l'autorisation du plan, la reprise et la visibilité publique.
+- Provenance : décision éditoriale approuvée consignée dans l'issue https://github.com/wikidebates/wikidebia-project/issues/257 ; détails de mise en œuvre dans la PR #258. La réconciliation avec #259 conserve la distinction préparation durable et fraîcheur avant écriture.

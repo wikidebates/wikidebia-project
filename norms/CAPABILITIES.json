@@ -4,9 +4,9 @@
   "component": "norms",
   "release_source": "VERSIONS.json",
   "release": {
-    "norm": "1.2.94",
-    "validator": "0.4.111",
-    "kit": "2.16.53"
+    "norm": "1.2.95",
+    "validator": "0.4.113",
+    "kit": "2.16.55"
   },
   "emits": {
     "active_normative_policy": [
@@ -40,6 +40,8 @@
     "historical_render_differential_validation": "1.0",
     "published_quote_provenance": "1.0",
     "quote_uniqueness_policy": "1.0",
-    "portable_documentary_quote_policy": "1.0"
+    "portable_documentary_quote_policy": "1.0",
+    "selective_translation_scope": "1.0",
+    "detached_argument_translation_policy": "1.0"
   }
 }

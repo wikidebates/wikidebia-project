@@ -644,6 +644,8 @@ def reuse_review(
         or review.get("review_sha256") not in {None, ""}
     ):
         raise TranslationMemoryError("La réutilisation exige une revue anglaise brouillon non scellée")
+    from wikidebia_translation_scope import verify_draft_scope
+    verify_draft_scope(project_root, workspace, meta, source, review)
     _registry, metadata_lock, content_lock, _vocabulary = _source_snapshot(source)
     metadata_by_id = {
         str(row.get("entity_id") or row.get("id")): row

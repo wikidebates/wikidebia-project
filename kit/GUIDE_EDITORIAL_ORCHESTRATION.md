@@ -198,3 +198,7 @@ Si le premier ZIP contient `reports/en_quote_documentary_pending.json`, ses lign
 ### Reprise locale d'une revue en attente
 
 `workflow-status` reste une lecture locale. Relancer `workflow` pour une revue déjà préparée et strictement en attente renvoie son paquet existant sans refaire le diagnostic d'accès bilingue, tant qu'aucune publication ni transition de préservation n'est à reprendre. Un état d'accès bloqué antérieur n'est pas transformé en preuve d'accès valide. Les anciens états nécessitant la reprise des checkpoints français, les changements de périmètre, les nouvelles préparations et les frontières de publication conservent leurs contrôles. L'import des revues et l'exécution distante ne passent jamais par ce raccourci de consultation.
+
+## Traduction sélective et demandes ponctuelles
+
+Pour choisir le périmètre anglais avant la préparation documentaire, utiliser `workflow "Titre du débat" --review-relevance` ; pour les arguments ou insertions par titres, utiliser `translation-request`. Les demandes de liens entre deux pages existantes ne passent pas par la traduction. Voir [le guide de pertinence et des demandes autonomes](GUIDE_TRANSLATION_RELEVANCE_PREVIEW.md). L'activation reste explicite, le mode intégral historique reste disponible. Les validations de contenu et de publication restent requises.

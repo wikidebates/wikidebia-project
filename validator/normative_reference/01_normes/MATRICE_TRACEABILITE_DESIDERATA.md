@@ -1,6 +1,6 @@
 # Matrice de traçabilité des desiderata d'origine
 
-- **Révision :** 1.2.94
+- **Révision :** 1.2.95
 - **Objet :** montrer où chaque grande section des prompts d'origine est consolidée, modifiée ou remplacée.
 
 Les décisions ultérieures qui corrigent les prompts sont consignées dans `00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md`.
@@ -516,3 +516,7 @@ RND-003 : localisation attestée de `Quote.place` dans le parcours IA, contrôle
 `REF-031`, `REF-032`, `ARG-027`, `ARG-028` : §§ 5.1 et 7.7 de la norme active ; revue documentaire et revue de style existantes ; WDV-DOC-007 et WDV-EDT-013.
 
 RND-006 et RND-011 : la consultation des reçus précède la recherche ; les attestations communes applicables sont réutilisées avant la mémoire et le ZIP. Les preuves liées aux passages, les décisions contraires, les secondes revues, l'attente documentaire et les autorisations distinctes de conservation/transfert restent contrôlées (§ 7.4).
+
+## Sélection anglaise et demandes ponctuelles — issue #257
+
+BI-001, BI-005, BI-006, BI-009 à BI-014, FIL-011, RND-002 et PUB-050 : § 3.2 et § 12 de la norme active ; registre § 17, workflow et profils de rendu. La sélection, le contexte et la source sont liés au contenu exact ; les pages françaises et preuves historiques demeurent intactes. Contrôles indépendants de projection, rendu et insertion, autorisation et reprise du publieur, preuves publiques avant les liens. Le mode historique intégral reste supporté ; aucun déploiement ni publication wiki n'est attesté par les tests simulés.

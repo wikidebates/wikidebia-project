@@ -19,7 +19,9 @@ def load_module(name: str):
     return module
 
 
-translation = load_module("wikidebia_translation_review")
+# All test modules must refer to the same exception classes and functions.
+# Reloading this module during collection invalidates already imported fixtures.
+translation = sys.modules.get("wikidebia_translation_review") or load_module("wikidebia_translation_review")
 doc_resources = sys.modules.get("wikidebia_documentary_resources") or load_module("wikidebia_documentary_resources")
 
 

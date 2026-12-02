@@ -104,3 +104,7 @@
 | `WDV-RMT-004` | Suppression sans préconditions de sûreté complètes |
 | `WDV-RMT-005` | Mise à jour sans état antérieur ou nouvelle empreinte |
 | `WDV-RMT-006` | Rapport de comparaison absent pour manual_review |
+
+## Périmètre anglais sélectif et traduction autonome — 1.2.95
+
+Les contrôles dédiés `translation_relevance`, `selected_render`, `occurrence_packet` et `detached_translation_render` vérifient la population approuvée, les identités et révisions réelles, les relations et le delta exact, le rendu des champs revus, la convergence et les preuves documentaires. Le validateur indépendant reste hors ligne. Les vérifications d'autorisation, de révision distante et de visibilité publique relèvent du publieur, non d'un succès local du validateur.
