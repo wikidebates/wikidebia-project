@@ -4,9 +4,9 @@
   "component": "validator",
   "release_source": "VERSIONS.json",
   "release": {
-    "norm": "1.2.94",
-    "validator": "0.4.112",
-    "kit": "2.16.54"
+    "norm": "1.2.95",
+    "validator": "0.4.113",
+    "kit": "2.16.55"
   },
   "emits": {
     "validator_report": [
@@ -89,6 +89,30 @@
           "1.0"
         ]
       }
+    ],
+    "translation_relevance_review": [
+      {
+        "schema": "wikidebia-translation-relevance-review-1.0",
+        "schema_versions": [
+          "1.0"
+        ]
+      }
+    ],
+    "approved_translation_scope": [
+      {
+        "schema": "wikidebia-approved-translation-scope-1.0",
+        "schema_versions": [
+          "1.0"
+        ]
+      }
+    ],
+    "detached_translation_render_packet": [
+      {
+        "schema": "wikidebia-detached-translation-render-packet-1.0",
+        "schema_versions": [
+          "1.0"
+        ]
+      }
     ]
   },
   "compatibility_policy": {
@@ -113,6 +137,9 @@
     "historical_render_differential_validation": "1.0",
     "published_quote_evidence_validation": "1.0",
     "quote_uniqueness_audit_validation": "1.0",
-    "portable_documentary_quote_validation": "1.0"
+    "portable_documentary_quote_validation": "1.0",
+    "selective_translation_scope_validation": "1.0",
+    "detached_translation_render_validation": "1.0",
+    "additive_occurrence_delta_validation": "1.0"
   }
 }
