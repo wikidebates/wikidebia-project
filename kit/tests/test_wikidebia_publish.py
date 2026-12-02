@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "wikidebia_publish.py"
 CURRENT_VERSIONS = json.loads((SCRIPT.parents[1] / "VERSIONS.json").read_text(encoding="utf-8"))
 spec = importlib.util.spec_from_file_location("wikidebia_publish", SCRIPT)
@@ -1836,3 +1838,128 @@ def test_build_plan_rejects_incomplete_batched_read_without_writing(tmp_path):
     publisher = module.GenericPublisher(config, IncompleteBatchAdapter(), path)
     with pytest.raises(module.PublicationError, match="incomplète"):
         publisher.build_plan()
+
+
+def _final_english_publication_fixture(tmp_path):
+    config, path, _, _ = write_fixture(tmp_path, "full_page")
+    corpus, manifest_path = make_direct_profile(config, path, tmp_path)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["translation_status"] = {"en": "ready"}
+    for language in ("fr", "en"):
+        original = next(row for row in manifest["pages"]
+                        if row["language"] == language and row["page_id"] == "A1")
+        for i in (2, 3):
+            relative = f"output/{language}/A{i}.wiki"
+            source = corpus / relative
+            source.write_text((corpus / original["file_path"]).read_text(encoding="utf-8"),
+                              encoding="utf-8")
+            manifest["pages"].append({**original, "page_id": f"A{i}",
+                                      "canonical_title": f"Argument {language.upper()} {i}",
+                                      "file_path": relative, "sha256": module.sha_file(source)})
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    config["operation"].update(id="workflow_final_publish_en", languages=["en"],
+                               page_types=["debate", "argument"])
+    path.write_text(json.dumps(config), encoding="utf-8")
+    adapter = FakeAdapter()
+    publisher = module.GenericPublisher(config, adapter, path)
+    # This unit isolates the write loop; the paired authorization contract
+    # remains exercised in its own existing integration tests.
+    publisher._assert_paired_translation_authorization = lambda plan: None
+    plan = publisher.build_plan()
+    assert [row["page_id"] for row in plan["actions"]] == ["DEBATE", "A1", "A2", "A3"]
+    assert not plan["blockers"]
+    return publisher, adapter, plan
+
+
+def test_final_english_isolates_two_collisions_and_resumes_without_rewriting(tmp_path):
+    publisher, adapter, plan = _final_english_publication_fixture(tmp_path)
+    adapter.pages[("en", "Title EN")] = (11, "Human text 1")
+    adapter.pages[("en", "Argument EN 3")] = (12, "Human text 3")
+    with pytest.raises(module.PartialPublicationError, match="2 argument"):
+        publisher.publish(plan=plan, confirmation=plan["plan_sha256"])
+    progress = json.loads(publisher._progress_path().read_text(encoding="utf-8"))
+    assert progress["status"] == "failed"
+    assert progress["completed_count"] == 2 and progress["total_count"] == 4
+    assert {row["page_id"] for row in progress["deferred_actions"]} == {"A1", "A3"}
+    assert {row["page_id"] for row in progress["completed"]} == {"DEBATE", "A2"}
+    assert progress["checkpoint_sha256"] == module.sha_object(
+        {key: value for key, value in progress.items() if key != "checkpoint_sha256"})
+    assert adapter.pages[("en", "Title EN")] == (11, "Human text 1")
+    assert adapter.pages[("en", "Argument EN 3")] == (12, "Human text 3")
+    written = {title: adapter.pages[("en", title)] for title in ("Demo debate", "Argument EN 2")}
+    latest = tmp_path / ".state/published/demo/en/latest.json"
+    assert not latest.exists()
+    # An external resolution of the two collisions makes the original plan
+    # executable again. Previously completed pages are not rewritten.
+    del adapter.pages[("en", "Title EN")]
+    del adapter.pages[("en", "Argument EN 3")]
+    counts = publisher.publish(plan=plan, confirmation=plan["plan_sha256"])
+    assert counts == {"created": 2, "updated": 0, "skipped": 2}
+    assert all(adapter.pages[("en", title)] == value for title, value in written.items())
+    assert len(json.loads(latest.read_text(encoding="utf-8"))["pages"]) == 4
+    completed = json.loads(publisher._progress_path().read_text(encoding="utf-8"))
+    assert completed["status"] == "completed" and completed["completed_count"] == 4
+    assert "deferred_actions" not in completed
+
+
+def test_final_english_debate_collision_still_stops_all_argument_writes(tmp_path):
+    publisher, adapter, plan = _final_english_publication_fixture(tmp_path)
+    adapter.pages[("en", "Demo debate")] = (7, "Human debate")
+    with pytest.raises(module.RevisionConflict) as exc:
+        publisher.publish(plan=plan, confirmation=plan["plan_sha256"])
+    assert not isinstance(exc.value, module.PartialPublicationError)
+    assert adapter.pages == {("en", "Demo debate"): (7, "Human debate")}
+    assert not adapter.revisions
+
+
+@pytest.mark.parametrize("error", ["transport", "identity", "verification"])
+def test_final_english_uncertain_or_global_failure_still_stops_writes(tmp_path, error):
+    publisher, adapter, plan = _final_english_publication_fixture(tmp_path)
+    original_write = adapter.write_page
+    original_read = adapter.read_revision
+
+    def write(**kwargs):
+        if kwargs["title"] == "Title EN":
+            if error == "transport":
+                raise RuntimeError("Connection interrupted")
+            if error == "identity":
+                raise module.IdentityError("Unexpected account")
+        return original_write(**kwargs)
+
+    def read(title, revision):
+        if title == "Title EN" and error == "verification":
+            return None
+        return original_read(title, revision)
+
+    adapter.write_page = write
+    adapter.read_revision = read
+    expected = {"transport": RuntimeError, "identity": module.IdentityError,
+                "verification": module.RevisionConflict}[error]
+    with pytest.raises(expected) as exc:
+        publisher.publish(plan=plan, confirmation=plan["plan_sha256"])
+    assert not isinstance(exc.value, module.PartialPublicationError)
+    assert ("en", "Argument EN 2") not in adapter.pages
+    assert ("en", "Argument EN 3") not in adapter.pages
+    assert not (tmp_path / ".state/published/demo/en/latest.json").exists()
+
+
+@pytest.mark.parametrize("code", ["editconflict", "articleexists", "protectedpage",
+                                  "badtoken", "assertuserfailed"])
+def test_mediawiki_adapter_classifies_only_definite_page_refusals(tmp_path, code):
+    adapter = module.PywikibotAdapter("wikidebates", {"en": "en"}, tmp_path)
+    class Refused(RuntimeError):
+        pass
+    error = Refused("fake API response")
+    error.code = code
+
+    def submit():
+        raise error
+
+    adapter.site = SimpleNamespace(tokens={"csrf": "test"},
+                                   simple_request=lambda **kwargs: SimpleNamespace(submit=submit))
+    adapter.assert_identity = lambda expected: None
+    expected = (module.PageRevisionConflict if code in {"editconflict", "articleexists", "protectedpage"}
+                else Refused)
+    with pytest.raises(expected):
+        adapter.write_page(title="Title", text="text", summary="summary", tags=["chatgpt"],
+                           expected_user="ChatGPT", create_only=True, base_revision_id=None)

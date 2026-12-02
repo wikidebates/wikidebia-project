@@ -687,3 +687,8 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 
 - Mutualise les rapports structurels positifs entre planificateur de mise à jour et éditeur de publication pour les mêmes corpus, commande et sources du validateur. Supprime l'empreinte du planificateur et les versions de provenance de la clé de cache ; ignore les fichiers Python d'exécution dans l'empreinte du validateur. Les véritables frontières temporelles des attestations documentaires restent dans la clé.
 - Un cache absent, corrompu ou inaccessible est une optimisation manquante, non une erreur de validation. Le kit recalcule le rapport sans suivre de lien symbolique ni supprimer de répertoire inattendu. Les seuils de publication et les protections du plan restent obligatoires ; l'ancien format de clé est invalidé une fois.
+
+## Continuité opérationnelle : conflits anglais localisés — 2 décembre 2026
+
+- Dans la publication finale anglaise, les refus de page déterministes avant écriture sur un Argument ne bloquent plus les autres Arguments autorisés. Les pages différées figurent dans le journal existant ; aucun reçu complet n'est produit tant qu'elles ne sont pas résolues. Le débat principal, les erreurs générales, les écritures incertaines et les autres parcours conservent leur arrêt immédiat.
+- Distingue les refus MediaWiki locaux des autres erreurs et conserve les preuves des pages déjà réalisées, sans écrasement ni autorisation supplémentaire.

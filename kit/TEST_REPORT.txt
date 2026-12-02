@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.54 — rapport de tests
 
-Tests pytest : 2355 réussis
+Tests pytest : 2365 réussis
 Norme : 1.2.94
 Validateur : 0.4.112
 
@@ -91,3 +91,5 @@ Registre de citations sans expiration de publication : six cas supplémentaires 
 Échéances globales facultatives du résolveur : douze cas supplémentaires couvrant les valeurs par défaut, les échéances explicites supérieures à 30 minutes, leur transmission au sous-processus et le refus des limites invalides. Compteur candidat 2349 à confirmer par la CI ; aucune publication réelle.
 
 Validation partagée et cache facultatif : six cas supplémentaires couvrent les caches illisibles, liens et répertoires inattendus, la réutilisation entre consommateurs, l'indisponibilité du répertoire et une échéance documentaire réelle. Le cas de corruption existant est converti en recalcul. Compteur candidat 2355 à confirmer par la CI ; aucune publication réelle.
+
+Conflits anglais localisés : dix cas supplémentaires couvrant les collisions multiples, la reprise sans réécriture, le débat principal, les erreurs générales/incertaines et la classification des refus API. Compteur candidat 2365 à confirmer par la CI ; aucune publication réelle.

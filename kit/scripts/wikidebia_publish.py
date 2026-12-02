@@ -63,6 +63,14 @@ class CollisionError(PublicationError):
     pass
 
 
+class PageRevisionConflict(RevisionConflict):
+    """Definitive, page-local refusal before a write; other pages are unaffected."""
+
+
+class PartialPublicationError(RevisionConflict):
+    """Some authorized pages remain pending; no complete state may be attested."""
+
+
 def normalize_wikicode(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
 
@@ -796,7 +804,17 @@ class PywikibotAdapter:
             parameters["baserevid"] = int(base_revision_id)
             parameters["nocreate"] = 1
         parameters["token"] = self.site.tokens["csrf"]
-        data = self.site.simple_request(**parameters).submit()
+        try:
+            data = self.site.simple_request(**parameters).submit()
+        except Exception as exc:
+            # MediaWiki definitively rejected this edit. Do not classify
+            # identity, permission-wide, transport or uncertain write failures
+            # as local conflicts.
+            code = getattr(exc, "code", None)
+            if code in {"editconflict", "articleexists", "pagedeleted", "missingtitle",
+                        "protectedpage", "protectedtitle"}:
+                raise PageRevisionConflict(f"Refus MediaWiki {code} : {title}") from exc
+            raise
         return int(data["edit"]["newrevid"])
 
 
@@ -1016,6 +1034,7 @@ class GenericPublisher:
         self, plan: dict[str, Any], progress: dict[tuple[str, str], str], status: str,
         *, phase: str, total_count: int, current_action: dict[str, Any] | None = None,
         failed_action: dict[str, Any] | None = None, error: Exception | None = None,
+        deferred_actions: list[dict[str, Any]] | None = None,
         emit: bool = False,
     ) -> None:
         with self._progress_io_lock:
@@ -1050,6 +1069,13 @@ class GenericPublisher:
                 }
             if error is not None:
                 value["error_type"] = type(error).__name__
+            if deferred_actions:
+                value["deferred_actions"] = [
+                    {"language": row["language"], "page_id": row["page_id"],
+                     "operation": row["operation"]}
+                    for row in deferred_actions
+                ]
+                value["deferred_count"] = len(deferred_actions)
             value["checkpoint_sha256"] = sha_object(value)
             self._atomic_write_progress(value)
         if emit:
@@ -1076,6 +1102,8 @@ class GenericPublisher:
             "page_id": current.get("page_id"),
             "updated_at": value.get("updated_at"),
         }
+        if value.get("deferred_count"):
+            event["deferred_count"] = value["deferred_count"]
         print(json.dumps(event, ensure_ascii=False, sort_keys=True), file=sys.stderr, flush=True)
 
     def _refresh_progress_heartbeat(self, plan: dict[str, Any]) -> None:
@@ -2482,6 +2510,15 @@ class GenericPublisher:
         )
         heartbeat_handle = self._start_progress_heartbeat(plan)
         counts = {"created": 0, "updated": 0, "skipped": 0}
+        deferred: list[dict[str, Any]] = []
+        # Start with the final English lot only. In this workflow each
+        # Argument edit is independent once Debate has been established.
+        # The paired French publication still requires a complete English lot.
+        allow_local_deferral = (
+            self.operation.get("id") == "workflow_final_publish_en"
+            and self.operation.get("kind") == "full_page"
+            and self.languages == ("en",)
+        )
         phase = "execution"
         current_action: dict[str, Any] | None = None
         execution_started = False
@@ -2501,12 +2538,30 @@ class GenericPublisher:
                         self._write_progress(
                             plan, progress, "running",
                             phase=phase, total_count=total_count, current_action=action,
-                            emit=not execution_started,
+                            deferred_actions=deferred, emit=not execution_started,
                         )
                         execution_started = True
                         summary = self._summary_for_action(action)
-                        result = self._execute_action(action, user, summary)
                         key = (str(action["language"]), str(action["page_id"]))
+                        try:
+                            result = self._execute_action(action, user, summary)
+                        except PageRevisionConflict as exc:
+                            if not allow_local_deferral or action.get("page_type") != "argument":
+                                raise
+                            # Do not let a previous observation of this page
+                            # count as completed after a conflicting revision.
+                            progress.pop(key, None)
+                            if _progress is not None:
+                                _progress.pop(key, None)
+                            deferred.append(action)
+                            self._log({"event": "page_conflict_deferred", **self._identity(action),
+                                       "error_type": type(exc).__name__})
+                            self._write_progress(
+                                plan, progress, "running", phase=phase,
+                                total_count=total_count, current_action=action,
+                                deferred_actions=deferred, emit=True,
+                            )
+                            continue
                         if key not in progress or result != "skipped":
                             progress[key] = result
                         if _progress is not None:
@@ -2514,12 +2569,23 @@ class GenericPublisher:
                         self._write_progress(
                             plan, progress, "running",
                             phase=phase, total_count=total_count, current_action=action,
+                            deferred_actions=deferred,
                             emit=len(progress) % emit_stride == 0 or len(progress) == total_count,
                         )
                         counts[result] += 1
                         delay = max(0.0, float(self.config.get("write_delay_seconds", 0.5)))
                         if result in {"created", "updated"} and delay:
                             time.sleep(delay)
+                    if deferred:
+                        current_action = deferred[0]
+                        ids = ", ".join(str(row["page_id"]) for row in deferred[:20])
+                        if len(deferred) > 20:
+                            ids += ", …"
+                        raise PartialPublicationError(
+                            f"Publication anglaise partielle : {len(deferred)} argument(s) à reprendre "
+                            f"({ids}). {len(progress)}/{total_count} pages traitées ; "
+                            "les autres arguments autorisés ont été traités sans écraser les pages en conflit."
+                        )
                     self._save_published_state(current_language, language_actions, plan)
                 finally:
                     self.adapter.close_language()
@@ -2535,7 +2601,7 @@ class GenericPublisher:
                 self._write_progress(
                     plan, progress, "failed",
                     phase=phase, total_count=total_count,
-                    failed_action=current_action, error=exc, emit=True,
+                    failed_action=current_action, error=exc, deferred_actions=deferred, emit=True,
                 )
             except Exception:
                 # Preserve the remote operation error if diagnostic storage
@@ -2565,7 +2631,7 @@ class GenericPublisher:
                 raise PublicationError(f"Contenu de création divergent du plan : {action['title']}")
             if exists:
                 if revision_id is None:
-                    raise RevisionConflict(f"Révision distante absente : {action['title']}")
+                    raise PageRevisionConflict(f"Révision distante absente : {action['title']}")
                 if self._is_new_english_translation_page(row) and not self._verified_existing_translation_creation(
                     row=row,
                     title=action["title"],
@@ -2574,11 +2640,11 @@ class GenericPublisher:
                     summary=summary,
                     tags=action_tags,
                 ):
-                    raise RevisionConflict(f"Collision anglaise non vérifiée depuis le plan : {action['title']}")
+                    raise PageRevisionConflict(f"Collision anglaise non vérifiée depuis le plan : {action['title']}")
                 if sha_text(remote_text) == action["desired_sha256"]:
                     self._log({"event": "resume_skip_equivalent", **self._identity(action), "revision_id": revision_id})
                     return "skipped"
-                raise RevisionConflict(f"Collision créée depuis le plan : {action['title']}")
+                raise PageRevisionConflict(f"Collision créée depuis le plan : {action['title']}")
             new_revision = self.adapter.write_page(
                 title=action["title"],
                 text=desired_text,
@@ -2601,7 +2667,7 @@ class GenericPublisher:
             })
             return "created"
         if not exists or revision_id is None:
-            raise RevisionConflict(f"Page distante absente : {action['title']}")
+            raise PageRevisionConflict(f"Page distante absente : {action['title']}")
         desired_text, _ = self._desired_text(action, remote_text)
         current_sha = sha_text(remote_text)
         desired_sha = sha_text(desired_text)
@@ -2609,11 +2675,11 @@ class GenericPublisher:
             self._log({"event": "skip_equivalent", **self._identity(action), "revision_id": revision_id})
             return "skipped"
         if action["operation"] == "skip":
-            raise RevisionConflict(f"La page n'est plus équivalente : {action['title']}")
+            raise PageRevisionConflict(f"La page n'est plus équivalente : {action['title']}")
         if action["operation"] != "update":
             raise PublicationError(f"Opération non exécutable : {action['operation']}")
         if revision_id != action["remote_revision_id"] or current_sha != action["remote_sha256"]:
-            raise RevisionConflict(f"Révision distante divergente depuis le plan : {action['title']}")
+            raise PageRevisionConflict(f"Révision distante divergente depuis le plan : {action['title']}")
         if desired_sha != action["desired_sha256"]:
             raise PublicationError(f"Résultat local divergent du plan : {action['title']}")
         new_revision = self.adapter.write_page(
