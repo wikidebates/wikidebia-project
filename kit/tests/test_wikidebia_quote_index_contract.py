@@ -326,3 +326,63 @@ def test_historical_complete_index_allows_new_local_audit_without_faking_freshne
         assert q.verify_final_audit(audit,[a],idx,LOCK,now=NOW)==audit
         with pytest.raises(q.QuoteIndexError,match="stale"):
             q.verify_final_audit(audit,[a],idx,LOCK,now=NOW,fresh=True)
+
+
+def inherited_fixture():
+    import hashlib
+    args = [arg("A0001", "Same English passage."), arg("A0002", "Same English passage.")]
+    fr = []
+    for a in args:
+        quote = a["citations"][0]
+        source = {"id": quote["id"], "citation": "Même passage français.",
+                  "source_template": "Citation",
+                  "source_parameters": [{"name": "citation", "value": "Même passage français."}]}
+        quote["source"] = deepcopy(source)
+        fr.append({"id": a["id"], "citations": [source]})
+    raw = json.dumps({"arguments": fr}, ensure_ascii=False).encode("utf-8")
+    return args, raw, hashlib.sha256(raw).hexdigest()
+
+
+@pytest.mark.parametrize("case", ["inherited", "different_source", "unbound", "unrelated_public", "resumed_sibling"])
+def test_historical_repetitions_only_with_bound_french_occurrences(case):
+    import hashlib
+    args, raw, lock = inherited_fixture()
+    idx = snapshot()
+    proofs = None
+    if case == "different_source":
+        fr = json.loads(raw)
+        source = fr["arguments"][1]["citations"][0]
+        source["citation"] = source["source_parameters"][0]["value"] = "Un autre passage."
+        args[1]["citations"][0]["source"] = deepcopy(source)
+        raw = json.dumps(fr, ensure_ascii=False).encode("utf-8")
+        lock = hashlib.sha256(raw).hexdigest()
+    elif case == "unbound":
+        args[1]["citations"][0]["source"]["source_parameters"][0]["value"] = "Une source modifiée."
+    elif case == "unrelated_public":
+        idx = snapshot([(1, "Unrelated page", 11, "Same English passage.")])
+    elif case == "resumed_sibling":
+        idx = snapshot([(1, args[0]["canonical_title"], 11, "Same English passage.")])
+        proofs = [{"page_id": "A0001", "wiki_page_id": 1, "wiki_revision": 11,
+                   "wiki_title": args[0]["canonical_title"], "proof_kind": "verified_plan_creation",
+                   "content_sha256": "c"*64}]
+    audit = q.final_audit(args, idx, q.digest(idx), lock, now=NOW,
+                          source_lock_raw=raw, resume_pages=proofs)
+    if case in {"different_source", "unbound"}:
+        assert audit["status"] == "blocked_exact_duplicates" and audit["local_exact"]
+        assert "inherited_local_exact" not in audit
+    else:
+        assert not audit["local_exact"] and len(audit["inherited_local_exact"]) == 1
+        if case == "unrelated_public":
+            assert audit["status"] == "blocked_exact_duplicates" and audit["public_exact"]
+        else:
+            assert audit["status"] == "clear_exact_literal_scope"
+            assert not audit["public_exact"]
+            if case == "resumed_sibling":
+                assert audit["same_pinned_page_matches_excluded"] == 1
+                assert audit["inherited_public_exact"][0]["citation_id"] == "A0002-C001"
+            else:
+                assert q.verify_final_audit(audit,args,idx,lock,now=NOW,source_lock_raw=raw) == audit
+                with pytest.raises(q.QuoteIndexError, match="audit_mismatch"):
+                    q.verify_final_audit(audit,args,idx,lock,now=NOW)
+                with pytest.raises(q.QuoteIndexError, match="source_lock_mismatch"):
+                    q.verify_final_audit(audit,args,idx,lock,now=NOW,source_lock_raw=raw+b" ")

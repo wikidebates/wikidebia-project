@@ -201,7 +201,7 @@ def select_refresh(workspace, path, expected_sha, *, now=None):
     return artifact
 
 
-def verify_current(workspace, audit, arguments, original_index, lock_sha, *, now=None):
+def verify_current(workspace, audit, arguments, original_index, lock_sha, source_lock_raw=None, *, now=None):
     """Recheck the immutable audit, then use a newer snapshot if selected.
 
     A newer failing check is never replaced by a previous clean one. The
@@ -209,7 +209,7 @@ def verify_current(workspace, audit, arguments, original_index, lock_sha, *, now
     unchanged. The refreshed diagnostic is private and content-addressed.
     """
     from wikidebia_published_quote_review import write_private
-    contract.verify_final_audit(audit,arguments,original_index,lock_sha,now=now)
+    contract.verify_final_audit(audit,arguments,original_index,lock_sha,now=now,source_lock_raw=source_lock_raw)
     selected = _selected_refresh(workspace)
     value, expected = original_index,audit["index_sha256"]
     if selected is not None:
@@ -225,7 +225,7 @@ def verify_current(workspace, audit, arguments, original_index, lock_sha, *, now
         # The original decision was just independently reproduced. Do not
         # regenerate a technical receipt merely to update its timestamp.
         return audit
-    result = contract.final_audit(arguments,value,expected,lock_sha,now=now,require_fresh=False)
+    result = contract.final_audit(arguments,value,expected,lock_sha,now=now,require_fresh=False,source_lock_raw=source_lock_raw)
     if result["scope_sha256"] != audit["scope_sha256"]:
         raise contract.QuoteIndexError("public_quote_refresh_scope_changed")
     write_private(workspace,result,"final-audit")
@@ -254,8 +254,9 @@ def _package_inputs(root):
         return None
     if not isinstance(audit,dict) or audit.get("audit_sha256") != sha:
         raise contract.QuoteIndexError("missing_or_unbound_final_quote_audit")
+    source_lock_raw = (root/"data/fr_content_lock.json").read_bytes()
     return (audit,en["arguments"],load_index(root/contract.INDEX_PATH),
-            hashlib.sha256((root/"data/fr_content_lock.json").read_bytes()).hexdigest())
+            hashlib.sha256(source_lock_raw).hexdigest(), source_lock_raw)
 
 
 def _checked_workspace(workspace):
@@ -291,8 +292,8 @@ def authorized_package_audit(workspace, root, authorization, *, now=None):
         return None
     if not isinstance(saved,dict) or not contract.is_digest(saved.get("index_sha256")):
         raise contract.QuoteIndexError("missing_authorized_quote_audit")
-    original,arguments,index,lock_sha = inputs
-    contract.verify_final_audit(original,arguments,index,lock_sha,now=now)
+    original,arguments,index,lock_sha,source_lock_raw = inputs
+    contract.verify_final_audit(original,arguments,index,lock_sha,now=now,source_lock_raw=source_lock_raw)
     if saved["index_sha256"] != original["index_sha256"]:
         candidate = stored_index(_checked_workspace(workspace),saved["index_sha256"])
         if datetime.fromisoformat(candidate["finished_utc"]) < datetime.fromisoformat(index["finished_utc"]):
@@ -309,7 +310,7 @@ def authorized_package_audit(workspace, root, authorization, *, now=None):
             raise ValueError()
     except (ValueError,TypeError,KeyError) as exc:
         raise contract.QuoteIndexError("authorized_quote_audit_timestamp_mismatch") from exc
-    derived = contract.verify_final_audit(saved,arguments,index,lock_sha,now=now)
+    derived = contract.verify_final_audit(saved,arguments,index,lock_sha,now=now,source_lock_raw=source_lock_raw)
     if derived["scope_sha256"] != original["scope_sha256"]:
         raise contract.QuoteIndexError("authorized_quote_scope_mismatch")
     return derived

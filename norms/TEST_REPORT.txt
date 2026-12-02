@@ -5,3 +5,5 @@ Copies normatives strictement identiques attendues dans la livraison ; protectio
 CI complète et export à confirmer sur l'arbre versionné avant fusion.
 
 Candidat RND-011 : sources directes et revues locales ; copies normatives concordantes, CI à confirmer.
+
+Candidat RND-010 : conservation des répétitions littérales héritées du verrou source et contrôle indépendant ; CI à confirmer.

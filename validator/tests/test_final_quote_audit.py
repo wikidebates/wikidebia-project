@@ -54,3 +54,44 @@ def test_independent_validator_recomputes_final_quote_audit(tmp_path, age_hours)
     # No opt-in on a legacy Work: no new mandatory snapshot.
     write("data/en_translation_lock.json",{})
     assert not validate({"arguments":args})
+
+
+def test_independent_validator_requires_real_french_lock_for_inherited_repetitions(tmp_path):
+    def write(rel, value):
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value, ensure_ascii=False)+"\n", encoding="utf-8")
+        return path
+    args, originals = [], []
+    for pid in ("A0001", "A0002"):
+        source = {"id": pid+"-C001", "source_template": "Citation", "citation": "Texte répété.",
+                  "source_parameters": [{"name": "citation", "value": "Texte répété."}]}
+        originals.append({"id": pid, "citations": [source]})
+        args.append({"id": pid, "canonical_title": "Title "+pid, "citations": [
+            {"id": source["id"], "source": source, "quote": "Repeated text.",
+             "parameters": [{"name": "quote", "value": "Repeated text."}]}]})
+    fr = write("data/fr_content_lock.json", {"arguments": originals})
+    raw = fr.read_bytes()
+    now = datetime.now(timezone.utc)
+    idx = {"schema":q.SCHEMA, "algorithm":q.ALGORITHM,
+           "unicode_version":unicodedata.unidata_version, "language":"en", "status":q.COMPLETE,
+           "started_utc":now.isoformat(), "finished_utc":now.isoformat(),
+           "template_titles":[q.ROOTS["en"]], "pages_enumerated":0, "pages":[], "issues":{}}
+    audit = q.final_audit(args, idx, q.digest(idx), hashlib.sha256(raw).hexdigest(),
+                          now=now, source_lock_raw=raw)
+    assert audit["inherited_local_exact"] and audit["status"] == "clear_exact_literal_scope"
+    write(q.INDEX_PATH,idx)
+    def validate(audit):
+        write("data/en_translation_lock.json", {"citation_translation_policy":
+              {"quote_duplicate_audit_sha256":audit["audit_sha256"]}})
+        write("data/en_content_lock.json", {"arguments":args,"quote_duplicate_audit":audit})
+        ctx = PackageContext(root=tmp_path,report=Report("test",tmp_path.name,["bilingual"]),cache={})
+        _validate_final_quote_audit(ctx)
+        return [f for f in ctx.report.findings if f.code=="WDV-MWK-021"]
+    assert not validate(audit)
+    # Even recalculating the self-hash cannot hide the changed French text.
+    originals[1]["citations"][0]["citation"] = "Autre texte."
+    write("data/fr_content_lock.json", {"arguments": originals})
+    audit["source_lock_sha256"] = hashlib.sha256(fr.read_bytes()).hexdigest()
+    audit["audit_sha256"] = q.digest({k:v for k,v in audit.items() if k != "audit_sha256"})
+    assert validate(audit)

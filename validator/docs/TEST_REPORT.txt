@@ -1,6 +1,6 @@
 Wikidéb’IA Validator 0.4.113 — rapport de tests
 
-Tests pytest : 1246 réussis
+Tests pytest : 1247 réussis
 Norme active : 1.2.95
 Kit recommandé : 2.16.55
 
@@ -42,3 +42,5 @@ Contrôles locaux différentiels : six nouveaux cas vérifient l'identité des r
 Livraison coordonnée : 1241 tests du validateur réussis sur la PR #274 fusionnée ; CI complète de l'arbre versionné requise avant diffusion.
 
 Candidat : cinq nouveaux cas pour la preuve directe et son contrôle indépendant ; CI à confirmer.
+
+Candidat : contrôle indépendant des répétitions héritées à partir des octets du verrou français. CI à confirmer.

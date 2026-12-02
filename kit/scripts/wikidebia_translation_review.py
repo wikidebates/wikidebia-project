@@ -713,23 +713,6 @@ def _validate_published_citation(row, source, node_id, context):
         raise TranslationReviewError(f"Citation publiée invalide {citation_id} : {reason}") from exc
 
 
-def _check_published_quote_duplicates(arguments):
-    """A new published passage must not duplicate a quote on another page.
-
-    This is only the exact, debate-local check. The global public index and
-    review of partial overlaps remain separate required activation work.
-    """
-    import unicodedata
-    groups = collections.defaultdict(list)
-    for argument in arguments:
-        for quote in argument.get("citations") or []:
-            form = " ".join(unicodedata.normalize("NFC", quote["quote"]).split())
-            groups[form].append((argument["id"], quote["id"], quote.get("translation_origin")))
-    for rows in groups.values():
-        if len({page for page, _, _ in rows}) > 1 and any(origin == "published_translation" for _, _, origin in rows):
-            raise TranslationReviewError("Citation publiée en doublon entre arguments : " + ", ".join(cid for _, cid, _ in rows))
-
-
 def _validate_citations(
     rows: Any, french_rows: Sequence[Mapping[str, Any]], node_id: str, *, preserve_source_collection: bool = False,
     published_context=None,
@@ -2776,7 +2759,8 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
     if (profile == EVIDENCE) != has_published:
         raise TranslationReviewError("Contrat expérimental et citations publiées incohérents")
     if has_published:
-        _check_published_quote_duplicates(final_arguments)
+        # The mandatory final audit below covers both origins, including
+        # inherited source repetitions. Do not run a conflicting local gate.
         _check_current_portable_reviews(project_root, source, final_arguments)
     # New finalizations with quotations will require the global gate on
     # activation, even if no published passage was ultimately selected.
@@ -2801,9 +2785,10 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
             else:
                 index = stored_index(workspace, quote_index_sha)
                 check_available_index(workspace, index, quote_index_sha)
+                source_lock_raw = (source/"data/fr_content_lock.json").read_bytes()
                 quote_audit = final_audit(final_arguments, index, quote_index_sha,
-                                          sha256_bytes((source/"data/fr_content_lock.json").read_bytes()),
-                                          require_fresh=False)
+                                          sha256_bytes(source_lock_raw),
+                                          require_fresh=False, source_lock_raw=source_lock_raw)
     except (ValueError,OSError,KeyError,TypeError,AttributeError) as exc:
         reason = str(exc) if isinstance(exc,QuoteIndexError) else type(exc).__name__
         raise TranslationReviewError("Contrôle des doublons anglais : "+reason) from exc
@@ -3107,8 +3092,9 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
             index = stored_index(target.parent, quote_index_sha)
             if not isinstance(quote_audit,dict) or quote_audit.get("index_sha256") != quote_index_sha:
                 raise QuoteIndexError("missing_or_unbound_final_quote_audit")
+            source_lock_raw = (source/"data/fr_content_lock.json").read_bytes()
             verify_current(target.parent, quote_audit, content_lock["arguments"], index,
-                           sha256_bytes((source/"data/fr_content_lock.json").read_bytes()))
+                           sha256_bytes(source_lock_raw), source_lock_raw)
         except (ValueError,OSError,KeyError,TypeError,AttributeError) as exc:
             reason = str(exc) if isinstance(exc,QuoteIndexError) else type(exc).__name__
             raise TranslationReviewError("Contrôle des doublons avant application : "+reason) from exc

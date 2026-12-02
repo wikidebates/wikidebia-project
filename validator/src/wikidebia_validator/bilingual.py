@@ -60,7 +60,11 @@ def _validate_final_quote_audit(ctx: PackageContext) -> None:
             return out
         import json
         value=json.loads(raw.decode("utf-8"),object_pairs_hook=unique)
-        verify_final_audit(audit,lock["arguments"],value,ctx.sha256("data/fr_content_lock.json"))
+        source_lock_raw = ctx.read_bytes("data/fr_content_lock.json", required=True)
+        if source_lock_raw is None:
+            raise QuoteIndexError("missing_final_quote_source_lock")
+        verify_final_audit(audit,lock["arguments"],value,ctx.sha256("data/fr_content_lock.json"),
+                           source_lock_raw=source_lock_raw)
     except (ValueError,OSError,KeyError,TypeError,AttributeError) as exc:
         reason=str(exc) if isinstance(exc,QuoteIndexError) else type(exc).__name__
         ctx.report.error("WDV-MWK-021","Contrôle des doublons anglais invalide : "+reason,

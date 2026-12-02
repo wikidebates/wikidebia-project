@@ -251,15 +251,18 @@ def test_published_citation_enters_draft_lock_from_authoritative_import(tmp_path
         translation._validate_citations([draft],[french],"A0001",published_context=context)
 
 
-def test_new_published_passage_cannot_duplicate_another_local_page():
-    from wikidebia_translation_review import _check_published_quote_duplicates, TranslationReviewError
-    a={"id":"A0001","citations":[{"id":"A0001-C001","quote":"A passage.",
-                                   "translation_origin":"published_translation"}]}
-    b={"id":"A0002","citations":[{"id":"A0002-C001","quote":" A  passage.\n"}]}
-    with pytest.raises(TranslationReviewError,match="doublon"):
-        _check_published_quote_duplicates([a,b])
-    _check_published_quote_duplicates([a])
-    _check_published_quote_duplicates([a,{**b,"citations":[{"id":"A0002-C001","quote":"A different passage."}]}])
+def test_mixed_origin_repetition_uses_the_same_final_audit_as_ai_only():
+    from test_wikidebia_quote_index_contract import inherited_fixture, snapshot, NOW
+    import wikidebia_quote_index_contract as q
+    args, raw, lock = inherited_fixture()
+    args[0]["citations"][0]["translation_origin"] = "published_translation"
+    idx = snapshot()
+    audit = q.final_audit(args,idx,q.digest(idx),lock,now=NOW,source_lock_raw=raw)
+    assert audit["status"] == "clear_exact_literal_scope"
+    assert audit["inherited_local_exact"]
+    assert audit["published_occurrences"] == audit["ai_occurrences"] == 1
+    assert q.final_audit(args,idx,q.digest(idx),lock,now=NOW)["status"] == "blocked_exact_duplicates"
+
 
 def portable_fixture(candidate):
     """Synthetic explicit documentary reviews, not inferred from a receipt."""

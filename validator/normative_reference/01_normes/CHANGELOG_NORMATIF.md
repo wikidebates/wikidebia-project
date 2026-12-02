@@ -858,3 +858,7 @@ Toutes les exigences 1.1.6 restent actives sauf contradiction explicite ci-dessu
 ## Continuité documentaire — candidat pour la prochaine livraison
 
 - RND-011 : parcours local direct pour toute édition anglaise ou archive effectivement vérifiée, sans reçu MIA artificiel ; revues d'édition, droits et complétude maintenues. Reprise incrémentale, réservations résiduelles et décisions locales admissibles. Aucun changement de verrou historique ni autorisation de publication implicite.
+
+## Conservation des répétitions sources — candidat
+
+- RND-010 : distinguer les répétitions françaises déjà verrouillées des nouveaux doublons anglais ; conserver les occurrences historiques et vérifier indépendamment leur liaison au verrou autoritatif. Exclure les correspondances publiques des seules pages sœurs dont la révision est effectivement attestée. Les nouveaux doublons et collisions publiques non liées restent bloquants.
