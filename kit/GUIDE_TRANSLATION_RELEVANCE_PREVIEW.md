@@ -1045,3 +1045,38 @@ restent distinctes et ne sont pas modifiées. Les équivalences déjà présente
 ne passent pas dans la population de traduction. La finalisation, la
 convergence, le rendu et la publication de ce nouveau dossier indépendant
 nécessitent encore leur raccordement ; ce brouillon n'est pas publiable.
+
+## Finalisation, convergence et aperçu du rendu autonome
+
+Compléter la revue anglaise ordinaire des champs, les unités de revue, le
+registre des sources anglaises et la découverte explicite de l'identité
+anglaise de chaque argument (`target_discovery`). La seule absence d'une
+page au titre envisagé n'est pas une preuve d'absence d'équivalent.
+Documenter les requêtes réellement utilisées, les titres examinés et la
+justification. Une page déjà présente reste hors du parcours de création.
+Les citations préparées et preuves portables courantes sont récupérées par
+le sélecteur commun, uniquement sur les lignes intactes ; une preuve non
+portable explicitement revue peut être sélectionnée avec
+`--select-quote-evidence PREUVE.json`. Utiliser
+`--collect-quote-index CHEMIN_RESOLVEUR` si nécessaire : le cache partagé et
+les exigences ordinaires d'index complet et frais sont conservés.
+
+```sh
+./wikidebia translation-direct-review REQUEST_SHA256 --finalize
+./wikidebia translation-direct-review REQUEST_SHA256 --convergence FINALIZATION_ID --method-family proposition_by_proposition --method "Comparaison proposition par proposition" --reviewer "Relecteur" --note "Observations réelles de la première passe"
+./wikidebia translation-direct-review REQUEST_SHA256 --convergence FINALIZATION_ID --method-family risk_marker_review --method "Contrôle des marqueurs de risque" --reviewer "Relecteur" --note "Observations réelles de la seconde passe"
+./wikidebia translation-direct-review REQUEST_SHA256 --render FINALIZATION_ID
+```
+
+Les deux passes doivent réellement être effectuées sur la revue finalisée ;
+les notes sont des exemples de syntaxe et non des attestations à copier.
+Toute erreur certaine impose une correction et une nouvelle finalisation.
+Les valeurs sont dérivées des validateurs canoniques des arguments, sources,
+mots-clés et citations ; les revues portables et les doublons conservent leurs
+contrôles. Chaque finalisation est liée au brouillon et au registre exacts.
+Modifier un brouillon invalide la reprise de son ancienne finalisation.
+Le rendu utilise le même générateur Argument, avec un périmètre sans
+occurrence sortante. Seules des créations anglaises et des ajouts exacts de
+liens français sont proposés. L'aperçu reste privé, sans autorité de
+publication. L'étape suivante doit faire vérifier le rendu par le validateur
+indépendant et publier EN puis FR sous une autorisation du plan exact.

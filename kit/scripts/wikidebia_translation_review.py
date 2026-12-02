@@ -261,6 +261,11 @@ def semantic_content_payload(review: Mapping[str, Any]) -> dict[str, Any]:
     if review.get("review_mode") == "standalone":
         payload.pop("debate", None)
         payload["standalone_page_ids"] = copy.deepcopy(review["standalone_page_ids"])
+    elif review.get("review_mode") == "detached_arguments":
+        payload.pop("debate", None)
+        payload["detached_source_sha256"] = review["source_sha256"]
+        payload["detached_final_values"] = copy.deepcopy(final)
+        payload["detached_input_sha256"] = review["finalization_id"]
     return payload
 
 def semantic_content_sha256(review: Mapping[str, Any]) -> str:
@@ -1854,7 +1859,11 @@ def _remap_final_source_ids(final: Mapping[str, Any], remap: Mapping[str, str]) 
 def _validate_sources(data: Mapping[str, Any], debate_id: str, french_ids: set[str]) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
     if data.get("schema") != EN_SOURCES_WORKING_SCHEMA or data.get("debate_id") != debate_id:
         raise TranslationReviewError("Schéma ou identité du registre documentaire anglais invalide")
-    rows = data.get("sources")
+    return _validate_source_rows(data.get("sources"), french_ids, debate_id=debate_id)
+
+
+def _validate_source_rows(rows, french_ids: set[str], *, debate_id: str | None = None):
+    """Common documentary field validation. None means no Debate entity."""
     if not isinstance(rows, list):
         raise TranslationReviewError("Le registre documentaire anglais doit contenir une liste sources")
     result: list[dict[str, Any]] = []
@@ -1932,7 +1941,7 @@ def _validate_sources(data: Mapping[str, Any], debate_id: str, french_ids: set[s
                     raise TranslationReviewError(f"La couverture éventuelle d’objections doit être attestée pour {sid}")
             if len(str(usage.get("selection_reason") or "").strip()) < 12:
                 raise TranslationReviewError(f"Justification de sélection anglaise insuffisante pour {sid}")
-            if usage.get("page_id") == debate_id and stype == "bibliography":
+            if debate_id is not None and usage.get("page_id") == debate_id and stype == "bibliography":
                 if row.get("document_kind") not in SOURCE_DOCUMENT_KINDS:
                     raise TranslationReviewError(f"document_kind de bibliographie Debate absent ou invalide pour {sid}")
                 if usage.get("documentary_scope") not in DEBATE_BIBLIOGRAPHY_SCOPES:

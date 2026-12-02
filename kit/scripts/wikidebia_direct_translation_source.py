@@ -220,6 +220,9 @@ def _draft(lock):
             "prepared_at": now_iso(), "section_mapping": deepcopy(SECTION_MAP),
             "vocabulary": [_blank_vocabulary_entry(row) for row in lock["vocabulary"]],
             "arguments": arguments, "review_units": units,
+            "target_discovery": [{"id": row["id"], "queries": [], "checked_titles": [],
+                                  "no_existing_equivalent_found": False, "reviewer": "", "note": ""}
+                                 for row in lock["pages"]],
             "global_review": {"reviewer": "", "reviewed_at": None, "all_equivalences_reviewed": False,
                               "all_selected_sources_verified": False, "note": ""},
             "publication_authorized": False}
@@ -265,6 +268,9 @@ def prepare_quotes(project_root, request_sha, *, client=None):
                                 lock_id="direct-translation-" + request_sha)
     verify_request(saved, client=public)
     _require(verify_workspace(root, request_sha)[2] == lock, "Detached source changed during quote preparation")
+    if result is not None and result.get("candidate_hashes"):
+        from wikidebia_direct_translation_review import recover_quotes
+        result = {**result, "draft_recovery": recover_quotes(root, request_sha, result, client=public)}
     return result
 
 
