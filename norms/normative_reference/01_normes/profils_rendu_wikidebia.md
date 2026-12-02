@@ -1058,3 +1058,7 @@ Les résumés nouveaux exposent directement le raisonnement, sans attribution di
 ## Consolidation 1.2.94 — preuves documentaires portables
 
 Le rendu reprend seulement la proposition exacte d'une preuve publiée vérifiée, liée à l'occurrence et au verrou courant. Les attestations portables et leurs reçus d'origine sont conservés dans la preuve structurée existante, pas dans de nouveaux paramètres MediaWiki. Les données communes vérifiées de l'édition ne remplacent pas les données particulières du passage. Les droits contextuels ne sont pas projetés automatiquement. Une citation réservée en attente documentaire n'est jamais rendue comme citation finale.
+
+## Profil sélectif et autonome — 1.2.95
+
+Le rendu anglais reproduit exactement la projection approuvée et les champs effectivement traduits ; il n'invente aucune relation ni page Debate hors périmètre. Un Argument autonome conserve sa thèse, ses métadonnées et ses citations, sans les occurrences sortantes explicitement omises. Les relations restent inchangées en français. Les paramètres et sources historiques sont préservés conformément aux verrous ; aucune citation ou référence ne disparaît par défaut. Les seules modifications interlangues sont des ajouts exacts au texte français, après vérification publique de l'équivalent anglais. Une page anglaise réutilisée reste inchangée sauf transaction additive d'insertion distinctement approuvée. Le contrôle indépendant vérifie la projection ou le paquet autonome réel, jamais un corpus fictif.

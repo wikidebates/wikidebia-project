@@ -842,3 +842,11 @@ Toutes les exigences 1.1.6 restent actives sauf contradiction explicite ci-dessu
 - Transport privé enrichi et conservation de fragments uniquement sur permissions distinctes ; compatibilité V1 préservée. Mutualisation des lectures fraîches au sein d'un Work, sans affaiblissement des contrôles.
 - Validateur 0.4.111, kit 2.16.53.
 - Intègre les améliorations des résumés MediaWiki (PR #254 et #255) : principe général de lisibilité, suppressions et changements de titre explicites, motifs attestés et contrôles des plans signés (§ 12.1).
+
+## 1.2.95 — 2 décembre 2026 — traduction sélective et autonome (#257)
+
+- La cohérence bilingue devient relative au périmètre approuvé, sans imposer l'exhaustivité du graphe anglais ni modifier la source française.
+- Revue de pertinence groupée, mémoire contextualisée, révision explicite ; traduction autonome par titres, insertion et liens interlangues seuls.
+- Sources réelles et preuves de traduction, citations, convergence et rendu indépendant ; publication bornée, vérifications publiques, reprises exactes, protection des inventaires.
+- Mode historique et archives inchangés. Préparation documentaire durable et fraîcheur avant écriture distinctes.
+- Versions associées du lot candidat : validateur 0.4.113, kit 2.16.55.
