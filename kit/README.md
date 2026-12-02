@@ -27,7 +27,7 @@ Le workflow termine la convergence, le rendu et la release, construit en lecture
 ./wikidebia workflow-publish <debate_id> --confirm-preflight-sha256 <sha256>
 ```
 
-Cette commande recharge les plans signés, vérifie à nouveau les cibles distantes et refuse les changements concurrents. Un reçu de reprise doit rester lié au même préflight. La reprise d'une modification interlangue française dont `chatgpt` manque ne crée pas une nouvelle révision : elle ne rétablit la balise que sur une révision exacte attestée (parent, auteur, résumé, contenu et révision courante), avec droit `changetags` vérifié.
+Cette commande recharge les plans signés, vérifie à nouveau les cibles distantes et refuse les changements concurrents. Après autorisation, `./wikidebia workflow-publish <debate_id>` (ou le même workflow) reprend les plans approuvés sans nouvelle saisie de l'empreinte. Une release ou un plan divergent reste bloquant. La reprise d'une modification interlangue française dont `chatgpt` manque ne crée pas une nouvelle révision : elle ne rétablit la balise que sur une révision exacte attestée (parent, auteur, résumé, contenu et révision courante), avec droit `changetags` vérifié.
 
 ## Historique — Kit 2.16.47
 

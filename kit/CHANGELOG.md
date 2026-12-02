@@ -652,3 +652,8 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 - Supprime le diagnostic bilingue automatique de l'orchestration normale. Les opérations locales ne dépendent plus de la présence des secrets, de la disponibilité des deux wikis, de la fraîcheur ni de la lisibilité d'un reçu de diagnostic.
 - Récupère les anciens états `blocked_access_preflight` sans produire de fausse preuve d'accès ; accepte un snapshot fourni lors d'une reprise initiale non attribuée si aucun snapshot n'a été enregistré.
 - Maintient les contrôles réels de l'extraction, des checkpoints et de la publication, ainsi que le diagnostic explicite `doctor --check-auth`.
+
+## Continuité opérationnelle : autorisation durable — 2 décembre 2026
+
+- La première publication reste soumise à une confirmation explicite. Les reprises du même Work retrouvent automatiquement le préflight autorisé, y compris après interruption d'une migration de plan. Une reprise automatique vérifie le lien à la release inchangée et aux plans autorisés.
+- Les commandes `workflow-publish DEBAT` et le workflow normal reprennent cette autorisation sans nouvelle saisie de l'empreinte. Si les deux reçus d'écriture sont valides, seule la vérification publique reste à effectuer.

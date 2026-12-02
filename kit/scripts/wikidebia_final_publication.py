@@ -1456,6 +1456,40 @@ def completed_write_receipts(
     return english, french
 
 
+def _saved_resume_confirmation(state_dir: Path, release_copy: Path) -> str:
+    """Resolve the existing permission, never grant new permission on resume."""
+    pending = pending_plan_migration(state_dir)
+    evidence = pending[0] if pending is not None else state_dir
+    if not (evidence / "authorization.json").is_file():
+        raise FinalPublicationError("Empreinte du préflight signé obligatoire avant première publication")
+    try:
+        baseline = load_json(state_dir / "baseline.json", "baseline de reprise")
+        preflight = load_json(evidence / "preflight.json", "préflight autorisé")
+        authorization = load_json(evidence / "authorization.json", "autorisation existante")
+        digest = preflight.get("preflight_sha256")
+        expected_tree = (baseline.get("release") or {}).get("release_copy_tree_sha256")
+        if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                or digest != _canonical(preflight, "preflight_sha256")
+                or preflight.get("status") != "ready"
+                or authorization.get("authorization_sha256") != _canonical(authorization, "authorization_sha256")
+                or authorization.get("schema") != AUTHORIZATION_SCHEMA
+                or authorization.get("status") != "authorized"
+                or authorization.get("remote_write_authorized") is not True
+                or authorization.get("preflight_sha256") != digest
+                or authorization.get("baseline_sha256") != baseline.get("baseline_sha256")
+                or baseline.get("baseline_sha256") != _canonical(baseline, "baseline_sha256")
+                or baseline.get("debate_id") != state_dir.parent.name
+                or baseline.get("work_id") != state_dir.name
+                or not isinstance(expected_tree, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_tree)
+                or not release_copy.is_dir() or full_tree_sha256(release_copy) != expected_tree):
+            raise FinalPublicationError("Autorisation de reprise invalide ou release modifiée",
+                                        remote_execution_started=True)
+    except (CorpusBuildError, OSError, TypeError, ValueError, AttributeError) as exc:
+        raise FinalPublicationError("Preuves de reprise illisibles ou invalides",
+                                    remote_execution_started=True) from exc
+    return digest
+
+
 def publish_final_release(
     project_root: Path,
     debate_id: str,
@@ -1466,10 +1500,15 @@ def publish_final_release(
     confirm_preflight_sha256: str | None = None,
     verify_only: bool = False,
 ) -> dict[str, Any]:
-    if not confirm_preflight_sha256:
-        raise FinalPublicationError("Empreinte du préflight signé obligatoire avant publication ou reprise")
     project_root = project_root.resolve()
     release_copy = release_copy.resolve()
+    automatic_resume = confirm_preflight_sha256 is None
+    if automatic_resume:
+        # Do not create state or grant a first authorization by a generic retry.
+        existing_dir = project_root / ".state/final-publication" / debate_id / work_id
+        confirm_preflight_sha256 = _saved_resume_confirmation(existing_dir, release_copy)
+    elif not confirm_preflight_sha256:
+        raise FinalPublicationError("Empreinte du préflight signé obligatoire avant publication ou reprise")
     state_dir = _state_dir(project_root, debate_id, work_id)
     completion_path = state_dir / "publication-receipt.json"
     try:
@@ -1542,6 +1581,15 @@ def publish_final_release(
                     or authorization.get("preflight_sha256") != preflight.get("preflight_sha256")
                     or authorization.get("baseline_sha256") != baseline.get("baseline_sha256")):
                 raise FinalPublicationError("Autorisation finale sauvegardée invalide", remote_execution_started=True)
+            if automatic_resume:
+                for field, key in (("english_plan_sha256", "en"), ("french_plan_sha256", "fr"),
+                                   ("safety_plan_sha256", "safety")):
+                    if preflight.get(field) != plans[key + "_plan"].get("plan_sha256"):
+                        raise FinalPublicationError("Plan de reprise différent du plan autorisé",
+                                                    remote_execution_started=True)
+                if completed_write_receipts(state_dir, preflight["english_plan_sha256"],
+                                            preflight["french_plan_sha256"]) is not None:
+                    verify_only = True
             _verify_quote_authorization(project_root,debate_id,work_id,release_copy,baseline,authorization)
         else:
             if verify_only:

@@ -68,8 +68,9 @@ publié ; la refinalisation exige une nouvelle convergence sur l'empreinte coura
 
 Un paquet `release_ready` reste local. La commande `publish-preserved DEBAT
 --work-id WORK` rattache la release au workflow et prépare le préflight en
-lecture seule. La publication exige la confirmation de son empreinte avec
-`workflow-publish DEBAT --confirm-preflight-sha256 EMPREINTE`.
+lecture seule. La première publication exige la confirmation de son empreinte avec
+`workflow-publish DEBAT --confirm-preflight-sha256 EMPREINTE`. Une publication déjà
+autorisée reprend avec `workflow-publish DEBAT`, sans recopier l'empreinte.
 Pour contrôler l'avancement sans déclencher d'écriture distante :
 `./wikidebia corpus-workspace-status DEBAT --work-id WORK` ou
 `./wikidebia resume --debate-id DEBAT --work-id WORK`.

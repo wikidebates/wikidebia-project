@@ -159,5 +159,5 @@ Après le rendu et la préparation des plans, le workflow s'arrête à `publicat
 ./wikidebia workflow-publish <debate_id> --confirm-preflight-sha256 <sha256>
 ```
 
-La commande de publication ou de reprise doit viser ce préflight signé ; une divergence de contenu ou de révision distante bloque l'opération. Ce verrou ne modifie pas les deux checkpoints français précédents, qui possèdent leurs propres contrats de publication.
+La première publication doit viser explicitement ce préflight signé. Après autorisation, relancer `./wikidebia workflow-publish <debate_id>` ou le même workflow suffit : le kit retrouve et vérifie l'autorisation sauvegardée, sans expiration temporelle ni nouvelle confirmation pour le même Work et la même release. Une divergence de contenu ou de révision distante reste bloquante. Les deux checkpoints français précédents conservent leurs propres contrats de publication.
 
