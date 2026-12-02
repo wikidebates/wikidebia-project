@@ -148,7 +148,7 @@ def audit(workspace,root,authorization,plan,publisher,*,now=None):
     workspace=_checked_workspace(workspace)
     now=now or datetime.now(timezone.utc)
     saved=authorized_package_audit(workspace,root,authorization,now=now)
-    original,arguments,original_index,lock_sha=inputs
+    original,arguments,original_index,lock_sha,source_lock_raw=inputs
     expected=saved["index_sha256"]
     index=(original_index if expected==original["index_sha256"]
            else stored_index(workspace,expected))
@@ -180,7 +180,7 @@ def audit(workspace,root,authorization,plan,publisher,*,now=None):
     else:
         proofs=observe(arguments,index,plan,publisher,authorization,now=now)
         result=q.final_audit(arguments,index,expected,lock_sha,now=now,resume_pages=proofs,
-                             require_fresh=False)
+                             require_fresh=False,source_lock_raw=source_lock_raw)
     if result["scope_sha256"]!=saved["scope_sha256"]:
         raise q.QuoteIndexError("resume_quote_scope_mismatch")
     diagnostic={"schema":"wikidebia-resume-quote-check-1",

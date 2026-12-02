@@ -2801,9 +2801,10 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
             else:
                 index = stored_index(workspace, quote_index_sha)
                 check_available_index(workspace, index, quote_index_sha)
+                source_lock_raw = (source/"data/fr_content_lock.json").read_bytes()
                 quote_audit = final_audit(final_arguments, index, quote_index_sha,
-                                          sha256_bytes((source/"data/fr_content_lock.json").read_bytes()),
-                                          require_fresh=False)
+                                          sha256_bytes(source_lock_raw),
+                                          require_fresh=False, source_lock_raw=source_lock_raw)
     except (ValueError,OSError,KeyError,TypeError,AttributeError) as exc:
         reason = str(exc) if isinstance(exc,QuoteIndexError) else type(exc).__name__
         raise TranslationReviewError("Contrôle des doublons anglais : "+reason) from exc
@@ -3107,8 +3108,9 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
             index = stored_index(target.parent, quote_index_sha)
             if not isinstance(quote_audit,dict) or quote_audit.get("index_sha256") != quote_index_sha:
                 raise QuoteIndexError("missing_or_unbound_final_quote_audit")
+            source_lock_raw = (source/"data/fr_content_lock.json").read_bytes()
             verify_current(target.parent, quote_audit, content_lock["arguments"], index,
-                           sha256_bytes((source/"data/fr_content_lock.json").read_bytes()))
+                           sha256_bytes(source_lock_raw), source_lock_raw)
         except (ValueError,OSError,KeyError,TypeError,AttributeError) as exc:
             reason = str(exc) if isinstance(exc,QuoteIndexError) else type(exc).__name__
             raise TranslationReviewError("Contrôle des doublons avant application : "+reason) from exc

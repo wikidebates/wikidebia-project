@@ -237,17 +237,74 @@ def _final_occurrences(arguments):
     return sorted(scope, key=lambda r:(r["page_id"],r["citation_id"]))
 
 
+def _source_literal_fingerprints(arguments, source_lock_raw, source_lock_sha):
+    """Recognize inherited repetitions only from the actual French lock.
+
+    A source asserted by an English row is insufficient. Verify the bytes
+    against the existing lock identity and the exact source occurrence.
+    Legacy calls without source bytes retain their strict original policy.
+    """
+    if source_lock_raw is None:
+        return {}
+    if (not isinstance(source_lock_raw, bytes)
+            or hashlib.sha256(source_lock_raw).hexdigest() != source_lock_sha):
+        raise QuoteIndexError("historical_quote_source_lock_mismatch")
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise QuoteIndexError("historical_quote_duplicate_source_key")
+            result[key] = value
+        return result
+    lock = json.loads(source_lock_raw.decode("utf-8"), object_pairs_hook=unique)
+    indexed = {}
+    seen_pages = set()
+    for page in lock.get("arguments") or []:
+        pid = page["id"]
+        if pid in seen_pages:
+            raise QuoteIndexError("historical_quote_duplicate_source_page")
+        seen_pages.add(pid)
+        for source in page.get("citations") or []:
+            cid = source["id"]
+            if not isinstance(cid, str) or not cid.startswith(pid + "-C") or cid in indexed:
+                raise QuoteIndexError("historical_quote_duplicate_source_occurrence")
+            indexed[cid] = (pid, source)
+    result = {}
+    for page in arguments:
+        for quote in page.get("citations") or []:
+            cid = quote["id"]
+            original = indexed.get(cid)
+            if original is None:
+                continue
+            pid, source = original
+            if pid != page["id"] or quote.get("source") != source:
+                continue
+            literal = source.get("citation")
+            params = source.get("source_parameters")
+            template = source.get("source_template")
+            if (not isinstance(literal, str) or not literal.strip()
+                    or not isinstance(template, str)
+                    or template.strip().casefold() not in {"citation", "modèle:citation", "template:citation"}
+                    or not isinstance(params, list)):
+                continue
+            values = [p.get("value") for p in params if isinstance(p, dict) and p.get("name") == "citation"]
+            if len(values) != 1 or values[0] != literal:
+                continue
+            result[cid] = public_fingerprints((literal,))["literal_sha256"]
+    return result
+
+
 def _ref(row):
     return {"page_id":row["page_id"],"citation_id":row["citation_id"]}
 
 
 def final_audit(arguments, index, expected_sha, source_lock_sha, *, now=None, resume_pages=None,
-                require_fresh=True):
+                require_fresh=True, source_lock_raw=None):
     """Audit ALL selected EN quotes, not just retrieved published passages.
 
-    Exact literal collisions block new selections; token-identical variants
-    are separate editorial signals. Historical duplicates unrelated to the
-    current selection do not prevent translation. No absence proof for
+    Exact literal collisions block new selections except repetitions already
+    present in the bound French source. Token-identical variants remain
+    editorial signals. Unrelated public collisions are never exempted. No absence proof for
     partial overlaps, transclusion-expanded text, or paraphrases.
     """
     if not is_digest(source_lock_sha):
@@ -255,6 +312,7 @@ def final_audit(arguments, index, expected_sha, source_lock_sha, *, now=None, re
     now = now or datetime.now(timezone.utc)
     coverage = validate(index, expected_sha, "en", now=now, require_fresh=require_fresh)
     scope = _final_occurrences(arguments)
+    source_literals = _source_literal_fingerprints(arguments, source_lock_raw, source_lock_sha)
     # Resume exclusions are derived ONLY by the read-only publication gate.
     # They are deliberately not part of the historic semantic audit schema.
     # An exact page/revision can only exempt its own local argument.
@@ -297,7 +355,14 @@ def final_audit(arguments, index, expected_sha, source_lock_sha, *, now=None, re
             result.append({"sha256":key,"occurrences":[_ref(r) for r in rows]})
         return result
 
-    local_exact = groups(literal)
+    local_exact = []
+    inherited_local = []
+    for group in groups(literal):
+        source_hashes = {source_literals.get(ref["citation_id"]) for ref in group["occurrences"]}
+        if len(source_hashes) == 1 and None not in source_hashes:
+            inherited_local.append({**group, "source_literal_sha256": next(iter(source_hashes))})
+        else:
+            local_exact.append(group)
     local_variants = groups(token, variant=True)
     public_literal, public_words = defaultdict(list), defaultdict(list)
     for p in index["pages"]:
@@ -308,8 +373,21 @@ def final_audit(arguments, index, expected_sha, source_lock_sha, *, now=None, re
             public_literal[q["literal_sha256"]].append(ref)
             if q["words_sha256"] is not None:
                 public_words[q["words_sha256"]].append(ref)
-    public_exact, public_variants = [], []
+    public_exact, public_variants, inherited_public = [], [], []
     self_excluded = 0
+    # Match exact indexed page/revision to a local, bound destination only.
+    # This also handles a sibling already created by the same resumed plan.
+    known_destinations = {}
+    for sibling in scope:
+        pid = sibling["page_id"]
+        proof = resume.get(pid) if resume_pages is not None else None
+        if proof is not None:
+            key = (_title(proof["wiki_title"]), proof["wiki_revision"])
+        elif resume_pages is None and sibling["own_revision"] is not None:
+            key = (sibling["title"], sibling["own_revision"])
+        else:
+            continue
+        known_destinations.setdefault(key, []).append(sibling)
     for row in scope:
         def own(p):
             if resume_pages is not None:
@@ -324,6 +402,24 @@ def final_audit(arguments, index, expected_sha, source_lock_sha, *, now=None, re
         for matches, out in ((exact,public_exact),(variants,public_variants)):
             self_excluded += sum(own(p) for p in matches)
             hits = [p for p in matches if not own(p)]
+            if out is public_exact and row["citation_id"] in source_literals:
+                kept, inherited = [], []
+                for p in hits:
+                    siblings = known_destinations.get((_title(p["wiki_title"]), p["wiki_revision"]), [])
+                    candidates = [s for s in siblings
+                                  if s["page_id"] != row["page_id"]
+                                  and s["literal_sha256"] == row["literal_sha256"]
+                                  and source_literals.get(s["citation_id"]) == source_literals[row["citation_id"]]]
+                    if candidates:
+                        inherited.append({**p, "source_occurrence": _ref(candidates[0])})
+                    else:
+                        kept.append(p)
+                hits = kept
+                if inherited:
+                    inherited_public.append({**_ref(row),
+                        "source_literal_sha256": source_literals[row["citation_id"]],
+                        "matching_occurrences": len(inherited), "matches": inherited[:MAX_MATCHES],
+                        "matches_truncated": len(inherited)>MAX_MATCHES})
             if hits:
                 out.append({**_ref(row),"matching_occurrences":len(hits),
                             "matches":hits[:MAX_MATCHES],"matches_truncated":len(hits)>MAX_MATCHES})
@@ -339,13 +435,18 @@ def final_audit(arguments, index, expected_sha, source_lock_sha, *, now=None, re
              "public_pages_indexed":coverage["pages_indexed"],
              "partial_overlap_across_wiki_checked":False,
              "publication_authorized":False}
+    # Optional fields preserve the exact schema/bytes of older clean audits.
+    if inherited_local:
+        value["inherited_local_exact"] = inherited_local
+    if inherited_public:
+        value["inherited_public_exact"] = inherited_public
     if resume_pages is not None:
         value["schema"]="wikidebia-resume-quote-duplicate-audit-1"
         value["verified_plan_pages"]=[resume[k] for k in sorted(resume)]
     return {**value,"audit_sha256":digest(value)}
 
 
-def verify_final_audit(audit, arguments, index, source_lock_sha, *, fresh=False, now=None):
+def verify_final_audit(audit, arguments, index, source_lock_sha, *, fresh=False, now=None, source_lock_raw=None):
     if not isinstance(audit, dict) or not is_digest(audit.get("index_sha256")):
         raise QuoteIndexError("missing_final_quote_audit")
     try:
@@ -359,7 +460,7 @@ def verify_final_audit(audit, arguments, index, source_lock_sha, *, fresh=False,
     # Reproduce the actual immutable decision against its dated index.
     # An explicitly requested current audit retains the strict age limit.
     derived = final_audit(arguments,index,audit["index_sha256"],source_lock_sha,
-                          now=checked,require_fresh=False)
+                          now=checked,require_fresh=False,source_lock_raw=source_lock_raw)
     if derived != audit:
         raise QuoteIndexError("final_quote_audit_mismatch")
     if derived["status"] != "clear_exact_literal_scope":
