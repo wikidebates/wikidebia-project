@@ -702,3 +702,8 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 
 - Les revues, la préparation et la reprise de publication utilisent le dernier index complet intègre disponible, sans imposer une ancienneté maximale de 24 h ni bloquer sur le seul marqueur d'une collecte interrompue. Le rapport d'origine et sa date restent immuables ; les changements ultérieurs inconnus sont signalés. Une collecte explicite et un audit strict gardent leurs propres exigences.
 - Supprime le délai arbitraire de cinq minutes entre audit et autorisation, tout en vérifiant leur chronologie et les liens de contenu. La reprise ne requiert plus une collecte postérieure à l'autorisation si aucune observation plus récente n'est disponible. Les conflits connus, les index incomplets ou altérés et les révisions d'auto-exclusion non attribuables restent bloquants. Le validateur indépendant reproduit le même contrat.
+
+## Continuité opérationnelle : contrôles locaux différentiels — 2 décembre 2026
+
+- La comparaison et la publication partagent un cache facultatif des trois contrôles indépendants sans constat sur les pages inchangées, même lorsqu'une modification du corpus impose une nouvelle validation globale. Les entrées sont des empreintes, non des pages ou des reçus. Les contrôles de dépendance et les constats restent actifs ; aucune différence de verdict ou de rapport n'est introduite.
+- Un changement réel du texte, des entrées contextuelles pertinentes ou du code du validateur invalide le résultat local. Un fichier corrompu, un lien symbolique ou un cache indisponible conduit au contrôle normal, sans intervention manuelle.
