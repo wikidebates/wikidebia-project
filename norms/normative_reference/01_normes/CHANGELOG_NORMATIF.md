@@ -842,3 +842,9 @@ Toutes les exigences 1.1.6 restent actives sauf contradiction explicite ci-dessu
 - Transport privé enrichi et conservation de fragments uniquement sur permissions distinctes ; compatibilité V1 préservée. Mutualisation des lectures fraîches au sein d'un Work, sans affaiblissement des contrôles.
 - Validateur 0.4.111, kit 2.16.53.
 - Intègre les améliorations des résumés MediaWiki (PR #254 et #255) : principe général de lisibilité, suppressions et changements de titre explicites, motifs attestés et contrôles des plans signés (§ 12.1).
+
+## 2 décembre 2026 — consolidation candidate du principe de continuité opérationnelle
+
+- Inscrit GOV-017 : décisions et autorisations durables, diagnostics proportionnés, reprise automatique, caches facultatifs et contrôles différentiels, sans abandon des gardes de contenu et de révision.
+- RND-010 et RND-011 : distingue ancienneté du transport/de l'index et validité documentaire ; conserve les observations réelles, les conflits connus et les conditions de droits. Aucune nouvelle collecte ni expiration artificielle imposée à la reprise.
+- Distingue publication attestée et visibilité publique ; permet la progression des Arguments indépendants dans les périmètres anglais et français interlangue implémentés. Les archives historiques restent intactes. La révision officielle suivante sera établie lors de la livraison coordonnée.

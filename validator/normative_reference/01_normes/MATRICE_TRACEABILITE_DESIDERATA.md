@@ -516,3 +516,7 @@ RND-003 : localisation attestée de `Quote.place` dans le parcours IA, contrôle
 `REF-031`, `REF-032`, `ARG-027`, `ARG-028` : §§ 5.1 et 7.7 de la norme active ; revue documentaire et revue de style existantes ; WDV-DOC-007 et WDV-EDT-013.
 
 RND-006 et RND-011 : la consultation des reçus précède la recherche ; les attestations communes applicables sont réutilisées avant la mémoire et le ZIP. Les preuves liées aux passages, les décisions contraires, les secondes revues, l'attente documentaire et les autorisations distinctes de conservation/transfert restent contrôlées (§ 7.4).
+
+## Décision du 2 décembre 2026 — continuité opérationnelle
+
+GOV-017, RND-010 et RND-011 : principe transversal de la norme active, § 7.4 et workflow. Mise en œuvre par les PR #260 à #272 du chantier de rationalisation (hors chantiers parallèles) : reprise des autorisations, audits publics facultatifs, fraîcheur informative, validations mutualisées, publication partielle indépendante. Les preuves existantes et les révisions distantes restent autoritatives ; aucune nouvelle étape éditoriale ni estimation de crédits.

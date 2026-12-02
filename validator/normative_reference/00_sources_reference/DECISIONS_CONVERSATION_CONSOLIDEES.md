@@ -443,3 +443,9 @@ Dans le modèle français `{{Citation}}`, le paramètre canonique facultatif d'a
 - Conserver le registre privé et les reçus existants ; mutualiser les attestations d'édition et de droits seulement à leur portée documentaire vérifiée. Ne pas recenser rétroactivement les anciens Works.
 - Récupérer mécaniquement les preuves complètes avant le ZIP et la mémoire générique ; ne pas refaire le travail documentaire dans Codex. Réserver les passages incomplets et conserver le brouillon, sans traduction IA de remplacement.
 - Distinguer droits de publication, conservation et transfert. Conserver la vérification fraîche et indépendante, la complétude, les secondes revues de faible ratio, la convergence et l'unicité. Ne pas mesurer ni estimer les crédits sans API.
+
+## Décision propriétaire — 2 décembre 2026 — continuité opérationnelle
+
+- Rationaliser le dépôt et réduire les interventions de Codex : rechercher la progression plutôt que le blocage technique systématique, avec des gardes proportionnées au risque et à la réversibilité.
+- Réutiliser les contrôles et les autorisations inchangés ; récupérer les erreurs techniques automatiquement ; rendre facultatifs les diagnostics et audits redondants. L'ancienneté seule d'une observation ne justifie pas son renouvellement obligatoire. Ne pas inventer une validation actuelle ni ignorer une révocation ou une divergence effectivement connue.
+- Préserver les publications acquises et poursuivre les opérations indépendantes autorisées. Conserver les protections des modifications humaines, des écritures incertaines, des droits et des suppressions. Ne pas multiplier les commandes ou certificats techniques.
