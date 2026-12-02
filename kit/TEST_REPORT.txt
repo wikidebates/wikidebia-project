@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.54 — rapport de tests
 
-Tests pytest : 2378 réussis
+Tests pytest : 2379 réussis
 Norme : 1.2.94
 Validateur : 0.4.112
 
@@ -97,3 +97,5 @@ Conflits anglais localisés : dix cas supplémentaires couvrant les collisions m
 Ajouts interlangues français indépendants : huit cas supplémentaires couvrant les refus locaux, la reprise des opérations restantes, les checkpoints divergents et les erreurs générales/incertaines. Compteur candidat 2373 à confirmer par la CI ; aucune publication réelle.
 
 Preuves d'unicité durables : cinq nouveaux cas kit (index ancien, doublon, incomplet, futur, actualisation inachevée) et adaptation des reprises historiques. Compteur candidat 2378 à confirmer par la CI ; aucune publication réelle.
+
+Validation locale différentielle : un nouveau cas kit vérifie le passage automatique du cache privé existant et sa désactivation. Compteur candidat 2379, à confirmer en CI.

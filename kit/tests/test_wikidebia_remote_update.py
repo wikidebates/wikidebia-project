@@ -2133,3 +2133,21 @@ def test_fr_interlanguage_uncertain_failure_does_not_continue(tmp_path, failure)
         module.PlanExecutor(config, adapter, path).execute(plan, plan["plan_sha256"])
     assert not isinstance(exc.value, module.PartialUpdateError)
     assert all("|interlangue=" not in adapter.pages[("fr", f"Titre {i}")][1] for i in (2, 3))
+
+
+def test_local_page_cache_uses_existing_private_validation_directory(tmp_path, monkeypatch):
+    from wikidebia_validation_cache import ValidationCache
+
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    validator = tmp_path / "validator.py"
+    validator.write_text("VALUE = 1\n", encoding="utf-8")
+    monkeypatch.setenv("WIKIDEBIA_LOCAL_PAGE_CHECK_CACHE", "/untrusted/inherited")
+    config = {"fingerprint_path": str(validator)}
+    cache = ValidationCache(tmp_path, corpus, config, ["validate"])
+    assert cache.read() is None
+    expected = tmp_path / ".state/validation-cache/remote-update/local-page-checks.json"
+    assert cache.subprocess_environment()["WIKIDEBIA_LOCAL_PAGE_CHECK_CACHE"] == str(expected)
+    disabled = ValidationCache(tmp_path, corpus, {**config, "cache_dir": None}, ["validate"])
+    assert disabled.read() is None
+    assert "WIKIDEBIA_LOCAL_PAGE_CHECK_CACHE" not in disabled.subprocess_environment()

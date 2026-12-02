@@ -2661,7 +2661,8 @@ class RemoteUpdatePlanner:
         if report is not None:
             return report
         import subprocess
-        completed = subprocess.run(command, cwd=self.project_root, text=True, capture_output=True, check=False)
+        completed = subprocess.run(command, cwd=self.project_root, text=True, capture_output=True, check=False,
+                                   env=cache.subprocess_environment())
         if completed.returncode != 0:
             raise UpdateError("Validation du nouveau corpus refusée :\n" + completed.stdout + completed.stderr)
         try:
