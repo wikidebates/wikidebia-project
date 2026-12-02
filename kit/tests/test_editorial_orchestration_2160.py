@@ -1997,38 +1997,65 @@ def test_active_quote_index_workflow_preflight(tmp_path, monkeypatch, case):
     assert json.dumps(review, sort_keys=True) == before
 
 
-def test_active_quote_index_missing_keeps_returned_review_retryable(tmp_path, monkeypatch):
+def test_active_quote_index_missing_preserves_return_and_resumes_without_reimport(tmp_path, monkeypatch):
     import wikidebia_published_quote_contract as contract
 
     project = tmp_path / "project"
     project.mkdir()
-    base = make_base(project)
+    work_id = "EDIT-20260811-001"
+    base = make_full_workspace(project, work_id=work_id)
     state = make_state(project, base, "en_translation_review")
-    state["work_id"] = "EDIT-20260811-001"
+    state.update(work_id=work_id, french_graph_publication={"status":"published"},
+                 french_content_publication={"status":"published"})
     wf._save_workflow(project, state)
-    relative = "reviews/en/translation_review.json"
+    relative = wf.EN_REVIEW_PATH
     draft = {"status": "draft", "french_normalization_receipt_sha256": "d" * 64,
              "arguments": [{"id": "A0001", "translation": {"citations": [{"id": "Q1"}]}}]}
     common.write_json(base / relative, draft)
     pending = wf.create_review_package(project, state, review_type="en_translation_review",
-                                       base=base, editable_paths=[relative], context_paths=["data/context.json"])
+                                       base=base, editable_paths=[relative],
+                                       context_paths=["content-reviewed-copy/data/fr_content_lock.json"])
     archive = project / pending["package_path"]
+    returned = tmp_path / "returned.zip"
+
+    def edit(root):
+        value = common.load_json(root / "editable" / relative)
+        value["arguments"][0]["translation"]["summary"] = "Keep this completed translation."
+        common.write_json(root / "editable" / relative, value)
+
+    rewrite_zip(archive, returned, edit)
     before = archive.read_bytes()
     monkeypatch.setattr(contract, "ACTIVE", True)
     monkeypatch.delenv("WIKIDEBIA_QUOTE_RESOLVER_ROOT", raising=False)
+    monkeypatch.delenv("WIKIDEBIA_QUOTE_RECEIPTS_KEY", raising=False)
     calls = []
-    monkeypatch.setattr(wf, "finalize_translation_review", lambda *a: calls.append(a) or {})
-    monkeypatch.setattr(wf, "_mechanical_advance", lambda project, state: state)
-    with pytest.raises(wf.QuoteIndexPreparationError, match="missing_public_quote_index"):
-        wf.import_review(project, "debat_test", archive)
-    assert common.load_json(base / relative, "review") == draft
+
+    def finalize(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise wf.TranslationQuoteIndexRequired("missing_public_quote_index")
+        return {"status": "en_translation_review_finalized"}
+
+    monkeypatch.setattr(wf, "finalize_translation_review", finalize)
+    monkeypatch.setattr(wf, "_prepare_semantic_package", lambda *args: None)
+    result = wf.import_review(project, "debat_test", returned)
+    assert result["phase"] == "en_translation_finalize"
+    assert result["status"] == "quote_index_required"
+    assert result["pending_review"] is None
+    assert "missing_public_quote_index" in result["quote_index_blocker"]
+    saved = common.load_json(base / relative)
+    assert saved["arguments"][0]["translation"]["summary"] == "Keep this completed translation."
+    assert saved["status"] == "draft"
+    assert not (base / "translated-copy").exists()
     assert archive.read_bytes() == before
-    assert wf._load_workflow(project, "debat_test")["pending_review"]["package_id"] == pending["package_id"]
-    assert not calls
+    assert len(calls) == 1
     _fresh_quote_index_fixture(base, tmp_path)
-    result = wf.import_review(project, "debat_test", archive)
+    result = wf._mechanical_advance(project, wf._load_workflow(project, "debat_test"))
     assert result["phase"] == "semantic_convergence_1"
-    assert calls
+    assert "quote_index_blocker" not in result
+    assert common.load_json(base / relative) == saved
+    assert len(calls) == 2
+
 
 def _deferred_documentary_fixture(tmp_path, monkeypatch, known_only=False):
     import wikidebia_quote_bridge as bridge
@@ -2375,7 +2402,10 @@ def test_incomplete_english_return_is_retained_and_reissued_for_targeted_correct
     def incomplete(*args):
         common.write_json(base / wf.PAGE_PREFLIGHT_REPORT, report)
         raise wf.TranslationPagesIncomplete(report)
-    monkeypatch.setattr(wf,"_ensure_active_quote_index",lambda *a,**kw: None)
+    def unexpected_index(*args, **kwargs):
+        pytest.fail("Local argument corrections must not require the public quote index")
+
+    monkeypatch.setattr(wf,"_ensure_active_quote_index",unexpected_index)
     monkeypatch.setattr(wf,"finalize_translation_review",incomplete)
     state = wf.import_review(project, "debat_test", returned)
     assert state["phase"] == "en_translation_correction"
