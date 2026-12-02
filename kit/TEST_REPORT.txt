@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.54 — rapport de tests
 
-Tests pytest : 2331 réussis
+Tests pytest : 2337 réussis
 Norme : 1.2.94
 Validateur : 0.4.112
 
@@ -85,3 +85,5 @@ Observations publiques durables : cinq nouveaux cas synthétiques (observation i
 Clôture indépendante de la disponibilité publique : deux nouveaux cas synthétiques couvrent une interruption HTTP 429 avec clôture effective et audit ultérieur sans nouvelles écritures, ainsi que le refus d'une clôture sur un reçu d'écriture divergent. Compteur candidat 2324 à confirmer par la CI ; aucune publication réelle.
 
 Audit public sans attente prolongée : sept cas supplémentaires (repli REST sous politique facultative, cinq pannes de transport/HTTP, reprise des seules observations anglaises après limitation). Compteur candidat 2331 à confirmer par la CI ; aucune publication réelle.
+
+Registre de citations sans expiration de publication : six cas supplémentaires (instantanés récent, ancien, cache authentifié, conflit malgré cache, deux diagnostics de publication). Compteur candidat 2337 à confirmer par la CI ; aucune publication réelle.

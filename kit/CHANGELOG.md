@@ -672,3 +672,8 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 
 - Le contrôle public post-écriture et son audit autonome utilisent une politique de report par wiki : une limitation HTTP 429, une panne serveur ou de transport, ou un refus d'accès hors API ne déclenchent plus de tentatives répétitives et d'attentes exponentielles sur chaque page.
 - Les observations acquises et l'autre wiki restent utilisables. Le rapport indique les langues différées et le motif. Les lectures obligatoires conservent leurs vérifications, la validation HTTPS et le repli REST.
+
+## Continuité opérationnelle : registre de citations sans expiration de publication — 2 décembre 2026
+
+- La synchronisation avant les écritures anglaises et leur reprise accepte le dernier instantané enrichi authentifié, même âgé de plus de 30 minutes, ainsi que le cache authentifié en cas de panne réseau. L'âge et la provenance sont conservés dans le bilan de consultation et l'avertissement de publication, sans prétendre confirmer les révocations ultérieures.
+- Les commandes de diagnostic strict `--require-fresh`, la vérification TLS, l'authentification du chiffrement, les protections contre la rétrogradation et les décisions documentaires effectivement invalides restent inchangées. Aucun renouvellement d'attestation n'est déclenché par le seul âge du transport.

@@ -443,7 +443,7 @@ Ne pas modifier les fichiers d'un ZIP déjà commencé sans suivre le protocole 
 
 ## Synchronisation privée du registre depuis Codex Cloud
 
-Le mode recommandé est le fichier statique chiffré et authentifié (AES-256-GCM avec clé dérivée par HKDF). Un timer Debian publie atomiquement, toutes les cinq minutes, uniquement le ciphertext du bundle de reçus. Aucun hôte virtuel supplémentaire, reverse proxy, serveur Python permanent, SQLite public, dépôt Git de reçus ou texte de citation en clair. Le client HTTPS vérifie toujours l'authenticité, l'intégrité et l'horloge future (tolérance 60 secondes). La préparation et la reprise documentaire acceptent un instantané authentifié sans limite d'âge ; le rapport expose son âge et sa provenance. Un cache chiffré privé, isolé par URL et clé, permet de reprendre en cas d'indisponibilité réseau ou de retour d'un fichier plus ancien. Une erreur d'authentification, de format, de TLS ou une rétrogradation ne déclenche aucun repli silencieux. En l'absence de vue distante récente, le mode prepared est imposé : une absence de reçu n'est pas une absence de traduction publiée. Le seuil de 30 minutes reste réservé à la synchronisation distante avant les premières écritures anglaises et leur reprise, pour vérifier les révocations ; aucun cache ne peut satisfaire cette barrière. Le timer reste utile à cette seule frontière de fraîcheur. Une copie récente ne prouve pas l'absence de toute décision postérieure à sa génération. La taille et la date du ciphertext restent publiques.
+Le mode recommandé est le fichier statique chiffré et authentifié (AES-256-GCM avec clé dérivée par HKDF). Un timer Debian publie atomiquement, toutes les cinq minutes, uniquement le ciphertext du bundle de reçus. Aucun hôte virtuel supplémentaire, reverse proxy, serveur Python permanent, SQLite public, dépôt Git de reçus ou texte de citation en clair. Le client HTTPS vérifie toujours l'authenticité, l'intégrité et l'horloge future (tolérance 60 secondes). La préparation et la reprise documentaire acceptent un instantané authentifié sans limite d'âge ; le rapport expose son âge et sa provenance. Un cache chiffré privé, isolé par URL et clé, permet de reprendre en cas d'indisponibilité réseau ou de retour d'un fichier plus ancien. Une erreur d'authentification, de format, de TLS ou une rétrogradation ne déclenche aucun repli silencieux. En l'absence de vue distante récente, le mode prepared est imposé : une absence de reçu n'est pas une absence de traduction publiée. Le seuil de 30 minutes est un indicateur de fraîcheur et un contrôle strict seulement sur demande explicite (`check --require-fresh` ou `sync --require-fresh`). Avant les écritures anglaises et leur reprise, la synchronisation reste tentée et les décisions utilisées sont comparées au registre authentifié disponible. Un instantané ancien ou le dernier cache authentifié en cas de panne ne bloque plus à lui seul la publication ; son âge, sa provenance et l'impossibilité de confirmer les révocations ultérieures sont signalés. Une décision effectivement absente, révoquée, expirée, modifiée ou concurrente reste bloquante. Le timer reste utile pour actualiser les décisions. Une copie récente ne prouve pas l'absence de toute décision postérieure à sa génération. La taille et la date du ciphertext restent publiques.
 
 Une fois le timer et l'espace web configurés (voir [installation](../deploy/README_QUOTE_RECEIPTS.md)), configurer seulement `WIKIDEBIA_QUOTE_RECEIPTS_KEY` dans l'environnement autorisé de Codex et exécuter le script d'installation du checkout épinglé. Le chemin par défaut est `.state/quote-resolver-code`, l'adresse par défaut `https://fr.wikidebates.org/wikidebia-quote-receipts.enc`, le cache privé `.state/quote-resolver`. Une URL personnalisée se termine par `/wikidebia-quote-receipts.enc`; utiliser `WIKIDEBIA_QUOTE_RECEIPTS_TRANSPORT=encrypted_snapshot` si nécessaire. Les installations historiques du relais dynamique avec URL explicite sans extension .enc restent compatibles (transport private_https). Ne pas combiner les transports. La clé ne doit jamais être affichée ni transmise au serveur HTTP.
 
@@ -455,7 +455,7 @@ Le workflow et la commande explicite de collecte utilisent un cache commun priv�
 
 ### Import conditionnel d'un registre identique
 
-L'authentification du transfert reste obligatoire ; seule la frontière des écritures anglaises exige un instantané distant récent. Après un import épinglé réussi sans conflit, un reçu local privé peut éviter de rejouer cet import si les octets canoniques du bundle ont exactement la même empreinte, si le commit du résolveur est identique et si toutes les lignes SQLite des sources concernées correspondent exactement au bundle, sous le verrou de campagne. Une ligne manquante, modifiée, supplémentaire pour une source concernée, un cache invalide ou un changement de commit déclenche l'import transactionnel habituel. Le contrôle rapide ne valide aucune nouvelle citation et ne dispense jamais de revalider les passages utilisés. Les reçus de transport restent non publiables et non revus pour les droits.
+L'authentification du transfert reste obligatoire ; l'âge de l'instantané est informatif dans le workflow normal, y compris à la frontière des écritures anglaises. Après un import épinglé réussi sans conflit, un reçu local privé peut éviter de rejouer cet import si les octets canoniques du bundle ont exactement la même empreinte, si le commit du résolveur est identique et si toutes les lignes SQLite des sources concernées correspondent exactement au bundle, sous le verrou de campagne. Une ligne manquante, modifiée, supplémentaire pour une source concernée, un cache invalide ou un changement de commit déclenche l'import transactionnel habituel. Le contrôle rapide ne valide aucune nouvelle citation et ne dispense jamais de revalider les passages utilisés. Les reçus de transport restent non publiables et non revus pour les droits.
 
 Pendant la campagne anticipée, privilégier la configuration explicite `WIKIDEBIA_QUOTE_RESOLVER_MODE=prepared` pour éviter toute recherche nouvelle de correspondance dans Codex. Le défaut général `integrated` reste inchangé pour les installations qui souhaitent la recherche ciblée. Ce choix ne dispense pas des revalidations mécaniques ni des attestations manquantes. Voir la feuille de route consolidée dans `docs/PROPOSED_PUBLISHED_QUOTE_CONTRACT.md`.
 
@@ -464,7 +464,7 @@ Les compteurs du rapport distinguent les occurrences MIA admissibles au parcours
 ### Transport enrichi V2
 
 Le fichier statique chiffré, la clé et le contrat d'authentification
-restent les mêmes. La fraîcheur est une exigence de publication, non de préparation. Le client distingue les enveloppes canoniques V1, V2 et V3 et
+restent les mêmes. La fraîcheur du transport est un indicateur, non une condition de publication ; la validité des décisions documentaires reste obligatoire. Le client distingue les enveloppes canoniques V1, V2 et V3 et
 rapporte séparément les nombres de reçus et d'attestations. Pour v2, un import
 identique peut être évité uniquement si les deux tables complètes concordent
 exactement sous le verrou de campagne ; toute absence, modification ou
@@ -529,9 +529,13 @@ leur portée et la politique épinglée ; la validité temporelle est
 contrôlée à la date UTC courante. Une consultation groupée du registre local compare les preuves retenues
 à son état courant avant la finalisation, l'application et la préparation
 de la publication. Avant les premières écritures anglaises ou leur reprise,
-le registre est en outre synchronisé par le transport privé configuré
-(si distant, V2 ou V3 exigé). Une décision absente, différente ou concurrente
-interdit de poursuivre ; un changement du seul jour de consultation ne
+une synchronisation du registre est en outre tentée par le transport privé
+configuré (si distant, registre enrichi exigé). Un instantané authentifié ancien
+ou le dernier cache authentifié après une panne suffit si les décisions utilisées
+restent admissibles et identiques. Le reçu anglais puis le reçu final conservent
+le bilan de consultation (`portable_registry_check`) et, lorsqu'elle est connue,
+la provenance et la fraîcheur du registre. Une décision absente, différente ou
+concurrente interdit de poursuivre ; un changement du seul jour de consultation ne
 modifie pas les verrous. Les revues historiques sans preuve portable et
 les reprises strictement en lecture seule restent hors de ce contrôle.
 Aucune recherche de passage, nouvelle attestation ni réécriture des

@@ -358,8 +358,9 @@ def _configured_registry(project, env, *, require_enriched_remote=False, synchro
     """Resolve and synchronize using the existing transport and import cache.
 
     Call only after establishing that private access is needed. Preparation
-    can use authenticated historical data; publication must request a current
-    remote snapshot. A legacy snapshot cannot establish portable scope.
+    and publication may use authenticated historical data after synchronization
+    has been attempted. Strict freshness is an explicit diagnostic policy.
+    A legacy snapshot cannot establish portable scope.
     Offline review/application checks only consult already imported local state.
     
     """
@@ -585,10 +586,13 @@ def check_portable_registry(project, arguments, lock_sha, *, environ=None, synch
 
     No new correspondence search, source download, editorial decision or model
     call. Review/application checks are local; immediately before new
-    English writes, refresh through the configured private transport. The
-    only changes allowed here are the existing transactional import/cache.
-    A successful result says the selected documentary reviews still match,
-    not that their underlying legal or textual claims were newly researched.
+    English writes, attempt synchronization through the configured transport.
+    Age alone does not invalidate authenticated evidence. The latest known
+    authenticated encrypted snapshot can be used after transport failure.
+    Authentication, integrity, local documentary applicability and conflicts
+    remain mandatory. A successful result says the selected reviews match
+    the available registry, not that no newer revocation exists or that the
+    underlying legal or textual claims were newly researched.
     """
     contract = published.contract
     selected, candidates = {}, []
@@ -615,10 +619,10 @@ def check_portable_registry(project, arguments, lock_sha, *, environ=None, synch
     project = Path(project).resolve()
     settings = _configured_registry(project, os.environ if environ is None else environ,
                                     require_enriched_remote=True, synchronize=synchronize,
-                                    require_fresh=synchronize)
+                                    require_fresh=False)
     if settings is None:
         raise bridge.QuoteBridgeError("portable_registry_configuration_required")
-    resolver, state, _, _, _ = settings
+    resolver, state, _, transfer, _ = settings
     outcome = published.query_portable_reviews(
         project, resolver, state, candidates,
         target_policy_sha256=contract.documentary_policy_sha256(),
@@ -643,8 +647,17 @@ def check_portable_registry(project, arguments, lock_sha, *, environ=None, synch
     if refused:
         raise bridge.QuoteBridgeError(
             "portable_registry_review_required: " + ", ".join(sorted(refused)))
-    return {"checked": len(selected), "publication_authorized": False,
-            "fresh_documentary_verification": False}
+    result = {"checked": len(selected), "publication_authorized": False,
+              "fresh_documentary_verification": False}
+    snapshot = (transfer or {}).get("snapshot_status")
+    if synchronize and snapshot is not None:
+        result["registry_snapshot"] = dict(snapshot)
+        if not snapshot["authenticated_and_fresh"]:
+            result["registry_freshness_warning"] = (
+                "Registre authentifié non récent ; décisions utilisées contrôlées "
+                "dans le dernier état disponible, révocations ultérieures non confirmées."
+            )
+    return result
 
 
 def check_portable_package(project, root, *, synchronize=False):
