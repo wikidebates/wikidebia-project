@@ -1,3 +1,7 @@
+# Wikidéb’IA Normes 1.2.95
+
+Continuité opérationnelle : preuves durables, reprises, diagnostics facultatifs, contrôle différentiel et progression indépendante des publications autorisées. Norme 1.2.95 / validateur 0.4.113 / kit 2.16.55.
+
 # Wikidéb’IA Normes 1.2.94
 
 Réutilisation des preuves documentaires des citations anglaises, transport privé enrichi et reprise des brouillons sans nouvelle recherche redondante ; contrôles historiques conservés. Norme 1.2.94 / validateur 0.4.111 / kit 2.16.53.

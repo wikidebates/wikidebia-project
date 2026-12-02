@@ -1,8 +1,5 @@
-Wikidéb’IA Normes 1.2.94 — rapport de cohérence
-Norme active unique : 1.2.94 ; norme 1.2.93 publiée archivée à l’identique (SHA-256 e74433fd9d2bcd30e4e3f1c8eaa4c063de4ef1a12c1a7b7b7569a9361c2661ec).
-Catalogue : 545 exigences ; RND-006 et RND-011 alignées sur la réutilisation documentaire et la reprise des brouillons.
-Contrôles historiques, complétude, secondes revues et unicité préservés ; conservation/transfert distincts des droits de publication.
-Concordance des deux copies normatives et validation intégrale du lot candidat requises avant fusion.
-Réconciliation du § 12.1 avec les PR #254 et #255 : principe général et règles détaillées de résumé, archive 1.2.93 finale conservée.
-
-Consolidation candidate GOV-017, RND-010 et RND-011 : principe de continuité, suppression des exigences de fraîcheur artificielle, maintien des contrôles effectifs. Les deux copies normatives sont mises à jour ensemble ; aucune archive historique modifiée. CI complète requise avant fusion et livraison versionnée distincte.
+Wikidéb’IA Normes 1.2.95 — rapport de cohérence
+Norme active unique : 1.2.95 ; norme 1.2.94 précédant la consolidation candidate archivée à l’identique (commit b7a133ef, SHA-256 3cbd9ed3bf07f10f1ad0969b8d1847088425f79f6800e1275dae3be10c4fef8b).
+Catalogue : 545 exigences ; GOV-017, RND-010 et RND-011 consolidés.
+Copies normatives strictement identiques attendues dans la livraison ; protections éditoriales et documentaires, intégrité, autorisations, révisions et archives historiques maintenues.
+CI complète et export à confirmer sur l'arbre versionné avant fusion.
