@@ -228,6 +228,8 @@ def _workspace_entry(
             ),
             "publication_receipt_path": relative_to_project(receipt_path, project_root),
             "publication_receipt_sha256": receipt.get("receipt_sha256"),
+            **({"public_visibility_status_at_closure": receipt["public_visibility_status"]}
+               if receipt.get("public_visibility_status") else {}),
             "next_remote_read_possible": False,
             "next_remote_write_possible": False,
             "remote_access_performed": False,
@@ -571,7 +573,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("Commande suivante : " + str(selected.get("next_command") or "aucune"))
         if "public_verification_progress" in selected:
             progress = selected["public_verification_progress"]
-            print(f"Contrôles publics enregistrés et récents : {progress['en']} pages EN, {progress['fr']} liens FR")
+            print(f"Contrôles publics enregistrés : {progress['en']} pages EN, {progress['fr']} liens FR")
         if selected.get("next_remote_read_possible"):
             print("Effet de la prochaine commande : " + ("écriture distante possible" if selected.get("next_remote_write_possible") else "lecture distante seule"))
         if selected.get("edit_path"):

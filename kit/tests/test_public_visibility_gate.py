@@ -404,8 +404,9 @@ def test_public_reader_honours_retry_after_and_slows_down_on_rate_limit(monkeypa
     assert requests == [("GET", url)] * 3
 
 
-def test_final_publisher_refuses_completion_when_writer_succeeds_but_public_page_missing(tmp_path: Path, monkeypatch):
-    """Regression: successful English write != a publicly verifiable debate."""
+@pytest.mark.parametrize("case", ["missing_page", "invalid_write_receipt"])
+def test_final_publisher_refuses_concrete_public_error_or_unattested_writes(tmp_path: Path, monkeypatch, case):
+    """Concrete public discrepancies and invalid write receipts still block."""
     release = tmp_path / "release"
     release.mkdir()
     (release / "manifest.json").write_text('{"debate_id":"demo"}', encoding="utf-8")
@@ -447,19 +448,27 @@ def test_final_publisher_refuses_completion_when_writer_succeeds_but_public_page
 
     monkeypatch.setattr(final, "GenericPublisher", SuccessfulWriter)
     monkeypatch.setattr(final, "PlanExecutor", SuccessfulFrenchExecutor)
-    monkeypatch.setattr(
-        final, "check_or_record",
-        lambda state, debate, work, ep, fp, **kwargs: visibility.check_or_record(
-            state, debate, work, ep, fp, client=AnonymousFake(missing_en={"Should we agree?"}),
+    def observe(state, debate, work, ep, fp, **kwargs):
+        if case == "invalid_write_receipt":
+            path = state / "english-publication-receipt.json"
+            value = json.loads(path.read_text())
+            value["plan_sha256"] = "0" * 64
+            path.write_text(json.dumps(value))
+        return visibility.check_or_record(
+            state, debate, work, ep, fp,
+            client=AnonymousFake(missing_en={"Should we agree?"} if case == "missing_page" else (),
+                                 api_unavailable=case == "invalid_write_receipt"),
             manifest_sha256=kwargs.get("manifest_sha256", ""),
-        ),
-    )
+        )
+
+    monkeypatch.setattr(final, "check_or_record", observe)
     monkeypatch.setattr(
         final, "_install_release_copy",
-        lambda *args: pytest.fail("Impossible d'installer le corpus sans attestation publique"),
+        lambda *args: pytest.fail("Une anomalie concrète ou un reçu invalide interdit la clôture"),
     )
 
-    with pytest.raises(final.FinalPublicationError, match="publication partielle") as exc:
+    expected_error = "publication partielle" if case == "missing_page" else "Reçu d’écriture finale invalide"
+    with pytest.raises(final.FinalPublicationError, match=expected_error) as exc:
         final.publish_final_release(
             tmp_path, "demo", "EDIT-20261121-001", release,
             confirm_preflight_sha256="p" * 64,
@@ -468,5 +477,6 @@ def test_final_publisher_refuses_completion_when_writer_succeeds_but_public_page
     state_dir = tmp_path / ".state/final-publication/demo/EDIT-20261121-001"
     assert (state_dir / "english-publication-receipt.json").is_file()
     assert (state_dir / "french-publication-receipt.json").is_file()
-    assert json.loads((state_dir / "public-visibility-report.json").read_text())["status"] == visibility.PARTIAL
+    expected_status = visibility.PARTIAL if case == "missing_page" else visibility.UNCONFIRMED
+    assert json.loads((state_dir / "public-visibility-report.json").read_text())["status"] == expected_status
     assert not (state_dir / "publication-receipt.json").exists()

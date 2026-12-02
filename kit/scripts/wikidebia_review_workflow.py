@@ -3272,18 +3272,17 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
     if state.get("status") == "published":
         release = state.get("release") or {}
         final = state.get("final_publication") or {}
-        if final.get("public_visibility_status") != "publié et vérifié":
-            print(
-                "Clôture historique enregistrée, mais visibilité publique non confirmée "
-                "par une attestation indépendante du kit."
-            )
-            print(
-                "Vérifier les pages publiques sans session bot avant d'annoncer "
-                "« publié et vérifié »."
-            )
+        if final.get("public_visibility_status") == "publié et vérifié":
+            print("Workflow Wikidéb’IA terminé : corpus bilingue publié et vérifié publiquement.")
+            print(f"URL publique contrôlée : {final.get('public_debate_url')}")
+        elif final.get("public_visibility_status") == "visibilité publique non confirmée":
+            print("Workflow Wikidéb’IA terminé : écritures attestées ; visibilité publique non confirmée.")
+            print(f"URL prévue : {final.get('public_debate_url')}")
+            print("Le contrôle public restant est facultatif pour la clôture et ne réédite aucune page.")
+            print(f"./.venv/bin/python kit/scripts/wikidebia_public_visibility.py {state.get('debate_id')} --work-id {state.get('work_id')} --project-root .")
+        else:
+            print("Clôture historique enregistrée, sans attestation publique indépendante du kit.")
             return
-        print("Workflow Wikidéb’IA terminé : corpus bilingue publié et vérifié publiquement.")
-        print(f"URL publique contrôlée : {final.get('public_debate_url')}")
         print(f"Pages anglaises vérifiées : {final.get('public_english_pages_verified')}")
         print(f"Liens interlangues français vérifiés : {final.get('public_french_links_verified')}")
         print(f"Archive release_ready conservée : {release.get('archive')}")

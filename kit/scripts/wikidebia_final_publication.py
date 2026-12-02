@@ -44,7 +44,8 @@ from wikidebia_publish import (
 from wikidebia_release_info import KIT_VERSION, VALIDATOR_VERSION
 from wikidebia_update import RemoteUpdatePlanner, PlanExecutor, build_adapter, sha_object
 from wikidebia_public_visibility import (
-    VERIFIED as PUBLIC_VERIFIED, PublicVisibilityError, check_or_record,
+    VERIFIED as PUBLIC_VERIFIED, UNCONFIRMED as PUBLIC_UNCONFIRMED,
+    PublicVisibilityError, check_or_record,
 )
 from wikidebia_workflow_baseline import (
     WorkflowBaselineError,
@@ -1529,37 +1530,21 @@ def publish_final_release(
             raise FinalPublicationError("Reçu de publication finale existant invalide", remote_execution_started=True)
         if existing.get("preflight_sha256") != confirm_preflight_sha256:
             raise FinalPublicationError("Reprise finale rattachée à un autre préflight signé", remote_execution_started=True)
-        # A historic signed publication receipt is not independent public
-        # evidence. Do not alter historical receipts or replay any writes:
-        # re-read public pages anonymously before returning the signed record.
-        old_plans = _load_saved_plans(project_root, state_dir)
-        old_reuse_path = state_dir / "late-existing-english-reuse.json"
-        old_reuse = load_json(old_reuse_path) if old_reuse_path.is_file() else None
-        originally_attested = bool(existing.get("public_visibility_report_sha256"))
-        if originally_attested:
-            original = load_json(state_dir / "public-visibility-report.json", "preuve publique initiale")
+        # Closure and public observation are separate. A completed receipt
+        # is durable; resuming it must not initiate an anonymous network audit.
+        # The independent audit CLI keeps any later observations separately.
+        if (existing.get("schema") != FINAL_RECEIPT_SCHEMA
+                or existing.get("status") != "published"
+                or existing.get("debate_id") != debate_id or existing.get("work_id") != work_id):
+            raise FinalPublicationError("Identité du reçu final incompatible avec le Work", remote_execution_started=True)
+        if existing.get("public_visibility_report_sha256"):
+            original = load_json(state_dir / "public-visibility-report.json", "rapport public initial")
             if (original.get("report_sha256") != _canonical(original, "report_sha256")
                     or original.get("report_sha256") != existing["public_visibility_report_sha256"]
-                    or original.get("status") != PUBLIC_VERIFIED
+                    or original.get("status") not in {PUBLIC_VERIFIED, PUBLIC_UNCONFIRMED}
+                    or original.get("status") != existing.get("public_visibility_status")
                     or original.get("public_debate_url") != existing.get("public_debate_url")):
-                raise FinalPublicationError("Preuve publique initiale incompatible avec le reçu final", remote_execution_started=True)
-        report = check_or_record(
-            state_dir, debate_id, work_id,
-            old_plans["en_plan"], old_plans["fr_plan"], late_reuse=old_reuse,
-            release_copy=release_copy, manifest_sha256=sha256_file(release_copy / "manifest.json"),
-            report_filename=("public-visibility-recheck.json" if originally_attested
-                             else "public-visibility-report.json"),
-        )
-        if report["status"] != PUBLIC_VERIFIED:
-            raise FinalPublicationError(
-                f"{report['status']} : pages EN {report['english_pages_verified']}/{report['english_pages_expected']}, "
-                f"liens FR {report['french_links_verified']}/{report['french_links_expected']} ; "
-                + ("voir public-visibility-recheck.json" if originally_attested
-                   else "voir public-visibility-report.json"),
-                remote_execution_started=True,
-            )
-        if existing.get("public_visibility_report_sha256") and existing.get("public_debate_url") != report.get("public_debate_url"):
-            raise FinalPublicationError("URL du débat public incompatible avec le reçu historique", remote_execution_started=True)
+                raise FinalPublicationError("Rapport public initial incompatible avec le reçu final", remote_execution_started=True)
         return existing
 
     authorization_path = state_dir / "authorization.json"
@@ -1684,14 +1669,21 @@ def publish_final_release(
             if late_reuse_path.is_file() else None
         )
         # Post-write inspection is independent: HTTP/HTTPS with a new anonymous
-        # client; NEVER the authenticated writer or its cookie jar. A successful
-        # edit API response or signed local published state is insufficient.
+        # client; NEVER the authenticated writer or its cookie jar. Successful
+        # writes establish publication, not independent public visibility.
         public_report = check_or_record(
             state_dir, debate_id, work_id,
             plans["en_plan"], plans["fr_plan"], late_reuse=late_reuse,
             release_copy=release_copy, manifest_sha256=sha256_file(release_copy / "manifest.json"),
         )
-        if public_report["status"] != PUBLIC_VERIFIED:
+        if public_report["status"] == PUBLIC_UNCONFIRMED:
+            # A network or anonymous-reader failure cannot undo two completed
+            # writes. Require their actual matching receipts before closing.
+            if completed_write_receipts(state_dir, plans["en_plan"]["plan_sha256"],
+                                        plans["fr_plan"]["plan_sha256"]) is None:
+                raise FinalPublicationError("La clôture exige les deux reçus d’écriture finale",
+                                            remote_execution_started=True)
+        elif public_report["status"] != PUBLIC_VERIFIED:
             raise FinalPublicationError(
                 f"{public_report['status']} : pages EN "
                 f"{public_report['english_pages_verified']}/{public_report['english_pages_expected']}, "
@@ -1716,7 +1708,7 @@ def publish_final_release(
             "work_id": work_id,
             "completed_at": now_iso(),
             "status": "published",
-            "public_visibility_status": PUBLIC_VERIFIED,
+            "public_visibility_status": public_report["status"],
             "public_debate_url": public_report["public_debate_url"],
             "public_visibility_report_sha256": public_report["report_sha256"],
             "public_english_pages_checked": public_report["english_pages_checked"],

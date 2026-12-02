@@ -662,3 +662,8 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 
 - Retire l'expiration d'une heure des observations publiques d'une publication. Une reprise conserve les révisions effectivement observées et leurs dates, et ne relit que les observations manquantes ou invalides tant que le périmètre et le plan sont identiques.
 - Préserve le rapport initial complet, et distingue le nouvel audit public explicite (`--fresh`) de la reprise du contrôle initial.
+
+## Continuité opérationnelle : clôture indépendante de la disponibilité publique — 2 décembre 2026
+
+- Une panne du lecteur anonyme n'empêche plus la clôture ni l'installation locale après les deux reçus d'écriture valides. Le reçu conserve explicitement la visibilité non confirmée ; une anomalie réellement observée reste bloquante.
+- La reprise d'une clôture attestée ne refait plus un audit réseau. L'audit autonome reprend le contrôle incomplet dans un rapport distinct, sans altérer la preuve initiale ni rééditer les pages. `--fresh` redémarre volontairement les observations.

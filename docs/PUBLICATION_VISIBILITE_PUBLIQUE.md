@@ -21,9 +21,9 @@ Les observations positives sont conservées sans expiration temporelle, tant que
 - « publication partielle » : une page manque, une cible diffère, une page est redirigée, le contenu attendu ne correspond pas, ou le HTML public n'affiche pas le lien.
 - « visibilité publique non confirmée » : panne réseau ou API, réponse publique incomplète, accès bloqué, ou vérification impossible.
 
-Les deux derniers états empêchent de créer le reçu final et bloquent le workflow avant son statut terminal. Le programme conserve les reçus d'écriture déjà réalisés pour reprendre sans rééditer les wikis. Une nouvelle tentative peut répéter uniquement la vérification publique.
+Une anomalie concrète (« publication partielle ») reste bloquante et donne lieu à une correction ciblée. Une indisponibilité de la lecture publique (« visibilité publique non confirmée ») ne bloque plus la clôture ni l'installation locale si les deux reçus d'écriture sont valides et liés aux plans. Le statut technique `published` signifie alors que les écritures sont attestées, et non que leur visibilité a été vérifiée. Le programme conserve les observations et reçus déjà acquis sans rééditer les wikis.
 
-Le reçu final lie l'URL publique et l'empreinte du rapport. Une reprise de publication déjà terminée conserve la preuve initiale et écrit le nouveau contrôle dans public-visibility-recheck.json.
+Le reçu final lie l'URL publique, le statut effectif de visibilité et l'empreinte du rapport initial. Une reprise d'une publication déjà clôturée conserve la preuve initiale sans nouvel accès réseau. Un audit autonome ultérieur utilise public-visibility-recheck.json ; la première reprise d'un audit incomplet récupère les observations acquises, sauf demande explicite `--fresh`.
 
 ## Audit autonome (strictement en lecture publique)
 
