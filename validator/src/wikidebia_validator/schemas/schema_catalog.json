@@ -146,7 +146,7 @@
     {
       "path": "translation_relevance_review.schema.json",
       "id": "translation_relevance_review.schema.json",
-      "title": "Wikidéb'IA experimental translation relevance review"
+      "title": "Wikidéb'IA translation relevance review"
     },
     {
       "path": "validation_report.schema.json",

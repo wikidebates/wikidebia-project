@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "translation_relevance_review.schema.json",
-  "title": "Wikidéb'IA experimental translation relevance review",
+  "title": "Wikidéb'IA translation relevance review",
   "type": "object",
   "additionalProperties": false,
   "required": [

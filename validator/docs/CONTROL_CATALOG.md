@@ -120,3 +120,7 @@
 - page anglaise manifestée : titre canonique anglais verrouillé obligatoire.
 
 - `WDV-EDT-027` — contenu historique protégé modifié, supprimé ou ajouté hors verrou.
+
+## Périmètre anglais sélectif et traduction autonome — 1.2.95
+
+Les contrôles dédiés `translation_relevance`, `selected_render`, `occurrence_packet` et `detached_translation_render` vérifient la population approuvée, les identités et révisions réelles, les relations et le delta exact, le rendu des champs revus, la convergence et les preuves documentaires. Le validateur indépendant reste hors ligne. Les vérifications d'autorisation, de révision distante et de visibilité publique relèvent du publieur, non d'un succès local du validateur.
