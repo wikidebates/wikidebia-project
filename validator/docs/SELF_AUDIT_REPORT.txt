@@ -1,9 +1,9 @@
-Wikidéb’IA Validator 0.4.112 — auto-audit
+Wikidéb’IA Validator 0.4.113 — auto-audit
 
 Statut : PASSED
-Norme active unique : 1.2.94
+Norme active unique : 1.2.95
 Tests : 1241 réussis
-Kit associé : 2.16.54
+Kit associé : 2.16.55
 
 Les contrôles historiques sont différentiels et bornés par les verrous autoritatifs.
 Les contrôles de création restent actifs pour les contenus nouveaux.
@@ -32,3 +32,5 @@ Résumés de changement de titre : 1 test supplémentaire vérifie le rejet d’
 Réconciliation des deux chantiers : 1233 tests attendus sur l'arbre commun ; CI intégrale et export requis avant fusion.
 
 Validation différentielle locale : cache facultatif de contrôles indépendants, hors du corpus, sans nouveau reçu ; résultat candidat à confirmer par les tests d'intégration.
+
+Concordance de la livraison de continuité 1.2.95 ; l'auto-audit de l'arbre versionné doit être confirmé en CI.
