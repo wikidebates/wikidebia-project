@@ -82,3 +82,5 @@ Pour les pages françaises préexistantes, conserver chaque `titre-affiché` con
 - Configurer le chemin local du checkout épinglé avec `WIKIDEBIA_QUOTE_RESOLVER_ROOT` pour que le workflow renouvelle l'index avant le réimport et le rendu. À défaut, utiliser la commande explicite de collecte ; avant publication/reprise, suivre les contrôles frais du guide. Ne jamais contourner un blocage d'unicité en supprimant une preuve ou une citation.
 
 - Pour le transport statique chiffré vérifié, utiliser la configuration dédiée de `WIKIDEBIA_QUOTE_RECEIPTS_KEY` et le checkout épinglé par défaut (voir [installation](../deploy/README_QUOTE_RECEIPTS.md)). Ne jamais afficher la clé, importer un fichier non authentifié ou contourner une panne/expiration en repartant d'une base vide. Les anciennes configurations explicites du relais HTTPS restent prises en charge.
+
+- Conserver les répétitions de citations déjà présentes sur des pages françaises distinctes. Ne pas modifier le passage pour rendre artificiellement uniques ses traductions ; le kit signale les répétitions liées au verrou sans les bloquer. Les nouveaux doublons et collisions publiques non liées restent à résoudre.

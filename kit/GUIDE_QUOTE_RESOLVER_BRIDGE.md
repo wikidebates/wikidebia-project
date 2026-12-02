@@ -249,7 +249,7 @@ dans le brouillon. Toute nouvelle finalisation avec des citations
 exige un index complet et frais, même pour un parcours entièrement IA.
 Les revues historiques déjà scellées restent lisibles. La finalisation
 contrôle les textes réellement sélectionnés et écrit un diagnostic sans
-texte dans reports/en_quote_duplicate_audit.json. Un doublon exact bloque;
+texte dans reports/en_quote_duplicate_audit.json. Un nouveau doublon exact bloque; les répétitions françaises verrouillées vérifiées sont signalées sans bloquer;
 les mêmes mots avec une forme différente demandent examen. Le validateur
 recalcule le reçu avec l'index embarqué dans le dossier privé de preuves.
 Le contrôle ne se substitue pas aux preuves de droits, de complétude, ni
@@ -689,3 +689,7 @@ décision contraire connue. Les preuves locales des candidats résolveur
 sont intégrées par la reprise incrémentale habituelle. Les traductions
 déjà remplies ne sont pas écrasées. Toutes les protections de source,
 de complétude, d'unicité et de publication restent applicables.
+
+### Répétitions déjà présentes dans le débat français
+
+Ne pas retraduire, reformuler, déplacer ni supprimer une citation uniquement pour éviter un doublon hérité. Le contrôle final reconnaît les répétitions si chaque occurrence est liée à sa source exacte dans le verrou français autoritatif et si leurs textes français littéraux normalisés sont identiques. Il indique `inherited_local_exact` et, pour une page sœur dont la révision est attestée dans le même périmètre, `inherited_public_exact`. Une page publique étrangère, une nouvelle occurrence ou une source française distincte reste soumise au contrôle ordinaire. Le validateur reproduit le constat à partir des octets du verrou, sans nouveau certificat éditorial. Les anciens audits réussis restent lisibles.
