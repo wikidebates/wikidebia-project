@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.54 — rapport de tests
 
-Tests pytest : 2337 réussis
+Tests pytest : 2349 réussis
 Norme : 1.2.94
 Validateur : 0.4.112
 
@@ -87,3 +87,5 @@ Clôture indépendante de la disponibilité publique : deux nouveaux cas synthé
 Audit public sans attente prolongée : sept cas supplémentaires (repli REST sous politique facultative, cinq pannes de transport/HTTP, reprise des seules observations anglaises après limitation). Compteur candidat 2331 à confirmer par la CI ; aucune publication réelle.
 
 Registre de citations sans expiration de publication : six cas supplémentaires (instantanés récent, ancien, cache authentifié, conflit malgré cache, deux diagnostics de publication). Compteur candidat 2337 à confirmer par la CI ; aucune publication réelle.
+
+Échéances globales facultatives du résolveur : douze cas supplémentaires couvrant les valeurs par défaut, les échéances explicites supérieures à 30 minutes, leur transmission au sous-processus et le refus des limites invalides. Compteur candidat 2349 à confirmer par la CI ; aucune publication réelle.

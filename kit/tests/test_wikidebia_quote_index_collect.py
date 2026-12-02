@@ -57,7 +57,8 @@ def test_materialize_exact_git_tree_not_mutable_checkout(tmp_path,monkeypatch):
         collect.materialize(root,temp)
 
 
-def test_collection_reuses_fresh_then_incrementally_refreshes(tmp_path,monkeypatch):
+@pytest.mark.parametrize("deadline", [None, 3600])
+def test_collection_reuses_fresh_then_incrementally_refreshes(tmp_path,monkeypatch,deadline):
     old=fresh(NOW,[(1,"Existing",10,"A quote.")])
     path=tmp_path/"old.json"
     old_sha=write_snapshot(path,old)
@@ -71,6 +72,7 @@ def test_collection_reuses_fresh_then_incrementally_refreshes(tmp_path,monkeypat
     monkeypatch.setattr(collect,"materialize",lambda *args:Path("fake.py"))
     calls=[]
     def producer(script,temp,args,timeout):
+        assert timeout == deadline
         calls.append(args)
         previous=Path(args[args.index("--previous")+1])
         assert json.loads(previous.read_text())==old
@@ -85,7 +87,8 @@ def test_collection_reuses_fresh_then_incrementally_refreshes(tmp_path,monkeypat
         Path(args[args.index("--summary")+1]).write_text(json.dumps(summary))
         return 0
     monkeypatch.setattr(collect,"_run",producer)
-    result=collect.collect(tmp_path,tmp_path,now=at)
+    options = {} if deadline is None else {"timeout": deadline}
+    result=collect.collect(tmp_path,tmp_path,now=at,**options)
     assert result["status"]=="refreshed"
     assert result["pages_reused_same_revision"]==1 and result["pages_fetched_content"]==0
     assert latest_selected_sha(tmp_path)==result["quote_public_index_sha256"]
@@ -255,3 +258,9 @@ def test_only_text_free_registry_export_can_use_reviewed_legacy_commit(tmp_path,
                                  legacy_v1_export=True)
     assert script.read_text() == "VERSION = 'new'\n"
 
+
+
+@pytest.mark.parametrize("deadline", [0, True])
+def test_explicit_collection_deadline_must_be_positive_integer(tmp_path, deadline):
+    with pytest.raises(q.QuoteIndexError, match="public_quote_collection_invalid_limits"):
+        collect.collect(tmp_path, tmp_path, timeout=deadline)
