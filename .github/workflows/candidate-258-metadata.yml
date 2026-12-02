@@ -1,0 +1,102 @@
+name: Candidate metadata refresh (PR 258 only)
+on:
+  pull_request:
+    types: [synchronize]
+permissions:
+  contents: read
+jobs:
+  refresh:
+    if: github.event.pull_request.number == 258 && github.event.pull_request.draft == true && github.event.pull_request.head.ref == 'feature/translation-relevance-257' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [kit, validator, norms]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 9da67b283cedb886752052049ae7f21489bcc533
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Generate metadata from the validated candidate
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "9da67b283cedb886752052049ae7f21489bcc533"
+          # Test counts observed in source validation 46853784449:
+          # kit: 2646 passed; validator: 1237 successful progress marks.
+          case "$COMPONENT" in
+            kit)
+              python kit/scripts/refresh_package_metadata.py --test-count 2646 --generated-date 2026-12-02
+              python kit/scripts/refresh_package_metadata.py --test-count 2646 --check
+              ;;
+            validator)
+              python validator/scripts/refresh_package_metadata.py --test-count 1237 --generated-date 2026-12-02
+              python validator/scripts/self_audit.py
+              ;;
+            norms)
+              python - <<'PY'
+          import hashlib, json, subprocess
+          from pathlib import Path
+          base = Path("norms")
+          excluded = ["PACKAGE_MANIFEST_SHA256.json", "PACKAGE_RECEIPT.json"]
+          def sha(raw):
+              return hashlib.sha256(raw).hexdigest()
+          def dump(value):
+              return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+          versions = json.loads((base / "VERSIONS.json").read_bytes())
+          tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "norms"]).decode("utf-8").split("\0")
+          rows = []
+          for name in sorted(p.removeprefix("norms/") for p in tracked if p):
+              if name in excluded:
+                  continue
+              path = base / name
+              assert path.is_file() and not path.is_symlink()
+              raw = path.read_bytes()
+              rows.append({"path": name, "size_bytes": len(raw), "sha256": sha(raw)})
+          manifest = {"artifact": "wikidebia-normes", "version": versions["norm"],
+                      "normative_revision": versions["norm"], "stable_archive_name": "wikidebia-normes.zip",
+                      "version_source": "VERSIONS.json", "declared_file_count": len(rows),
+                      "declared_test_count": 0, "self_excluded": excluded, "files": rows}
+          raw = dump(manifest)
+          (base / excluded[0]).write_bytes(raw)
+          receipt = {"artifact": "wikidebia-normes", "version": versions["norm"],
+                     "normative_revision": versions["norm"], "status": "passed",
+                     "declared_file_count": len(rows), "declared_test_count": 0,
+                     "package_manifest_sha256": sha(raw), "generated_date": "2026-12-02"}
+          receipt["receipt_sha256"] = sha(json.dumps(receipt, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+          (base / excluded[1]).write_bytes(dump(receipt))
+          PY
+              ;;
+            *) exit 2 ;;
+          esac
+      - name: Export only the generated metadata
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          python - <<'PY'
+          import base64, hashlib, json, os, subprocess
+          from pathlib import Path
+          component = os.environ["COMPONENT"]
+          base = Path(component)
+          common = ["PACKAGE_MANIFEST_SHA256.json", "PACKAGE_RECEIPT.json"]
+          extra = {"kit": ["TEST_REPORT.txt"], "validator": ["docs/TEST_REPORT.txt", "docs/SELF_AUDIT_REPORT.txt"], "norms": []}[component]
+          manifest = json.loads((base / common[0]).read_bytes())
+          expected = {r["path"] for r in manifest["files"]} | set(common)
+          tracked = {p.removeprefix(component + "/") for p in subprocess.check_output(["git", "ls-files", "-z", "--", component]).decode("utf-8").split("\0") if p}
+          assert tracked == expected, "Tracked inventory mismatch"
+          for row in manifest["files"]:
+              data = (base / row["path"]).read_bytes()
+              assert len(data) == row["size_bytes"] and hashlib.sha256(data).hexdigest() == row["sha256"]
+          for name in common + extra:
+              path = base / name
+              raw = path.read_bytes()
+              value = base64.b64encode(raw).decode("ascii")
+              chunks = [value[i:i+3000] for i in range(0, len(value), 3000)]
+              print("META_FILE", str(path), len(raw), hashlib.sha256(raw).hexdigest(), len(chunks), flush=True)
+              for i, chunk in enumerate(chunks):
+                  print("META_PART", str(path), i, chunk, flush=True)
+          PY
