@@ -161,3 +161,5 @@ Après le rendu et la préparation des plans, le workflow s'arrête à `publicat
 
 La première publication doit viser explicitement ce préflight signé. Après autorisation, relancer `./wikidebia workflow-publish <debate_id>` ou le même workflow suffit : le kit retrouve et vérifie l'autorisation sauvegardée, sans expiration temporelle ni nouvelle confirmation pour le même Work et la même release. Une divergence de contenu ou de révision distante reste bloquante. Les deux checkpoints français précédents conservent leurs propres contrats de publication.
 
+
+Une fois les deux écritures attestées, une indisponibilité du contrôle public est un avertissement de clôture, non un blocage. Ne jamais annoncer « publié et vérifié » si le reçu indique « visibilité publique non confirmée ». Un audit public ultérieur est facultatif pour la clôture et strictement en lecture seule. Les divergences effectivement constatées restent des erreurs ciblées.

@@ -101,3 +101,5 @@ bloque la reprise.
 les preuves signées de préservation et de publication finale sans exiger un
 checkpoint français inexistant dans ce parcours. `continuity-sync --check`
 contrôle la projection sans la modifier.
+
+Une panne du contrôle anonyme n'empêche plus de clôturer un Work lorsque les deux reçus d'écriture finale correspondent aux plans. Le reçu final distingue alors `published` (écritures attestées) de la visibilité publique non confirmée. L'audit autonome peut reprendre les observations manquantes après la clôture, sans réécriture ni modification des reçus initiaux. Une page réellement manquante ou une divergence constatée reste bloquante et doit être corrigée de manière ciblée.

@@ -434,7 +434,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("Commande suivante : " + str(result["next_command"] or "aucune"))
         if "public_verification_progress" in result:
             progress = result["public_verification_progress"]
-            print(f"Contrôles publics enregistrés et récents : {progress['en']} pages EN, {progress['fr']} liens FR")
+            print(f"Contrôles publics enregistrés : {progress['en']} pages EN, {progress['fr']} liens FR")
         if result["next_remote_read_possible"] or result["next_remote_write_possible"]:
             effects = []
             if result["next_remote_read_possible"]:

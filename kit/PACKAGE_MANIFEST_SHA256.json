@@ -5,7 +5,7 @@
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
   "declared_file_count": 583,
-  "declared_test_count": 2322,
+  "declared_test_count": 2324,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -218,8 +218,8 @@
     },
     {
       "path": "CHANGELOG.md",
-      "size_bytes": 65860,
-      "sha256": "034fbcfc83c5459a7489f4124da6db83690ae96bb62164debbcf5eb32578e041"
+      "size_bytes": 66470,
+      "sha256": "13c4936e2aa30fd643fec271d9a2d3cd8b0c105def36f4641c2f6a3afc984c09"
     },
     {
       "path": "COMPATIBILITY.json",
@@ -348,8 +348,8 @@
     },
     {
       "path": "GUIDE_PUBLICATION.md",
-      "size_bytes": 10327,
-      "sha256": "c47a67e4071475e8b8f5d4a93ca088fbba9cef6b7c2900f617259b59f5ba0bf3"
+      "size_bytes": 10733,
+      "sha256": "60cb8f02035a0b5c3509e4aaeb22db7a0a287f0165c8ecbe8ce78737ec058481"
     },
     {
       "path": "GUIDE_QUOTE_RESOLVER_BRIDGE.md",
@@ -433,8 +433,8 @@
     },
     {
       "path": "GUIDE_TRANSLATION_SOURCE_PRESERVATION.md",
-      "size_bytes": 6998,
-      "sha256": "aa022619de0919ae33021d962ee2d88997307fd4eb412d7ed8d8d93d477a399c"
+      "size_bytes": 7501,
+      "sha256": "1574e3bb9e5a9cdf45be353dace762cf65baf48fc939ddfce3ecc473a60b0c17"
     },
     {
       "path": "GUIDE_TRANSLATION_TOKEN_BUDGET.md",
@@ -1183,8 +1183,8 @@
     },
     {
       "path": "TEST_REPORT.txt",
-      "size_bytes": 11568,
-      "sha256": "a57e733138f29eb0b604c86eab63e2afa4f0d22ae0001711799fdbfaecc19512"
+      "size_bytes": 11908,
+      "sha256": "6a9def2c154a0c1c01030c57d15833256aa5602951c1b6097bd330c1b47417b2"
     },
     {
       "path": "VERSIONS.json",
@@ -1848,8 +1848,8 @@
     },
     {
       "path": "scripts/wikidebia_final_publication.py",
-      "size_bytes": 94933,
-      "sha256": "01a7598d4845662c9cedc9e34b2423701aa5666e9bdd6a99c445150e43e2530e"
+      "size_bytes": 94517,
+      "sha256": "e47a293e4faa27c5541cffc681c4a50efb3bab247dabb1f5f045d491a6c0973f"
     },
     {
       "path": "scripts/wikidebia_fr_alias_pageids.py",
@@ -1873,8 +1873,8 @@
     },
     {
       "path": "scripts/wikidebia_global_resume.py",
-      "size_bytes": 25170,
-      "sha256": "8e370379f3d9c32e72b6162beb9eea2b37649ac9ea7ee5ac27c535a2c45a30c2"
+      "size_bytes": 25318,
+      "sha256": "02373e143cf9a698cebd6acb787b6ede4d46ac44bd564ee7d86c3bb19f870a67"
     },
     {
       "path": "scripts/wikidebia_graph_actions.py",
@@ -1928,8 +1928,8 @@
     },
     {
       "path": "scripts/wikidebia_public_visibility.py",
-      "size_bytes": 40368,
-      "sha256": "83ba3753d233560d2ce7bc9b28dfdbd4392efc2c691445dfe85923fa5d250b00"
+      "size_bytes": 42670,
+      "sha256": "c7891626862eba2fd4e1443576541faa6f17596515bae7fbe2e09f548f8ebcb3"
     },
     {
       "path": "scripts/wikidebia_publish.py",
@@ -2043,8 +2043,8 @@
     },
     {
       "path": "scripts/wikidebia_review_workflow.py",
-      "size_bytes": 189929,
-      "sha256": "0c0e71832be7bf79d95aa9fe2c16848634ed25e621956c5b7c4e6168ef159c12"
+      "size_bytes": 190252,
+      "sha256": "ae18b01d23c98992f5b98354c560f4f3112f9d26245ec102647361c9bd5b9ad9"
     },
     {
       "path": "scripts/wikidebia_semantic_convergence.py",
@@ -2153,8 +2153,8 @@
     },
     {
       "path": "scripts/wikidebia_workspace_status.py",
-      "size_bytes": 22725,
-      "sha256": "0d4a265a3dee109b03fd0255fbf89032c6edda7ad91480faf923efce2c70a081"
+      "size_bytes": 22713,
+      "sha256": "7e1f0ee79452d1047212e1be001cfb1cbce2b4aa438a450eb9f8b0844f700359"
     },
     {
       "path": "tests/conftest.py",
@@ -2388,8 +2388,8 @@
     },
     {
       "path": "tests/test_preserved_publication_end_to_end.py",
-      "size_bytes": 12111,
-      "sha256": "4d24b4b82d927f5834356f5d259efc5372b733e1403f4a8f09f16f47d56d77b1"
+      "size_bytes": 13983,
+      "sha256": "1c457b8f02444159f1417a583dc169d102e777e41d46ba8175ea3bf270e5a3be"
     },
     {
       "path": "tests/test_pretranslation_resume_regression.py",
@@ -2398,8 +2398,8 @@
     },
     {
       "path": "tests/test_public_visibility_gate.py",
-      "size_bytes": 21464,
-      "sha256": "19669402045f4b9b2e3a6564a0bf2d01b0ceca247988827f3769bd5805401339"
+      "size_bytes": 22121,
+      "sha256": "ac9a7da50678b190ee7f0f2ac34628cdf59d4b2271e748ef90263c19c8b50f3a"
     },
     {
       "path": "tests/test_publication_recovery_integration.py",

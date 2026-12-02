@@ -98,6 +98,7 @@ class PublicWiki:
         self.published = published
         self.checked = []
         self.interrupted = True
+        self.unavailable = False
 
     def pages(self, language, titles):
         return {title: {"exists": True, "revision_id": 42, "text": self.published[language][title][1]}
@@ -107,7 +108,9 @@ class PublicWiki:
         self.checked.append((language, title))
         kind, text = self.published[language][title]
         if self.interrupted and (language, title) == ("en", REUSED_TITLE):
-            raise visibility.PublicUnavailable("HTTP 429")
+            if self.unavailable:
+                raise visibility.PublicUnavailable("HTTP 429")
+            raise visibility.PublicMissing("HTTP 404")
         document = visibility._PublicDocument()
         document.feed(f'<h1 id="firstHeading">{html.escape(title)}</h1><div id="mw-content-text">')
         if language == "fr":
@@ -117,7 +120,8 @@ class PublicWiki:
         return document
 
 
-def test_preserved_translation_to_final_receipt_reuses_english_argument(tmp_path, monkeypatch):
+@pytest.mark.parametrize("unavailable", [False, True])
+def test_preserved_translation_to_final_receipt_reuses_english_argument(tmp_path, monkeypatch, unavailable):
     project, workspace, work = _seal_preserved_release(tmp_path, monkeypatch)
     package = workspace / "release-copy"
     manifest = load_json(package / "manifest.json")
@@ -201,6 +205,7 @@ def test_preserved_translation_to_final_receipt_reuses_english_argument(tmp_path
     monkeypatch.setattr(final, "GenericPublisher", Publisher)
     monkeypatch.setattr(final, "PlanExecutor", LinkExecutor)
     client = PublicWiki(published)
+    client.unavailable = unavailable
     monkeypatch.setattr(visibility, "AnonymousMediaWiki", lambda: client)
     prepared_state = workflow.publish_preserved_workflow(project, DEBATE, work)
     assert prepared_state["status"] == "publication_prepared" and not writes
@@ -211,6 +216,31 @@ def test_preserved_translation_to_final_receipt_reuses_english_argument(tmp_path
     assert not writes
 
     partial = workflow.publish_prepared_workflow(project, DEBATE, initial["publication_preflight_sha256"])
+    if unavailable:
+        assert partial["status"] == "published" and writes == ["en", "fr"]
+        receipt = partial["final_publication"]
+        assert receipt["public_visibility_status"] == visibility.UNCONFIRMED
+        assert receipt["public_english_pages_verified"] == receipt["public_french_links_verified"] == 3
+        assert load_json(workspace / "workspace.json")["status"] == "published"
+        assert full_tree_sha256(project / "corpus" / DEBATE) == full_tree_sha256(package)
+        assert resume.discover_resume(project, debate_id=DEBATE, work_id=work)["matching_count"] == 0
+        state_dir = final._state_dir(project, DEBATE, work)
+        paths = [state_dir / name for name in ("publication-receipt.json", "public-visibility-report.json")]
+        frozen = [path.read_bytes() for path in paths]
+        client.checked.clear()
+        assert final.publish_final_release(project, DEBATE, work, package, allow_preserved=True) == receipt
+        assert not client.checked
+        client.interrupted = False
+        assert visibility.main([DEBATE, "--work-id", work, "--project-root", str(project)]) == 0
+        assert client.checked == [("en", REUSED_TITLE)]
+        assert load_json(state_dir / "public-visibility-recheck.json")["status"] == visibility.VERIFIED
+        assert [path.read_bytes() for path in paths] == frozen
+        client.checked.clear()
+        assert visibility.main([DEBATE, "--work-id", work, "--project-root", str(project), "--fresh"]) == 0
+        assert len(client.checked) == 8
+        assert [path.read_bytes() for path in paths] == frozen
+        assert writes == ["en", "fr"]
+        return
     assert partial["status"] == "blocked_final_publication" and writes == ["en", "fr"], partial.get("final_publication")
     current = resume.discover_resume(project, debate_id=DEBATE, work_id=work)["selected"]
     assert current["status"] == "public_verification_pending"

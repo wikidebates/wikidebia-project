@@ -7,8 +7,9 @@ authenticated HTTP session. English pages must appear at their exact titles;
 each French interlanguage link must be present in public wikitext AND in the
 rendered, publicly accessible HTML, pointing at the same English page.
 
-A failed or incomplete inspection produces a signed diagnostic report, never
-a successful publication receipt.
+A failed or incomplete inspection produces a diagnostic report, never a
+positive public-visibility attestation. Publication closure is a separate
+decision based on the write receipts.
 """
 from __future__ import annotations
 
@@ -715,8 +716,9 @@ def check_or_record(
     manifest_sha256: str = "",
     client: Any = None,
     report_filename: str = "public-visibility-report.json",
+    fresh: bool = False,
 ) -> dict[str, Any]:
-    """Always write the full report, including failures, before returning."""
+    """Record the independent audit without rewriting a closed Work's proof."""
     if report_filename not in {"public-visibility-report.json", "public-visibility-recheck.json"}:
         raise PublicVisibilityError("Nom de rapport non autorisé")
     declared_reuse = {}
@@ -737,6 +739,40 @@ def check_or_record(
     checkpoint = state_dir / (CHECKPOINT_FILENAME if report_filename == "public-visibility-report.json"
                               else "public-visibility-recheck-checkpoint.json")
     report_path = state_dir / report_filename
+    completion_path = state_dir / "publication-receipt.json"
+    initial_path = state_dir / "public-visibility-report.json"
+    if fresh and report_path == initial_path:
+        raise PublicVisibilityError("Un nouvel audit doit utiliser le rapport de recontrôle")
+    # Keep the initial report frozen once the final receipt refers to it.
+    if completion_path.is_file():
+        completion = load_json(completion_path, "reçu final")
+        bound = completion.get("public_visibility_report_sha256")
+        if bound and report_path == initial_path:
+            initial = load_json(initial_path, "rapport public initial")
+            if (initial.get("report_sha256") != bound
+                    or bound != _sha_object({key: value for key, value in initial.items() if key != "report_sha256"})
+                    or initial.get("status") != completion.get("public_visibility_status")
+                    or initial.get("debate_id") != debate_id or initial.get("work_id") != work_id
+                    or initial.get("english_plan_sha256") != english_plan.get("plan_sha256")
+                    or initial.get("french_plan_sha256") != french_plan.get("plan_sha256")
+                    or initial.get("manifest_sha256") != manifest_sha256):
+                raise PublicVisibilityError("Rapport public initial lié à une autre publication")
+            return initial
+    else:
+        completion = {}
+    if fresh:
+        checkpoint.unlink(missing_ok=True)
+    elif (report_path != initial_path and not checkpoint.exists() and not report_path.exists()
+          and completion.get("public_visibility_status") == UNCONFIRMED):
+        # The first optional follow-up resumes the incomplete initial round.
+        # Copy only the checkpoint, never the bound initial report itself.
+        initial = load_json(initial_path, "rapport public initial")
+        digest = initial.get("report_sha256")
+        if (digest and digest == completion.get("public_visibility_report_sha256")
+                and digest == _sha_object({key: value for key, value in initial.items() if key != "report_sha256"})):
+            saved = _read_checkpoint(state_dir / CHECKPOINT_FILENAME)
+            if saved:
+                write_json(checkpoint, {**saved, "checkpoint_sha256": _sha_object(saved)})
     if report_path.is_file():
         try:
             previous = load_json(report_path, "rapport public précédent")
@@ -802,12 +838,11 @@ def main(argv: list[str] | None = None) -> int:
         except CorpusBuildError:
             pass
     recheck = args.fresh or initial_complete or (state / "publication-receipt.json").is_file()
-    if args.fresh:
-        (state / "public-visibility-recheck-checkpoint.json").unlink(missing_ok=True)
     report = check_or_record(
         state, args.debate_id, args.work_id, en_plan, fr_plan,
         late_reuse=reuse, release_copy=manifest_path.parent, manifest_sha256=sha256_file(manifest_path),
         report_filename="public-visibility-recheck.json" if recheck else "public-visibility-report.json",
+        fresh=args.fresh,
     )
     print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
     return 0 if report["status"] == VERIFIED else 2
