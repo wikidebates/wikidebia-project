@@ -28,8 +28,8 @@ def _sha(text):
     return sha256(text.encode("utf-8")).hexdigest()
 
 
-def prepare(root, *, quotes=None, documentary=False):
-    client, saved, workspace, lock = setup(root, quote=quotes is not None)
+def prepare(root, *, quotes=None, documentary=False, two=False, insertion=False, return_client=False):
+    client, saved, workspace, lock = setup(root, quote=quotes is not None, two=two, insertion=insertion)
     request_sha = saved["request_sha256"]
     if quotes == "published":
         _, lock_sha, items, owners = source.quote_snapshot(root, request_sha)
@@ -46,12 +46,13 @@ def prepare(root, *, quotes=None, documentary=False):
     draft = complete(workspace,keep_quotes=quotes is not None)
     row = draft["arguments"][0]["translation"]
     if quotes == "ai":
-        quote, = row["citations"]
-        quote.update(status="approved",translated_citation="Test quotation.",translated_date="",
-            citation_translated=True,date_translated_or_language_neutral=True,
-            preserved_parameters_unchanged=True,translation_warning_appended=True,
-            quote_completeness_reviewed=True,quote_completeness_note="Compared the complete synthetic quotation.",
-            reviewer="Fixture reviewer",reviewed_at=STAMP,note="Reviewed quotation in full.")
+        for i,item in enumerate(draft["arguments"]):
+            quote, = item["translation"]["citations"]
+            quote.update(status="approved",translated_citation="Test quotation." if i==0 else "Second test quotation.",
+                translated_date="",citation_translated=True,date_translated_or_language_neutral=True,
+                preserved_parameters_unchanged=True,translation_warning_appended=True,
+                quote_completeness_reviewed=True,quote_completeness_note="Compared the complete synthetic quotation.",
+                reviewer="Fixture reviewer",reviewed_at=STAMP,note="Reviewed quotation in full.")
     if documentary:
         pid = draft["arguments"][0]["id"]
         working = _read(workspace / review.SOURCES_PATH)
@@ -75,7 +76,8 @@ def prepare(root, *, quotes=None, documentary=False):
     before = deepcopy(client.data)
     result = packet.build_packet(root,request_sha,preview["preview_sha256"])
     assert client.data == before
-    return saved,workspace,preview,result
+    result_tuple = (saved,workspace,preview,result)
+    return (*result_tuple,client) if return_client else result_tuple
 
 
 def expected(result):

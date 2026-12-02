@@ -32,7 +32,7 @@ STAMP = "2026-12-01T10:00:00+01:00"
 ERRORS = (RelevanceError, canonical.TranslationReviewError)
 
 
-def setup(root, *, quote=False):
+def setup(root, *, quote=False, two=False, insertion=False):
     client = fixture()
     text = FRENCH
     if quote:
@@ -40,7 +40,19 @@ def setup(root, *, quote=False):
                             "{{Citation|citation=Citation de test.|lien=https://www.marxists.org/francais/test/a.htm}}\n"
                             "Après.\n|rubriques=")
     client.add("fr", TITLE_FR, text, 73)
-    saved = request.prepare_request("standalone", [TITLE_FR], client=client)
+    titles = [TITLE_FR]
+    mode = "standalone"
+    if two:
+        second = TITLE_FR + " et justice"
+        client.add("fr", second, text.replace("Citation de test.", "Seconde citation de test."), 74)
+        titles.append(second)
+    if insertion:
+        assert not two
+        mode = "insertion"
+        client.add("fr", "Parent FR", "{{Débat|sujet=Parent|interlangue={{Lien interlangue|langue=en|page=Parent EN}}"
+                   "|arguments-contre={{Argument contre|page=" + TITLE_FR + "|titre-affiché=Opposition}}}}", 75)
+        titles.insert(0, "Parent FR")
+    saved = request.prepare_request(mode, titles, client=client)
     editorial, plan = reviewed(client, saved)
     request_sha = saved["request_sha256"]
     source.seal_source(root, saved, editorial, plan["source_sha256"], client=client, with_quotes=False)
@@ -50,13 +62,16 @@ def setup(root, *, quote=False):
 
 def complete(workspace, *, keep_quotes=False):
     draft = _read(workspace / source.DRAFT_PATH)
-    item, = draft["arguments"]
-    row = item["translation"]
-    fixture_row, mapping = nominal_argument_translation()
-    fixture_row.pop("french")
-    if keep_quotes:
-        fixture_row.pop("citations")
-    row.update(fixture_row)
+    for i, item in enumerate(draft["arguments"]):
+        row = item["translation"]
+        fixture_row, mapping = nominal_argument_translation()
+        fixture_row.pop("french")
+        if keep_quotes:
+            fixture_row.pop("citations")
+        if i:
+            fixture_row["canonical_title"] += " and social justice"
+            fixture_row["displayed_title"] += " and justice"
+        row.update(fixture_row)
     for entry in draft["vocabulary"]:
         term = entry["fr"]
         entry.update(en=mapping[term], definition_en="Synthetic definition for this fixture.",
@@ -66,12 +81,14 @@ def complete(workspace, *, keep_quotes=False):
         unit.update(status="approved", reviewer="Editor", reviewed_at=STAMP, note="Completed the review unit.")
     draft["global_review"].update(all_equivalences_reviewed=True, all_selected_sources_verified=True,
                                   reviewer="Editor", reviewed_at=STAMP, note="Synthetic review of the selected argument.")
-    draft["target_discovery"][0].update(no_existing_equivalent_found=True, queries=["basic income freedom",
-        "income freedom argument"], checked_titles=[], reviewer="Editor",
-        note="Synthetic search fixture: no equivalent title or proposition found.")
-    for passage in row["citation_passages"]:
-        passage.update(text="Before." if passage["before_citation_id"] else "After.",
-                       equivalent_to_french=True, review_note="Compared the interstitial passage.")
+    for discovery in draft["target_discovery"]:
+        discovery.update(no_existing_equivalent_found=True, queries=["basic income freedom",
+            "income freedom argument"], checked_titles=[], reviewer="Editor",
+            note="Synthetic search fixture: no equivalent title or proposition found.")
+    for item in draft["arguments"]:
+        for passage in item["translation"]["citation_passages"]:
+            passage.update(text="Before." if passage["before_citation_id"] else "After.",
+                           equivalent_to_french=True, review_note="Compared the interstitial passage.")
     write_json(workspace / source.DRAFT_PATH, draft)
     return draft
 
