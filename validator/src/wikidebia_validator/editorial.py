@@ -2068,6 +2068,53 @@ def _canonical_object_sha256(data: dict[str, Any], omitted_field: str) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def _semantic_content_payload(review: dict[str, Any]) -> dict[str, Any]:
+    final = review.get("final_values") or {}
+    debate_final = final.get("debate") or {}
+    debate_source = ((review.get("debate") or {}).get("french") or {})
+    payload: dict[str, Any] = {
+        "debate": {
+            "fr_metadata": debate_source.get("metadata") or {},
+            "fr_content": debate_source.get("content") or {},
+            "en": {key: debate_final.get(key) for key in ("canonical_title", "topic", "complete_topic", "introduction")},
+        },
+        "arguments": [],
+    }
+    original_by_id = {str(item.get("id")): item for item in review.get("arguments") or [] if isinstance(item, dict)}
+    for arg in sorted(final.get("arguments") or [], key=lambda row: str(row.get("id"))):
+        node_id = str(arg.get("id"))
+        source = (((original_by_id.get(node_id) or {}).get("translation") or {}).get("french") or {})
+        payload["arguments"].append({
+            "id": node_id,
+            "fr_metadata": source.get("metadata") or {},
+            "fr_summary": (source.get("content") or {}).get("summary"),
+            "en_canonical_title": arg.get("canonical_title"),
+            "en_displayed_title": arg.get("displayed_title"),
+            "en_summary": arg.get("summary"),
+        })
+    for item, arg in zip(payload["arguments"], sorted(final.get("arguments") or [], key=lambda row: str(row.get("id")))):
+        original = original_by_id.get(str(arg.get("id"))) or {}
+        french = (((original.get("translation") or {}).get("french") or {}).get("content") or {})
+        if french.get("citation_passages") or arg.get("citation_passages"):
+            item["fr_citation_passages"] = copy.deepcopy(french.get("citation_passages") or [])
+            item["en_citation_passages"] = copy.deepcopy(arg.get("citation_passages") or [])
+        if french.get("citations") or arg.get("citations"):
+            item["fr_citations"] = copy.deepcopy(french.get("citations") or [])
+            item["en_citations"] = copy.deepcopy(arg.get("citations") or [])
+        if arg.get("relation_labels"):
+            item["relation_labels"] = copy.deepcopy(arg["relation_labels"])
+        if arg.get("dedicated_debate"):
+            item["en_dedicated_debate"] = arg["dedicated_debate"]
+    if debate_final.get("relation_labels"):
+        payload["debate"]["relation_labels"] = copy.deepcopy(debate_final["relation_labels"])
+    return payload
+
+
+def _semantic_content_sha256(review: dict[str, Any]) -> str:
+    # Recompute the same projection as the kit, not just a declared hash.
+    return _canonical_object_sha256(_semantic_content_payload(review), "__unused__")
+
+
 def _validate_semantic_convergence(ctx: PackageContext, controls: dict[str, Any], english_deferred: bool) -> dict[str, Any]:
     path = controls.get('semantic_convergence_review_path')
     schema_version = str(controls.get('semantic_convergence_review_schema_version') or '')
@@ -2091,8 +2138,20 @@ def _validate_semantic_convergence(ctx: PackageContext, controls: dict[str, Any]
     semantic_sha = str(review.get('semantic_content_sha256') or '')
     if not review_sha or _canonical_object_sha256(review, 'review_sha256') != review_sha:
         issues.append('translation_review_sha256_invalid')
-    if receipt.get('translation_review_sha256') != review_sha:
-        issues.append('translation_review_sha256_mismatch')
+    reviewed_sha = receipt.get('translation_review_sha256')
+    reused = reviewed_sha != review_sha
+    if reused:
+        try:
+            exact_semantics = _semantic_content_sha256(review) == semantic_sha
+        except (ValueError, KeyError, TypeError, AttributeError):
+            exact_semantics = False
+        if (schema_version != '1.1' or receipt.get('schema_version') != '1.1'
+                or receipt.get('schema') != 'wikidebia-semantic-convergence-review-1.1'
+                or review.get('status') != 'approved' or not exact_semantics
+                or not isinstance(reviewed_sha, str) or not re.fullmatch(r'[0-9a-f]{64}', reviewed_sha)
+                or any(not isinstance(review.get(key), str) or not review[key]
+                       or receipt.get(key) != review[key] for key in ('debate_id', 'work_id'))):
+            issues.append('translation_review_sha256_mismatch')
     if not semantic_sha or receipt.get('semantic_content_sha256') != semantic_sha:
         issues.append('semantic_content_sha256_mismatch')
     if _canonical_object_sha256(receipt, 'receipt_sha256') != receipt.get('receipt_sha256'):
@@ -2102,7 +2161,10 @@ def _validate_semantic_convergence(ctx: PackageContext, controls: dict[str, Any]
         issues.append('not_converged')
     else:
         first, second = passes[-2], passes[-1]
-        if any((not isinstance(row, dict) or row.get('new_certain_errors') != 0 or row.get('translation_review_sha256') != review_sha or row.get('semantic_content_sha256') != semantic_sha) for row in (first, second)):
+        if reused and any(not isinstance(row, dict) or row.get('translation_review_sha256') != reviewed_sha
+                          or row.get('semantic_content_sha256') != semantic_sha for row in passes):
+            issues.append('reused_passes_not_bound_to_original_review')
+        if any((not isinstance(row, dict) or row.get('new_certain_errors') != 0 or row.get('translation_review_sha256') != reviewed_sha or row.get('semantic_content_sha256') != semantic_sha) for row in (first, second)):
             issues.append('final_passes_not_clean_or_not_bound')
         if isinstance(first, dict) and isinstance(second, dict) and str(first.get('method') or '').strip().casefold() == str(second.get('method') or '').strip().casefold():
             issues.append('final_methods_not_distinct')
