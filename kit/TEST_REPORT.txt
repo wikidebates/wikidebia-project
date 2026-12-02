@@ -75,3 +75,5 @@ Résumés de changement de titre : 2 tests supplémentaires couvrent les motifs 
 Réconciliation des deux chantiers : 2291 tests attendus sur l'arbre commun ; CI intégrale et export requis avant fusion.
 
 Intégration de campagne : 2303 tests du kit et contrat inter-dépôts réussis sur le code testé 6c660b49504b56d5bba31e9d34f85bfcd77df663 ; nouvelle CI de livraison requise.
+
+Continuité opérationnelle, première tranche : les tests historiques du diagnostic d'accès sont adaptés à l'accès à la demande, à la reprise sans authentification locale, à l'ignorance des reçus de diagnostic anciens ou illisibles et à la préservation des frontières de publication. Nombre de tests attendu inchangé (2307), à confirmer par la CI sur l'arbre final avant fusion.
