@@ -2387,5 +2387,65 @@ def test_incomplete_english_return_is_retained_and_reissued_for_targeted_correct
     assert not (base / "translated-copy").exists()
     with zipfile.ZipFile(project / state["pending_review"]["package_path"]) as z:
         assert json.loads(z.read("context/" + wf.PAGE_PREFLIGHT_REPORT)) == report
-        assert json.loads(z.read("editable/" + wf.EN_REVIEW_PATH)) == current
+        scoped = json.loads(z.read("editable/" + wf.EN_PAGE_CORRECTION_PATH))
+        assert scoped["arguments"] == current["arguments"][1:]
+        assert scoped["correction_base_sha256"] == wf._sha256_file(base / wf.EN_REVIEW_PATH)
+        assert "editable/" + wf.EN_REVIEW_PATH not in z.namelist()
         assert "context/reviews/en/semantic_convergence_findings.json" not in z.namelist()
+    assert state["pending_review"]["counts"]["correction_arguments"] == 1
+
+    second = tmp_path / "returned-correction.zip"
+
+    def correct(root):
+        path = root / "editable" / wf.EN_PAGE_CORRECTION_PATH
+        value = common.load_json(path)
+        value["arguments"][0]["translation"]["status"] = "approved"
+        common.write_json(path, value)
+
+    rewrite_zip(project / state["pending_review"]["package_path"], second, correct)
+
+    def complete(*args):
+        merged = common.load_json(base / wf.EN_REVIEW_PATH)
+        assert merged["arguments"][0] == current["arguments"][0]
+        assert merged["arguments"][1]["translation"]["status"] == "approved"
+        assert "correction_base_sha256" not in merged
+        assert not (base / wf.EN_PAGE_CORRECTION_PATH).exists()
+        return {"status": "en_translation_review_finalized"}
+
+    monkeypatch.setattr(wf, "finalize_translation_review", complete)
+    monkeypatch.setattr(wf, "_mechanical_advance", lambda project, state: state)
+    state = wf.import_review(project, "debat_test", second)
+    assert state["phase"] == "semantic_convergence_1"
+    assert "translation_page_preflight" not in state
+
+
+@pytest.mark.parametrize("change", ["wrong_page", "duplicate_page", "changed_base", "wrong_hash"])
+def test_scoped_translation_correction_rejects_changes_outside_scope(tmp_path, change):
+    full = {"status": "draft", "arguments": [
+        {"id": "A0001", "translation": {"summary": "Keep me"}},
+        {"id": "A0002", "translation": {"status": "pending"}},
+        {"id": "A0003", "translation": {"status": "pending"}},
+    ]}
+    common.write_json(tmp_path / wf.EN_REVIEW_PATH, full)
+    common.write_json(tmp_path / wf.PAGE_PREFLIGHT_REPORT, {
+        "locally_ready": ["A0001"],
+        "blocked": [{"page_id": "A0002"}, {"page_id": "A0003"}],
+    })
+    assert wf._prepare_page_correction(tmp_path, full) == wf.EN_PAGE_CORRECTION_PATH
+    path = tmp_path / wf.EN_PAGE_CORRECTION_PATH
+    prepared = common.load_json(path)
+    returned = common.load_json(path)
+    if change == "wrong_page":
+        returned["arguments"][0]["id"] = "A0001"
+    elif change == "duplicate_page":
+        returned["arguments"][0]["id"] = "A0003"
+    elif change == "changed_base":
+        full["arguments"][0]["translation"]["summary"] = "New local edit"
+        common.write_json(tmp_path / wf.EN_REVIEW_PATH, full)
+    else:
+        returned["correction_base_sha256"] = "0" * 64
+    before = (tmp_path / wf.EN_REVIEW_PATH).read_bytes()
+    common.write_json(path, returned)
+    with pytest.raises(wf.WorkflowError, match="(Périmètre|Base de la correction)"):
+        wf._merge_page_correction(tmp_path, prepared)
+    assert (tmp_path / wf.EN_REVIEW_PATH).read_bytes() == before
