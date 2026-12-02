@@ -274,16 +274,34 @@ def verify_semantic_convergence_receipt(receipt: Mapping[str, Any], review: Mapp
     schema_pair = (str(receipt.get("schema") or ""), str(receipt.get("schema_version") or ""))
     if schema_pair not in SEMANTIC_CONVERGENCE_SUPPORTED:
         raise TranslationReviewError("Schéma du reçu de convergence sémantique invalide")
-    if receipt.get("translation_review_sha256") != review_sha or receipt.get("semantic_content_sha256") != semantic_sha:
-        raise TranslationReviewError("Le reçu de convergence sémantique ne vise plus la revue scellée courante")
+    reviewed_sha = receipt.get("translation_review_sha256")
+    if receipt.get("semantic_content_sha256") != semantic_sha:
+        raise TranslationReviewError("Le contenu sémantique a changé depuis les passes de convergence")
+    if reviewed_sha != review_sha:
+        # Keep the original receipt and pass bindings verbatim. Only a
+        # refinalized review of the same Work and exactly the same semantic
+        # payload can reuse the two actual clean passes.
+        if (schema_pair[1] != "1.1"
+                or review.get("status") != "approved"
+                or review.get("semantic_content_sha256") != semantic_sha
+                or review_sha != translation_review_sha256(review)
+                or not isinstance(reviewed_sha, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", reviewed_sha)
+                or any(not isinstance(review.get(key), str) or not review[key]
+                       or receipt.get(key) != review[key] for key in ("debate_id", "work_id"))):
+            raise TranslationReviewError("Le reçu de convergence sémantique ne vise plus la revue scellée courante")
     if receipt.get("receipt_sha256") != semantic_convergence_receipt_sha256(receipt):
         raise TranslationReviewError("Empreinte du reçu de convergence sémantique invalide")
     passes = receipt.get("passes") or []
     if receipt.get("status") != "converged" or not isinstance(passes, list) or len(passes) < 2:
         raise TranslationReviewError("Deux passes sémantiques convergentes sont requises avant application")
     first, second = passes[-2], passes[-1]
+    if reviewed_sha != review_sha and any(
+            not isinstance(row, dict) or row.get("translation_review_sha256") != reviewed_sha
+            or row.get("semantic_content_sha256") != semantic_sha for row in passes):
+        raise TranslationReviewError("Une passe réutilisée ne vise pas le contenu originellement revu")
     for row in (first, second):
-        if row.get("new_certain_errors") != 0 or row.get("translation_review_sha256") != review_sha or row.get("semantic_content_sha256") != semantic_sha:
+        if not isinstance(row, dict) or row.get("new_certain_errors") != 0 or row.get("translation_review_sha256") != reviewed_sha or row.get("semantic_content_sha256") != semantic_sha:
             raise TranslationReviewError("Les deux dernières passes de convergence doivent viser le même contenu et constater zéro nouvelle erreur certaine")
     if str(first.get("method") or "").strip().casefold() == str(second.get("method") or "").strip().casefold():
         raise TranslationReviewError("Les deux passes finales de convergence doivent employer des méthodes distinctes")
