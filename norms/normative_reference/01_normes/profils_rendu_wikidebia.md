@@ -1034,7 +1034,7 @@ Toute `Quote` nouvellement traduite par IA utilise l'avertissement `AI-translate
 
 ## Profil de traduction 1.2.66 — preuve et convergence
 
-Le rendu anglais consomme exclusivement des champs déjà revus. `displayed-title` provient du `titre-affiché` français de la même page, jamais d'une nouvelle dérivation du titre canonique. La revue courante lie chaque champ source/cible par SHA-256, conserve les propositions d'ouverture et de clôture utiles et les risques détectés. Avant application du rendu, deux passes sémantiques indépendantes de méthodes distinctes doivent porter sur le même `semantic_content_sha256` et conclure à zéro nouvelle erreur certaine. Le reçu de convergence accompagne le verrou de traduction et la release; toute mutation l'invalide.
+Le rendu anglais consomme exclusivement des champs déjà revus. `displayed-title` provient du `titre-affiché` français de la même page, jamais d'une nouvelle dérivation du titre canonique. La comparaison source/cible et les risques sont examinés pendant la traduction. Les passes sémantiques supplémentaires ne conditionnent pas le rendu ; les constats certains encore applicables restent à corriger. Un reçu historique ou facultatif déclaré convergé accompagne la release seulement s'il reste valide sur le contenu exact.
 
 
 ## Addendum 1.2.86 — provenance éditoriale de traduction

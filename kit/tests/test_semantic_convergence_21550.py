@@ -1177,16 +1177,7 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
     # simulated. The earlier progressive validation uses the real validator.
     monkeypatch.undo()
     sealed = translation.finalize_review(project, "debat_test", work_id)
-    pending = convergence.refresh_scoped_receipt(project, "debat_test", work_id)
-    assert pending["pending_pages"] == [reserved]
-    for family, method in (("proposition_by_proposition", "Compare remaining propositions"),
-                           ("risk_marker_review", "Independent remaining risk review")):
-        converged = convergence.record_pass(
-            project, "debat_test", work_id, method_family=family, method=method,
-            reviewer="Synthetic reviewer",
-            note="The remaining page was compared with the locked French source.",
-            scoped_page_ids=[reserved])
-    assert converged["status"] == "converged"
+    assert not (workspace / "reviews/en/semantic_convergence_review.json").exists()
     translation.apply_review(project, "debat_test", work_id, sealed["review_sha256"])
     from test_wikidebia_render import approve_fixture_placements
     from test_wikidebia_release import writing_validator, release
