@@ -990,23 +990,10 @@ def test_full_orchestration_reaches_final_publication_through_all_editorial_stop
     # English translation stop.
     translation_zip = project / state["pending_review"]["package_path"]
     state = wf.import_review(project, "debat_test", translation_zip)
-    assert state["pending_review"]["review_type"] == "semantic_convergence_1"
-
-    # First independent semantic pass.
-    sem1 = project / state["pending_review"]["package_path"]
-    sem1_return = tmp_path / "semantic-pass-1.zip"
-    returned_semantic_zip(sem1, sem1_return, family="proposition_by_proposition", method="Comparaison proposition par proposition", errors=0)
-    state = wf.import_review(project, "debat_test", sem1_return)
-    assert state["pending_review"]["review_type"] == "semantic_convergence_2"
-
-    # Second distinct semantic pass triggers all remaining mechanics.
-    sem2 = project / state["pending_review"]["package_path"]
-    sem2_return = tmp_path / "semantic-pass-2.zip"
-    returned_semantic_zip(sem2, sem2_return, family="risk_marker_review", method="Relecture des marqueurs de risque", errors=0)
-    state = wf.import_review(project, "debat_test", sem2_return)
+    # A complete integrated review goes straight through apply, render and release.
     assert state["phase"] == state["status"] == "publication_prepared"
     assert state["publication_preparation"]["preflight_sha256"] == "b" * 64
-    assert pass_calls == ["proposition_by_proposition", "risk_marker_review"]
+    assert pass_calls == []
     assert calls == ["apply", "render", "release", "prepare"]
     state = wf.publish_prepared_workflow(project, "debat_test", "b" * 64)
     assert state["status"] == state["phase"] == "published"
@@ -1014,7 +1001,7 @@ def test_full_orchestration_reaches_final_publication_through_all_editorial_stop
     assert state["release"]["archive"] == "outgoing/debat_test_release.zip"
 
 
-def test_semantic_error_reopens_translation_and_restarts_two_pass_cycle(tmp_path: Path, monkeypatch):
+def test_optional_semantic_error_reopens_translation_without_restarting_two_pass_cycle(tmp_path: Path, monkeypatch):
     project = tmp_path / "project"
     project.mkdir()
     work_id = "EDIT-20260811-001"
@@ -1034,7 +1021,7 @@ def test_semantic_error_reopens_translation_and_restarts_two_pass_cycle(tmp_path
     monkeypatch.setattr(wf, "record_semantic_pass", lambda *a, **k: {"status": "requires_revision"})
     monkeypatch.setattr(wf, "prepare_translation_review", lambda *a, **k: {"status": "prepared"})
 
-    state = wf._mechanical_advance(project, state)
+    wf._prepare_semantic_package(project, state, 1)
     first = project / state["pending_review"]["package_path"]
     returned = tmp_path / "semantic-with-error.zip"
     returned_semantic_zip(first, returned, family="field_boundary_review", method="Relecture des frontières de champs", errors=1, findings=[{"field": "summary", "issue": "Perte de modalité"}])
@@ -1056,8 +1043,10 @@ def test_semantic_error_reopens_translation_and_restarts_two_pass_cycle(tmp_path
         common.write_json(workspace / "reviews/en/translation_review.json", fixed)
         return {"review_sha256": "7" * 64}
     monkeypatch.setattr(wf, "finalize_translation_review", finalize_translation)
+    monkeypatch.setattr(wf, "_mechanical_advance", lambda project, state: state)
     state = wf.import_review(project, "debat_test", correction_zip)
-    assert state["pending_review"]["review_type"] == "semantic_convergence_1"
+    assert state["phase"] == "apply_render_release"
+    assert state["pending_review"] is None
 
 
 def test_resume_after_promotion_interruption_reuses_promoted_corpus_and_preallocated_work_id(tmp_path: Path, monkeypatch):
@@ -1847,7 +1836,7 @@ def test_published_quote_provenance_roundtrip(tmp_path, monkeypatch, review_type
     monkeypatch.setattr(wf, "_mechanical_advance", lambda project, state: state)
     if change == "attestation":
         result = wf.import_review(project, "debat_test", returned)
-        assert result["phase"] == "semantic_convergence_1"
+        assert result["phase"] == "apply_render_release"
         actual = common.load_json(base / relative, "review")
         assert actual["arguments"][0]["translation"]["citations"][0] == dict(proof, quote_completeness_reviewed=True)
         assert calls
@@ -2037,7 +2026,7 @@ def test_active_quote_index_missing_preserves_return_and_resumes_without_reimpor
         return {"status": "en_translation_review_finalized"}
 
     monkeypatch.setattr(wf, "finalize_translation_review", finalize)
-    monkeypatch.setattr(wf, "_prepare_semantic_package", lambda *args: None)
+    # Observe the transition without executing the mocked incomplete release.
     result = wf.import_review(project, "debat_test", returned)
     assert result["phase"] == "en_translation_finalize"
     assert result["status"] == "quote_index_required"
@@ -2050,8 +2039,9 @@ def test_active_quote_index_missing_preserves_return_and_resumes_without_reimpor
     assert archive.read_bytes() == before
     assert len(calls) == 1
     _fresh_quote_index_fixture(base, tmp_path)
-    result = wf._mechanical_advance(project, wf._load_workflow(project, "debat_test"))
-    assert result["phase"] == "semantic_convergence_1"
+    result = wf._load_workflow(project, "debat_test")
+    wf._finalize_english_return(project, result, base, acquire_index=True)
+    assert result["phase"] == "apply_render_release"
     assert "quote_index_blocker" not in result
     assert common.load_json(base / relative) == saved
     assert len(calls) == 2
@@ -2452,7 +2442,7 @@ def test_incomplete_english_return_is_retained_and_reissued_for_targeted_correct
     monkeypatch.setattr(wf, "finalize_translation_review", complete)
     monkeypatch.setattr(wf, "_mechanical_advance", lambda project, state: state)
     state = wf.import_review(project, "debat_test", second)
-    assert state["phase"] == "semantic_convergence_1"
+    assert state["phase"] == "apply_render_release"
     assert "translation_page_preflight" not in state
 
 
