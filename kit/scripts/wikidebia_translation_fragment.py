@@ -341,10 +341,8 @@ def prepare_next_fragment(
     active_unit: dict[str, Any] | None = None
     page_id: str | None = None
     for unit in review.get("review_units") or []:
-        if not isinstance(unit, dict) or unit.get("status") == "approved":
+        if not isinstance(unit, dict):
             continue
-        if active_unit is None:
-            active_unit = unit
         for candidate in unit.get("page_ids") or []:
             row = review_by_id.get(str(candidate))
             translation = (row or {}).get("translation") or {}
@@ -358,21 +356,12 @@ def prepare_next_fragment(
             break
 
     if page_id is None:
-        if active_unit is None:
-            status = "all_arguments_complete"
-            next_action = "prepare_next_translation_unit"
-            next_command = (
-                f"./wikidebia corpus-workspace-translation-next {debate_id} --work-id {work_id}"
-            )
-            unit_id = None
-        else:
-            status = "unit_arguments_complete"
-            next_action = "complete_unit_vocabulary_relations_and_decision"
-            unit_id = str(active_unit["id"])
-            next_command = (
-                f"./wikidebia corpus-workspace-translation-patch {debate_id} "
-                f"--work-id {work_id} --unit-id {unit_id} --prepare"
-            )
+        status = "all_arguments_complete"
+        next_action = "prepare_next_translation_unit"
+        next_command = (
+            f"./wikidebia corpus-workspace-translation-next {debate_id} --work-id {work_id}"
+        )
+        unit_id = None
         result: dict[str, Any] = {
             "schema": SELECTION_SCHEMA,
             "status": status,

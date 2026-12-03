@@ -14,9 +14,9 @@ verrous français actuels. Elle retient uniquement :
 - les unités contenant un argument incomplet, rouvert ou lié à une source
   française modifiée ;
 - les entrées de vocabulaire et les libellés relationnels encore incomplets ;
-- les attestations globales restantes.
+- les anomalies globales réelles restantes.
 
-Les arguments déjà approuvés dans une unité close restent hors de la liste. Les
+Les arguments déjà approuvés et sans dépendance en attente restent hors de la liste, même si leur unité n'a pas de décision séparée. Les
 sorties signées sont écrites dans :
 
 ```text

@@ -144,10 +144,10 @@ def test_worklist_detects_changed_french_source_in_closed_unit(tmp_path: Path, m
 
 
 def test_complete_draft_points_directly_to_finalization(tmp_path: Path, monkeypatch):
-    review = _review(METADATA, CONTENT, second_status="approved", unit_status="approved")
+    review = _review(METADATA, CONTENT, second_status="approved", unit_status="pending")
     review["vocabulary"] = []
     review["relation_labels"] = []
-    review["global_review"]["all_entities_translated"] = True
+    review["global_review"] = {"blocking_issues": []}
     project, _workspace = _fixture(tmp_path, monkeypatch, review)
 
     result = worklist.build_worklist(project, "debat_test", "EDIT-TEST-001")
@@ -158,3 +158,15 @@ def test_complete_draft_points_directly_to_finalization(tmp_path: Path, monkeypa
     assert result["next_command"] == (
         "./wikidebia corpus-workspace-translation debat_test --work-id EDIT-TEST-001 --finalize"
     )
+
+
+def test_worklist_routes_real_dependencies_not_unit_status(tmp_path, monkeypatch):
+    review = _review(METADATA, CONTENT, second_status="approved", unit_status="approved")
+    review["vocabulary"][1]["usages"] = [{"page_id": "A2"}]
+    review["relation_labels"][0]["source_page_id"] = "A2"
+    review["global_review"] = {"blocking_issues": []}
+    project, _workspace = _fixture(tmp_path, monkeypatch, review)
+    result = worklist.build_worklist(project, "debat_test", "EDIT-TEST-001")
+    assert result["counts"]["arguments_to_review"] == 1
+    assert result["units"][0]["reasons_by_page"] == {"A2": ["vocabulary_pending:K2", "relation_label_pending:edge:E1"]}
+    assert result["global_reasons"] == []

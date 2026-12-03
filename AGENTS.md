@@ -23,6 +23,8 @@ Ces règles s’appliquent à toutes les sessions. Les procédures spécifiques 
 
 ## Vérifications proportionnées pour économiser les crédits
 
+- **Unités de traduction :** traiter des groupes déterminés par le volume réel, sans plafond de pages. La traduction et sa revue individuelle peuvent être réalisées ensemble. Les anciennes unités et notes restent disponibles ; ne pas produire une clôture d'unité ou des attestations globales génériques pour débloquer la finalisation. Corriger les anomalies concrètes et enchaîner les unités encore utiles.
+
 - **Continuité opérationnelle :** une opération locale ne doit pas dépendre d'un diagnostic réseau, de la fraîcheur d'une observation ni d'une preuve technique sans effet sur son contenu. Réutiliser les décisions acquises et ne vérifier l'accès distant qu'au moment de l'opération qui le nécessite. Conserver les protections réelles contre l'écrasement concurrent, la mauvaise identité et les écritures non autorisées. Ne pas renouveler un diagnostic d'accès seulement pour débloquer un Work ; relancer le workflow ordinaire.
 
 - **Publication partielle française :** un plan exclusivement interlangue peut poursuivre les Arguments indépendants après un conflit local. Réutiliser le checkpoint existant et reprendre le même plan après résolution, sans rééditer les liens acquis. Ne pas contourner les modifications humaines ni attester un état incomplet. Les changements de graphe et les suppressions gardent leur ordre strict.

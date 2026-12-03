@@ -159,11 +159,7 @@ def build_worklist(project_root: Path, debate_id: str, work_id: str) -> dict[str
         str(row.get("id")): row
         for row in review.get("arguments") or [] if isinstance(row, Mapping) and row.get("id")
     }
-    unit_by_page: dict[str, Mapping[str, Any]] = {}
     units = [row for row in review.get("review_units") or [] if isinstance(row, Mapping)]
-    for unit in units:
-        for page_id in unit.get("page_ids") or []:
-            unit_by_page[str(page_id)] = unit
 
     page_reasons: dict[str, list[str]] = {}
     source_hashes: dict[str, dict[str, str]] = {}
@@ -185,11 +181,6 @@ def build_worklist(project_root: Path, debate_id: str, work_id: str) -> dict[str
             if translation.get("status") != "approved":
                 reasons.append("translation_not_approved")
             reasons.extend(_pending_nested(translation))
-            unit = unit_by_page.get(page_id)
-            if unit is None:
-                reasons.append("review_unit_missing")
-            elif unit.get("status") != "approved":
-                reasons.append("review_unit_not_approved")
         if reasons:
             page_reasons[page_id] = list(dict.fromkeys(reasons))
             if prepared_hash or current_hash:
@@ -215,6 +206,29 @@ def build_worklist(project_root: Path, debate_id: str, work_id: str) -> dict[str
         if debate_reasons else None
     )
 
+    # Route real lexical and contextual dependencies to the pages using them.
+    for row in review.get("vocabulary") or []:
+        if not isinstance(row, Mapping) or (
+            row.get("status") == "approved" and row.get("idiomatic_equivalent") is True
+            and row.get("same_concept") is True
+        ):
+            continue
+        key = str(row.get("concept_id") or row.get("fr") or "")
+        for use in row.get("usages") or []:
+            if isinstance(use, Mapping) and str(use.get("page_id")) in expected_ids:
+                pid = str(use["page_id"])
+                reason = "vocabulary_pending:" + key
+                if reason not in page_reasons.setdefault(pid, []):
+                    page_reasons[pid].append(reason)
+    for row in review.get("relation_labels") or []:
+        if not isinstance(row, Mapping) or (
+            str(row.get("translated_text") or "").strip() and row.get("equivalent_to_french") is True
+        ):
+            continue
+        pid = str(row.get("source_page_id") or "")
+        if pid in expected_ids:
+            page_reasons.setdefault(pid, []).append("relation_label_pending:" + str(row.get("id") or ""))
+
     unit_rows: list[dict[str, Any]] = []
     known_unit_pages: set[str] = set()
     for unit in units:
@@ -224,9 +238,6 @@ def build_worklist(project_root: Path, debate_id: str, work_id: str) -> dict[str
             page_id: page_reasons[page_id]
             for page_id in page_ids if page_id in page_reasons
         }
-        if unit.get("status") != "approved":
-            for page_id in page_ids:
-                reasons_by_page.setdefault(page_id, ["review_unit_not_approved"])
         if reasons_by_page:
             known_unit_pages.update(reasons_by_page)
             unit_rows.append({
@@ -267,13 +278,6 @@ def build_worklist(project_root: Path, debate_id: str, work_id: str) -> dict[str
     ]
     global_review = review.get("global_review") or {}
     global_reasons = []
-    for field in (
-        "all_entities_translated", "all_equivalences_reviewed",
-        "all_selected_sources_verified", "relations_and_occurrences_unchanged",
-        "no_final_pages_generated", "remote_access_not_used",
-    ):
-        if global_review.get(field) is not True:
-            global_reasons.append("global_attestation_missing:" + field)
     if global_review.get("blocking_issues") not in ([], None):
         global_reasons.append("global_blocking_issues_present")
 

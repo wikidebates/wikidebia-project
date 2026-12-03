@@ -7,3 +7,5 @@ CI complète et export à confirmer sur l'arbre versionné avant fusion.
 Candidat RND-011 : sources directes et revues locales ; copies normatives concordantes, CI à confirmer.
 
 Candidat RND-010 : conservation des répétitions littérales héritées du verrou source et contrôle indépendant ; CI à confirmer.
+
+Candidat TRN-005, TRN-006 et TRN-018 : unités adaptatives indicatives, suppression des attestations globales et clôtures d'unité génériques ; contrôles substantiels conservés. Copies normatives identiques ; validation de l'arbre final par la CI.

@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.55 — rapport de tests
 
-Tests pytest : 2468 réussis
+Tests pytest : 2474 réussis
 Norme : 1.2.95
 Validateur : 0.4.113
 
@@ -117,3 +117,5 @@ Candidat : six cas supplémentaires pour distinguer les répétitions héritées
 Candidat : deux cas supplémentaires couvrent le diagnostic de tous les arguments incomplets et de leurs citations, ainsi que la conservation du retour anglais en attente de correction. CI à confirmer. Aucune publication réelle.
 
 Candidat : deux nouveaux tests de régression couvrent les dépendances lexicales et contextuelles locales, la projection partielle et la reprise de finalisation. Compteur candidat 2468, à confirmer par la CI sur l'arbre final. Aucune publication réelle.
+
+Candidat : six tests supplémentaires couvrent l'allocation adaptative sur 1 300 arguments, les pages dépassant le volume indicatif, la finalisation sans attestations génériques, les dépendances réelles du worklist, la reprise d'un fragment et le scellement d'un correctif sans décision d'unité. Compteur candidat 2474 à confirmer en CI. Aucune publication réelle.

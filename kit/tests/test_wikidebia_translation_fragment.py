@@ -202,3 +202,13 @@ def test_application_receipt_is_signed_and_bound_to_argument(tmp_path: Path, mon
     assert body.pop("receipt_sha256") == sha_object(body)
     assert receipt["page_id"] == "A1"
     assert receipt["argument_before_sha256"] != receipt["argument_after_sha256"]
+
+
+def test_next_fragment_does_not_hide_pending_page_in_approved_unit(tmp_path, monkeypatch):
+    project, _workspace, review_path = _fixture(tmp_path, monkeypatch)
+    review = json.loads(review_path.read_text())
+    review["review_units"][0]["status"] = "approved"
+    review_path.write_text(json.dumps(review), encoding="utf-8")
+    result = fragment.prepare_next_fragment(project, "debat_test", "EDIT-TEST-001")
+    assert result["status"] == "argument_fragment_prepared"
+    assert result["page_id"] == "A1"

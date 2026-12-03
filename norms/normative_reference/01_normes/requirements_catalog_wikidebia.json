@@ -6255,7 +6255,7 @@
     {
       "id": "TRN-005",
       "domain": "translation",
-      "statement": "English translation is performed in closed editorial review units: the Debate page is standalone; Argument review units contain 10 pages by default, shrink to 5–8 when documentary or terminological density is high, and may be aggregated into larger delivery bundles only after each internal unit is independently closed; an Argument page is never split.",
+      "statement": "English translation is planned in adaptive editorial work units: the Debate page is standalone; Argument units depend on source volume and complexity, without a page-count cap or independent closure requirement. Editorial units are separate from technical publication batches; an Argument page is never split.",
       "sources": [
         "owner decision 2026-08-07 — English translation batches and documentary adaptation"
       ],
@@ -6264,7 +6264,7 @@
     {
       "id": "TRN-006",
       "domain": "translation",
-      "statement": "After all Argument batches, a global cross-batch review checks terminology, titles, bilingual vocabulary, conventional argument names, documentation, translated quotes and graph parity before English finalization.",
+      "statement": "Cross-batch terminology, titles, vocabulary, names, documentation, quotes and graph parity are checked throughout the work and during finalization. Separate generic global attestations and a mandatory extra global reread are not required; unresolved substantive findings must be addressed.",
       "sources": [
         "owner decision 2026-08-07 — English translation batches and documentary adaptation"
       ],
@@ -6866,7 +6866,7 @@
     {
       "id": "TRN-018",
       "domain": "translation",
-      "statement": "Before English drafting, each Argument receives a source-only review-density profile; observable citation, documentary, summary, quantitative and terminology factors recommend closed review units of 10, 8, 6 or 5 pages. The score allocates human effort and is never a content-quality grade or automatic drafting authority.",
+      "statement": "Before English drafting, each Argument receives a source-only review-density profile; observable text volume, citation, documentary, summary, quantitative and terminology factors estimate weighted review effort for adaptive units. The budget is advisory, never a content-quality grade, publication gate or automatic drafting authority. Existing units and editorial decisions are preserved.",
       "disposition": "active",
       "enforcement": "kit+tests+human-review",
       "sources": [

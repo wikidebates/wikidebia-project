@@ -5,7 +5,7 @@
   "status": "passed",
   "declared_file_count": 545,
   "declared_test_count": 1250,
-  "package_manifest_sha256": "0684da377892b69db3968df2e77780b09e9419b9dc823e7d9ea845ea138ee124",
+  "package_manifest_sha256": "9d78a4ee2e6752eb22bd172aeba7cfe1cd3a95863d711fb47b19c22e123c9902",
   "generated_date": "2026-12-03",
-  "receipt_sha256": "81629fba5359e0f1543fd34909f8a0f727c60340eac9c5800fe451082635b6f2"
+  "receipt_sha256": "c632d45a055ceed665d813e924803eeccc60015b083e348b68244fb641c9648d"
 }

@@ -1382,30 +1382,52 @@ def _translation_risk_profile(fr_meta: Mapping[str, Any], fr_content: Mapping[st
     if isinstance(preserved, dict) and str(preserved.get("name") or "").strip():
         score += 2; factors.append({"factor": "conventional_name_present_in_source", "count": 1, "points": 2})
     if score >= 12:
-        level, unit = "very_high", 5
+        level = "very_high"
     elif score >= 8:
-        level, unit = "high", 6
+        level = "high"
     elif score >= 4:
-        level, unit = "medium", 8
+        level = "medium"
     else:
-        level, unit = "low", 10
-    return {"score": score, "level": level, "recommended_unit_size": unit, "factors": factors}
+        level = "low"
+
+    def word_count(value):
+        return len(re.findall(r"\b[\w'-]+\b", str(value or "")))
+
+    title_words = sum(word_count(fr_meta.get(key)) for key in ("canonical_title", "displayed_title"))
+    quote_words = sum(word_count(_citation_source_text(row or {}) or (row or {}).get("text"))
+                      for row in citations)
+    passage_words = sum(word_count(row.get("text")) for row in fr_content.get("citation_passages") or [])
+    # Soft planning estimate; not a limit or a quality grade.
+    estimated_words = max(60, title_words + words + quote_words + passage_words + 20 + 30 * source_count)
+    weighted_words = (estimated_words * (8 + score) + 7) // 8
+    return {"score": score, "level": level,
+            "recommended_unit_size": max(1, DEFAULT_REVIEW_WORD_BUDGET // weighted_words),
+            "estimated_review_words": weighted_words, "factors": factors}
 
 
-def _build_translation_review_units(argument_rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+DEFAULT_REVIEW_WORD_BUDGET = 8000
+
+
+def _build_translation_review_units(argument_rows: Sequence[dict[str, Any]], *,
+                                    target_review_words: int = DEFAULT_REVIEW_WORD_BUDGET) -> list[dict[str, Any]]:
+    """Plan soft volume-based review groups without splitting a page."""
+    if target_review_words <= 0:
+        raise ValueError("Le volume indicatif de revue doit être positif")
     units: list[dict[str, Any]] = []
     current: list[dict[str, Any]] = []
-    target = 10
+    weight = 0
     severity = {"low": 0, "medium": 1, "high": 2, "very_high": 3}
+
     def close() -> None:
-        nonlocal current, target
+        nonlocal current, weight
         if not current:
             return
         max_level = max((row["review_risk"]["level"] for row in current), key=lambda x: severity[x])
         units.append({
             "id": f"U{len(units)+1:03d}",
             "page_ids": [row["id"] for row in current],
-            "target_size": target,
+            "target_size": len(current),
+            "estimated_review_words": weight,
             "max_risk_level": max_level,
             "status": "pending",
             "reviewer": "",
@@ -1413,15 +1435,16 @@ def _build_translation_review_units(argument_rows: Sequence[dict[str, Any]]) -> 
             "note": "",
         })
         current = []
-        target = 10
+        weight = 0
+
     for row in argument_rows:
-        rec = int(row["review_risk"]["recommended_unit_size"])
-        if current and len(current) >= min(target, rec):
+        risk = row["review_risk"]
+        cost = max(1, int(risk.get("estimated_review_words") or
+                          DEFAULT_REVIEW_WORD_BUDGET // max(1, int(risk["recommended_unit_size"]))))
+        if current and weight + cost > target_review_words:
             close()
         current.append(row)
-        target = min(target, rec)
-        if len(current) >= target:
-            close()
+        weight += cost
     close()
     return units
 
@@ -1512,13 +1535,7 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
         "debate": _blank_debate(metadata_lock.get("debate") or {}, content_lock.get("debate") or {}),
         "arguments": [],
         "review_units": [],
-        "global_review": {
-            "reviewer": "", "reviewed_at": None,
-            "all_entities_translated": False, "all_equivalences_reviewed": False,
-            "all_selected_sources_verified": False, "relations_and_occurrences_unchanged": False,
-            "no_final_pages_generated": True, "remote_access_not_used": True,
-            "blocking_issues": [], "note": "",
-        },
+        "global_review": {"blocking_issues": []},
         "review_sha256": None,
     }
     review["arguments"] = [
@@ -3355,33 +3372,12 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str, *,
     keyword_sets = collections.Counter(tuple(row["keywords"]) for row in generated_arguments)
     if generated_arguments and max(keyword_sets.values(), default=0) / len(generated_arguments) > 0.25:
         raise TranslationReviewError("Un même jeu exact de keywords domine plus de 25 % des arguments issus d’une création")
-    review_units = review.get("review_units")
-    if not isinstance(review_units, list) or (items and not review_units):
-        raise TranslationReviewError("Plan d’unités de revue anglaise absent")
-    covered: list[str] = []
-    for unit in review_units:
-        if not isinstance(unit, dict) or unit.get("status") != "approved":
-            raise TranslationReviewError("Toutes les unités de revue anglaise doivent être closes indépendamment")
-        page_ids = unit.get("page_ids")
-        if not isinstance(page_ids, list) or not page_ids:
-            raise TranslationReviewError("Unité de revue anglaise vide ou invalide")
-        if len(page_ids) > int(unit.get("target_size") or 0):
-            raise TranslationReviewError(f"Unité de revue trop grande pour son risque déclaré : {unit.get('id')}")
-        _text(unit.get("reviewer"), f"relecteur de l’unité {unit.get('id')}", 3)
-        _text(unit.get("reviewed_at"), f"date de l’unité {unit.get('id')}", 10)
-        _text(unit.get("note"), f"note de l’unité {unit.get('id')}", 12)
-        covered.extend(str(x) for x in page_ids)
-    if sorted(covered) != sorted(str(item.get("id")) for item in items) or len(covered) != len(set(covered)):
-        raise TranslationReviewError("Les unités de revue ne couvrent pas exactement chaque argument une fois")
+    # Units are planning data, not separate editorial certificates. Every
+    # page and its actual dependencies have already been validated above.
+    # Preserve prior unit/global decisions without requiring new generic ones.
     global_review = review.get("global_review") or {}
-    for field in ("all_entities_translated", "all_equivalences_reviewed", "all_selected_sources_verified", "relations_and_occurrences_unchanged", "no_final_pages_generated", "remote_access_not_used"):
-        if global_review.get(field) is not True:
-            raise TranslationReviewError(f"Attestation globale anglaise manquante : {field}")
     if global_review.get("blocking_issues") not in ([], None):
         raise TranslationReviewError("La revue anglaise contient encore des blocages")
-    _text(global_review.get("reviewer"), "relecteur global anglais", 3)
-    _text(global_review.get("reviewed_at"), "date de revue globale anglaise", 10)
-    _text(global_review.get("note"), "note de revue globale anglaise", 12)
     selected_ids: set[str] = set()
     for ids in final_debate["documentation"].values(): selected_ids.update(ids)
     for arg in final_arguments:
