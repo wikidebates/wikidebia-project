@@ -1848,8 +1848,8 @@
     },
     {
       "path": "scripts/wikidebia_final_publication.py",
-      "size_bytes": 129036,
-      "sha256": "297e25b4343a48ea053c498da31e2fb32b79760d9cf7861a3463c79eb935ccb9"
+      "size_bytes": 131902,
+      "sha256": "98d73bb4fb2d32d71235cac48549d1d74bfc4a794dabf91d020b61d4ebd1087a"
     },
     {
       "path": "scripts/wikidebia_fr_alias_pageids.py",
@@ -2468,8 +2468,8 @@
     },
     {
       "path": "tests/test_semantic_convergence_21550.py",
-      "size_bytes": 62525,
-      "sha256": "386836604551189a4bb7b1a55ebcfac9ef53f3a24d3fd98bb1e852b9de5e0359"
+      "size_bytes": 66285,
+      "sha256": "8855815b3c5504ca176f88ead03105ea8c941091116819a453dbd3b6afcf619f"
     },
     {
       "path": "tests/test_semantic_regression_corpus_21551.py",
