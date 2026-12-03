@@ -997,6 +997,8 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         assert set(second["page_ids"]) == {"debat_test", "A0004"}
         assert set(second["already_published_page_ids"]) == set(narrowed["page_ids"])
         second_dir = project / second["plan_directory"]
+        scoped_batch = common.load_json(second_dir / "baseline.json")["progressive_batch"]
+        assert set(scoped_batch["page_wikicode_validation"]["checked_page_ids"]) == {"debate", "A0004"}
         second_en = common.load_json(second_dir / "english-publication-plan.json")
         assert [(row["page_id"], row["operation"]) for row in second_en["actions"]] == [
             ("debat_test", "skip"), ("A0004", "create")]
@@ -1009,8 +1011,19 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
                 assert not unchanged_titles.intersection(event[2])
         # No second preflight confirmation is needed after the explicit
         # Work opt-in; the new lot is still individually planned and checked.
-        second_receipt = orchestration.publish_prepared_workflow(
-            project, "debat_test")["progressive_publication"]
+        import subprocess
+        import json
+        actual_run = subprocess.run
+        observed_scopes = []
+        def observed_run(command, *args, **kwargs):
+            if "verify_progressive_wikicode_scope" in str(command):
+                observed_scopes.append(set(json.loads(kwargs["input"])["page_ids"]))
+            return actual_run(command, *args, **kwargs)
+        with monkeypatch.context() as scoped:
+            scoped.setattr(subprocess, "run", observed_run)
+            second_receipt = orchestration.publish_prepared_workflow(
+                project, "debat_test")["progressive_publication"]
+        assert observed_scopes and all(ids == {"debate", "A0004"} for ids in observed_scopes)
         assert second_receipt["status"] == "progressive_published"
         grant = common.load_json(second_dir / "authorization.json")
         assert "authorize_remaining_progressive_lots" not in grant
@@ -1037,7 +1050,11 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
                     continue
                 assert rows[row["page_id"]] == row
             assert "A0004" in rows
-        exhausted = orchestration.publish_prepared_workflow(project, "debat_test")["progressive_publication"]
+        observed_scopes.clear()
+        with monkeypatch.context() as scoped:
+            scoped.setattr(subprocess, "run", observed_run)
+            exhausted = orchestration.publish_prepared_workflow(project, "debat_test")["progressive_publication"]
+        assert not observed_scopes
         assert exhausted["status"] == "no_progressive_publication_prepared"
         assert orchestration.main(["--project-root", str(project), "--machine-readable",
                                    "workflow-publish", "debat_test"]) == 0
