@@ -2172,6 +2172,11 @@ def test_documentary_resume_queries_only_saved_candidates_and_preserves_draft(tm
     state = wf.import_review(project, "debat_test", _return_deferred_documentary(tmp_path, project, pending))
     before = (base / wf.EN_REVIEW_PATH).read_bytes()
     sources = (base / wf.EN_SOURCES_PATH).read_bytes()
+    if case == "ready":
+        findings_path = "reviews/en/semantic_convergence_findings.json"
+        common.write_json(base / findings_path, {"findings": [{"page_id": "A0002", "issue": "Local semantic finding"}]})
+        state["quote_documentary_semantic_findings"] = True
+        wf._save_workflow(project, state)
     outgoing = project / pending["package_path"]
     old_archive = outgoing.read_bytes()
     monkeypatch.setattr(wf, "_current_workspace_meta", lambda *a: (base, {"status": "en_translation_review_ready"}))
@@ -2236,6 +2241,8 @@ def test_documentary_resume_queries_only_saved_candidates_and_preserves_draft(tm
             manifest, _ = wf._read_returned_package(outgoing)
             context = {row["target_path"] for row in manifest["context_files"]}
             assert wf.QUOTE_DOCUMENTARY_RESUME in context and wf.QUOTE_DOCUMENTARY_PLAN not in context
+            assert findings_path in context
+            assert "quote_documentary_semantic_findings" not in result
     assert (base / wf.EN_SOURCES_PATH).read_bytes() == sources
 
 

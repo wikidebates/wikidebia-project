@@ -3111,7 +3111,17 @@ def _check_current_portable_reviews(project_root, source, arguments):
         raise TranslationReviewError("Attestations portables à vérifier hors Codex : " + reason) from exc
 
 
-def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[str, Any]:
+def prepare_deferred_semantic_review(project_root: Path, debate_id: str, work_id: str,
+                                     pending_pages: set[str]) -> dict[str, Any]:
+    """Compute local review values without attempting to seal a parked draft."""
+    if not pending_pages:
+        raise TranslationReviewError("Périmètre documentaire en attente vide")
+    return finalize_review(project_root, debate_id, work_id,
+                           _documentary_pending_pages=set(pending_pages))
+
+
+def finalize_review(project_root: Path, debate_id: str, work_id: str, *,
+                    _documentary_pending_pages: set[str] | None = None) -> dict[str, Any]:
     workspace, meta = _load_workspace(project_root, debate_id, work_id)
     if meta.get("status") not in {"en_translation_review_ready", "en_translation_review_finalized"}:
         raise TranslationReviewError(f"Statut incompatible avec la finalisation anglaise : {meta.get('status')}")
@@ -3119,6 +3129,10 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
     source = _assert_content_copy(workspace, meta)
     review_path = workspace / "reviews/en/translation_review.json"
     review = load_json(review_path, "revue anglaise")
+    if _documentary_pending_pages is not None and (
+            meta.get("status") != "en_translation_review_ready" or review.get("status") != "draft"
+            or review.get("review_sha256") is not None):
+        raise TranslationReviewError("La projection documentaire exige un brouillon non scellé")
     if review.get("status") == "approved" and review.get("review_sha256"):
         (workspace / PARTIAL_SEMANTIC_PATH).unlink(missing_ok=True)
         if review.get("review_sha256") != translation_review_sha256(review):
@@ -3140,7 +3154,9 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
         working_sources, debate_id, french_ids)
     documentary_blockers = [row for row in documentary_findings if row.get("severity") != "warning"]
     diagnostic_path = workspace / "reports/en_documentary_review_preflight.json"
-    if documentary_findings:
+    # The parked receipt can bind the original documentary context. A local
+    # semantic projection must not rewrite or remove any of that context.
+    if _documentary_pending_pages is None and documentary_findings:
         write_json(diagnostic_path, {
             "schema": "wikidebia-english-documentary-preflight-1.0",
             "debate_id": debate_id,
@@ -3149,7 +3165,7 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
             "editorial_warnings": [row for row in documentary_findings if row.get("severity") == "warning"],
             "findings": documentary_findings,
         })
-    else:
+    elif _documentary_pending_pages is None:
         diagnostic_path.unlink(missing_ok=True)
     vocabulary, keyword_map = _validate_vocabulary(review.get("vocabulary"), vocabulary_fr.get("entries") or [])
     authoritative_debate_origin = _french_source_page_origin(metadata_lock.get("debate") or {}, content_lock.get("debate") or {})
@@ -3165,7 +3181,7 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
             authoritative_source_preservation_policy=source_policy,
         )
     except TranslationReviewError as exc:
-        if not documentary_blockers:
+        if not documentary_blockers and _documentary_pending_pages is None:
             raise
         # A defective reference in Debate must not prevent examination of
         # the remaining arguments; report the debate defect separately.
@@ -3193,6 +3209,18 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
         items, keyword_map, by_source, fr_meta_by_id, fr_content_by_id,
         source_policy, published_context)
     preflight_path = workspace / PAGE_PREFLIGHT_REPORT
+    if _documentary_pending_pages is not None:
+        if not _documentary_pending_pages <= translation_ids:
+            raise TranslationReviewError("Page documentaire en attente hors périmètre français")
+        blocked_ids = {row["page_id"] for row in blocked}
+        blocked.extend({"page_id": pid, "error": "Citation réservée en attente de preuve documentaire",
+                        "citations": []} for pid in sorted(_documentary_pending_pages - blocked_ids))
+        _write_partial_semantic_review(workspace, review, source, metadata_lock, content_lock,
+                                       active_nodes, final_debate, final_arguments, blocked)
+        return _report_incomplete_pages(
+            workspace, debate_id, work_id, final_arguments, blocked,
+            scope="individual_checks_waiting_documentary_receipts",
+            documentary_blockers=documentary_blockers, debate_error=debate_error, report_only=True)
     if blocked or documentary_blockers:
         # A source problem blocks its dependent pages, not examination of
         # the independent ones. The full registry must still pass before seal.

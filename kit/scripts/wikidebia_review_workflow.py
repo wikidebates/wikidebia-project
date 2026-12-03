@@ -83,6 +83,7 @@ from wikidebia_translation_review import (
     PAGE_PREFLIGHT_REPORT,
     PARTIAL_SEMANTIC_PATH,
     load_partial_semantic_review,
+    prepare_deferred_semantic_review,
     TranslationPagesIncomplete,
     TranslationQuoteIndexRequired,
     TranslationReviewError,
@@ -748,7 +749,7 @@ def _instructions(review_type: str, debate_id: str, work_id: str | None, editabl
             "Pour un résumé historique, un ratio EN/FR hors 0,60–1,45 est un signal de revue et non un objectif de réécriture ; attestez l’équivalence et fournissez `summary_ratio_exception_rationale` lorsque le ratio reste hors plage.",
             "Avant de traduire les citations MIA, suivre GUIDE_QUOTE_RESOLVER_BRIDGE.md : mode anticipé ou intégré avec le même registre de reçus. Une preuve contestée doit être signalée; aucune panne ni absence de reçu ne prouve l'absence d'une traduction publiée.",
             "Si la préparation automatique des citations est configurée, consultez d’abord le bilan privé quote_preparation du Work. Les preuves complètes exactement réutilisées sont déjà intégrées avant le ZIP : ne recherchez ni retraduisez ni refaites leurs revues d’édition, d’attribution, de droits ou de complétude. Pour les autres, distinguez correspondance manquante, revalidation échouée et attestation documentaire réellement absente; ne transformez pas un problème de droits en recherche de correspondance. Conservez les cas non résolus en attente et poursuivez les autres champs; n’étendez pas spontanément le mandat Codex à de nouvelles recherches de droits. La finalisation reste soumise aux preuves requises. Toute nouvelle sélection dans un ZIP déjà préparé utilise le remplacement contrôlé du guide.",
-            "Dans le contexte reports/en_quote_documentary_pending.json, les identifiants de candidate_hashes et known_correspondence_hashes correspondent à des passages déjà retrouvés ou des dossiers réservés, mais non sélectionnés. Laissez leurs lignes de citation vierges dans ce ZIP, sans traduction IA ni nouvelle recherche répétée. Complétez les autres champs, conservez la revue au statut draft et ne déclarez pas les attestations globales acquises si elles ne le sont pas. Le kit intégrera ensuite chaque preuve admissible indépendamment, y compris les revues documentaires locales explicites lorsque le registre signale seulement une absence de preuve. Ne demandez pas au propriétaire de resynchroniser un registre inchangé ; traiter les lacunes résiduelles et conserver les résultats acquis. Si reports/en_quote_documentary_resume.json est présent, les citations indiquées ont été intégrées mécaniquement dans le brouillon conservé : ne refaites aucun champ déjà traité; complétez uniquement les attestations encore manquantes, dont les secondes revues explicitement indiquées.",
+            "Dans le contexte reports/en_quote_documentary_pending.json, les identifiants de candidate_hashes et known_correspondence_hashes correspondent à des passages déjà retrouvés ou des dossiers réservés, mais non sélectionnés. Laissez leurs lignes de citation vierges dans ce ZIP, sans traduction IA ni nouvelle recherche répétée. Complétez les autres champs, conservez la revue au statut draft et ne déclarez pas les attestations globales acquises si elles ne le sont pas. Le kit intégrera ensuite chaque preuve admissible indépendamment, y compris les revues documentaires locales explicites lorsque le registre signale seulement une absence de preuve. Ne demandez pas au propriétaire de resynchroniser un registre inchangé ; traiter les lacunes résiduelles et conserver les résultats acquis. Si reports/en_quote_documentary_resume.json est présent, les citations indiquées ont été intégrées mécaniquement dans le brouillon conservé : ne refaites aucun champ déjà traité; complétez uniquement les attestations encore manquantes, dont les secondes revues explicitement indiquées. Si reviews/en/semantic_convergence_findings.json figure aussi dans ce contexte, corrigez les constats certains déjà relevés pendant l'attente documentaire, sans recommencer les autres pages.",
             "Conservez exactement published_quote_contract, quote_uniqueness_policy, quote_public_index_sha256 et published_quote_withdrawals ainsi que translation_origin, published_quote_evidence et les valeurs traduites de chaque citation publiée présélectionnée. Ne refaites pas les attestations explicites déjà reprises; complétez uniquement celles réellement manquantes (dont la seconde revue motivée si ratio lexical faible), et signalez une preuve contestée au lieu de la supprimer ou de la remplacer dans le ZIP. Toute nouvelle sélection se fait localement.",
             "Dans tous les titres anglais, utilisez exclusivement l’apostrophe droite ASCII `'` pour les possessifs et contractions. Les apostrophes typographiques `’`, `‘`, `ʼ` ou `＇` sont non conformes, y compris dans la traduction d’un titre historique.",
             "Pour toute nouvelle source ajoutée dans `data/sources_en_working.json`, renseignez `verification.verified_at`, `verification.primary_source` (booléen explicite) et `verification.notes` en plus des attestations de langue/auteur. Les anciennes clés `checked_at`, `method` et `note` ne doivent plus être émises par un nouveau paquet ; elles restent lisibles uniquement pour compatibilité avec une revue déjà préparée.",
@@ -1410,7 +1411,10 @@ def _schedule_partial_semantic(project_root, state, workspace):
 
 def _finish_partial_semantic_success(state):
     state.pop("partial_semantic_pending", None)
-    if state.get("quote_index_blocker"):
+    if state.get("quote_documentary_deferred"):
+        state["phase"] = QUOTE_DOCUMENTARY_PHASE
+        state["status"] = QUOTE_DOCUMENTARY_STATUS
+    elif state.get("quote_index_blocker"):
         state["phase"] = "en_translation_finalize"
         state["status"] = "quote_index_required"
     else:
@@ -1851,6 +1855,50 @@ def _park_documentary_return(state, base, manifest, plan):
     state["phase"] = QUOTE_DOCUMENTARY_PHASE
 
 
+def _schedule_deferred_documentary_semantic(project_root, state, workspace):
+    """Offer real local semantic passes without changing the parked draft or receipt."""
+    if state.get("quote_documentary_semantic_findings"):
+        # The continuation package must present the already reported errors.
+        # Do not solicit another pass on the same known-defective text.
+        return False
+    receipt = state.get("quote_documentary_deferred") or {}
+    try:
+        if (receipt.get("schema") != "wikidebia-quote-documentary-deferred-1"
+                or receipt.get("publication_authorized") is not False
+                or receipt.get("receipt_sha256") != canonical_json_sha256(
+                    {k: v for k, v in receipt.items() if k != "receipt_sha256"})
+                or receipt["review_file_sha256"] != _sha256_file(workspace / EN_REVIEW_PATH)
+                or receipt["sources_file_sha256"] != _sha256_file(workspace / EN_SOURCES_PATH)):
+            return False
+        plan = receipt["plan"]
+        pending_ids = set(plan["candidate_hashes"]) | set(plan.get("known_correspondence_hashes", {}))
+        _, citations = _documentary_draft_rows(load_json(workspace / EN_REVIEW_PATH, "brouillon documentaire"))
+        if not pending_ids or not pending_ids <= set(citations):
+            return False
+        pending_pages = {citations[cid][0] for cid in pending_ids}
+        # Never change an input committed to the original documentary receipt.
+        outputs = {PARTIAL_SEMANTIC_PATH, PAGE_PREFLIGHT_REPORT, SEMANTIC_SCOPE_PATH,
+                   SEMANTIC_RECEIPT_PATH, "reviews/en/semantic_review_response.json",
+                   "reviews/en/semantic_convergence_findings.json", "workspace.json"}
+        if outputs & {row["target_path"] for row in receipt["context_files"]}:
+            return False
+        try:
+            projection = load_partial_semantic_review(project_root, str(state["debate_id"]), str(state["work_id"]))
+            diagnostic = load_json(workspace / PAGE_PREFLIGHT_REPORT, "diagnostic documentaire")
+            reuse = (diagnostic["scope"] == "individual_checks_waiting_documentary_receipts"
+                     and not pending_pages & set(diagnostic["locally_ready"]))
+        except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError):
+            reuse = False
+        if not reuse:
+            prepare_deferred_semantic_review(project_root, str(state["debate_id"]), str(state["work_id"]),
+                                             pending_pages)
+        return _schedule_partial_semantic(project_root, state, workspace)
+    except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError):
+        # The optional local work must never turn a recoverable documentary
+        # wait into a rejected import. The ordinary resume verifies its receipt.
+        return False
+
+
 def _resume_documentary_translation(project_root, state, *, direct_evidence_paths=(), lock_held=False):
     """Resume only the deferred occurrences, preserving the imported draft.
 
@@ -2055,10 +2103,13 @@ def _resume_documentary_translation(project_root, state, *, direct_evidence_path
                         "receipt_sha256": receipt["receipt_sha256"],
                         "selected": cumulative, "second_review_required": second_reviews}
                     write_json(report, continuation)
+                    findings_context = (["reviews/en/semantic_convergence_findings.json"]
+                                        if resumed.pop("quote_documentary_semantic_findings", False) else [])
                     create_review_package(project_root, resumed, review_type=receipt["review_type"], base=workspace,
                         editable_paths=[EN_REVIEW_PATH, EN_SOURCES_PATH],
                         context_paths=[*[row["target_path"] for row in receipt["context_files"]
-                                         if row["target_path"] != QUOTE_DOCUMENTARY_RESUME], QUOTE_DOCUMENTARY_RESUME],
+                                         if row["target_path"] != QUOTE_DOCUMENTARY_RESUME],
+                                       QUOTE_DOCUMENTARY_RESUME, *findings_context],
                         counts={**receipt["counts"], "quote_documentary_pending": 0,
                                 "quote_documentary_resumed": len(cumulative)})
             except Exception:
@@ -2304,6 +2355,23 @@ def _finish_partial_semantic_findings(project_root, state, workspace, findings):
     state.pop("partial_semantic_pending", None)
     state.pop("quote_index_blocker", None)
     (workspace / PARTIAL_SEMANTIC_PATH).unlink(missing_ok=True)
+    if state.get("quote_documentary_deferred"):
+        # The documentary receipt binds both editable files. Keep them intact
+        # and carry the findings in the existing continuation package.
+        write_json(workspace / "reviews/en/semantic_convergence_findings.json", findings)
+        if not findings.get("scoped_semantic_findings"):
+            # Preserve the ordinary global invalidation for unlocalized errors,
+            # without rewriting the parked editorial draft.
+            (workspace / SEMANTIC_RECEIPT_PATH).unlink(missing_ok=True)
+            _, meta = _current_workspace_meta(project_root, state)
+            meta.pop("semantic_convergence", None)
+            meta["workspace_sha256"] = None
+            meta["workspace_sha256"] = workspace_receipt_hash(meta)
+            write_json(workspace / "workspace.json", meta)
+        state["quote_documentary_semantic_findings"] = True
+        state["phase"] = QUOTE_DOCUMENTARY_PHASE
+        state["status"] = QUOTE_DOCUMENTARY_STATUS
+        return
     if not findings.get("scoped_semantic_findings"):
         # No safe localization: retain the original findings as context,
         # restart the global semantic chain and allow a full correction.
@@ -2457,7 +2525,17 @@ def _mechanical_advance(
         if phase == QUOTE_DOCUMENTARY_PHASE:
             if not state.get("french_graph_publication") or not state.get("french_content_publication"):
                 raise WorkflowError("Reprise documentaire sans checkpoints français")
-            return _resume_documentary_translation(project_root, state)
+            workspace, _ = _current_workspace_meta(project_root, state)
+            if _schedule_deferred_documentary_semantic(project_root, state, workspace):
+                _save_workflow(project_root, state)
+                continue
+            resumed = _resume_documentary_translation(project_root, state)
+            if (resumed != state and resumed["phase"] == QUOTE_DOCUMENTARY_PHASE
+                    and _schedule_deferred_documentary_semantic(project_root, resumed, workspace)):
+                state = resumed
+                _save_workflow(project_root, state)
+                continue
+            return resumed
         if phase == "checkpoint_recovery":
             if not state.get("work_id") or not state.get("workflow_adoption"):
                 raise WorkflowError("Reprise des checkpoints sans adoption de Work signée")
@@ -3440,6 +3518,7 @@ def import_review(
                 prepare_translation_review(project_root, debate_id, str(state["work_id"]), overwrite=False)
             if deferred is not None:
                 _park_documentary_return(state, base, manifest, deferred)
+                _schedule_deferred_documentary_semantic(project_root, state, base)
             else:
                 _finalize_english_return(project_root, state, base, previous=backup,
                                          review_type=review_type)
@@ -3527,13 +3606,13 @@ def import_review(
         # safely be retried.  Remote graph actions are the explicit exception:
         # once written, their post-action state is retained for deterministic resume.
         state["pending_review"] = None
-        if deferred is not None:
+        if state["phase"] == QUOTE_DOCUMENTARY_PHASE:
             state["status"] = QUOTE_DOCUMENTARY_STATUS
         elif state["phase"] != "en_translation_finalize":
             state["status"] = "running"
         state["updated_at"] = now_iso()
         _save_workflow(project_root, state)
-        parked = deferred is not None or state["phase"] == "en_translation_finalize"
+        parked = state["phase"] in {QUOTE_DOCUMENTARY_PHASE, "en_translation_finalize"}
         advanced = state if parked else _mechanical_advance(project_root, state)
     except Exception as exc:
         # A French checkpoint can now be crossed by the mechanical continuation
@@ -3644,6 +3723,8 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
         if reserved:
             print("Pour les correspondances réservées, rechercher une récupération ciblée du passage "
                   "et de sa preuve ; la présence d’une métadonnée seule ne suffit pas.")
+        if state.get("quote_documentary_semantic_findings"):
+            print("Des constats sémantiques sont conservés et seront inclus dans le paquet de continuation.")
         print("Ne pas relancer en boucle la synchronisation d’un registre inchangé ni refaire les revues acquises. "
               "Reprendre après un apport de preuve ou une correction ciblée. "
               "La finalisation et la publication globales restent en attente.")

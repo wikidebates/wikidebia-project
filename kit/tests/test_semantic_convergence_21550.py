@@ -490,3 +490,104 @@ def test_missing_public_index_does_not_delay_semantic_passes(tmp_path, monkeypat
     final_receipt = common.load_json(workspace / wf.SEMANTIC_RECEIPT_PATH)
     assert final_receipt["passes"] == receipt["passes"]
     translation.verify_semantic_convergence_receipt(final_receipt, final)
+
+
+@pytest.mark.parametrize("semantic_error", [False, True])
+def test_documentary_reservation_does_not_delay_independent_semantic_passes(tmp_path, monkeypatch, semantic_error):
+    import copy
+    import zipfile
+    import wikidebia_review_workflow as wf
+    import wikidebia_published_quote_contract as contract
+    from test_wikidebia_translation_review import common
+    from test_editorial_orchestration_2160 import returned_semantic_zip
+
+    project, workspace, work_id = make_french_locked(tmp_path)
+    prepare_fixture_translation(project, "debat_test", work_id)
+    complete_translation_review(workspace, stage_quote_index=False)
+    monkeypatch.setattr(contract, "PORTABLE_ACTIVE", True)
+    path = workspace / wf.EN_REVIEW_PATH
+    draft = common.load_json(path)
+    owner = next(row for row in draft["arguments"] if row["translation"]["citations"])
+    cid = owner["translation"]["citations"][0]["id"]
+    owner["translation"]["citations"][0] = translation._blank_citation(owner["translation"]["citations"][0]["source"])
+    common.write_json(path, draft)
+    before = path.read_bytes()
+    sources_before = (workspace / wf.EN_SOURCES_PATH).read_bytes()
+    state = {
+        "schema": wf.WORKFLOW_SCHEMA, "schema_version": "1.0",
+        "normative_revision": wf.NORM_VERSION, "validator_version": wf.VALIDATOR_VERSION,
+        "kit_version": wf.KIT_VERSION, "debate_id": "debat_test", "debate_title": "Test debate",
+        "short_code": "TEST", "phase": "en_translation_review", "status": "running",
+        "work_id": work_id, "pending_review": None,
+        "french_graph_publication": {"status": "no_changes"},
+        "french_content_publication": {"status": "no_changes"},
+        "created_at": "2026-08-11T12:00:00+02:00", "updated_at": "2026-08-11T12:00:00+02:00",
+        "quote_preparation": {"candidate_hashes": {}, "known_correspondence_hashes": {cid: "e"*64}},
+    }
+    wf._save_workflow(project, state)
+    plan = wf._documentary_plan(workspace, state, draft, state["quote_preparation"])
+    assert plan["known_correspondence_hashes"] == {cid: "e"*64}
+    common.write_json(workspace / wf.QUOTE_DOCUMENTARY_PLAN, plan)
+    pending = wf.create_review_package(project, state, review_type="en_translation_review",
+        base=workspace, editable_paths=[wf.EN_REVIEW_PATH, wf.EN_SOURCES_PATH],
+        context_paths=["content-reviewed-copy/data/fr_content_lock.json", wf.QUOTE_DOCUMENTARY_PLAN],
+        counts={"quote_documentary_pending": 1})
+    monkeypatch.setattr(wf, "_resume_documentary_translation",
+                        lambda *a, **kw: pytest.fail("No registry call while recording a local review"))
+    monkeypatch.setattr(wf, "_ensure_active_quote_index",
+                        lambda *a, **kw: pytest.fail("No index call during documentary wait"))
+    state = wf.import_review(project, "debat_test", project / pending["package_path"])
+    saved = copy.deepcopy(state["quote_documentary_deferred"])
+    assert state["partial_semantic_pending"] is True
+    assert saved["plan"]["known_correspondence_hashes"] == {cid: "e"*64}
+    ready_ids = {"debate", *[row["id"] for row in draft["arguments"] if row["id"] != owner["id"]]}
+    target = next(pid for pid in ready_ids if pid != "debate")
+    for number, family, method in ((1, "proposition_by_proposition", "Compare all propositions"),
+                                   (2, "risk_marker_review", "Independent review of risks")):
+        assert state["pending_review"]["review_type"] == f"semantic_convergence_{number}"
+        outgoing = project / state["pending_review"]["package_path"]
+        with zipfile.ZipFile(outgoing) as archive:
+            scope = json.loads(archive.read("context/" + wf.SEMANTIC_SCOPE_PATH))
+            assert set(scope["page_ids"]) == ready_ids
+        returned = tmp_path / f"documentary-wait-pass-{number}.zip"
+        findings = [{"page_id": target, "field": "summary", "issue": "Local semantic finding"}] if semantic_error else []
+        returned_semantic_zip(outgoing, returned, family=family, method=method,
+                              errors=int(semantic_error), findings=findings)
+        state = wf.import_review(project, "debat_test", returned)
+        if semantic_error:
+            break
+    assert state["phase"] == wf.QUOTE_DOCUMENTARY_PHASE
+    assert state["status"] == wf.QUOTE_DOCUMENTARY_STATUS and state["pending_review"] is None
+    assert state["quote_documentary_deferred"] == saved
+    assert "partial_semantic_pending" not in state
+    assert path.read_bytes() == before
+    assert (workspace / wf.EN_SOURCES_PATH).read_bytes() == sources_before
+    assert not (workspace / "translated-copy").exists()
+    receipt = common.load_json(workspace / wf.SEMANTIC_RECEIPT_PATH)
+    assert receipt["status"] != "converged"
+    assert all(owner["id"] not in row["page_sha256"] for row in receipt["passes"])
+    if semantic_error:
+        assert state["quote_documentary_semantic_findings"] is True
+        findings = common.load_json(workspace / "reviews/en/semantic_convergence_findings.json")
+        assert findings["failed_page_ids"] == [target]
+    else:
+        assert len(receipt["passes"]) == 2
+    assert not wf._schedule_deferred_documentary_semantic(project, state, workspace)
+
+
+def test_documentary_projection_never_seals_even_if_reserved_page_is_locally_complete(tmp_path):
+    from test_wikidebia_translation_review import common
+
+    project, workspace, work_id = make_french_locked(tmp_path)
+    prepare_fixture_translation(project, "debat_test", work_id)
+    complete_translation_review(workspace)
+    path = workspace / "reviews/en/translation_review.json"
+    before = path.read_bytes()
+    owner = common.load_json(path)["arguments"][0]["id"]
+    report = translation.prepare_deferred_semantic_review(project, "debat_test", work_id, {owner})
+    assert report["publication_authorized"] is False
+    assert {row["page_id"] for row in report["blocked"]} == {owner}
+    partial = translation.load_partial_semantic_review(project, "debat_test", work_id)
+    assert owner not in translation.semantic_page_hashes(partial)
+    assert path.read_bytes() == before
+    assert not (workspace / "translated-copy").exists()
