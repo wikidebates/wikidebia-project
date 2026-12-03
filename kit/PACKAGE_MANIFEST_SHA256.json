@@ -2393,8 +2393,8 @@
     },
     {
       "path": "tests/test_preserved_publication_end_to_end.py",
-      "size_bytes": 13992,
-      "sha256": "0d69384b4691682d0ae8902cca2beb381913e115f13df1de5acc9b8a4c587853"
+      "size_bytes": 14002,
+      "sha256": "04fafb01e562ed82d1ba577cd01ff1636b4636d33cb1585449fd0471232645cb"
     },
     {
       "path": "tests/test_pretranslation_resume_regression.py",
