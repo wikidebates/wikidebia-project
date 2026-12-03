@@ -254,6 +254,9 @@ def _local_review_resume(project_root: Path, state: Mapping[str, Any]) -> bool:
     if (review_type not in REVIEW_TYPES or state.get("phase") != review_type
             or pending.get("work_id") != state.get("work_id")):
         return False
+    if review_type in {"semantic_convergence_1", "semantic_convergence_2"}:
+        # Legacy unreturned audit ZIPs no longer stop an ordinary resume.
+        return False
     if review_type in _EN_PENDING_REVIEW_TYPES:
         return bool(state.get("work_id") and state.get("french_graph_publication")
                     and state.get("french_content_publication"))
@@ -1858,7 +1861,7 @@ def _park_documentary_return(state, base, manifest, plan):
 
 
 def _schedule_deferred_documentary_semantic(project_root, state, workspace):
-    """Offer real local semantic passes without changing the parked draft or receipt."""
+    """Expose locally ready pages during documentary waiting, without a new review pass."""
     if state.get("quote_documentary_semantic_findings"):
         # A localized finding can be corrected without consulting the registry.
         # An unlocalized finding still belongs to the ordinary continuation.
@@ -1902,7 +1905,9 @@ def _schedule_deferred_documentary_semantic(project_root, state, workspace):
         if not reuse:
             prepare_deferred_semantic_review(project_root, str(state["debate_id"]), str(state["work_id"]),
                                              pending_pages)
-        return _schedule_partial_semantic(project_root, state, workspace)
+        # The projection already carries the canonical reviewed values; it
+        # can feed the progressive renderer without any additional audit.
+        return False
     except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError):
         # The optional local work must never turn a recoverable documentary
         # wait into a rejected import. The ordinary resume verifies its receipt.
@@ -2466,7 +2471,13 @@ def _reopen_translation_after_findings(project_root: Path, state: dict[str, Any]
             "locally_ready_arguments": len(ready), "blocked_arguments": len(blocked),
         }
     if not keep_convergence:
-        convergence.unlink(missing_ok=True)
+        # An invalidated optional audit is no longer evidence of convergence,
+        # but preserve actual old pass rows in the Work rather than deleting them.
+        from wikidebia_translation_review import read_optional_semantic_audit, semantic_convergence_receipt_sha256
+        previous = read_optional_semantic_audit(convergence)
+        if not (previous and previous.get("passes")
+                and previous.get("receipt_sha256") == semantic_convergence_receipt_sha256(previous)):
+            convergence.unlink(missing_ok=True)
     meta = copy.deepcopy(meta)
     if not keep_convergence:
         meta.pop("semantic_convergence", None)
@@ -2495,7 +2506,8 @@ def _finish_partial_semantic_findings(project_root, state, workspace, findings):
         if not findings.get("scoped_semantic_findings"):
             # Preserve the ordinary global invalidation for unlocalized errors,
             # without rewriting the parked editorial draft.
-            (workspace / SEMANTIC_RECEIPT_PATH).unlink(missing_ok=True)
+            # The prior optional pass remains part of the Work history; it
+            # cannot be asserted as convergence on the corrected content.
             _, meta = _current_workspace_meta(project_root, state)
             meta.pop("semantic_convergence", None)
             meta["workspace_sha256"] = None
@@ -2551,7 +2563,6 @@ def _finalize_english_return(project_root: Path, state: dict[str, Any], workspac
         state["phase"] = "en_translation_finalize"
         state["status"] = "quote_index_required"
         state["quote_index_blocker"] = str(exc)
-        _schedule_partial_semantic(project_root, state, workspace)
     except TranslationPagesIncomplete as exc:
         if (previous is not None and review_type == "en_translation_correction"
                 and (previous / PAGE_PREFLIGHT_REPORT).is_file()
@@ -2572,30 +2583,27 @@ def _finalize_english_return(project_root: Path, state: dict[str, Any], workspac
         }
         state["phase"] = "en_translation_correction"
         state["status"] = "running"
-        # Start actual independent semantic passes on the eligible subset.
-        # This is an ordinary review handoff, not a new approval or command.
-        _schedule_partial_semantic(project_root, state, workspace)
+        # The partial projection is usable by progressive publication now.
+        # Do not issue an additional editorial package for independent pages.
     else:
         state.pop("quote_index_blocker", None)
         state.pop("translation_page_preflight", None)
-        state["phase"] = "semantic_convergence_1"
+        state["phase"] = "apply_render_release"
         convergence = workspace / "reviews/en/semantic_convergence_review.json"
         if convergence.is_file():
             try:
                 current = load_json(workspace / EN_REVIEW_PATH, "revue anglaise refinalisée")
-                receipt = load_json(convergence, "reçu de convergence précédent")
+                receipt = load_json(convergence, "ancien audit sémantique")
                 if (current.get("status") == "approved"
-                        and current.get("review_sha256") == translation_review_sha256(current)):
-                    if receipt.get("schema_version") == "1.2":
-                        refreshed = refresh_scoped_receipt(project_root, str(state["debate_id"]), str(state["work_id"]))
-                        if refreshed["status"] == "converged":
-                            state["phase"] = "apply_render_release"
-                    else:
-                        verify_semantic_convergence_receipt(receipt, current)
-                        state["phase"] = "apply_render_release"
+                        and current.get("review_sha256") == translation_review_sha256(current)
+                        and receipt.get("schema_version") == "1.2"):
+                    # Reuse actual old passes if their full coverage is already
+                    # acquired. Do not refresh incomplete ledgers to manufacture
+                    # readiness or require another pass.
+                    coverage = semantic_scope_coverage(receipt, current)
+                    if all(len(rows) == 2 for rows in coverage.values()):
+                        refresh_scoped_receipt(project_root, str(state["debate_id"]), str(state["work_id"]))
             except (TranslationReviewError, ValueError, OSError, TypeError, KeyError, AttributeError):
-                # No invented replacement proof. Restart the normal two
-                # passes when the retained receipt is not reusable.
                 pass
         state["status"] = "running"
 
@@ -2652,6 +2660,18 @@ def _mechanical_advance(
                     state["french_content_publication"] = copy.deepcopy(publication)
                     state["french_publication"] = copy.deepcopy(publication)  # legacy alias
                     state["updated_at"] = now_iso(); _save_workflow(project_root, state)
+        if (phase in {"semantic_convergence_1", "semantic_convergence_2"}
+                and isinstance(pending, dict)
+                and pending.get("review_type") == phase
+                and pending.get("work_id") == state.get("work_id")
+                and state.get("french_graph_publication") and state.get("french_content_publication")):
+            # Keep the original ZIP and its history; do not pretend its
+            # unreturned review took place. Already imported passes are intact.
+            state.setdefault("superseded_reviews", []).append({
+                "reason": "separate_semantic_audit_no_longer_required",
+                "pending_review": copy.deepcopy(pending), "recorded_at": now_iso(),
+            })
+            state["pending_review"] = None
         if state.get("pending_review"):
             return state
         if phase == "already_translated":
@@ -2821,10 +2841,19 @@ def _mechanical_advance(
                 _save_workflow(project_root, state)
             return state
         if phase in {"semantic_convergence_1", "semantic_convergence_2"}:
-            _prepare_semantic_package(project_root, state, int(phase[-1]))
-            if state["phase"] in {"apply_render_release", "en_translation_correction"}:
-                continue
-            return state
+            # Resume legacy Works without forcing their outstanding clean
+            # passes. Existing optional returns may still be imported before
+            # resume; any real findings follow the usual correction path.
+            if state.get("partial_semantic_pending"):
+                _finish_partial_semantic_success(state)
+            else:
+                state["phase"] = "apply_render_release"
+                state["status"] = "running"
+            state["updated_at"] = now_iso()
+            _save_workflow(project_root, state)
+            if state["phase"] in {QUOTE_DOCUMENTARY_PHASE, "en_translation_finalize"}:
+                return state
+            continue
         if phase == "en_translation_finalize":
             if (not state.get("work_id") or not state.get("french_graph_publication")
                     or not state.get("french_content_publication")):
@@ -2847,9 +2876,27 @@ def _mechanical_advance(
             review = load_json(workspace / "reviews/en/translation_review.json", "revue anglaise")
             # Compatibility guard for already-finalized reviews produced by an
             # older kit that allowed typographic apostrophes in English titles.
-            # Never silently normalize a converged value: reopen the translation
-            # explicitly, invalidate the old convergence receipt and let the two
-            # independent passes restart on the corrected semantic hash.
+            # Never silently normalize a reviewed value: reopen only for the
+            # concrete defect. An additional convergence cycle is not required.
+            from wikidebia_translation_review import (
+                read_optional_semantic_audit, semantic_known_failures, semantic_convergence_receipt_sha256,
+            )
+            previous_audit = read_optional_semantic_audit(workspace / SEMANTIC_RECEIPT_PATH)
+            if (previous_audit is not None
+                    and previous_audit.get("receipt_sha256") == semantic_convergence_receipt_sha256(previous_audit)):
+                failures = semantic_known_failures(previous_audit, review)
+                if failures:
+                    findings = {"schema": "wikidebia-semantic-convergence-findings-1.0",
+                        "debate_id": debate_id, "work_id": state.get("work_id"), "recorded_at": now_iso(),
+                        "source_review_type": "existing_semantic_audit",
+                        "new_certain_errors": len(failures), "failed_page_ids": sorted(failures),
+                        "scoped_semantic_findings": previous_audit.get("schema_version") == "1.2",
+                        "findings": [{"page_id": pid, "issue": "Constat certain dans l'audit existant"} for pid in sorted(failures)]}
+                    _reopen_translation_after_findings(project_root, state, findings)
+                    state["phase"] = "en_translation_correction"
+                    state["status"] = "running"
+                    _save_workflow(project_root, state)
+                    continue
             title_findings = collect_english_title_format_findings(review)
             documentary_findings = collect_english_documentary_findings(review)
             if title_findings or documentary_findings:
@@ -3733,17 +3780,10 @@ def import_review(
                     _reopen_translation_after_findings(project_root, state, findings_record)
                     state["phase"] = "en_translation_correction"
             elif partial:
-                if result.get("pending_pages"):
-                    state["phase"] = "semantic_convergence_1"
-                else:
-                    _finish_partial_semantic_success(state)
-            elif scope_args:
-                state["phase"] = "apply_render_release" if result.get("status") == "converged" else "semantic_convergence_1"
-            elif review_type == "semantic_convergence_1":
-                state["phase"] = "semantic_convergence_2"
+                _finish_partial_semantic_success(state)
             else:
-                if result.get("status") != "converged":
-                    raise WorkflowError("Deux passes propres et indépendantes sont requises avant l'application")
+                # A genuine optional audit was imported. No extra pass is
+                # required just because its historical status is in_progress.
                 state["phase"] = "apply_render_release"
         else:
             raise WorkflowError(f"Type de revue non pris en charge : {review_type}")
