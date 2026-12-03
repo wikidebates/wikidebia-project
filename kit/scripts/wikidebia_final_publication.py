@@ -498,8 +498,17 @@ def _assert_safe_update_plan(plan: Mapping[str, Any], *, full: bool, approved_up
     operations = plan.get("operations") or {}
     forbidden = [name for name in ("blocked", "manual_review", "move", "redirect", "delete") if operations.get(name)]
     if forbidden:
+        # Keep the actual page-specific causes visible in the ordinary command
+        # result. The signed diagnostic plan retains the complete details.
+        details = [
+            f"{kind} {row.get('language', '?')}/{row.get('page_id', '?')}: "
+            + str(row.get("remote_structure_error") or row.get("justification") or "cause non précisée")
+            for kind in forbidden for row in operations[kind]
+        ]
         raise FinalPublicationError(
             "Plan final non automatiquement publiable : opérations " + ", ".join(forbidden)
+            + " — " + " ; ".join(details[:8])
+            + (f" ; {len(details) - 8} autres, voir le plan" if len(details) > 8 else "")
         )
     for row in operations.get("create") or []:
         if str(row.get("language") or "") != "en":
