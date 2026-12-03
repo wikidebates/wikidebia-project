@@ -64,6 +64,9 @@ RIGHTS_BASES = {"public_domain", "compatible_license", "explicit_permission",
 # Deliberately reject wikitext requiring escaping until the rendering
 # contract has been exercised independently. Never strip or rewrite it.
 UNSAFE = re.compile(r"[{}|<>]|'{2,}|[&\x00-\x1f\x7f]|\[(?!…\])|(?<!…)\]")
+# LF is ordinary paragraph formatting inside a quotation, not metadata.
+# Keep the exact fragment and every other existing markup/control guard.
+UNSAFE_QUOTE = re.compile(r"[{}|<>]|'{2,}|[&\x00-\x09\x0b-\x1f\x7f]|\[(?!…\])|(?<!…)\]")
 OMISSION = " […] "
 
 
@@ -335,7 +338,7 @@ def _validate_direct_candidate(candidate):
     https(candidate["target_url"])
     text(candidate["locator"], 1, 2000)
     quote = candidate["plain_quote"]
-    if text(quote, 1, 65536) != quote or UNSAFE.search(quote):
+    if text(quote, 1, 65536) != quote or UNSAFE_QUOTE.search(quote):
         fail("published_quote_requires_safe_rendering_review")
     return quote
 
@@ -448,7 +451,7 @@ def proposal(candidate,expected_sha,review):
     _reviewer(comp)
     if comp["full_meaning_and_boundaries_confirmed"] is not True:
         fail("published_quote_completeness_review_required")
-    if expected.strip()!=expected or UNSAFE.search(expected):
+    if expected.strip()!=expected or UNSAFE_QUOTE.search(expected):
         fail("published_quote_requires_safe_rendering_review")
     source=parameter_pairs(item["source_parameters"])
     # Use the same normalized names as the existing bilingual renderer.

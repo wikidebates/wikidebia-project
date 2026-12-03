@@ -5,7 +5,7 @@ import pytest
 from wikidebia_validator import published_quote_contract as p
 
 
-def sample():
+def sample(quote="Exact English quotation."):
     source={"id":"A0001-C001","source_template":"Citation","citation":"Texte original.",
             "source_parameters":[{"name":"citation","value":"Texte original."},
                                  {"name":"lien","value":"https://www.marxists.org/francais/test/a.htm"}]}
@@ -19,7 +19,6 @@ def sample():
     stable=p.digest(identity)
     identity.update(source_key=stable,has_explicit_ellipsis=False,
                     occurrence={"revision":5,"template_index":0,"template_sha256":"c"*64})
-    quote="Exact English quotation."
     fragment={"char_start":4,"char_end":4+len(quote),"text_sha256":hashlib.sha256(quote.encode()).hexdigest()}
     doc={"url":"https://www.marxists.org/archive/test/a.htm","revision":None,
          "body_sha256":"d"*64,"blocks_sha256":"e"*64}
@@ -89,17 +88,18 @@ def test_independent_consumer_refuses_mutated_or_rebound_evidence(mutation):
 
 
 @pytest.mark.parametrize("direct", [False, True])
-def test_locked_and_rendered_published_quote_is_independently_checked(tmp_path,monkeypatch,direct):
+@pytest.mark.parametrize("quote", ["Exact English quotation.", "First paragraph.\n\nSecond paragraph."])
+def test_locked_and_rendered_published_quote_is_independently_checked(tmp_path,monkeypatch,direct,quote):
     import json
     from wikidebia_validator.package import PackageContext
     from wikidebia_validator.report import Report
     from wikidebia_validator.wikicode import _validate_citations_against_locks, parse_template
-    c,r,s,i=sample()
+    c,r,s,i=sample(quote)
     if direct:
         s["source_parameters"][1]["value"] = "https://example.org/french-edition"
         target = "https://web.archive.org/web/20110303061712id_/http://example.org/english"
         c = p.direct_candidate("a"*64, p.item_from_source("A0001",s,i), "A0001",
-                               target, "Exact English quotation.", "Archived paragraph")
+                               target, quote, "Archived paragraph")
         r["edition"]["link"] = target
         r["edition_review"]["evidence_urls"] = [target]
     def write(rel,value):
@@ -136,6 +136,10 @@ def test_locked_and_rendered_published_quote_is_independently_checked(tmp_path,m
     assert any(f.code=="WDV-MWK-021" and "inactif" in f.message for f in audit(locked))
     monkeypatch.setattr(p,"ACTIVE",True)
     assert not [f for f in audit(locked) if f.code in {"WDV-MWK-021","WDV-MWK-024"}]
+    if "\n\n" in quote:
+        bad_text = deepcopy(locked)
+        bad_text["parameters"][0]["value"] = quote.split("\n\n")[0]
+        assert any(f.code == "WDV-MWK-021" for f in audit(bad_text))
     bad=deepcopy(locked)
     bad["parameters"][2]["value"]="A different edition"
     assert any(f.code=="WDV-MWK-021" for f in audit(bad))

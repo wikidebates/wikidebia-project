@@ -447,3 +447,40 @@ def test_shared_edition_never_infers_missing_or_cross_edition_attestations(tmp_p
     with pytest.raises(bridge.QuoteBridgeError):
         review.local_batch(tmp_path, LOCK, items, owners, batch)
     assert not (tmp_path / "audits").exists()
+
+
+@pytest.mark.parametrize("direct", [True, False])
+def test_multiline_published_quote_round_trip(direct):
+    from wikidebia_render import _citation_template
+    from wikidebia_graph_extract import parse_template
+
+    quote = "First paragraph.\n\nSecond paragraph.\nThird line."
+    src, row = fixture()
+    if direct:
+        candidate = review.contract.direct_candidate(
+            LOCK, src, "A0001", "https://example.org/english", quote, "Two paragraphs")
+        for char in ("\r", "\t", "\x00", "\x1f", "|", "{", "<"):
+            with pytest.raises(review.contract.PublishedQuoteError):
+                review.contract.direct_candidate(
+                    LOCK, src, "A0001", candidate["target_url"], "First" + char + "second", "Page 1")
+    else:
+        passage = row["published_passage"]
+        receipt = passage["receipt"]
+        proof = {"char_start": 2, "char_end": 2 + len(quote),
+                 "text_sha256": hashlib.sha256(quote.encode("utf-8")).hexdigest()}
+        receipt["fragments"] = [proof]
+        passage["fragments"] = [{**proof, "text": quote}]
+        target = receipt["target"]
+        target.update(proof)
+        target.pop("candidate_key")
+        target["candidate_key"] = bridge.digest(target)
+        seal_row(row)
+        candidate, = prepare(src, row)
+
+    evidence = review.make_evidence(candidate, bridge.digest(candidate), completed(candidate))
+    proposal = review.contract.verify_evidence(evidence, LOCK, src, "A0001")
+    assert proposal["parameters"][0] == {"name": "quote", "value": quote}
+    rendered = _citation_template(proposal, lang="en")
+    assert parse_template(rendered).get("quote") == quote
+    assert "\n\nSecond paragraph." in rendered
+    assert not proposal["publication_authorized"]
