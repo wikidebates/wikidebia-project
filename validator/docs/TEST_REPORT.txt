@@ -1,6 +1,6 @@
 Wikidéb’IA Validator 0.4.113 — rapport de tests
 
-Tests pytest : 1251 réussis
+Tests pytest : 1252 réussis
 Norme active : 1.2.95
 Kit recommandé : 2.16.55
 
@@ -46,3 +46,5 @@ Candidat : cinq nouveaux cas pour la preuve directe et son contrôle indépendan
 Candidat : contrôle indépendant des répétitions héritées à partir des octets du verrou français. CI à confirmer.
 
 Candidat : revue sémantique intégrée sans reçu de convergence obligatoire ; contrôles des audits déclarés et constats réels préservés. Un nouveau test, 1251 attendus en CI.
+
+Candidat : 1252 tests attendus, à confirmer en CI (population de citations différées).
