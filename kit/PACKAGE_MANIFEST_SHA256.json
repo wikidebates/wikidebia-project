@@ -2548,8 +2548,8 @@
     },
     {
       "path": "tests/test_wikidebia_access_preflight.py",
-      "size_bytes": 12132,
-      "sha256": "d26165d27130ca6f6d2f0b8eb3d96d35597432a35406127997e95cb1734b1a3d"
+      "size_bytes": 12135,
+      "sha256": "a418391e1798a016893708fd05ccc4f9da4f341130eebd33200378d31654502a"
     },
     {
       "path": "tests/test_wikidebia_approved_preflight.py",
