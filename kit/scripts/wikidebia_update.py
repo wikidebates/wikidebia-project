@@ -1872,7 +1872,8 @@ def _scoped_interlanguage_previous_state(path, debate_id):
 
 
 class RemoteUpdatePlanner:
-    def __init__(self, config: dict[str, Any], adapter: Any, config_path: Path) -> None:
+    def __init__(self, config: dict[str, Any], adapter: Any, config_path: Path,
+                 *, _progressive_batch: dict[str, Any] | None = None) -> None:
         self.config = config
         self.config_path = config_path.resolve()
         self.project_root = Path(config.get("project_root") or Path.cwd()).resolve()
@@ -1899,18 +1900,38 @@ class RemoteUpdatePlanner:
         self._registry_cache: dict[str, Any] | None | bool = False
         # Used only during read-only plan construction, never by PlanExecutor.
         self._planning_snapshot: dict[str, tuple[bool, int | None, str]] | None = None
+        self._progressive_batch = _progressive_batch
+        self._progressive_report = None
+        if _progressive_batch is not None or (self.manifest.get("publication_scope") or {}).get("kind") == "progressive_local_projection":
+            from wikidebia_render import progressive_planner_report, RenderError
+            try:
+                self._progressive_report = progressive_planner_report(
+                    self.project_root, self.corpus_root, self.manifest, _progressive_batch)
+            except (RenderError, ValueError, OSError, KeyError, TypeError) as exc:
+                raise UpdateError(str(exc)) from exc
         self._validate_config()
-        self.interlanguage_scope = _interlanguage_page_scope(config, self.manifest, self.languages)
-        if self.interlanguage_scope is not None:
-            _scoped_interlanguage_previous_state(
-                self._resolve(config.get("published_state_dir") or ".state/published")
-                / self.debate_id / "fr/latest.json", self.debate_id)
         inventory_root = self.config.get("state_inventory_root")
         resolved_inventory_root = self._resolve(inventory_root) if inventory_root else None
-        self.state, self.state_source = StateResolver(
+        resolver = StateResolver(
             self.project_root, self.debate_id, self.corpus_root, resolved_inventory_root,
-            allow_preserved=self.config.get("preserved_source_publication") is True,
-        ).resolve(self.languages)
+            allow_preserved=self.config.get("preserved_source_publication") is True)
+        if self._progressive_report is not None:
+            # The actual selected remote pages are always read below. A missing
+            # published-state file is not evidence that any remote page is absent.
+            self.interlanguage_scope = frozenset(self.manifest["publication_scope"]["page_ids"])
+            prior = resolver._latest_state_file(self.languages[0])
+            self.state = {key: value for key, value in (prior[0] if prior else {}).items()
+                          if key[1] in self.interlanguage_scope}
+            self.state_source = {"kind": "progressive_projection_live_remote_only",
+                                 "prior_state": prior[1] if prior else None,
+                                 "remote_absence_not_assumed": True}
+        else:
+            self.interlanguage_scope = _interlanguage_page_scope(config, self.manifest, self.languages)
+            if self.interlanguage_scope is not None:
+                _scoped_interlanguage_previous_state(
+                    self._resolve(config.get("published_state_dir") or ".state/published")
+                    / self.debate_id / "fr/latest.json", self.debate_id)
+            self.state, self.state_source = resolver.resolve(self.languages)
         self.new_pages = self._new_pages()
 
     def _resolve(self, value: str | Path) -> Path:
@@ -1926,7 +1947,11 @@ class RemoteUpdatePlanner:
         if not self.languages:
             raise UpdateError("Aucune langue sélectionnée")
         translation_status = str(((self.manifest.get("translation_status") or {}).get("en") or "pending"))
-        if translation_status == "deferred" and "en" in self.languages:
+        if getattr(self, "_progressive_report", None) is not None:
+            if not ((self.languages == ("en",) and not self.interlanguage_only)
+                    or (self.languages == ("fr",) and self.interlanguage_only)):
+                raise UpdateError("Le lot progressif exige un plan anglais ou interlangue français")
+        elif translation_status == "deferred" and "en" in self.languages:
             raise UpdateError("La portée anglaise est interdite tant que translation_status.en vaut deferred")
         if self.interlanguage_only and self.languages != ("fr",):
             raise UpdateError("interlanguage_only exige une portée française exclusive")
@@ -2430,8 +2455,8 @@ class RemoteUpdatePlanner:
         page_type = str(op.get("page_type") or "")
         if (
             language == "en"
-            and str(((self.manifest.get("translation_status") or {}).get("en") or "pending"))
-            in {"ready", "published"}
+            and (str(((self.manifest.get("translation_status") or {}).get("en") or "pending"))
+                 in {"ready", "published"} or getattr(self, "_progressive_report", None) is not None)
         ):
             # A French translation must never be mislabeled as a generic
             # corpus creation, even in a read-only comparison plan.
@@ -2694,6 +2719,10 @@ class RemoteUpdatePlanner:
         return effective, preservation
 
     def _validate_new_corpus(self) -> dict[str, Any]:
+        if getattr(self, "_progressive_report", None) is not None:
+            from wikidebia_render import progressive_planner_report
+            return progressive_planner_report(self.project_root, self.corpus_root, self.manifest,
+                                              self._progressive_batch)
         validator = self.config.get("validator") or {}
         command = [str(item) for item in validator.get("command") or []]
         if not command:
@@ -2775,6 +2804,8 @@ class RemoteUpdatePlanner:
         return matches[0] if matches else None
 
     def build_plan(self, *, mode: str = "all") -> dict[str, Any]:
+        if getattr(self, "_progressive_report", None) is not None and mode != "no_delete":
+            raise UpdateError("Lot progressif : aucune opération de retrait")
         report = self._validate_new_corpus()
         buckets: dict[str, list[dict[str, Any]]] = {name: [] for name in OPERATIONS}
         comparisons: list[dict[str, Any]] = []
@@ -2820,6 +2851,10 @@ class RemoteUpdatePlanner:
                 "remote_revision_rechecked_before_each_mutation",
             ],
         }
+        if getattr(self, "_progressive_report", None) is not None:
+            plan["publication_scope"] = self.manifest["publication_scope"]
+            plan["remote_write_authorized"] = False
+            plan["preconditions"][0] = "progressive_scope_validated"
         plan["plan_sha256"] = sha_object(plan)
         return plan
 
@@ -3385,6 +3420,9 @@ class PlanExecutor:
         return path.resolve() if path.is_absolute() else (self.project_root / path).resolve()
 
     def verify_plan(self, plan: dict[str, Any], confirmation: str) -> None:
+        if ((self.manifest.get("publication_scope") or {}).get("kind") == "progressive_local_projection"
+                or (plan.get("publication_scope") or {}).get("kind") == "progressive_local_projection"):
+            raise PlanConflict("Lot progressif préparé en lecture seule : exécution bilingue non raccordée")
         unsigned = dict(plan)
         claimed = unsigned.pop("plan_sha256", None)
         if not claimed or claimed != sha_object(unsigned) or confirmation != claimed:
@@ -4380,6 +4418,9 @@ class PlanExecutor:
             raise PlanConflict(f"{row['title']} : {exc}") from exc
 
     def _execute_one(self, row: dict[str, Any], user: str, plan: dict[str, Any]) -> dict[str, Any]:
+        if ((self.manifest.get("publication_scope") or {}).get("kind") == "progressive_local_projection"
+                or (plan.get("publication_scope") or {}).get("kind") == "progressive_local_projection"):
+            raise PlanConflict("Lot progressif préparé en lecture seule : exécution bilingue non raccordée")
         operation = row["operation"]
         title = row["title"]
         if (
