@@ -1711,3 +1711,51 @@ def test_documentary_partition_excludes_both_sides_of_duplicate_key():
     rows[1]["id"] = rows[0]["id"]
     with pytest.raises(translation.TranslationReviewError, match="Identifiant documentaire"):
         translation._partition_documentary_sources(data, "debat_test", set())
+
+
+def test_invalid_vocabulary_entry_only_defers_dependent_arguments(tmp_path):
+    project, workspace, work_id = make_french_locked(tmp_path)
+    prepare_fixture_translation(project, "debat_test", work_id)
+    complete_translation_review(workspace)
+    path = workspace / "reviews/en/translation_review.json"
+    original = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8"))
+    users = {}
+    for arg in data["arguments"]:
+        for term in arg["translation"]["french"]["metadata"]["keywords"]:
+            users.setdefault(term, set()).add(arg["id"])
+    total = {arg["id"] for arg in data["arguments"]}
+    term = next(term for term, ids in users.items() if ids and ids != total)
+    entry = next(row for row in data["vocabulary"] if row["fr"] == term)
+    entry["same_concept"] = False
+    common.write_json(path, data)
+    with pytest.raises(translation.TranslationPagesIncomplete) as exc:
+        translation.finalize_review(project, "debat_test", work_id)
+    assert set(exc.value.report["locally_ready"]) == total - users[term]
+    partial = translation.load_partial_semantic_review(project, "debat_test", work_id)
+    assert {row["id"] for row in partial["final_values"]["arguments"]} == total - users[term]
+    assert not partial["publication_authorized"]
+    common.write_json(path, original)
+    assert translation.finalize_review(project, "debat_test", work_id)["status"] == "en_translation_review_finalized"
+
+
+def test_invalid_contextual_label_only_defers_its_authoritative_parent(tmp_path):
+    project, workspace, work_id = make_french_locked(tmp_path)
+    prepare_fixture_translation(project, "debat_test", work_id)
+    complete_translation_review(workspace)
+    path = workspace / "reviews/en/translation_review.json"
+    original = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8"))
+    row = next(row for row in data["relation_labels"] if row["source_page_id"] != "debate")
+    parent = row["source_page_id"]
+    row["source_page_id"] = "forged-parent"
+    common.write_json(path, data)
+    with pytest.raises(translation.TranslationPagesIncomplete) as exc:
+        translation.finalize_review(project, "debat_test", work_id)
+    total = {arg["id"] for arg in data["arguments"]}
+    assert set(exc.value.report["locally_ready"]) == total - {parent}
+    partial = translation.load_partial_semantic_review(project, "debat_test", work_id)
+    assert {row["id"] for row in partial["final_values"]["arguments"]} == total - {parent}
+    assert not partial["publication_authorized"]
+    common.write_json(path, original)
+    assert translation.finalize_review(project, "debat_test", work_id)["status"] == "en_translation_review_finalized"

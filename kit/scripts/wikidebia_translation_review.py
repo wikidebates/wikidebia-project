@@ -1054,8 +1054,10 @@ class TranslationPagesIncomplete(TranslationReviewError):
     def __init__(self, report):
         self.report = report
         documentary = report.get("documentary_blockers") or []
+        dependencies = report.get("dependency_blockers") or []
         first = (documentary[0]["required_correction"] if documentary
-                 else report["blocked"][0]["error"])
+                 else dependencies[0] if dependencies
+                 else report.get("debate_error") or report["blocked"][0]["error"])
         extra = f" ; {len(documentary)} anomalies documentaires" if documentary else ""
         super().__init__(f"{first} ; {report['blocked_count']} arguments à corriger, "
                          f"{report['ready_count']} passent les contrôles individuels"
@@ -2284,6 +2286,31 @@ def _validate_vocabulary(rows: Any, french_entries: Sequence[Mapping[str, Any]])
     return result, mapping
 
 
+def _available_vocabulary(rows: Any, french_entries: Sequence[Mapping[str, Any]]):
+    """Keep only unambiguous, individually valid equivalents for local checks."""
+    expected = {str(row.get("fr")): row for row in french_entries}
+    candidates = collections.defaultdict(list)
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and str(row.get("fr")) in expected:
+            candidates[str(row["fr"])].append(row)
+    valid = {}
+    english_groups = collections.defaultdict(list)
+    for fr, matches in candidates.items():
+        if len(matches) != 1:
+            continue
+        try:
+            checked, mapping = _validate_vocabulary(matches, [expected[fr]])
+        except TranslationReviewError:
+            continue
+        valid[fr] = (checked[0], mapping[fr])
+        english_groups[mapping[fr].casefold()].append(fr)
+    for group in english_groups.values():
+        if len({fr.casefold() for fr in group}) > 1:
+            for fr in group:
+                valid.pop(fr, None)
+    return [row for row, _ in valid.values()], {fr: en for fr, (_, en) in valid.items()}
+
+
 def _expected_sections(fr: Sequence[str], *, preserve_source_order: bool = False) -> list[str]:
     try:
         values = [SECTION_MAP[item] for item in fr]
@@ -2982,11 +3009,11 @@ def _attach_contextual_relation_labels(review, source, metadata_lock, content_lo
                                        active_nodes, final_debate, final_arguments):
     if (_requires_relation_label_review(metadata_lock, content_lock)
             or _historical_relation_labels_required(content_lock)):
-        from wikidebia_translation_source import validate_relation_labels
+        from wikidebia_translation_source import partition_relation_labels
         reused_ids = {str(node.get("id")) for node in active_nodes
                       if _reuses_existing_english_page(node)}
-        contextual = validate_relation_labels(review.get("relation_labels"), source,
-                                              exclude_target_node_ids=reused_ids)
+        contextual, errors = partition_relation_labels(
+            review.get("relation_labels"), source, exclude_target_node_ids=reused_ids)
         by_page = collections.defaultdict(list)
         for row in contextual:
             by_page[row["source_page_id"]].append(row)
@@ -2994,6 +3021,8 @@ def _attach_contextual_relation_labels(review, source, metadata_lock, content_lo
             final_debate["relation_labels"] = by_page["debate"]
         for argument in final_arguments:
             argument["relation_labels"] = by_page[argument["id"]]
+        return errors
+    return {}
 
 
 def _write_partial_semantic_review(workspace, review, source, metadata_lock, content_lock,
@@ -3011,13 +3040,7 @@ def _write_partial_semantic_review(workspace, review, source, metadata_lock, con
     if not ready:
         return
     debate = copy.deepcopy(final_debate)
-    try:
-        _attach_contextual_relation_labels(review, source, metadata_lock, content_lock,
-                                           active_nodes, debate, ready)
-    except TranslationReviewError:
-        # Without a verified relation-label projection, do not claim exact
-        # semantic coverage. The usual correction path remains available.
-        return
+    # Labels were already checked once, against the source, by the finalizer.
     ids = {row["id"] for row in ready}
     value = {
         "schema": "wikidebia-en-semantic-working-projection-1.0",
@@ -3064,7 +3087,8 @@ def load_partial_semantic_review(project_root, debate_id, work_id):
 
 def _report_incomplete_pages(workspace, debate_id, work_id, arguments, blocked,
                              *, scope="individual_argument_checks_only",
-                             documentary_blockers=None, debate_error=None, report_only=False):
+                             documentary_blockers=None, debate_error=None,
+                             dependency_blockers=None, report_only=False):
     blocked_ids = {row["page_id"] for row in blocked}
     ready = [arg["id"] for arg in arguments if arg["id"] not in blocked_ids]
     report = {"schema": "wikidebia-en-translation-page-preflight-1",
@@ -3076,6 +3100,8 @@ def _report_incomplete_pages(workspace, debate_id, work_id, arguments, blocked,
         report["documentary_blockers"] = documentary_blockers
     if debate_error:
         report["debate_error"] = debate_error
+    if dependency_blockers:
+        report["dependency_blockers"] = dependency_blockers
     write_json(workspace / PAGE_PREFLIGHT_REPORT, report)
     if report_only:
         return report
@@ -3173,7 +3199,13 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str, *,
         })
     elif _documentary_pending_pages is None:
         diagnostic_path.unlink(missing_ok=True)
-    vocabulary, keyword_map = _validate_vocabulary(review.get("vocabulary"), vocabulary_fr.get("entries") or [])
+    dependency_blockers = []
+    french_entries = vocabulary_fr.get("entries") or []
+    try:
+        vocabulary, keyword_map = _validate_vocabulary(review.get("vocabulary"), french_entries)
+    except TranslationReviewError as exc:
+        dependency_blockers.append(str(exc))
+        vocabulary, keyword_map = _available_vocabulary(review.get("vocabulary"), french_entries)
     authoritative_debate_origin = _french_source_page_origin(metadata_lock.get("debate") or {}, content_lock.get("debate") or {})
     source_policy = content_lock.get("source_preservation_policy")
     if (review.get("debate") or {}).get("french") != {"metadata": metadata_lock.get("debate"), "content": content_lock.get("debate")}:
@@ -3187,10 +3219,7 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str, *,
             authoritative_source_preservation_policy=source_policy,
         )
     except TranslationReviewError as exc:
-        if not documentary_blockers and _documentary_pending_pages is None:
-            raise
-        # A defective reference in Debate must not prevent examination of
-        # the remaining arguments; report the debate defect separately.
+        # A local defect in Debate must not prevent examination of Arguments.
         debate_error = str(exc)
     items = review.get("arguments")
     if not isinstance(items, list):
@@ -3214,6 +3243,19 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str, *,
     final_arguments, blocked = _validate_argument_pages(
         items, keyword_map, by_source, fr_meta_by_id, fr_content_by_id,
         source_policy, published_context)
+    label_errors = _attach_contextual_relation_labels(
+        review, source, metadata_lock, content_lock, active_nodes, final_debate, final_arguments)
+    blocked_by_id = {row["page_id"]: row for row in blocked}
+    for owner, errors in label_errors.items():
+        if owner == "debate":
+            debate_error = "; ".join([value for value in (debate_error, *errors) if value])
+            final_debate = None
+        elif owner is None or owner not in translation_ids:
+            dependency_blockers.extend(errors)
+        elif owner not in blocked_by_id:
+            blocked.append({"page_id": owner, "error": "; ".join(errors), "citations": []})
+        else:
+            blocked_by_id[owner]["error"] += "; " + "; ".join(errors)
     preflight_path = workspace / PAGE_PREFLIGHT_REPORT
     if _documentary_pending_pages is not None:
         if not _documentary_pending_pages <= translation_ids:
@@ -3226,8 +3268,9 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str, *,
         return _report_incomplete_pages(
             workspace, debate_id, work_id, final_arguments, blocked,
             scope="individual_checks_waiting_documentary_receipts",
-            documentary_blockers=documentary_blockers, debate_error=debate_error, report_only=True)
-    if blocked or documentary_blockers:
+            documentary_blockers=documentary_blockers, debate_error=debate_error,
+             dependency_blockers=dependency_blockers, report_only=True)
+    if blocked or documentary_blockers or debate_error or dependency_blockers:
         # A source problem blocks its dependent pages, not examination of
         # the independent ones. The full registry must still pass before seal.
         _write_partial_semantic_review(workspace, review, source, metadata_lock, content_lock,
@@ -3236,7 +3279,8 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str, *,
             workspace, debate_id, work_id, final_arguments, blocked,
             scope=("individual_and_documentary_checks" if documentary_blockers
                    else "individual_argument_checks_only"),
-            documentary_blockers=documentary_blockers, debate_error=debate_error)
+            documentary_blockers=documentary_blockers, debate_error=debate_error,
+             dependency_blockers=dependency_blockers)
     # No extra success certificate or permanent dependency is created.
     preflight_path.unlink(missing_ok=True)
     has_published = any(c.get("translation_origin") == "published_translation"
@@ -3297,8 +3341,6 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str, *,
                 _report_incomplete_pages(workspace, debate_id, work_id, final_arguments, findings,
                                          scope="individual_and_quote_duplicate_checks")
             raise TranslationReviewError("Doublons exacts de citations anglaises : voir reports/en_quote_duplicate_audit.json")
-    _attach_contextual_relation_labels(review, source, metadata_lock, content_lock,
-                                       active_nodes, final_debate, final_arguments)
     canonical_titles = [row["canonical_title"].casefold() for row in final_arguments]
     reused_titles = [
         str((node.get("en") or {}).get("canonical_title") or "").casefold()
