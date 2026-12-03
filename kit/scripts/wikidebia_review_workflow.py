@@ -3871,7 +3871,7 @@ def import_review(
         return advanced
 
 
-def _progressive_workflow_request(project_root, state, confirmation=None, *,
+def _progressive_workflow_once(project_root, state, confirmation=None, *,
                                   verify_only=False, resume_only=False,
                                   authorize_remaining_lots=False):
     """Route the ordinary workflow command to an exact partial publication.
@@ -3882,7 +3882,7 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
     """
     from wikidebia_final_publication import (
         _historical_progressive_receipt, _pending_progressive_directory,
-        prepare_progressive_publication, publish_progressive_publication,
+        prepare_and_publish_progressive_publication, publish_progressive_publication,
     )
     work = state.get("work_id")
     phase = state.get("phase")
@@ -3916,11 +3916,7 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
     if confirmation is None:
         if verify_only:
             raise WorkflowError("La reprise en lecture seule exige un lot progressif déjà autorisé")
-        result = prepare_progressive_publication(project_root, debate, work)
-        if result.get("status") == "progressive_publication_prepared":
-            result = publish_progressive_publication(
-                project_root, debate, work, result["publication_copy"]["tree_sha256"],
-                _reuse_work_consent=True)
+        result = prepare_and_publish_progressive_publication(project_root, debate, work)
     else:
         matches = []
         directories = {path.parent for pattern in (
@@ -3949,6 +3945,68 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
             confirm_preflight_sha256=confirmation, verify_only=verify_only,
             **({"authorize_remaining_lots": True} if authorize_remaining_lots else {}))
     return {**state, "progressive_publication": result}
+
+
+def _progressive_workflow_request(project_root, state, confirmation=None, *,
+                                  verify_only=False, resume_only=False,
+                                  authorize_remaining_lots=False):
+    """Drain admissible progressive lots with the existing Work consent.
+
+    Each successful lot is durable before the next selection. A specific
+    confirmation still concerns that lot; a read-only request never advances.
+    No extra authorization or orchestration state is persisted.
+    """
+    from wikidebia_final_publication import _progressive_work_grant
+
+    result = _progressive_workflow_once(
+        project_root, state, confirmation, verify_only=verify_only,
+        resume_only=resume_only, authorize_remaining_lots=authorize_remaining_lots)
+    if verify_only or (confirmation is not None and not authorize_remaining_lots):
+        return result
+
+    work = state.get("work_id")
+    phase = state.get("phase")
+    if not work or phase not in _EN_PENDING_REVIEW_TYPES | {QUOTE_DOCUMENTARY_PHASE, "en_translation_finalize"}:
+        return result
+    try:
+        work = validate_work_id(str(work))
+        debate = validate_debate_id(state["debate_id"])
+    except (ValueError, RuntimeError):
+        return result
+    completed_statuses = {"progressive_published", "progressive_publication_already_published"}
+    if result is not None and result["progressive_publication"].get("status") not in completed_statuses:
+        return result
+    if not _progressive_work_grant(project_root, debate, work):
+        return result
+
+    # An ordinary resume can also start a fresh lot after an interruption
+    # between lots, without reopening the user's editorial review.
+    if result is None:
+        result = _progressive_workflow_once(project_root, state)
+        if result is None or result["progressive_publication"].get("status") == "no_progressive_publication_prepared":
+            return None
+
+    seen = set()
+    published = set()
+    while result is not None:
+        lot = result["progressive_publication"]
+        if lot.get("status") not in completed_statuses:
+            break
+        identity = lot.get("receipt_sha256") or lot.get("publication_receipt_sha256")
+        if not identity or identity in seen:
+            break
+        seen.add(identity)
+        published.update(lot.get("page_ids") or [])
+        following = _progressive_workflow_once(project_root, state)
+        if following is None:
+            break
+        result = following
+    if seen:
+        result = {**result, "progressive_publication_run": {
+            "completed_lots": len(seen), "page_ids": sorted(published),
+            "stop_status": result["progressive_publication"].get("status"),
+        }}
+    return result
 
 
 def publish_prepared_workflow(
@@ -4004,6 +4062,10 @@ def status_summary(project_root: Path, debate_id: str) -> dict[str, Any]:
 
 def _print_user_result(state: Mapping[str, Any]) -> None:
     progressive = state.get("progressive_publication") or {}
+    run = state.get("progressive_publication_run") or {}
+    if run.get("completed_lots"):
+        print(f"Publication progressive autonome : {run['completed_lots']} lots terminés, "
+              f"{len(run['page_ids'])} couples FR/EN distincts traités.")
     if progressive.get("status") == "progressive_publication_prepared":
         print(f"Lot progressif préparé : {len(progressive['page_ids'])} couples FR/EN, "
               f"{len(progressive.get('deferred_pages', []))} différés.")

@@ -554,8 +554,10 @@ def verify_public_visibility(
     declared_reuse: Mapping[str, Mapping[str, str]] | None = None,
     manifest_sha256: str = "",
     checkpoint_path: Path | None = None,
+    verify_html: bool = True,
 ) -> dict[str, Any]:
-    """Observe missing pages independently; preserve the dates of acquired proof."""
+    """Observe pages by anonymous API, optionally checking rendered HTML."""
+    verification_mode = "api_and_html" if verify_html else "api_only"
     # The independent post-write audit is resumable and not a prerequisite
     # for real writes. Keep the original retry policy for other callers such
     # as mandatory French revision checks.
@@ -566,6 +568,7 @@ def verify_public_visibility(
         "english_plan_sha256": english_plan.get("plan_sha256"),
         "french_plan_sha256": french_plan.get("plan_sha256"),
         "expected_pages_sha256": _sha_object({"english": english, "french": french}),
+        **({"verification_mode": "api_only"} if not verify_html else {}),
     }, {"en": {row["page_id"]: row["title"] for row in english},
         "fr": {key: row["title"] for key, row in french.items()}})
     debate = next(row for row in english if row["page_type"] == "debate")
@@ -574,6 +577,7 @@ def verify_public_visibility(
         "debate_id": debate_id, "work_id": work_id,
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "access": "independent_anonymous_https_no_bot_session",
+        "verification_mode": verification_mode,
         "english_plan_sha256": english_plan.get("plan_sha256"),
         "french_plan_sha256": french_plan.get("plan_sha256"),
         "manifest_sha256": manifest_sha256,
@@ -650,14 +654,15 @@ def verify_public_visibility(
         if row["expected_sha256"] and actual_sha not in hashes:
             record("english_page", row, "Contenu public différent du plan attesté", missing=True)
             continue
-        try:
-            client.html("en", title)
-        except PublicMissing as exc:
-            record("english_page", row, str(exc), missing=True)
-            continue
-        except (PublicVisibilityError, OSError) as exc:
-            record("english_page", row, str(exc), missing=False)
-            continue
+        if verify_html:
+            try:
+                client.html("en", title)
+            except PublicMissing as exc:
+                record("english_page", row, str(exc), missing=True)
+                continue
+            except (PublicVisibilityError, OSError) as exc:
+                record("english_page", row, str(exc), missing=False)
+                continue
         checkpoint.record("en", row, visible)
         en_verified.add(row["page_id"])
         report["english_pages_verified"] += 1
@@ -684,17 +689,18 @@ def verify_public_visibility(
         if target != _title(row["title"]):
             record("french_link", fr, "Cible interlangue absente ou différente : " + repr(target), missing=True)
             continue
-        try:
-            doc = client.html("fr", fr["title"])
-        except PublicMissing as exc:
-            record("french_link", fr, str(exc), missing=True)
-            continue
-        except (PublicVisibilityError, OSError) as exc:
-            record("french_link", fr, str(exc), missing=False)
-            continue
-        if not _html_links_to_english(doc, _public_url("fr", fr["title"]), row["title"]):
-            record("french_link", fr, "Lien vers la page anglaise absent du HTML public", missing=True)
-            continue
+        if verify_html:
+            try:
+                doc = client.html("fr", fr["title"])
+            except PublicMissing as exc:
+                record("french_link", fr, str(exc), missing=True)
+                continue
+            except (PublicVisibilityError, OSError) as exc:
+                record("french_link", fr, str(exc), missing=False)
+                continue
+            if not _html_links_to_english(doc, _public_url("fr", fr["title"]), row["title"]):
+                record("french_link", fr, "Lien vers la page anglaise absent du HTML public", missing=True)
+                continue
         checkpoint.record("fr", fr, observed)
         if row["page_id"] not in en_verified:
             record("french_link", fr, "Cible anglaise non vérifiée publiquement", missing=False)
@@ -751,6 +757,7 @@ def check_or_record(
     client: Any = None,
     report_filename: str = "public-visibility-report.json",
     fresh: bool = False,
+    verify_html: bool = True,
 ) -> dict[str, Any]:
     """Record the independent audit without rewriting a closed Work's proof."""
     if report_filename not in {"public-visibility-report.json", "public-visibility-recheck.json"}:
@@ -824,6 +831,8 @@ def check_or_record(
                 if (digest and digest == _sha_object({key: value for key, value in previous.items()
                                                      if key != "report_sha256"})
                         and previous.get("schema") == REPORT_SCHEMA
+                        and previous.get("verification_mode", "api_and_html")
+                            == ("api_and_html" if verify_html else "api_only")
                         and previous.get("debate_id") == debate_id and previous.get("work_id") == work_id
                         and previous.get("english_plan_sha256") == english_plan.get("plan_sha256")
                         and previous.get("french_plan_sha256") == french_plan.get("plan_sha256")
@@ -839,7 +848,7 @@ def check_or_record(
     report = verify_public_visibility(
         debate_id, work_id, english_plan, french_plan, late_reuse=late_reuse,
         manifest_sha256=manifest_sha256, client=client, declared_reuse=declared_reuse,
-        checkpoint_path=checkpoint,
+        checkpoint_path=checkpoint, verify_html=verify_html,
     )
     write_json(report_path, report)
     return report
