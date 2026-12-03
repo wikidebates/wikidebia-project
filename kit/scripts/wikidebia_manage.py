@@ -2906,10 +2906,10 @@ def build_parser() -> argparse.ArgumentParser:
     review_import_parser.add_argument("--authorize-historical-changes", action="store_true", help="Autoriser uniquement les deltas d’introduction/résumés historiques explicitement déclarés dans le ZIP de revue sélectionné")
 
     workflow_publish_parser = sub.add_parser(
-        "workflow-publish", help="Confirmer une première publication ou reprendre une publication déjà autorisée"
+        "workflow-publish", help="Préparer un lot progressif, confirmer un plan ou reprendre une publication autorisée"
     )
     workflow_publish_parser.add_argument("debate_id")
-    workflow_publish_parser.add_argument("--confirm-preflight-sha256", help="Obligatoire uniquement pour la première autorisation")
+    workflow_publish_parser.add_argument("--confirm-preflight-sha256", help="Confirmer le préflight préparé ; omettre pour une reprise ou la préparation d'un lot progressif")
     workflow_publish_parser.add_argument("--verify-only", action="store_true", help="Reprendre la vérification publique sans écriture wiki")
 
     workflow_status_parser = sub.add_parser(

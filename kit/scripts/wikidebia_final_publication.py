@@ -1203,7 +1203,8 @@ def _assert_progressive_authorized_plan(project_root, root, config_path, plan, l
 
 def publish_progressive_publication(project_root: Path, debate_id: str, work_id: str,
                                     batch_tree_sha256: str, *,
-                                    confirm_preflight_sha256: str | None = None) -> dict[str, Any]:
+                                    confirm_preflight_sha256: str | None = None,
+                                    verify_only: bool = False) -> dict[str, Any]:
     """Execute one prepared lot through the existing paired writers.
 
     This internal entry point does not install the projection or close the
@@ -1226,6 +1227,13 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
             project_root, root, state_dir)
         if confirm_preflight_sha256 is not None and confirm_preflight_sha256 != preflight["preflight_sha256"]:
             raise FinalPublicationError("Confirmation différente du préflight progressif")
+        if verify_only:
+            if authorization is None:
+                raise FinalPublicationError("La reprise en lecture seule exige un lot progressif autorisé")
+            # Enforce the no-write mode inside the same lock as the ordinary
+            # writer. Both actual write receipts must already be present.
+            _progressive_write_receipt(state_dir, plans, "en")
+            _progressive_write_receipt(state_dir, plans, "fr")
         if authorization is None:
             if not confirm_preflight_sha256:
                 raise FinalPublicationError("Confirmation du préflight obligatoire avant première publication progressive")
