@@ -1937,6 +1937,42 @@ class GenericPublisher:
             note=note,
         )
 
+    def _verify_progressive_plan_inputs(self, plan, current_fingerprints):
+        """A compatible producer upgrade is not a change to the authorized edits.
+
+        Keep the original plan and checkpoint identity. Only the three known
+        implementation fingerprints may differ. Recompute the exact intended
+        bytes, titles and selection with the current writer before execution;
+        the ordinary paired authorization and local/write-time checks still
+        apply. Never reinterpret the scope of an approved lot.
+        """
+        previous = plan.get("package_fingerprints")
+        provenance = {"validator_fingerprint", "kit_script_sha256", "title_structure_rules_sha256"}
+        stable = {"manifest_sha256", "selected_sources_fingerprint", "config_sha256"}
+        if (not isinstance(previous, dict) or set(previous) != stable | provenance
+                or set(current_fingerprints) != stable | provenance
+                or any(previous[key] != current_fingerprints[key] for key in stable)):
+            raise PublicationError("Corpus ou configuration du lot progressif modifié depuis le plan")
+        rows = {(row["language"], row["page_id"]): row for row in self._selected_pages()}
+        actions = plan.get("actions") or []
+        if (len(actions) != len(rows)
+                or {(action["language"], action["page_id"]) for action in actions} != set(rows)
+                or not actions or actions[0].get("page_type") != "debate"):
+            raise PublicationError("Sélection du lot progressif différente depuis la mise à jour")
+        for action in actions:
+            row = rows[(action["language"], action["page_id"])]
+            if (action["language"] != "en" or action.get("kind") != "full_page"
+                    or action.get("operation_id") != self.operation["id"]
+                    or action.get("operation") not in {"create", "update", "skip"}
+                    or action.get("parameter") is not None
+                    or action.get("page_type") != row.get("page_type")
+                    or action.get("title") != self._remote_title(row)
+                    or action.get("source_path") != str(self._source_path(row).relative_to(self.root))):
+                raise PublicationError("Action progressive différente depuis la mise à jour")
+            desired, _ = self._desired_text(action, "")
+            if sha_text(desired) != action.get("desired_sha256"):
+                raise PublicationError("Contenu progressif différent depuis la mise à jour : " + action["title"])
+
     def _verify_plan(self, plan: dict[str, Any], confirmation: str) -> None:
         self._progressive_execution_actions = {}
         if ((plan.get("publication_scope") or {}).get("kind") == "progressive_local_projection"
@@ -1954,8 +1990,11 @@ class GenericPublisher:
             raise PublicationError("Plan rattaché à un autre débat")
         if plan.get("operation_id") != self.operation.get("id"):
             raise PublicationError("Plan rattaché à une autre opération")
-        if plan.get("package_fingerprints") != self._package_fingerprints():
-            raise PublicationError("Corpus, configuration, validateur ou kit modifié depuis le plan")
+        current_fingerprints = self._package_fingerprints()
+        if plan.get("package_fingerprints") != current_fingerprints:
+            if getattr(self, "_progressive_report", None) is None:
+                raise PublicationError("Corpus, configuration, validateur ou kit modifié depuis le plan")
+            self._verify_progressive_plan_inputs(plan, current_fingerprints)
         if plan.get("change_tags") != self.tags:
             raise PublicationError("Balises divergentes du plan")
         if plan.get("translation_change_tag") != self.translation_tag:
