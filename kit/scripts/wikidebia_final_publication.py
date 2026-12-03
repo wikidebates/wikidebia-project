@@ -1299,7 +1299,7 @@ def _covered_by_progressive_work_grant(plans):
     approvals = (plans.get("en_config", {}).get("operation") or {}).get("approved_existing_updates") or {}
     return all(row["operation"] in {"create", "skip"}
                or (row["operation"] == "update"
-                   and (approvals.get(row["page_id"]) or {}).get("decision") == "same_work_deferred_quote_completion")
+                   and (approvals.get(row.get("page_id")) or {}).get("decision") == "same_work_deferred_quote_completion")
                for row in plans["en_plan"]["actions"])
 
 
