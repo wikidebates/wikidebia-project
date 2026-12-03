@@ -3988,23 +3988,36 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
 
     seen = set()
     published = set()
+    last_completed = None
+    stop_status = None
     while result is not None:
         lot = result["progressive_publication"]
-        if lot.get("status") not in completed_statuses:
+        stop_status = lot.get("status")
+        if stop_status not in completed_statuses:
             break
         identity = lot.get("receipt_sha256") or lot.get("publication_receipt_sha256")
-        if not identity or identity in seen:
+        page_ids = set(lot.get("page_ids") or [])
+        if not identity or identity in seen or not (page_ids - published):
+            stop_status = "no_progress"
             break
         seen.add(identity)
-        published.update(lot.get("page_ids") or [])
+        published.update(page_ids)
+        last_completed = result
         following = _progressive_workflow_once(project_root, state)
         if following is None:
+            stop_status = "no_more_work"
             break
         result = following
     if seen:
+        terminal = result["progressive_publication"]
+        # Keep the existing single-lot result contract for callers resuming
+        # a successful write. A pending confirmation still takes precedence.
+        if stop_status in {"no_progressive_publication_prepared", "no_progress", "no_more_work"}:
+            result = last_completed
         result = {**result, "progressive_publication_run": {
             "completed_lots": len(seen), "page_ids": sorted(published),
-            "stop_status": result["progressive_publication"].get("status"),
+            "stop_status": stop_status,
+            "deferred_pages": terminal.get("deferred_pages", []),
         }}
     return result
 
@@ -4066,6 +4079,8 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
     if run.get("completed_lots"):
         print(f"Publication progressive autonome : {run['completed_lots']} lots terminés, "
               f"{len(run['page_ids'])} couples FR/EN distincts traités.")
+        if run.get("deferred_pages"):
+            print(f"{len(run['deferred_pages'])} pages différées ; les écritures acquises sont conservées.")
     if progressive.get("status") == "progressive_publication_prepared":
         print(f"Lot progressif préparé : {len(progressive['page_ids'])} couples FR/EN, "
               f"{len(progressive.get('deferred_pages', []))} différés.")
@@ -4073,7 +4088,8 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
         print(f"./wikidebia workflow-publish {state.get('debate_id')} --confirm-preflight-sha256 "
               f"{progressive['preflight_sha256']}")
     elif progressive.get("status") in {"progressive_published", "progressive_publication_already_published"}:
-        print(f"Lot progressif publié : {len(progressive['page_ids'])} couples FR/EN.")
+        if not run.get("completed_lots"):
+            print(f"Lot progressif publié : {len(progressive['page_ids'])} couples FR/EN.")
         print("Les arguments précédemment publiés et la revue en cours sont conservés.")
     elif progressive.get("status") == "no_progressive_publication_prepared":
         print("Aucun nouveau lot publiable : "

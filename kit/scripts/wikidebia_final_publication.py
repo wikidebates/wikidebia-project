@@ -1569,11 +1569,16 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
                     comparable.append(row)
                 if len(new_rows) != len(old_rows) or comparable != old_rows:
                     raise FinalPublicationError("Les pages approuvées ont changé : préparer le lot concerné")
-            fresh = _observe_preflight(project_root, plans, defer_english_argument_conflicts=True)
-            conflicts = _revalidation_argument_conflicts(preflight, fresh, plans)
-            if conflicts:
-                fresh["deferred_english_page_ids"] = conflicts
-                fresh["preflight_sha256"] = _canonical(fresh, "preflight_sha256")
+            # The preparation under this very lock already observed the
+            # remote targets. The writers retain their write-time revision
+            # checks; do not pretend a second preflight was performed.
+            fresh = None
+            if _prepared_under_lock is None:
+                fresh = _observe_preflight(project_root, plans, defer_english_argument_conflicts=True)
+                conflicts = _revalidation_argument_conflicts(preflight, fresh, plans)
+                if conflicts:
+                    fresh["deferred_english_page_ids"] = conflicts
+                    fresh["preflight_sha256"] = _canonical(fresh, "preflight_sha256")
             authorization = _authorization(
                 state_dir, baseline, preflight, revalidation=fresh,
                 **({"authorize_remaining_progressive_lots": True} if authorize_remaining_lots else {}),
@@ -1633,6 +1638,7 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
                    "english_receipt_sha256": en_receipt["receipt_sha256"],
                    "french_receipt_sha256": fr_receipt["receipt_sha256"],
                    "public_visibility_status": public["status"],
+                   "public_visibility_mode": public.get("verification_mode", "api_only"),
                    "public_visibility_report_sha256": public["report_sha256"],
                    "remote_write_performed": bool(en_receipt["counts"].get("created", 0)
                        or en_receipt["counts"].get("updated", 0) or fr_receipt["counts"].get("updated", 0)

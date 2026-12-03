@@ -1,5 +1,5 @@
 """Autonomous progressive publication uses existing Work consent and one local preparation."""
-from pathlib import Path
+import importlib
 
 import wikidebia_final_publication as final
 import wikidebia_review_workflow as workflow
@@ -18,7 +18,9 @@ def test_drain_progressive_lots_until_no_more_ready(monkeypatch, tmp_path):
                         lambda root, state, *a, **k: {**state, "progressive_publication": next(outcomes)})
     monkeypatch.setattr(final, "_progressive_work_grant", lambda *a: {"existing": True})
     result = workflow._progressive_workflow_request(tmp_path, STATE)
-    assert result["progressive_publication"]["status"] == "no_progressive_publication_prepared"
+    assert result["progressive_publication"]["status"] == "progressive_published"
+    assert result["progressive_publication"]["receipt_sha256"] == "b"
+    assert result["progressive_publication_run"]["stop_status"] == "no_progressive_publication_prepared"
     assert result["progressive_publication_run"]["completed_lots"] == 2
     assert result["progressive_publication_run"]["page_ids"] == ["A0001", "A0002", "demo"]
 
@@ -67,7 +69,9 @@ def test_immediate_preparation_and_publication_share_one_lock(monkeypatch, tmp_p
         assert kwargs["_prepared_under_lock"] is prepared
         assert kwargs["_reuse_work_consent"] is True
         return {"status": "progressive_published"}
-    monkeypatch.setattr(workflow, "_final_publication_lock", lock)
+    # The complete test suite can reload this module through another
+    # fixture. Patch the exact instance imported by the publication helper.
+    monkeypatch.setattr(importlib.import_module("wikidebia_review_workflow"), "_final_publication_lock", lock)
     monkeypatch.setattr(final, "_prepare_progressive_publication_locked", prepare)
     monkeypatch.setattr(final, "publish_progressive_publication", publish)
     assert final.prepare_and_publish_progressive_publication(
