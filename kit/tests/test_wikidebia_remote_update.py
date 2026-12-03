@@ -2047,6 +2047,50 @@ def _independent_fr_link_fixture(tmp_path):
     return config, path, adapter, planned, old_pages
 
 
+def test_scoped_interlanguage_plan_keeps_untouched_attested_pages(tmp_path):
+    config, path, adapter, _, _ = _independent_fr_link_fixture(tmp_path)
+    state_path = tmp_path / ".state/published/demo/fr/latest.json"
+    initial = json.loads(state_path.read_text(encoding="utf-8"))
+    before = {row["page_id"]: row for row in initial["pages"]}
+    # A different human revision outside the scope must neither block the
+    # selected link nor be described as having been reverified.
+    adapter.pages[("fr", "Titre 1")] = (27, argument("Modification humaine"))
+    config["interlanguage_page_ids"] = ["A2"]
+    path.write_text(json.dumps(config), encoding="utf-8")
+    adapter.events.clear()
+    planned = module.RemoteUpdatePlanner(config, adapter, path).build_plan(mode="no_delete")
+    assert [row["page_id"] for row in planned["operations"]["update"]] == ["A2"]
+    assert [event for event in adapter.events if event[0] == "read_pages"] == [
+        ("read_pages", "fr", ("Titre 2",))]
+    executor = module.PlanExecutor(config, adapter, path)
+    # A valid hash is insufficient to expand the signed selector.
+    import copy
+    expanded = copy.deepcopy(planned)
+    expanded["operations"]["update"].append(dict(expanded["operations"]["update"][0], page_id="A1"))
+    expanded.pop("plan_sha256")
+    expanded["plan_sha256"] = module.sha_object(expanded)
+    with pytest.raises(module.PlanConflict, match="périmètre exact"):
+        executor.verify_plan(expanded, expanded["plan_sha256"])
+    receipt = executor.execute(planned, planned["plan_sha256"])
+    assert [row["page_id"] for row in receipt["results"]] == ["A2"]
+    assert adapter.write_count == 1
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    after = {row["page_id"]: row for row in state["pages"]}
+    assert after["A1"] == before["A1"] and after["A3"] == before["A3"]
+    assert after["A2"]["revision_id"] != before["A2"]["revision_id"]
+    assert state["carried_forward"] == {
+        "source_state_sha256": initial["state_sha256"], "page_ids": ["A1", "A3"]}
+    assert (tmp_path / state["receipt_path"]).is_file()
+    assert [event for event in adapter.events if event[0] == "write"][0][2] == "Titre 2"
+    assert executor.resume_latest_receipt(planned, planned["plan_sha256"],
+                                          expected_execution_mode="full_update") == receipt
+    assert adapter.write_count == 1
+    for invalid in ([], ["A2", "A2"], ["not-in-manifest"]):
+        config["interlanguage_page_ids"] = invalid
+        with pytest.raises(module.UpdateError, match="Périmètre interlangue"):
+            module.RemoteUpdatePlanner(config, adapter, path)
+
+
 @pytest.mark.parametrize("failure", ["changed", "missing", "protected"])
 def test_fr_interlanguage_local_conflict_preserves_other_links_and_resumes(tmp_path, failure):
     config, path, adapter, plan, old = _independent_fr_link_fixture(tmp_path)

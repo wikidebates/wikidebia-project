@@ -1826,6 +1826,51 @@ def english_translation_creation_summary(manifest: dict[str, Any], page_id: str,
     return f"Translation of the French page: [[:fr:{title}|{title}]]"
 
 
+def _interlanguage_page_scope(config, manifest, languages):
+    """Exact optional scope for an existing French interlanguage transaction.
+
+    The ordinary full-corpus validation and paired publication rules still
+    apply. This selector only narrows remote reads, signed actions and state
+    attestation; it is not an authorization or a partial-corpus release gate.
+    """
+    if "interlanguage_page_ids" not in config:
+        return None
+    ids = config["interlanguage_page_ids"]
+    if (config.get("interlanguage_only") is not True or tuple(languages) != ("fr",)
+            or not isinstance(ids, list) or not ids
+            or any(not isinstance(pid, str) or not pid or pid.strip() != pid for pid in ids)
+            or len(ids) != len(set(ids))):
+        raise UpdateError("Périmètre interlangue français invalide")
+    if (manifest.get("translation_status") or {}).get("en") not in {"ready", "published"}:
+        raise UpdateError("Périmètre interlangue réservé aux traductions validées")
+    for language in ("fr", "en"):
+        declared = [str(row.get("page_id") or "") for row in manifest.get("pages") or []
+                    if row.get("language") == language and str(row.get("page_id") or "") in ids]
+        if len(declared) != len(ids) or set(declared) != set(ids):
+            raise UpdateError("Périmètre interlangue non couvert par les deux langues")
+    return frozenset(ids)
+
+
+def _scoped_interlanguage_previous_state(path, debate_id):
+    """Retain the already attested rows outside the exact execution scope."""
+    if path.is_symlink() or not path.is_file():
+        raise UpdateError("État français antérieur requis pour conserver les pages hors périmètre")
+    state = load_json(path)
+    body = dict(state)
+    claimed = body.pop("state_sha256", None)
+    if (not claimed or sha_object(body) != claimed
+            or state.get("debate_id") != debate_id or state.get("language") != "fr"
+            or not isinstance(state.get("pages"), list)):
+        raise UpdateError("État français antérieur divergent")
+    ids = set()
+    for row in state["pages"]:
+        if (not isinstance(row, dict) or not isinstance(row.get("page_id"), str)
+                or not row["page_id"] or row["page_id"] in ids):
+            raise UpdateError("Inventaire français antérieur invalide")
+        ids.add(row["page_id"])
+    return state
+
+
 class RemoteUpdatePlanner:
     def __init__(self, config: dict[str, Any], adapter: Any, config_path: Path) -> None:
         self.config = config
@@ -1855,6 +1900,11 @@ class RemoteUpdatePlanner:
         # Used only during read-only plan construction, never by PlanExecutor.
         self._planning_snapshot: dict[str, tuple[bool, int | None, str]] | None = None
         self._validate_config()
+        self.interlanguage_scope = _interlanguage_page_scope(config, self.manifest, self.languages)
+        if self.interlanguage_scope is not None:
+            _scoped_interlanguage_previous_state(
+                self._resolve(config.get("published_state_dir") or ".state/published")
+                / self.debate_id / "fr/latest.json", self.debate_id)
         inventory_root = self.config.get("state_inventory_root")
         resolved_inventory_root = self._resolve(inventory_root) if inventory_root else None
         self.state, self.state_source = StateResolver(
@@ -2040,6 +2090,8 @@ class RemoteUpdatePlanner:
             pid = str(row.get("page_id") or "")
             if not pid:
                 raise UpdateError("page_id absent dans le nouveau manifeste")
+            if self.interlanguage_scope is not None and pid not in self.interlanguage_scope:
+                continue
             key = page_key(language, pid)
             if key in result:
                 raise UpdateError(f"Page dupliquée : {language}/{pid}")
@@ -2081,6 +2133,7 @@ class RemoteUpdatePlanner:
             (str(row["language"]), str(row["page_id"]))
             for row in self.publication_url_replacements
             if str(row["language"]) in self.languages
+            and (self.interlanguage_scope is None or str(row["page_id"]) in self.interlanguage_scope)
         } - selected)
         if missing:
             raise UpdateError("Substitution d’URL sans page sélectionnée : " + ", ".join(f"{lang}/{pid}" for lang, pid in missing))
@@ -2803,7 +2856,9 @@ class RemoteUpdatePlanner:
         *,
         include_retirements: bool = True,
     ) -> None:
-        old = {key: value for key, value in self.state.items() if key[0] == language}
+        old = {key: value for key, value in self.state.items()
+               if key[0] == language
+               and (self.interlanguage_scope is None or key[1] in self.interlanguage_scope)}
         new = {key: value for key, value in self.new_pages.items() if key[0] == language}
         handled_old: set[tuple[str, str]] = set()
         titles = sorted({
@@ -3318,6 +3373,7 @@ class PlanExecutor:
         self.debate_id = str(config["debate_id"])
         self.languages = tuple(config.get("languages") or ("fr", "en"))
         self.interlanguage_only = config.get("interlanguage_only") is True
+        self.interlanguage_scope = _interlanguage_page_scope(config, self.manifest, self.languages)
         self.adapter = adapter if hasattr(adapter, "user_rights") else UpdateAdapter(adapter)
         self.logs_dir = self._resolve(config.get("logs_dir") or "logs")
         self.state_dir = self._resolve(config.get("published_state_dir") or ".state/published")
@@ -3349,6 +3405,18 @@ class PlanExecutor:
             if plan.get(field) != expected:
                 raise PlanConflict(f"Plan divergent : {field}")
         operations = plan.get("operations") or {}
+        if self.interlanguage_scope is not None:
+            selected = [row for name in ("update", "skip") for row in operations.get(name) or []]
+            if (any(rows for name, rows in operations.items() if name not in {"update", "skip"})
+                    or len(selected) != len(self.interlanguage_scope)
+                    or {row.get("page_id") for row in selected} != self.interlanguage_scope
+                    or any(row.get("language") != "fr" for row in selected)
+                    or any(row.get("edit_summary_policy") != "french_interlanguage_addition"
+                           or "only_interlanguage_addition" not in (row.get("preconditions") or [])
+                           for row in operations.get("update") or [])):
+                raise PlanConflict("Plan interlangue hors du périmètre exact autorisé")
+            _scoped_interlanguage_previous_state(
+                self.state_dir / self.debate_id / "fr/latest.json", self.debate_id)
         # An update plan is not a two-wiki translation transaction.  Refuse
         # even historically signed EN mutations before acquiring locks or
         # contacting MediaWiki; final publication uses GenericPublisher instead.
@@ -4593,7 +4661,8 @@ class PlanExecutor:
             "debate_id": self.debate_id,
             "corpus_version": plan.get("corpus_version"),
             "plan_sha256": plan["plan_sha256"],
-            "executed_at": utc_now(),
+            "executed_at": (dt.datetime.now(dt.timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+                            if self.interlanguage_scope is not None else utc_now()),
             "execution_mode": mode,
             "status": "no_changes" if mode == "no_changes" else "executed",
             "results": results,
@@ -4807,18 +4876,33 @@ class PlanExecutor:
                             "status": "pending_delete",
                         })
 
+                carried = None
+                if self.interlanguage_scope is not None:
+                    # Only the selected rows were observed in this execution.
+                    # Retain exact earlier rows, never report them as newly checked.
+                    prior = _scoped_interlanguage_previous_state(
+                        self.state_dir / self.debate_id / language / "latest.json", self.debate_id)
+                    untouched = [row for row in prior["pages"] if row["page_id"] not in active_ids]
+                    pages.extend(untouched)
+                    carried = {"source_state_sha256": prior["state_sha256"],
+                               "page_ids": sorted(row["page_id"] for row in untouched)}
                 state: dict[str, Any] = {
                     "state_version": STATE_VERSION,
                     "debate_id": self.debate_id,
                     "language": language,
                     "corpus_version": plan.get("corpus_version"),
-                    "publication_date": utc_now(),
+                    "publication_date": (dt.datetime.now(dt.timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+                                         if carried is not None else utc_now()),
                     "source_manifest_sha256": sha_file(self.corpus_root / "manifest.json"),
                     "plan_sha256": plan["plan_sha256"],
-                    "receipt_path": portable(self.receipts_dir / self.debate_id / "latest.json", self.project_root),
+                    "receipt_path": portable(self.receipts_dir / self.debate_id /
+                        ((receipt["executed_at"].replace(":", "").replace("-", "") + ".json")
+                         if carried is not None else "latest.json"), self.project_root),
                     "receipt_sha256": receipt["receipt_sha256"],
                     "pages": sorted(pages, key=lambda row: (row["page_type"], row["page_id"])),
                 }
+                if carried is not None:
+                    state["carried_forward"] = carried
                 state["state_sha256"] = sha_object(state)
                 directory = self.state_dir / self.debate_id / language
                 write_json(directory / "latest.json", state)
