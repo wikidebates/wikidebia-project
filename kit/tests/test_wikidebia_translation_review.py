@@ -67,8 +67,10 @@ def test_new_pages_do_not_require_contextual_relation_labels():
     assert translation._requires_relation_label_review(metadata_lock, content_lock) is False
 
 
-def make_french_locked(tmp_path: Path, *, distinct_fourth_quote: bool = True) -> tuple[Path, Path, str]:
-    project, workspace, work_id = make_metadata_applied(tmp_path, distinct_fourth_quote=distinct_fourth_quote)
+def make_french_locked(tmp_path: Path, *, distinct_fourth_quote: bool = True,
+                       fourth_without_quote: bool = False) -> tuple[Path, Path, str]:
+    project, workspace, work_id = make_metadata_applied(tmp_path, distinct_fourth_quote=distinct_fourth_quote,
+                                                       fourth_without_quote=fourth_without_quote)
     content.prepare_review(project, "debat_test", work_id)
     complete_content_review(workspace)
     sealed = content.finalize_review(project, "debat_test", work_id)

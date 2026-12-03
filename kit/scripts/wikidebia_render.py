@@ -996,7 +996,54 @@ def _render_argument(
     return _template("Argument", params) + "\n"
 
 
-def preview_progressive_english_pages(project_root: Path, debate_id: str, work_id: str) -> dict[str, Any]:
+def _progressive_quote_preflight(workspace, source, draft, arguments, page_ids):
+    """Run the ordinary literal-quote audit on the available reviewed scope.
+
+    Only actual candidate pages are reported as eligible. A missing index
+    affects pages with quotations, not pages without them. The unfinished
+    population is not represented as a complete corpus.
+    """
+    from wikidebia_quote_index_contract import final_audit, QuoteIndexError
+    from wikidebia_quote_index_stage import stored_index, latest_selected_sha, check_available_index
+    from wikidebia_translation_review import _duplicate_page_findings
+
+    quote_pages = {row["id"] for row in arguments if row.get("citations")}
+    candidate_quotes = quote_pages & set(page_ids)
+    blockers = {}
+    index_sha, audit_status = None, "no_candidate_quotations"
+    if candidate_quotes:
+        try:
+            index_sha = latest_selected_sha(workspace, draft.get("quote_public_index_sha256"),
+                                            allow_pending=True)
+            if index_sha is None:
+                raise QuoteIndexError("missing_public_quote_index")
+            index = stored_index(workspace, index_sha)
+            check_available_index(workspace, index, index_sha)
+            raw = (source / "data/fr_content_lock.json").read_bytes()
+            audit = final_audit(arguments, index, index_sha, hashlib.sha256(raw).hexdigest(),
+                                require_fresh=False, source_lock_raw=raw)
+            audit_status = audit["status"]
+            for row in _duplicate_page_findings(arguments, audit):
+                if row["page_id"] in candidate_quotes:
+                    blockers[row["page_id"]] = {"page_id": row["page_id"],
+                        "reason": "exact_quote_duplicate", "citations": row["citations"]}
+        except (ValueError, RuntimeError, OSError, KeyError, TypeError, AttributeError) as exc:
+            audit_status = "index_or_audit_unavailable"
+            reason = str(exc) if isinstance(exc, QuoteIndexError) else type(exc).__name__
+            blockers = {pid: {"page_id": pid, "reason": "quote_audit_unavailable", "detail": reason}
+                        for pid in sorted(candidate_quotes)}
+    checked = [pid for pid in page_ids if pid not in blockers]
+    portable = sorted(row["id"] for row in arguments if row["id"] in checked and any(
+        isinstance(c.get("published_quote_evidence"), dict)
+        and "documentary_proof" in c["published_quote_evidence"] for c in row.get("citations") or []))
+    return {"status": audit_status, "index_sha256": index_sha,
+            "quote_checked_page_ids": checked, "deferred_pages": list(blockers.values()),
+            "portable_registry_recheck_page_ids": portable,
+            "complete_corpus_checked": False, "publication_authorized": False}
+
+
+def preview_progressive_english_pages(project_root: Path, debate_id: str, work_id: str,
+                                      *, _include_page_text: bool = False) -> dict[str, Any]:
     """Render exact local candidates in memory, never a release or a write authorization.
 
     A relation needs a validated destination title, not a fully translated
@@ -1155,17 +1202,84 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
             deferred.append({"page_id": pid, "reasons": ["local_render_blocked"],
                              "missing_linked_titles": [], "detail": str(exc)})
             continue
-        pages.append({"page_id": pid, "title": titles[pid][0],
-                      "linked_page_ids": sorted(dependencies[pid]),
-                      "render_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
-                      "citation_count": len(row.get("citations") or [])})
+        page = {"page_id": pid, "title": titles[pid][0],
+                "linked_page_ids": sorted(dependencies[pid]),
+                "render_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                "citation_count": len(row.get("citations") or [])}
+        if _include_page_text:
+            page["rendered_text"] = text
+        pages.append(page)
     page_ids = [row["page_id"] for row in pages]
-    return {"status": "local_preview", "publication_authorized": False,
-            "remote_checks_performed": False, "finalization_required": True,
-            "renderable_pages": pages, "deferred_pages": deferred,
-            "reused_english_page_ids": sorted(reused),
-            "first_batch_page_ids": page_ids if "debate" in page_ids else [],
-            "debate_first_blocked": "debate" not in page_ids}
+    quote_preflight = _progressive_quote_preflight(
+        workspace, source, draft,
+        [row for row in final["arguments"] if row["id"] in known_titles], page_ids)
+    checked = quote_preflight["quote_checked_page_ids"]
+    result = {"status": "local_preview", "publication_authorized": False,
+              "remote_checks_performed": False, "finalization_required": True,
+              "renderable_pages": pages, "deferred_pages": deferred,
+              "reused_english_page_ids": sorted(reused),
+              "first_batch_page_ids": page_ids if "debate" in page_ids else [],
+              "debate_first_blocked": "debate" not in page_ids,
+              "quote_preflight": quote_preflight,
+              "first_quote_checked_batch_page_ids": checked if "debate" in checked else []}
+    if _include_page_text:
+        result["_working_review"] = review
+        result["_semantic_ledger"] = ledger
+    return result
+
+
+def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_id: str) -> dict[str, Any]:
+    """Assemble exact candidate bytes and independently verify their passes.
+
+    No filesystem publication package, new attestation or remote write is
+    created. Final wikicode validation and the ordinary paired authorization
+    still belong to the publication path.
+    """
+    import subprocess
+    import sys
+    from wikidebia_translation_review import semantic_page_hashes
+
+    preview = preview_progressive_english_pages(project_root, debate_id, work_id,
+                                                _include_page_text=True)
+    review = preview.pop("_working_review")
+    ledger = preview.pop("_semantic_ledger")
+    ids = preview["first_quote_checked_batch_page_ids"]
+    if ids:
+        validator_src = (project_root / "validator" / "src").resolve()
+        if not (validator_src / "wikidebia_validator" / "editorial.py").is_file():
+            raise RenderError("Validateur indépendant local absent")
+        python = project_root / ".venv" / "bin" / "python"
+        if not python.is_file():
+            python = Path(sys.executable)
+        # Import only the exact installed validator, independently of the kit.
+        code = ("import json,sys; sys.path.insert(0,sys.argv[1]); "
+                "from wikidebia_validator.editorial import verify_partial_semantic_scope; "
+                "data=json.load(sys.stdin); "
+                "print(json.dumps(verify_partial_semantic_scope(data['receipt'], "
+                "data['review'], data['page_ids'])))")
+        completed = subprocess.run(
+            [str(python), "-I", "-B", "-c", code, str(validator_src)],
+            input=json.dumps({"receipt": ledger, "review": review, "page_ids": ids},
+                             ensure_ascii=False), text=True, capture_output=True, check=False)
+        if completed.returncode:
+            raise RenderError("Convergence du lot refusée par le validateur indépendant")
+        try:
+            independent = json.loads(completed.stdout)
+        except ValueError as exc:
+            raise RenderError("Réponse du validateur indépendant illisible") from exc
+        hashes = semantic_page_hashes(review)
+        if independent != {pid: hashes[pid] for pid in ids}:
+            raise RenderError("Périmètre sémantique divergent du validateur indépendant")
+    else:
+        independent = {}
+    by_id = {row["page_id"]: row for row in preview["renderable_pages"]}
+    return {"status": "local_batch_prepared" if ids else "no_local_batch",
+            "debate_id": debate_id, "work_id": work_id,
+            "pages": [{**by_id[pid], "semantic_sha256": independent[pid]} for pid in ids],
+            "quote_preflight": preview["quote_preflight"],
+            "independent_semantic_check": bool(ids), "full_wikicode_validation": False,
+            "publication_authorized": False, "remote_checks_performed": False,
+            "finalization_required": True}
 
 
 def _wiki_record() -> dict[str, Any]:
