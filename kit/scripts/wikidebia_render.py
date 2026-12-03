@@ -1100,10 +1100,20 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
     _, by_source, _ = _partition_documentary_sources(
         load_json(workspace / "data/sources_en_working.json", "sources anglaises"),
         debate_id, {str(row["id"]) for row in french_sources})
+    # The common case merges the registry only once, not once per page.
+    # Fall back to the same merge for a page's own sources on a real conflict.
+    try:
+        merged, shared_remap = _merge_translated_sources_with_existing(
+            french_sources, list(by_source.values()))
+        shared_sources = {str(item["id"]): item for item in merged}
+    except TranslationReviewError:
+        shared_sources, shared_remap = None, None
+    known_titles = set(titles)
+    available_source_ids = set(by_source)
     pages, deferred = [], []
     for pid in ["debate", *sorted(drafts)]:
         row = ready.get(pid)
-        missing = sorted(dependencies[pid] - set(titles))
+        missing = sorted(dependencies[pid] - known_titles)
         reasons = []
         if row is None:
             reasons.append("local_review_incomplete")
@@ -1121,9 +1131,14 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
             # without letting an unrelated source prevent this local preview.
             fields = row["documentation"] if pid == "debate" else row["sources"]
             ids = {sid for values in fields.values() for sid in values}
-            merged, remap = _merge_translated_sources_with_existing(
-                french_sources, [by_source[sid] for sid in sorted(ids)])
-            source_by_id = {str(item["id"]): item for item in merged}
+            if not ids <= available_source_ids:
+                raise TranslationReviewError("Source anglaise du rendu local indisponible")
+            if shared_sources is None:
+                merged, remap = _merge_translated_sources_with_existing(
+                    french_sources, [by_source[sid] for sid in sorted(ids)])
+                source_by_id = {str(item["id"]): item for item in merged}
+            else:
+                source_by_id, remap = shared_sources, shared_remap
             effective = _remap_final_source_ids(
                 {"debate": row if pid == "debate" else None,
                  "arguments": [] if pid == "debate" else [row]}, remap)
