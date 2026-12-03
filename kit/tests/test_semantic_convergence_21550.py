@@ -1071,7 +1071,7 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
                     title = row["canonical_title"]
                     revision, text = adapter.pages[("fr", title)]
                     assert rows["A0004"]["revision_id"] == revision
-                    assert rows["A0004"]["content_sha256"] == hashlib.sha256(text.encode("utf-8")).hexdigest()
+                    assert rows["A0004"]["content_sha256"] == sha_text(text)
                     assert rows["A0004"]["revision_id"] != row["revision_id"]
                     continue
                 assert rows[row["page_id"]] == row
