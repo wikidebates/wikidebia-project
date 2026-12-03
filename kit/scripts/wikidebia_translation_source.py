@@ -406,18 +406,48 @@ def validate_relation_labels(
     exclude_target_node_ids: set[str] | None = None,
 ) -> list[dict[str,Any]]:
     from wikidebia_translation_review import TranslationReviewError
-    expected=relation_labels_from_source(source, exclude_target_node_ids=exclude_target_node_ids)
-    if not isinstance(rows,list) or len(rows)!=len(expected):raise TranslationReviewError('Couverture des libellés contextuels incomplète')
-    by_id={r.get('id'):r for r in rows if isinstance(r,dict)}
-    if len(by_id)!=len(expected):raise TranslationReviewError('Libellés contextuels dupliqués')
-    result=[]
-    for original in expected:
-        row=by_id.get(original['id'],{})
-        if any(row.get(k)!=v for k,v in original.items()):raise TranslationReviewError('Source d’un libellé contextuel modifiée : '+original['id'])
-        if not str(row.get('translated_text') or '').strip() or row.get('equivalent_to_french') is not True or len(str(row.get('review_note') or '').strip())<12:
-            raise TranslationReviewError('Libellé contextuel non traduit ou non revu : '+original['id'])
-        result.append(copy.deepcopy(row))
+    result, errors = partition_relation_labels(
+        rows, source, exclude_target_node_ids=exclude_target_node_ids)
+    if errors:
+        raise TranslationReviewError(next(iter(errors.values()))[0])
     return result
+
+
+def partition_relation_labels(
+    rows: Any, source: Path, *, exclude_target_node_ids: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str | None, list[str]]]:
+    """Assign label errors to the parent from the authoritative French graph."""
+    expected = relation_labels_from_source(source, exclude_target_node_ids=exclude_target_node_ids)
+    by_id = collections.defaultdict(list)
+    errors = collections.defaultdict(list)
+    if not isinstance(rows, list):
+        errors[None].append("Couverture des libellés contextuels incomplète")
+        rows = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+            errors[None].append("Libellé contextuel sans identifiant valide")
+        else:
+            by_id[row["id"]].append(row)
+    result = []
+    for original in expected:
+        label_id = original["id"]
+        owner = original["source_page_id"]
+        matches = by_id.pop(label_id, [])
+        if len(matches) != 1:
+            errors[owner].append("Couverture des libellés contextuels incomplète ou dupliquée : " + label_id)
+            continue
+        row = matches[0]
+        if any(row.get(k) != v for k, v in original.items()):
+            errors[owner].append("Source d’un libellé contextuel modifiée : " + label_id)
+            continue
+        if not str(row.get("translated_text") or "").strip() or row.get("equivalent_to_french") is not True or len(str(row.get("review_note") or "").strip()) < 12:
+            errors[owner].append("Libellé contextuel non traduit ou non revu : " + label_id)
+            continue
+        result.append(copy.deepcopy(row))
+    if by_id:
+        errors[None].append("Libellés contextuels inconnus : " + ", ".join(sorted(by_id)))
+    return result, dict(errors)
+
 
 def freeze_imported_source(project_root: Path, debate_id: str, work_id: str, *, reviewer: str, note: str) -> dict[str, Any]:
     from wikidebia_translation_review import TranslationReviewError

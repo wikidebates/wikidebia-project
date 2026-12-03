@@ -290,3 +290,7 @@ reste signalée séparément et n'autorise pas une correction silencieuse du pas
 ### Vérification différentielle des révisions françaises
 
 Le premier contrôle public vérifie toujours le wikitexte et son empreinte SHA-256 normalisée. Les observations exactes sont conservées dans un reçu local distinct de la revue, `audits/fr-normalization-live-pages.json`. Au contrôle suivant, une requête anonyme fraîche (`rvprop=ids|slotsha1|contentmodel`) vérifie l'identité, la révision et l'empreinte du slot principal sans récupérer le texte déjà contrôlé. Une révision différente, une disparition ou une redirection reste bloquante. Si le reçu ou l'empreinte distante ne permet pas de confirmer l'identité du contenu, le contrôle retélécharge et vérifie intégralement le texte ; l'API REST existante peut également imposer ce parcours. Ce reçu ne remplace ni les décisions éditoriales ni les vérifications de publication.
+
+### Dépendances locales de la projection progressive
+
+Un équivalent lexical incomplet ou ambigu n'écarte que les pages qui utilisent ce concept. Un libellé contextuel incomplet ou divergent n'écarte que sa page mère, identifiée dans la source française. Les entrées inconnues restent signalées pour la clôture globale ; les autres pages conservent leur projection locale. Le registre complet doit toujours être cohérent lors du scellement global. Ne pas modifier artificiellement les entrées en attente pour avancer sur les pages indépendantes.
