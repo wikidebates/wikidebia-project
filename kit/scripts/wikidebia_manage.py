@@ -2911,6 +2911,8 @@ def build_parser() -> argparse.ArgumentParser:
     workflow_publish_parser.add_argument("debate_id")
     workflow_publish_parser.add_argument("--confirm-preflight-sha256", help="Confirmer le préflight préparé ; omettre pour une reprise ou la préparation d'un lot progressif")
     workflow_publish_parser.add_argument("--verify-only", action="store_true", help="Reprendre la vérification publique sans écriture wiki")
+    workflow_publish_parser.add_argument("--authorize-remaining-lots", action="store_true",
+                                         help="Autoriser les futurs lots validés du même Work (créations EN et liens FR uniquement)")
 
     workflow_status_parser = sub.add_parser(
         "workflow-status", help="Afficher l'état de l'orchestration éditoriale"
@@ -3542,7 +3544,8 @@ def main(argv: list[str] | None = None) -> int:
              "workflow-publish", args.debate_id,
              *(["--confirm-preflight-sha256", args.confirm_preflight_sha256]
                if args.confirm_preflight_sha256 is not None else []),
-             *(["--verify-only"] if args.verify_only else [])],
+             *(["--verify-only"] if args.verify_only else []),
+             *(["--authorize-remaining-lots"] if args.authorize_remaining_lots else [])],
             cwd=root, check=False,
         ).returncode
     if args.command == "workflow-status":

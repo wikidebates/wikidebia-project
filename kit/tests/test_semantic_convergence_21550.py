@@ -928,9 +928,14 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         adapter.fail_after_writes = 1
         planning.setattr(publication, "check_or_record", lambda *a, **k: {
             "status": publication.PUBLIC_VERIFIED, "report_sha256": "f" * 64})
+        with pytest.raises(orchestration.WorkflowError, match="confirmation explicite"):
+            orchestration.publish_prepared_workflow(project, "debat_test", authorize_remaining_lots=True)
+        assert adapter.write_count == 0
         with pytest.raises(RuntimeError, match="interruption"):
-            orchestration.publish_prepared_workflow(project, "debat_test", confirmation)
+            orchestration.publish_prepared_workflow(project, "debat_test", confirmation,
+                                                    authorize_remaining_lots=True)
         assert adapter.write_count == 1
+        assert common.load_json(directory / "authorization.json")["authorize_remaining_progressive_lots"] is True
         original_proofs = {name: (directory / name).read_bytes() for name in (
             "authorization.json", "preflight.json", "english-publication-plan.json",
             "french-update-plan.json", "baseline.json")}
@@ -1027,9 +1032,19 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         for event in adapter.events:
             if event[0] == "read_pages":
                 assert not unchanged_titles.intersection(event[2])
+        # No second preflight confirmation is needed after the explicit
+        # Work opt-in; the new lot is still individually planned and checked.
         second_receipt = orchestration.publish_prepared_workflow(
-            project, "debat_test", second["preflight_sha256"])["progressive_publication"]
+            project, "debat_test")["progressive_publication"]
         assert second_receipt["status"] == "progressive_published"
+        grant = common.load_json(second_dir / "authorization.json")
+        assert "authorize_remaining_progressive_lots" not in grant
+        assert grant["inherited_progressive_authorization"] == {
+            "lot_tree_sha256": digest,
+            "authorization_sha256": common.load_json(directory / "authorization.json")["authorization_sha256"],
+        }
+        assert not publication._covered_by_progressive_work_grant({
+            "en_plan": {"actions": [{"operation": "update"}]}})
         assert orchestration._load_workflow(project, "debat_test") == workflow_state
         assert adapter.write_count == expected_count * 2 + 2
         for lang in ("fr", "en"):

@@ -3830,7 +3830,8 @@ def import_review(
 
 
 def _progressive_workflow_request(project_root, state, confirmation=None, *,
-                                  verify_only=False, resume_only=False):
+                                  verify_only=False, resume_only=False,
+                                  authorize_remaining_lots=False):
     """Route the ordinary workflow command to an exact partial publication.
 
     A lot's ordinary preparation and authorization are its durable state.
@@ -3862,7 +3863,8 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
             raise WorkflowError("Un lot progressif et une publication finale sont simultanément ouverts")
         result = publish_progressive_publication(
             project_root, debate, work, pending.name,
-            confirm_preflight_sha256=confirmation, verify_only=verify_only)
+            confirm_preflight_sha256=confirmation, verify_only=verify_only,
+            **({"authorize_remaining_lots": True} if authorize_remaining_lots else {}))
         return {**state, "progressive_publication": result}
     if resume_only or final_started:
         return None
@@ -3873,6 +3875,10 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
         if verify_only:
             raise WorkflowError("La reprise en lecture seule exige un lot progressif déjà autorisé")
         result = prepare_progressive_publication(project_root, debate, work)
+        if result.get("status") == "progressive_publication_prepared":
+            result = publish_progressive_publication(
+                project_root, debate, work, result["publication_copy"]["tree_sha256"],
+                _reuse_work_consent=True)
     else:
         matches = []
         for path in plan_root.glob("*/publication-preparation.json"):
@@ -3885,21 +3891,27 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
             raise WorkflowError("Aucun préflight progressif préparé de manière unique ne correspond à la confirmation")
         result = publish_progressive_publication(
             project_root, debate, work, matches[0],
-            confirm_preflight_sha256=confirmation, verify_only=verify_only)
+            confirm_preflight_sha256=confirmation, verify_only=verify_only,
+            **({"authorize_remaining_lots": True} if authorize_remaining_lots else {}))
     return {**state, "progressive_publication": result}
 
 
 def publish_prepared_workflow(
     project_root: Path, debate_id: str, preflight_sha256: str | None = None,
-    *, verify_only: bool = False,
+    *, verify_only: bool = False, authorize_remaining_lots: bool = False,
 ) -> dict[str, Any]:
     state = _load_workflow(project_root, validate_debate_id(debate_id))
+    if authorize_remaining_lots and (not preflight_sha256 or verify_only):
+        raise WorkflowError("--authorize-remaining-lots exige une confirmation explicite du préflight")
     if preflight_sha256 is not None and len(preflight_sha256) != 64:
         raise WorkflowError("Empreinte SHA-256 du préflight obligatoire pour la première autorisation")
     progressive = _progressive_workflow_request(
-        project_root, state, preflight_sha256, verify_only=verify_only)
+        project_root, state, preflight_sha256, verify_only=verify_only,
+        **({"authorize_remaining_lots": True} if authorize_remaining_lots else {}))
     if progressive is not None:
         return progressive
+    if authorize_remaining_lots:
+        raise WorkflowError("--authorize-remaining-lots est réservé à une première publication progressive")
     final_dir = project_root / ".state/final-publication" / debate_id / str(state.get("work_id") or "")
     started = any((final_dir / name).exists() or (final_dir / name).is_symlink()
                   for name in ("authorization.json", PENDING_PLAN_MIGRATION))
@@ -4117,6 +4129,8 @@ def build_parser() -> argparse.ArgumentParser:
     publication.add_argument("debate_id")
     publication.add_argument("--confirm-preflight-sha256", help="Confirmer un plan préparé ; sans empreinte, reprendre le lot autorisé ou préparer un lot progressif")
     publication.add_argument("--verify-only", action="store_true", help="Reprendre le contrôle public après les deux reçus d’écriture, sans écriture wiki")
+    publication.add_argument("--authorize-remaining-lots", action="store_true",
+                             help="Autoriser aussi les futurs lots validés du même Work : créations EN et liens FR uniquement")
     status = sub.add_parser("workflow-status")
     status.add_argument("debate_id")
     reconcile = sub.add_parser("workflow-reconcile")
@@ -4145,7 +4159,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         elif args.command == "workflow-publish":
             state = publish_prepared_workflow(root, args.debate_id, args.confirm_preflight_sha256,
-                                              verify_only=args.verify_only)
+                                              verify_only=args.verify_only,
+                                              **({"authorize_remaining_lots": True} if args.authorize_remaining_lots else {}))
         elif args.command == "workflow-reconcile":
             state = reconcile_workflow(root, args.debate_id, adopt_work_id=args.work_id)
         elif args.command == "publish-preserved":

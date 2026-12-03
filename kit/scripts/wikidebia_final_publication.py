@@ -1114,7 +1114,69 @@ def _load_progressive_transaction(project_root, root, state_dir):
                 or authorization.get("baseline_sha256") != baseline["baseline_sha256"]
                 or authorization.get("preflight_sha256") != preflight["preflight_sha256"]):
             raise FinalPublicationError("Autorisation progressive divergente")
+        if "authorize_remaining_progressive_lots" in authorization:
+            if (authorization["authorize_remaining_progressive_lots"] is not True
+                    or "inherited_progressive_authorization" in authorization):
+                raise FinalPublicationError("Consentement progressif explicite invalide")
+        if "inherited_progressive_authorization" in authorization:
+            grant = authorization["inherited_progressive_authorization"]
+            if (not _covered_by_progressive_work_grant(plans)
+                    or not isinstance(grant, dict) or grant.get("lot_tree_sha256") == digest):
+                raise FinalPublicationError("Lot hors du consentement progressif")
+            _progressive_work_grant(project_root, debate, work, reference=grant)
     return prepared, baseline, plans, preflight, authorization
+
+
+def _progressive_work_grant(project_root, debate_id, work_id, reference=None):
+    """Reuse an explicit consent stored in an ordinary completed lot.
+
+    A derived authorization is never itself a grant. Only an explicit
+    opt-in to future creations and link-only changes in this same Work
+    can authorize another checked lot. No extra authorization file.
+    """
+    base = project_root / ".state/final-publication" / debate_id / work_id
+    plan_root = base / "progressive-plans"
+    if reference is not None:
+        if (not isinstance(reference, dict)
+                or set(reference) != {"lot_tree_sha256", "authorization_sha256"}
+                or not re.fullmatch(r"[a-f0-9]{64}", str(reference.get("lot_tree_sha256") or ""))
+                or not re.fullmatch(r"[a-f0-9]{64}", str(reference.get("authorization_sha256") or ""))):
+            raise FinalPublicationError("Référence du consentement progressif invalide")
+        directories = [plan_root / reference["lot_tree_sha256"]]
+    else:
+        directories = sorted(path.parent for path in plan_root.glob("*/publication-receipt.json"))
+    for directory in directories:
+        auth_path = directory / "authorization.json"
+        if not auth_path.is_file() or auth_path.is_symlink():
+            continue
+        candidate = load_json(auth_path, "autorisation progressive")
+        if candidate.get("authorize_remaining_progressive_lots") is not True:
+            continue
+        # Reject a recursive or transplanted reference before opening the
+        # transaction. The originating permission must be explicit.
+        if "inherited_progressive_authorization" in candidate:
+            raise FinalPublicationError("Consentement progressif récursif")
+        root = base / "progressive-copies" / directory.name
+        prepared, baseline, plans, preflight, authorization = _load_progressive_transaction(
+            project_root, root, directory)
+        if authorization is None or _progressive_completion(
+                directory, prepared, baseline, plans, preflight, authorization) is None:
+            raise FinalPublicationError("Consentement progressif sans lot d'origine terminé")
+        grant = {"lot_tree_sha256": directory.name,
+                 "authorization_sha256": authorization["authorization_sha256"]}
+        if reference is not None and reference != grant:
+            raise FinalPublicationError("Consentement progressif différent de l'autorisation d'origine")
+        return grant
+    if reference is not None:
+        raise FinalPublicationError("Consentement progressif d'origine absent")
+    return None
+
+
+def _covered_by_progressive_work_grant(plans):
+    # The Work opt-in does not extend to modifications of existing English
+    # content, even where an individual editorial adoption is available.
+    return all(row["operation"] in {"create", "skip"}
+               for row in plans["en_plan"]["actions"])
 
 
 def _progressive_write_receipt(state_dir, plans, language):
@@ -1204,12 +1266,15 @@ def _assert_progressive_authorized_plan(project_root, root, config_path, plan, l
 def publish_progressive_publication(project_root: Path, debate_id: str, work_id: str,
                                     batch_tree_sha256: str, *,
                                     confirm_preflight_sha256: str | None = None,
-                                    verify_only: bool = False) -> dict[str, Any]:
+                                    verify_only: bool = False,
+                                    authorize_remaining_lots: bool = False,
+                                    _reuse_work_consent: bool = False) -> dict[str, Any]:
     """Execute one prepared lot through the existing paired writers.
 
     This internal entry point does not install the projection or close the
-    Work. An ordinary retry without a confirmation can only reuse an already
-    recorded authorization, never create one.
+    Work. Future validated creations may reuse an explicit Work opt-in
+    recorded on the original authorization; otherwise exact confirmation
+    is still required. The opt-in never extends to existing EN edits.
     """
     from wikidebia_review_workflow import _final_publication_lock
     from wikidebia_corpus_build import validate_debate_id
@@ -1227,6 +1292,9 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
             project_root, root, state_dir)
         if confirm_preflight_sha256 is not None and confirm_preflight_sha256 != preflight["preflight_sha256"]:
             raise FinalPublicationError("Confirmation différente du préflight progressif")
+        if authorize_remaining_lots and (authorization is not None or not confirm_preflight_sha256
+                                         or verify_only):
+            raise FinalPublicationError("L'autorisation des lots suivants exige une première confirmation explicite")
         if verify_only:
             if authorization is None:
                 raise FinalPublicationError("La reprise en lecture seule exige un lot progressif autorisé")
@@ -1235,8 +1303,13 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
             _progressive_write_receipt(state_dir, plans, "en")
             _progressive_write_receipt(state_dir, plans, "fr")
         if authorization is None:
+            inherited = None
             if not confirm_preflight_sha256:
-                raise FinalPublicationError("Confirmation du préflight obligatoire avant première publication progressive")
+                if not _reuse_work_consent:
+                    raise FinalPublicationError("Confirmation du préflight obligatoire avant première publication progressive")
+                inherited = _progressive_work_grant(project_root, debate_id, work_id)
+                if inherited is None or not _covered_by_progressive_work_grant(plans):
+                    return prepared
             if _pending_progressive_directory(project_root, debate_id, work_id) is not None:
                 raise FinalPublicationError("Reprendre le lot progressif déjà autorisé avant un autre lot")
             # Reuse the existing partial checks, never ask for new editorial
@@ -1256,7 +1329,11 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
             if conflicts:
                 fresh["deferred_english_page_ids"] = conflicts
                 fresh["preflight_sha256"] = _canonical(fresh, "preflight_sha256")
-            authorization = _authorization(state_dir, baseline, preflight, revalidation=fresh)
+            authorization = _authorization(
+                state_dir, baseline, preflight, revalidation=fresh,
+                **({"authorize_remaining_progressive_lots": True} if authorize_remaining_lots else {}),
+                **({"inherited_progressive_authorization": inherited} if inherited else {}),
+            )
 
         completion_path = state_dir / "publication-receipt.json"
         completed = _progressive_completion(state_dir, prepared, baseline, plans, preflight, authorization)
@@ -1880,6 +1957,8 @@ def _authorization(
     *, revalidation: Mapping[str, Any] | None = None,
     quote_check: Mapping[str, Any] | None = None,
     quote_authorized_at: str | None = None,
+    authorize_remaining_progressive_lots: bool = False,
+    inherited_progressive_authorization: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     value = {
         "schema": AUTHORIZATION_SCHEMA,
@@ -1903,6 +1982,10 @@ def _authorization(
         value["authorized_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
         value["quote_duplicate_preflight"] = copy.deepcopy(quote_check)
         value["quote_duplicate_authorized_at"] = quote_authorized_at or value["authorized_at"]
+    if authorize_remaining_progressive_lots:
+        value["authorize_remaining_progressive_lots"] = True
+    if inherited_progressive_authorization is not None:
+        value["inherited_progressive_authorization"] = dict(inherited_progressive_authorization)
     value["authorization_sha256"] = _canonical(value, "authorization_sha256")
     write_json(state_dir / "authorization.json", value)
     return value
