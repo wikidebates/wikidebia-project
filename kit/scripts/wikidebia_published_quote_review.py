@@ -325,7 +325,7 @@ def _expand_shared_review(candidate, groups, binding):
     decision["edition"]["link"] = candidate["target_url"]
     decision["edition_review"] = copy.deepcopy(group["edition_review"])
     ed = decision["edition_review"]
-    ed["note"] += "\\nPassage-specific edition check: " + note
+    ed["note"] += "\nPassage-specific edition check: " + note
     ed["evidence_urls"] = list(dict.fromkeys(ed["evidence_urls"] + urls))
     decision["rights_review"] = copy.deepcopy(
         group["rights_review"] if "rights_review" in group else binding["rights_review"])
