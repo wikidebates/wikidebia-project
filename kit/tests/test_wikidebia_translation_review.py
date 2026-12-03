@@ -1797,3 +1797,52 @@ def test_finalization_does_not_require_separate_unit_or_global_attestations(tmp_
     sealed = json.loads(path.read_text(encoding="utf-8"))
     assert sealed["review_units"] == data["review_units"]
     assert sealed["global_review"] == data["global_review"]
+
+
+def test_pending_citation_has_local_candidate_without_changing_original_draft(tmp_path):
+    project, workspace, work_id = make_french_locked(tmp_path)
+    prepare_fixture_translation(project, "debat_test", work_id)
+    complete_translation_review(workspace)
+    path = workspace / "reviews/en/translation_review.json"
+    original = common.load_json(path)
+    draft = copy.deepcopy(original)
+    target = next(row for row in draft["arguments"]
+                  if row["translation"]["citations"]
+                  and not row["translation"].get("citation_passages"))
+    quote = target["translation"]["citations"][0]
+    cid = quote["id"]
+    target["translation"]["citations"][0] = translation._blank_citation(quote["source"])
+    common.write_json(path, draft)
+    before = path.read_bytes()
+    with pytest.raises(translation.TranslationPagesIncomplete) as exc:
+        translation.finalize_review(project, "debat_test", work_id)
+    report = exc.value.report
+    candidate = next(row for row in report["deferred_quote_candidates"] if row["page_id"] == target["id"])
+    assert candidate["deferred_citation_ids"] == [cid]
+    assert target["id"] not in report["locally_ready"]
+    partial = translation.load_partial_semantic_review(project, "debat_test", work_id)
+    values = next(row for row in partial["deferred_quote_candidates"] if row["id"] == target["id"])
+    assert values["summary"] == target["translation"]["summary"]
+    assert values["deferred_citation_ids"] == [cid]
+    assert cid not in [row["id"] for row in values["citations"]]
+    assert target["id"] not in translation.semantic_page_hashes(partial)
+    assert partial["publication_authorized"] is False
+    assert path.read_bytes() == before
+    common.write_json(path, original)
+    assert translation.finalize_review(project, "debat_test", work_id)["status"] == "en_translation_review_finalized"
+
+
+def test_pending_quote_does_not_hide_unrelated_editorial_error(tmp_path):
+    project, workspace, work_id = make_french_locked(tmp_path)
+    prepare_fixture_translation(project, "debat_test", work_id)
+    complete_translation_review(workspace)
+    path = workspace / "reviews/en/translation_review.json"
+    draft = common.load_json(path)
+    target = next(row for row in draft["arguments"] if row["translation"]["citations"])
+    quote = target["translation"]["citations"][0]
+    target["translation"]["citations"][0] = translation._blank_citation(quote["source"])
+    target["translation"]["canonical_title"] = ""
+    common.write_json(path, draft)
+    with pytest.raises(translation.TranslationPagesIncomplete) as exc:
+        translation.finalize_review(project, "debat_test", work_id)
+    assert target["id"] not in {row["page_id"] for row in exc.value.report.get("deferred_quote_candidates", [])}
