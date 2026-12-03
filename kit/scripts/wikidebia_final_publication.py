@@ -857,6 +857,22 @@ def prepare_progressive_publication(project_root: Path, debate_id: str, work_id:
         return _prepare_progressive_publication_locked(project_root, debate_id, work_id)
 
 
+def _pending_progressive_directory(project_root, debate_id, work_id):
+    """Do not abandon an already authorized lot when later draft pages change."""
+    from wikidebia_corpus_build import validate_debate_id
+    from wikidebia_editorial_workspace import validate_work_id
+    validate_debate_id(debate_id)
+    validate_work_id(work_id)
+    base = project_root / ".state/final-publication" / debate_id / work_id
+    pending = []
+    for path in (base / "progressive-plans").glob("*/authorization.json"):
+        if not (path.parent / "publication-receipt.json").is_file():
+            pending.append(path.parent)
+    if len(pending) > 1:
+        raise FinalPublicationError("Plusieurs lots progressifs autorisés restent ouverts")
+    return pending[0] if pending else None
+
+
 def _prepare_progressive_publication_locked(project_root: Path, debate_id: str, work_id: str) -> dict[str, Any]:
     """Prepare existing bilingual plans for independently checked pages.
 
@@ -866,6 +882,15 @@ def _prepare_progressive_publication_locked(project_root: Path, debate_id: str, 
     """
     from wikidebia_render import prepare_progressive_english_batch, restrict_progressive_publication_batch
     project_root = project_root.resolve()
+    pending = _pending_progressive_directory(project_root, debate_id, work_id)
+    if pending is not None:
+        root = pending.parent.parent / "progressive-copies" / pending.name
+        saved, baseline, plans, preflight, authorization = _load_progressive_transaction(
+            project_root, root, pending)
+        if authorization is None:
+            raise FinalPublicationError("Lot progressif en reprise sans autorisation")
+        return {**saved, "status": "progressive_publication_resume_required",
+                "remote_write_authorized": True}
     batch = prepare_progressive_english_batch(project_root, debate_id, work_id, _stage_copy=True)
     deferred = []
     while batch.get("pages"):
@@ -878,6 +903,11 @@ def _prepare_progressive_publication_locked(project_root: Path, debate_id: str, 
             saved, baseline, plans, preflight, authorization = _load_progressive_transaction(
                 project_root, root, state_dir)
             if authorization is not None:
+                receipt = _progressive_completion(state_dir, saved, baseline, plans, preflight, authorization)
+                if receipt is not None:
+                    return {**saved, "status": "progressive_publication_already_published",
+                            "remote_write_authorized": True,
+                            "publication_receipt_sha256": receipt["receipt_sha256"]}
                 return {**saved, "status": "progressive_publication_resume_required",
                         "remote_write_authorized": True}
             try:
@@ -886,6 +916,10 @@ def _prepare_progressive_publication_locked(project_root: Path, debate_id: str, 
                 fresh = None
             if fresh is not None and fresh["remote_snapshots"] == preflight["remote_snapshots"]:
                 return saved
+            # This unsigned preparation is obsolete. Remove its commit marker
+            # before rebuilding plans, so a failed/narrowed attempt cannot
+            # leave a stale preparation pointing to overwritten files.
+            preparation_path.unlink()
         plans = _load_or_build_plans(project_root, debate_id, work_id, root, state_dir,
                                      _progressive_batch=batch)
         ids = info["page_ids"]
@@ -1042,6 +1076,30 @@ def _progressive_write_receipt(state_dir, plans, language):
     return value
 
 
+def _progressive_completion(state_dir, prepared, baseline, plans, preflight, authorization):
+    path = state_dir / "publication-receipt.json"
+    if not path.exists():
+        return None
+    if not path.is_file() or path.is_symlink():
+        raise FinalPublicationError("Reçu de clôture progressive invalide")
+    value = load_json(path, "reçu de lot progressif")
+    english = _progressive_write_receipt(state_dir, plans, "en")
+    french = _progressive_write_receipt(state_dir, plans, "fr")
+    if (value.get("receipt_sha256") != _canonical(value, "receipt_sha256")
+            or value.get("schema") != FINAL_RECEIPT_SCHEMA
+            or value.get("status") != "progressive_published" or value.get("full_release") is not False
+            or value.get("debate_id") != prepared["debate_id"] or value.get("work_id") != prepared["work_id"]
+            or value.get("page_ids") != prepared["page_ids"]
+            or value.get("publication_scope") != baseline["publication_scope"]
+            or value.get("baseline_sha256") != baseline["baseline_sha256"]
+            or value.get("preflight_sha256") != preflight["preflight_sha256"]
+            or value.get("authorization_sha256") != authorization["authorization_sha256"]
+            or value.get("english_receipt_sha256") != english["receipt_sha256"]
+            or value.get("french_receipt_sha256") != french["receipt_sha256"]):
+        raise FinalPublicationError("Reçu de clôture progressive divergent")
+    return value
+
+
 def _assert_progressive_authorized_plan(project_root, root, config_path, plan, language):
     """Shared writer gate: the same ordinary authorization covers both plans."""
     state_dir = config_path.parent
@@ -1116,6 +1174,8 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
         if authorization is None:
             if not confirm_preflight_sha256:
                 raise FinalPublicationError("Confirmation du préflight obligatoire avant première publication progressive")
+            if _pending_progressive_directory(project_root, debate_id, work_id) is not None:
+                raise FinalPublicationError("Reprendre le lot progressif déjà autorisé avant un autre lot")
             # Reuse the existing partial checks, never ask for new editorial
             # passes. Later work on other pages cannot change this approved pair.
             from wikidebia_render import prepare_progressive_english_batch
@@ -1136,15 +1196,9 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
             authorization = _authorization(state_dir, baseline, preflight, revalidation=fresh)
 
         completion_path = state_dir / "publication-receipt.json"
-        if completion_path.is_file():
-            value = load_json(completion_path, "reçu de lot progressif")
-            if (value.get("receipt_sha256") != _canonical(value, "receipt_sha256")
-                    or value.get("status") != "progressive_published"
-                    or value.get("full_release") is not False
-                    or value.get("preflight_sha256") != preflight["preflight_sha256"]
-                    or value.get("authorization_sha256") != authorization["authorization_sha256"]):
-                raise FinalPublicationError("Reçu de clôture progressive divergent")
-            return value
+        completed = _progressive_completion(state_dir, prepared, baseline, plans, preflight, authorization)
+        if completed is not None:
+            return completed
         batch = baseline["progressive_batch"]
         if not (state_dir / "english-publication-receipt.json").is_file():
             adapter = build_adapter(plans["en_config"], project_root)

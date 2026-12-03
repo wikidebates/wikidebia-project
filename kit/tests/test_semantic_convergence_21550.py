@@ -913,6 +913,14 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         authorization_bytes = (directory / "authorization.json").read_bytes()
         assert (directory / "english-publication-receipt.json").is_file()
         assert not (directory / "french-publication-receipt.json").exists()
+        # A normal preparation request during recovery must not replace the
+        # active lot or restart the independent validation of the draft.
+        resumed = publication.prepare_progressive_publication(project, "debat_test", work_id)
+        assert resumed["status"] == "progressive_publication_resume_required"
+        assert resumed["publication_copy"]["tree_sha256"] == digest
+        assert resumed["preflight_sha256"] == confirmation
+        assert adapter.write_count == expected_count + 1
+        assert not (plans_dir / "publication-preparation.json").exists()
         adapter.fail_after_writes = None
         result = publication.publish_progressive_publication(project, "debat_test", work_id, digest)
         assert result["status"] == "progressive_published"
