@@ -728,3 +728,71 @@ def test_progressive_local_preview_preserves_graph_and_draft(tmp_path, invalid_l
                 text = _render_argument(lang="en", node=nodes[pid], registry=registry,
                     content=by_id[pid], sources=by_source, source_content=fr_by_id[pid])
             assert hashlib.sha256(text.encode("utf-8")).hexdigest() == row["render_sha256"]
+
+
+def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages(tmp_path):
+    import hashlib
+    import shutil
+    from datetime import datetime, timedelta, timezone
+    from wikidebia_render import preview_progressive_english_pages, prepare_progressive_english_batch
+    from wikidebia_quote_index_stage import select_refresh
+    from test_wikidebia_translation_review import common, stage_fixture_quote_index
+    from test_wikidebia_quote_index_contract import snapshot
+    import wikidebia_quote_index_contract as q
+
+    project, workspace, work_id = make_french_locked(tmp_path)
+    prepare_fixture_translation(project, "debat_test", work_id)
+    complete_translation_review(workspace, stage_quote_index=False)
+    draft = common.load_json(workspace / "reviews/en/translation_review.json")
+    reserved = next(row["id"] for row in draft["arguments"]
+                    if not row["translation"]["citations"])
+    translation.prepare_deferred_semantic_review(project, "debat_test", work_id, {reserved})
+    partial = translation.load_partial_semantic_review(project, "debat_test", work_id)
+    ready = set(translation.semantic_page_hashes(partial))
+    for family, method in (("proposition_by_proposition", "Compare independent propositions"),
+                           ("risk_marker_review", "Independent review of risks")):
+        convergence.record_pass(project, "debat_test", work_id, method_family=family,
+            method=method, reviewer="Synthetic reviewer",
+            note="The selected pages were compared with the locked French source.",
+            partial=True, scoped_page_ids=sorted(ready))
+    # Use the actual independent validator component, not the general fixture's
+    # mocked full-corpus validation.
+    shutil.copytree(Path(__file__).resolve().parents[2] / "validator/src",
+                    project / "validator/src", dirs_exist_ok=True)
+    before = common.full_tree_sha256(workspace)
+    preview = preview_progressive_english_pages(project, "debat_test", work_id)
+    rendered = {row["page_id"]: row for row in preview["renderable_pages"]}
+    quoted = {pid for pid, row in rendered.items() if row["citation_count"]}
+    assert quoted and "debate" in rendered
+    first = prepare_progressive_english_batch(project, "debat_test", work_id)
+    assert first["independent_semantic_check"] is True
+    assert {row["page_id"] for row in first["pages"]} == set(rendered) - quoted
+    assert {row["page_id"] for row in first["quote_preflight"]["deferred_pages"]} == quoted
+    assert first["publication_authorized"] is False
+    assert common.full_tree_sha256(workspace) == before
+
+    stage_fixture_quote_index(workspace)
+    before = common.full_tree_sha256(workspace)
+    batch = prepare_progressive_english_batch(project, "debat_test", work_id)
+    assert {row["page_id"] for row in batch["pages"]} == set(rendered)
+    assert batch["pages"][0]["page_id"] == "debate"
+    for row in batch["pages"]:
+        assert row["render_sha256"] == rendered[row["page_id"]]["render_sha256"]
+        assert hashlib.sha256(row["rendered_text"].encode("utf-8")).hexdigest() == row["render_sha256"]
+        assert row["semantic_sha256"] == translation.semantic_page_hashes(partial)[row["page_id"]]
+    assert common.full_tree_sha256(workspace) == before
+    owner = next(row for row in partial["final_values"]["arguments"] if row["id"] in quoted)
+    now = datetime.now(timezone.utc)
+    index = snapshot([(991, "Unrelated public argument", 881, owner["citations"][0]["quote"])])
+    index.update(started_utc=(now-timedelta(seconds=10)).isoformat(),
+                 finished_utc=now.isoformat())
+    path = tmp_path / "conflicting-index.json"
+    common.write_json(path, index)
+    select_refresh(workspace, path, q.digest(index))
+    before = common.full_tree_sha256(workspace)
+    blocked = prepare_progressive_english_batch(project, "debat_test", work_id)
+    assert {row["page_id"] for row in blocked["pages"]} == set(rendered) - {owner["id"]}
+    assert blocked["quote_preflight"]["deferred_pages"][0]["reason"] == "exact_quote_duplicate"
+    assert common.full_tree_sha256(workspace) == before
+    assert not (workspace / "translated-copy").exists()
+    assert not (workspace / "release-copy").exists()

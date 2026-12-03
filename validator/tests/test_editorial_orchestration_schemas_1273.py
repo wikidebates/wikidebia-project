@@ -74,3 +74,68 @@ def test_schema_catalog_and_capabilities_publish_orchestration_contracts():
     caps = json.loads((ROOT / "CAPABILITIES.json").read_text(encoding="utf-8"))
     assert caps["release"] == json.loads((ROOT / "VERSIONS.json").read_text(encoding="utf-8"))
     assert caps["accepts"]["chatgpt_review_package"][0]["schema"] == "wikidebia-chatgpt-review-package-1.0"
+
+
+def test_independent_partial_semantic_scope_reuses_only_exact_clean_pages():
+    import copy
+    import pytest
+    from wikidebia_validator import editorial as e
+
+    review = {"schema": "wikidebia-en-semantic-working-projection-1.0",
+              "status": "partial_semantic_ready", "publication_authorized": False,
+              "debate_id": "demo", "work_id": "EDIT-001",
+              "prepared_content_reviewed_copy_sha256": "a"*64,
+              "argument_population": ["A0001", "A0002"],
+              "arguments": [{"id": "A0001", "translation": {
+                  "french": {"metadata": {}, "content": {"summary": "Une proposition."}}}}],
+              "debate": None, "final_values": {"debate": None, "arguments": [
+                  {"id": "A0001", "canonical_title": "A proposition",
+                   "displayed_title": "A proposition", "summary": "A proposition."}]}}
+    def seal(value):
+        value["semantic_content_sha256"] = e._semantic_content_sha256(value)
+        value["review_sha256"] = e._canonical_object_sha256(value, "review_sha256")
+        return value
+    seal(review)
+    hashes = e._semantic_page_hashes(review)
+    assert set(hashes) == {"A0001"}
+    receipt = {"schema": "wikidebia-semantic-convergence-review-1.2",
+               "schema_version": "1.2", "debate_id": "demo", "work_id": "EDIT-001",
+               "translation_review_sha256": review["review_sha256"],
+               "semantic_content_sha256": review["semantic_content_sha256"],
+               "status": "in_progress", "passes": []}
+    for n, family, method in ((1, "proposition_by_proposition", "Compare each proposition"),
+                               (2, "risk_marker_review", "Independently examine risks")):
+        receipt["passes"].append({
+            "pass_id": f"P{n:03d}", "method_family": family, "method": method,
+            "reviewer": "Synthetic editor", "reviewed_at": "2026-12-01",
+            "note": "The original source propositions were compared independently.",
+            "translation_review_sha256": review["review_sha256"],
+            "semantic_content_sha256": review["semantic_content_sha256"],
+            "page_sha256": {**hashes, "A0002": "b"*64},
+            "new_certain_errors": 0, "failed_page_ids": []})
+    def seal_receipt(value):
+        value["receipt_sha256"] = e._canonical_object_sha256(value, "receipt_sha256")
+        return value
+    seal_receipt(receipt)
+    assert e.verify_partial_semantic_scope(receipt, review, ["A0001"]) == hashes
+    # A formerly reviewed but now unavailable page is not eligible.
+    for scope in (["A0002"], ["debate"], ["A0001", "A0001"], []):
+        with pytest.raises(ValueError):
+            e.verify_partial_semantic_scope(receipt, review, scope)
+    with pytest.raises(ValueError):
+        e._semantic_scope_coverage(receipt, review)
+    changed = copy.deepcopy(review)
+    changed["final_values"]["arguments"][0]["summary"] = "Another proposition."
+    seal(changed)
+    with pytest.raises(ValueError):
+        e.verify_partial_semantic_scope(receipt, changed, ["A0001"])
+    failed = copy.deepcopy(receipt)
+    failed["passes"][-1].update(new_certain_errors=1, failed_page_ids=["A0001"])
+    seal_receipt(failed)
+    with pytest.raises(ValueError):
+        e.verify_partial_semantic_scope(failed, review, ["A0001"])
+    forged = copy.deepcopy(receipt)
+    forged["passes"][-1]["page_sha256"]["A9999"] = "c"*64
+    seal_receipt(forged)
+    with pytest.raises(ValueError):
+        e.verify_partial_semantic_scope(forged, review, ["A0001"])

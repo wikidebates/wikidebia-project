@@ -2118,7 +2118,9 @@ def _semantic_content_sha256(review: dict[str, Any]) -> str:
 def _semantic_page_payloads(review):
     """Split the existing semantic payload, without inventing a second review."""
     payload = _semantic_content_payload(review)
-    pages = {"debate": payload["debate"]}
+    pages = {}
+    if review.get("status") != "partial_semantic_ready" or (review.get("final_values") or {}).get("debate") is not None:
+        pages["debate"] = payload["debate"]
     for row in payload["arguments"]:
         pid = row["id"]
         if not isinstance(pid, str) or not pid or pid in pages:
@@ -2136,7 +2138,7 @@ def _semantic_page_hashes(review):
     }
 
 
-def _semantic_scope_coverage(receipt, review):
+def _semantic_scope_coverage(receipt, review, *, allow_partial=False):
     """Return the last independent clean passes for each exact current page.
 
     The ledger may describe a previous seal in the same Work. A failed
@@ -2146,12 +2148,22 @@ def _semantic_scope_coverage(receipt, review):
     def digest(value):
         return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
-    if (review.get("status") != "approved"
+    partial = allow_partial and review.get("status") == "partial_semantic_ready"
+    if ((review.get("status") != "approved" and not partial)
             or review.get("review_sha256") != _canonical_object_sha256(review, 'review_sha256')
             or review.get("semantic_content_sha256") != _semantic_content_sha256(review)
             or not digest(review.get("prepared_content_reviewed_copy_sha256"))):
         raise ValueError("Revue scellée ou base française invalide pour la convergence par page")
     current = _semantic_page_hashes(review)
+    known = set(current)
+    if partial:
+        population = review.get("argument_population")
+        if (not isinstance(population, list) or any(not isinstance(pid, str) or not pid for pid in population)
+                or len(population) != len(set(population)) or "debate" in population):
+            raise ValueError("Population française invalide pour la projection sémantique")
+        known = {"debate", *population}
+        if not set(current) <= known:
+            raise ValueError("Page hors population de la projection sémantique")
     coverage = {pid: [] for pid in current}
     if receipt is None:
         return coverage
@@ -2179,7 +2191,7 @@ def _semantic_scope_coverage(receipt, review):
                 or not digest(row.get("translation_review_sha256"))
                 or not digest(row.get("semantic_content_sha256"))
                 or not isinstance(scope, dict) or not scope
-                or any(pid not in current or not digest(sha) for pid, sha in scope.items())
+                or any(pid not in known or not digest(sha) for pid, sha in scope.items())
                 or not isinstance(failed, list)
                 or any(not isinstance(pid, str) or pid not in scope for pid in failed)
                 or len(failed) != len(set(failed))
@@ -2188,6 +2200,8 @@ def _semantic_scope_coverage(receipt, review):
             raise ValueError("Passe sémantique par page invalide")
         failures = set(failed)
         for pid, sha in scope.items():
+            if pid not in current:
+                continue
             previous = coverage[pid]
             if pid in failures or sha != current[pid]:
                 coverage[pid] = []
@@ -2198,6 +2212,28 @@ def _semantic_scope_coverage(receipt, review):
             else:
                 coverage[pid] = [row]
     return coverage
+
+
+def verify_partial_semantic_scope(receipt, review, page_ids):
+    """Independently verify existing clean passes for a proposed local batch.
+
+    This does not approve the translation, validate its rendered wikicode or
+    authorize publication. The complete-corpus gate remains unchanged.
+    """
+    if (not isinstance(review, dict)
+            or review.get("schema") != "wikidebia-en-semantic-working-projection-1.0"
+            or review.get("status") != "partial_semantic_ready"
+            or review.get("publication_authorized") is not False):
+        raise ValueError("Projection de travail non reconnue")
+    if (not isinstance(page_ids, list) or not page_ids
+            or any(not isinstance(pid, str) or not pid for pid in page_ids)
+            or len(page_ids) != len(set(page_ids))):
+        raise ValueError("Périmètre du lot sémantique invalide")
+    coverage = _semantic_scope_coverage(receipt, review, allow_partial=True)
+    if not set(page_ids) <= set(coverage) or any(len(coverage[pid]) != 2 for pid in page_ids):
+        raise ValueError("Convergence indépendante incomplète pour le lot")
+    current = _semantic_page_hashes(review)
+    return {pid: current[pid] for pid in page_ids}
 
 
 def _validate_semantic_convergence(ctx: PackageContext, controls: dict[str, Any], english_deferred: bool) -> dict[str, Any]:
