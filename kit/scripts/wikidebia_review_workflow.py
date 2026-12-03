@@ -12,6 +12,7 @@ import copy
 import datetime as dt
 import hashlib
 import json
+import logging
 import os
 import shutil
 import stat
@@ -3880,8 +3881,8 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
     pointer. The editorial review, including a pending ZIP, is unchanged.
     """
     from wikidebia_final_publication import (
-        _pending_progressive_directory, prepare_progressive_publication,
-        publish_progressive_publication,
+        _historical_progressive_receipt, _pending_progressive_directory,
+        prepare_progressive_publication, publish_progressive_publication,
     )
     work = state.get("work_id")
     phase = state.get("phase")
@@ -3922,12 +3923,25 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
                 _reuse_work_consent=True)
     else:
         matches = []
-        for path in plan_root.glob("*/publication-preparation.json"):
-            if path.is_symlink() or not path.is_file():
-                continue
-            saved = load_json(path, "préparation progressive")
+        directories = {path.parent for pattern in (
+            "*/publication-receipt.json", "*/publication-preparation.json")
+            for path in plan_root.glob(pattern)}
+        for directory in sorted(directories):
+            completion = directory / "publication-receipt.json"
+            if completion.exists() or completion.is_symlink():
+                try:
+                    saved = _historical_progressive_receipt(directory, debate, work)
+                except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
+                    logging.getLogger(__name__).warning(
+                        "Lot historique %s non réutilisé : %s", directory.name, exc)
+                    continue
+            else:
+                path = directory / "publication-preparation.json"
+                if path.is_symlink() or not path.is_file():
+                    continue
+                saved = load_json(path, "préparation progressive")
             if saved.get("preflight_sha256") == confirmation:
-                matches.append(path.parent.name)
+                matches.append(directory.name)
         if len(matches) != 1:
             raise WorkflowError("Aucun préflight progressif préparé de manière unique ne correspond à la confirmation")
         result = publish_progressive_publication(

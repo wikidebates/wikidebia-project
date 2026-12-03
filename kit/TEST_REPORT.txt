@@ -131,3 +131,5 @@ Candidat : conservation des citations publiées à plusieurs paragraphes, par la
 Candidat : contrôles progressifs limités aux paires modifiées et au lot autorisé. Le test d'intégration existant vérifie la portée réelle du sous-processus de validation et l'absence de rappel lorsque tout est déjà publié. Compteur inchangé ; CI à confirmer.
 
 Candidat : lecture directe des résultats des lots terminés et du consentement explicite d'origine, sans rejouer les préparations historiques. Le test d'intégration existant retire les anciens fichiers de préparation, baseline, préflight et sécurité et vérifie la reprise, la non-réécriture et la réconciliation finale. Compteur inchangé ; CI à confirmer.
+
+Candidat : une demande explicite de reprise d'un lot terminé restitue son résultat historique, y compris via workflow-publish --verify-only, sans rouvrir la transaction ni lire le wiki. Le test d'intégration existant couvre les anciennes préparations archivées, une confirmation divergente et une extension tardive du consentement. Compteur inchangé ; CI à confirmer.

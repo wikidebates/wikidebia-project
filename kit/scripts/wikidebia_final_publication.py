@@ -1488,6 +1488,17 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
     root = base / "progressive-copies" / batch_tree_sha256
     state_dir = base / "progressive-plans" / batch_tree_sha256
     with _final_publication_lock(project_root, debate_id):
+        # A completed lot is a historical result, not a new execution.
+        # Neither the old preparation nor the live wiki is needed to return it.
+        completion = state_dir / "publication-receipt.json"
+        if completion.exists() or completion.is_symlink():
+            completed = _historical_progressive_receipt(state_dir, debate_id, work_id)
+            if (confirm_preflight_sha256 is not None
+                    and confirm_preflight_sha256 != completed.get("preflight_sha256")):
+                raise FinalPublicationError("Confirmation différente du préflight progressif")
+            if authorize_remaining_lots:
+                raise FinalPublicationError("L'autorisation des lots suivants exige une première confirmation explicite")
+            return completed
         prepared, baseline, plans, preflight, authorization = _load_progressive_transaction(
             project_root, root, state_dir)
         if confirm_preflight_sha256 is not None and confirm_preflight_sha256 != preflight["preflight_sha256"]:
