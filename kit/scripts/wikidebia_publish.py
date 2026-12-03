@@ -819,7 +819,8 @@ class PywikibotAdapter:
 
 
 class GenericPublisher:
-    def __init__(self, config: dict[str, Any], adapter: Adapter, config_path: Path) -> None:
+    def __init__(self, config: dict[str, Any], adapter: Adapter, config_path: Path,
+                 *, _progressive_batch: dict[str, Any] | None = None) -> None:
         self.config = config
         self.adapter = adapter
         self.config_path = config_path.resolve()
@@ -841,6 +842,15 @@ class GenericPublisher:
         self._tag_cache: dict[str, set[str]] = {}
         self._registry_cache: dict[str, Any] | None | bool = False
         self._progress_io_lock = threading.Lock()
+        self._progressive_batch = _progressive_batch
+        self._progressive_report = None
+        if _progressive_batch is not None or (self.manifest.get("publication_scope") or {}).get("kind") == "progressive_local_projection":
+            from wikidebia_render import progressive_planner_report, RenderError
+            try:
+                self._progressive_report = progressive_planner_report(
+                    self.project_root, self.root, self.manifest, _progressive_batch)
+            except (RenderError, ValueError, OSError, KeyError, TypeError) as exc:
+                raise PublicationError(str(exc)) from exc
         self._validate_configuration()
 
     def _resolve(self, value: str | Path) -> Path:
@@ -853,12 +863,16 @@ class GenericPublisher:
     def _english_translation_deferred(self) -> bool:
         return self._english_translation_status() == "deferred"
 
+    def _translation_scope_ready(self) -> bool:
+        return (self._english_translation_status() in {"ready", "published"}
+                or getattr(self, "_progressive_report", None) is not None)
+
     def _is_new_english_translation_page(self, row: dict[str, Any]) -> bool:
         return (
             str(row.get("language") or "") == "en"
             and str(row.get("page_origin") or "new") == "new"
             and self.operation.get("kind") == "full_page"
-            and self._english_translation_status() in {"ready", "published"}
+            and self._translation_scope_ready()
         )
 
     def _remote_content_text(self, language: str, text: str) -> str:
@@ -944,7 +958,12 @@ class GenericPublisher:
                     or len(str(entry.get("reason") or "").strip()) < 24
                     or not re.fullmatch(r"[a-f0-9]{64}", str(entry.get("authorization_receipt_sha256") or ""))):
                 raise PublicationError("Substitution d’URL de publication invalide")
-        if self._english_translation_deferred() and "en" in self.languages:
+        if getattr(self, "_progressive_report", None) is not None:
+            if (self.languages != ("en",) or self.operation.get("kind") != "full_page"
+                    or self.operation.get("id") != "workflow_final_publish_en"
+                    or self.publication_profile not in DIRECT_PROFILES):
+                raise PublicationError("Le lot progressif ne permet que le plan anglais final")
+        elif self._english_translation_deferred() and "en" in self.languages:
             raise PublicationError("La portée anglaise est interdite tant que translation_status.en vaut deferred")
         sites = self.config.get("sites") or {}
         summaries = self.operation.get("edit_summaries") or {}
@@ -1189,7 +1208,7 @@ class GenericPublisher:
         if (
             language == "en"
             and self.operation.get("kind") == "full_page"
-            and self._english_translation_status() in {"ready", "published"}
+            and self._translation_scope_ready()
         ):
             source_title = self._french_source_title(page_id, page_type)
             return f"Translation of the French page: [[:fr:{source_title}|{source_title}]]"
@@ -1213,7 +1232,7 @@ class GenericPublisher:
         if (
             language == "en"
             and self.operation.get("kind") == "full_page"
-            and self._english_translation_status() in {"ready", "published"}
+            and self._translation_scope_ready()
             and self.translation_tag not in tags
         ):
             tags.append(self.translation_tag)
@@ -1237,7 +1256,7 @@ class GenericPublisher:
         if (
             language == "en"
             and self.operation.get("kind") == "full_page"
-            and self._english_translation_status() in {"ready", "published"}
+            and self._translation_scope_ready()
             and self.translation_tag not in tags
         ):
             tags.append(self.translation_tag)
@@ -1569,6 +1588,10 @@ class GenericPublisher:
         return command
 
     def _validate_structural_scopes(self) -> dict[str, Any]:
+        if getattr(self, "_progressive_report", None) is not None:
+            from wikidebia_render import progressive_planner_report
+            return progressive_planner_report(self.project_root, self.root, self.manifest,
+                                              self._progressive_batch)
         validator = self.config["validator"]
         command = self._validator_command()
         cache = ValidationCache(self.project_root, self.root, validator, command)
@@ -1765,6 +1788,9 @@ class GenericPublisher:
             "blockers": blockers,
             "counts": counts,
         }
+        if getattr(self, "_progressive_report", None) is not None:
+            plan["publication_scope"] = self.manifest["publication_scope"]
+            plan["remote_write_authorized"] = False
         plan["plan_sha256"] = sha_object(plan)
         return plan
 
@@ -1912,6 +1938,9 @@ class GenericPublisher:
         )
 
     def _verify_plan(self, plan: dict[str, Any], confirmation: str) -> None:
+        if ((self.manifest.get("publication_scope") or {}).get("kind") == "progressive_local_projection"
+                or (plan.get("publication_scope") or {}).get("kind") == "progressive_local_projection"):
+            raise PublicationError("Lot progressif préparé en lecture seule : exécution bilingue non raccordée")
         copy = dict(plan)
         claimed = copy.pop("plan_sha256", None)
         if not claimed or claimed != sha_object(copy) or confirmation != claimed:
@@ -2615,6 +2644,8 @@ class GenericPublisher:
                 heartbeat_handle[1].join(timeout=2)
 
     def _execute_action(self, action: dict[str, Any], user: str, summary: str) -> str:
+        if (self.manifest.get("publication_scope") or {}).get("kind") == "progressive_local_projection":
+            raise PublicationError("Lot progressif préparé en lecture seule : exécution bilingue non raccordée")
         action_tags = self._tags_for_action(action)
         exists, revision_id, remote_text = self.adapter.read_page(action["title"])
         if action["operation"] == "create":

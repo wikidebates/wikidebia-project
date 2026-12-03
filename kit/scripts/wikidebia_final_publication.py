@@ -698,10 +698,17 @@ def _load_or_build_plans(
     release_copy: Path,
     state_dir: Path,
     preserved: bool = False,
+    *,
+    _progressive_batch: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    # Initial safety plan: full bilingual update semantics against Work baseline.
+    # FR overlays already preserve every other remote parameter. For a
+    # progressive projection, compare EN with the update planner and FR
+    # with the ordinary interlanguage planner, as for preserved imports.
+    progressive = _progressive_batch is not None
+    planner_kwargs = {"_progressive_batch": _progressive_batch} if progressive else {}
     safety_config_path, safety_config = _update_config(
-        project_root, debate_id, release_copy, state_dir, ["en"] if preserved else ["fr", "en"], "safety-update-config.json"
+        project_root, debate_id, release_copy, state_dir,
+        ["en"] if preserved or progressive else ["fr", "en"], "safety-update-config.json"
     )
     if preserved:
         safety_config['preserved_source_publication'] = True
@@ -710,7 +717,8 @@ def _load_or_build_plans(
     # Pages that belonged to an earlier, broader graph remain valid wiki pages
     # even when the current Work no longer references them.  Final publication
     # must therefore leave them untouched instead of planning remote deletions.
-    safety_plan = RemoteUpdatePlanner(safety_config, safety_adapter, safety_config_path).build_plan(mode="no_delete")
+    safety_plan = RemoteUpdatePlanner(safety_config, safety_adapter, safety_config_path,
+                                      **planner_kwargs).build_plan(mode="no_delete")
     approved_updates = _approved_english_updates(release_copy)
     write_json(state_dir / "safety-update-plan.json", safety_plan)
     # Preserve the signed read-only diagnostic even when the automatic gate
@@ -731,10 +739,11 @@ def _load_or_build_plans(
         fr_config["preserved_source_publication"] = True
     write_json(fr_config_path, fr_config)
     fr_adapter = build_adapter(fr_config, project_root)
-    fr_plan = RemoteUpdatePlanner(fr_config, fr_adapter, fr_config_path).build_plan(mode="no_delete")
+    fr_plan = RemoteUpdatePlanner(fr_config, fr_adapter, fr_config_path,
+                                  **planner_kwargs).build_plan(mode="no_delete")
 
     en_config_path, en_config = _english_config(project_root, debate_id, release_copy, state_dir)
-    late_reuse = None if preserved else _discover_late_existing_english_reuse(
+    late_reuse = None if preserved or progressive else _discover_late_existing_english_reuse(
         project_root, release_copy, state_dir, fr_plan, en_config
     )
     if late_reuse:
@@ -750,9 +759,10 @@ def _load_or_build_plans(
         en_config = _apply_late_reuse_to_english_config(state_dir, en_config)
         write_json(en_config_path, en_config)
 
-    _assert_safe_update_plan(safety_plan, full=True, approved_updates=approved_updates)
+    if not progressive:
+        _assert_safe_update_plan(safety_plan, full=True, approved_updates=approved_updates)
+        _assert_safe_update_plan(fr_plan, full=False)
     write_json(state_dir / "safety-update-plan.json", safety_plan)
-    _assert_safe_update_plan(fr_plan, full=False)
     write_json(state_dir / "french-update-plan.json", fr_plan)
 
     if preserved:
@@ -766,9 +776,10 @@ def _load_or_build_plans(
             raise FinalPublicationError("Le plan préservé doit être strictement interlangue")
 
     en_adapter = build_adapter(en_config, project_root)
-    en_publisher = GenericPublisher(en_config, en_adapter, en_config_path)
+    en_publisher = GenericPublisher(en_config, en_adapter, en_config_path, **planner_kwargs)
     en_plan = _reorder_english_plan(en_publisher.build_plan())
-    _assert_safe_english_plan(en_plan, approved_updates)
+    if not progressive:
+        _assert_safe_english_plan(en_plan, approved_updates)
     write_json(state_dir / "english-publication-plan.json", en_plan)
 
     return {
@@ -776,6 +787,78 @@ def _load_or_build_plans(
         "fr_config_path": fr_config_path, "fr_config": fr_config, "fr_plan": fr_plan,
         "en_config_path": en_config_path, "en_config": en_config, "en_plan": en_plan,
     }
+
+
+def _progressive_plan_conflicts(plans, page_ids, approved):
+    """Use the ordinary safety gates per exact bilingual pair."""
+    result = {}
+    all_ids = set(page_ids)
+    for pid in page_ids:
+        excluded = all_ids - {pid}
+        safety = _filter_remote_update_plan(plans["safety_plan"], {"en": excluded})
+        french = _filter_remote_update_plan(plans["fr_plan"], {"fr": excluded})
+        english = dict(plans["en_plan"])
+        english["actions"] = [row for row in english["actions"] if row["page_id"] == pid]
+        english["blockers"] = [row for row in english["blockers"] if row["page_id"] == pid]
+        try:
+            _assert_safe_update_plan(safety, full=True, approved_updates=approved)
+            _assert_safe_update_plan(french, full=False)
+            _assert_safe_english_plan(english, approved)
+            s = [(kind, row) for kind, rows in safety["operations"].items() for row in rows]
+            f = [(kind, row) for kind, rows in french["operations"].items() for row in rows]
+            if len(s) != 1 or len(f) != 1 or len(english["actions"]) != 1:
+                raise FinalPublicationError("Paire bilingue incomplète dans les plans")
+            action = english["actions"][0]
+            kind, row = s[0]
+            if (kind != action["operation"] or row["title"] != action["title"]
+                    or row["new_sha256"] != action["desired_sha256"]):
+                raise FinalPublicationError("Les deux plans anglais divergent")
+        except FinalPublicationError as exc:
+            result[pid] = str(exc)
+    return result
+
+
+def prepare_progressive_publication(project_root: Path, debate_id: str, work_id: str) -> dict[str, Any]:
+    """Prepare existing bilingual plans for independently checked pages.
+
+    A remote conflict on an Argument defers its FR/EN pair, not the
+    unrelated pages. Reuse the checked bytes, and never write remotely or
+    declare the Work release_ready. A first lot still requires Debate.
+    """
+    from wikidebia_render import prepare_progressive_english_batch, restrict_progressive_publication_batch
+    project_root = project_root.resolve()
+    batch = prepare_progressive_english_batch(project_root, debate_id, work_id, _stage_copy=True)
+    deferred = []
+    while batch.get("pages"):
+        info = batch["publication_copy"]
+        root = (project_root / info["path"]).resolve()
+        state_dir = assert_control_directory(
+            root.parent.parent / "progressive-plans" / root.name, project_root, create=True)
+        plans = _load_or_build_plans(project_root, debate_id, work_id, root, state_dir,
+                                     _progressive_batch=batch)
+        ids = info["page_ids"]
+        conflicts = _progressive_plan_conflicts(plans, ids, _approved_english_updates(root))
+        if not conflicts:
+            preflight = _observe_preflight(project_root, plans)
+            preflight["status"] = "progressive_read_only"
+            preflight["publication_scope"] = {"kind": "progressive_local_projection",
+                                                "work_id": work_id, "page_ids": ids}
+            preflight["preflight_sha256"] = _canonical(preflight, "preflight_sha256")
+            write_json(state_dir / "preflight.json", preflight)
+            return {"status": "progressive_publication_prepared", "debate_id": debate_id,
+                    "work_id": work_id, "page_ids": ids, "deferred_pages": deferred,
+                    "publication_copy": info, "plan_directory": _relative(state_dir, project_root),
+                    "preflight_sha256": preflight["preflight_sha256"],
+                    "remote_write_authorized": False, "remote_write_performed": False,
+                    "full_release": False}
+        deferred.extend({"page_id": pid, "reason": reason} for pid, reason in conflicts.items())
+        remaining = [pid for pid in ids if pid not in conflicts]
+        if debate_id not in remaining:
+            break
+        batch = restrict_progressive_publication_batch(project_root, batch, remaining)
+    return {"status": "no_progressive_publication_prepared", "debate_id": debate_id,
+            "work_id": work_id, "page_ids": [], "deferred_pages": deferred,
+            "remote_write_authorized": False, "remote_write_performed": False, "full_release": False}
 
 
 def _load_saved_plans(project_root: Path, state_dir: Path) -> dict[str, Any]:

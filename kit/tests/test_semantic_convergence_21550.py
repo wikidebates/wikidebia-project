@@ -836,6 +836,54 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
     assert not (staged / "reports/release_report.json").exists()
     assert not (staged.parent.parent / "authorization.json").exists()
     assert common.full_tree_sha256(workspace) == before
+
+    # Exercise the actual planners and preflight with the independently
+    # checked partial projection, not mocked plan construction.
+    import wikidebia_final_publication as publication
+    import wikidebia_publish as publisher
+    import wikidebia_update as update
+    from test_wikidebia_remote_update import FakeAdapter
+    remote = {("fr", row["canonical_title"]): (i + 10, (staged / row["file_path"]).read_text(encoding="utf-8"))
+              for i, row in enumerate(manifest["pages"]) if row["language"] == "fr"}
+    adapter = FakeAdapter(remote)
+    adapter.available_change_tags = lambda: {"chatgpt", "translated-fr"}
+    with monkeypatch.context() as planning:
+        planning.setattr(publication, "build_adapter", lambda *args: adapter)
+        prepared = publication.prepare_progressive_publication(project, "debat_test", work_id)
+        assert prepared["status"] == "progressive_publication_prepared", prepared
+        assert set(prepared["page_ids"]) == logical
+        plans_dir = project / prepared["plan_directory"]
+        en_plan = common.load_json(plans_dir / "english-publication-plan.json")
+        fr_plan = common.load_json(plans_dir / "french-update-plan.json")
+        assert en_plan["actions"][0]["page_type"] == "debate"
+        assert set(row["page_id"] for row in en_plan["actions"]) == logical
+        assert all(row["operation"] == "create" and "translated-fr" in row["change_tags"]
+                   and row["edit_summary"].startswith("Translation of the French page:")
+                   for row in en_plan["actions"])
+        assert set(row["page_id"] for row in fr_plan["operations"]["update"]) == logical
+        assert all(row["edit_summary_policy"] == "french_interlanguage_addition"
+                   for row in fr_plan["operations"]["update"])
+        assert common.load_json(plans_dir / "preflight.json")["status"] == "progressive_read_only"
+        en_config = common.load_json(plans_dir / "english-publication-config.json")
+        fr_config = common.load_json(plans_dir / "french-update-config.json")
+        with pytest.raises(publisher.PublicationError):
+            publisher.GenericPublisher(en_config, adapter, plans_dir / "english-publication-config.json")
+        executor = update.PlanExecutor(fr_config, adapter, plans_dir / "french-update-config.json")
+        with pytest.raises(update.PlanConflict, match="lecture seule"):
+            executor.execute(fr_plan, fr_plan["plan_sha256"])
+        assert adapter.write_count == 0
+        # A colliding argument must remove both halves of the pair; remaining
+        # pages keep their exact independently checked bytes.
+        collision = next(row for row in manifest["pages"]
+                         if row["language"] == "en" and row["page_id"] == "A0004")
+        adapter.pages[("en", collision["canonical_title"])] = (99, "{{Argument|summary=Unrelated}}")
+        narrowed = publication.prepare_progressive_publication(project, "debat_test", work_id)
+        assert narrowed["status"] == "progressive_publication_prepared", narrowed
+        assert set(narrowed["page_ids"]) == logical - {"A0004"}
+        assert [row["page_id"] for row in narrowed["deferred_pages"]] == ["A0004"]
+        assert adapter.write_count == 0
+        assert not (plans_dir / "authorization.json").exists()
+    assert common.full_tree_sha256(workspace) == before
     # A page may have converged semantically and still contain malformed
     # rendered wikicode. Corrupt the candidate only, not the working review.
     import wikidebia_render as render

@@ -1495,23 +1495,133 @@ def _materialize_progressive_publication_copy(project_root, debate_id, work_id, 
         manifest["pages"].sort(key=lambda row: (0 if row["language"] == "fr" else 1,
                                                 0 if row["page_type"] == "debate" else 1,
                                                 row["page_id"]))
+        _write_progressive_adoptions(root, manifest)
         write_json(root / "manifest.json", manifest)
-        digest = full_tree_sha256(root)
-        target = base / digest
-        if not target.exists():
-            try:
-                os.rename(root, target)
-            except OSError:
-                # An identical concurrent preparation may have won the race.
-                if not target.is_dir():
-                    raise
-        assert_no_symlinks(target)
-        if target.is_symlink() or full_tree_sha256(target) != digest:
-            raise RenderError("Copie progressive existante divergente")
-        fsync_directory(base)
+        return _finish_progressive_copy(root, base, project_root, logical_ids)
+
+
+def _write_progressive_adoptions(root, manifest):
+    existing = [row["existing_english_update"] for row in manifest["pages"]
+                if row.get("existing_english_update")]
+    relative = "data/english_remote_adoptions.json"
+    if existing:
+        keys = {"language", "page_id", "title", "reason", "allow_proposed_change",
+                "observed_revision_id", "observed_sha256", "allowed_lifecycle_parameter_changes"}
+        entries = [{key: value for key, value in row.items() if key in keys} for row in existing]
+        write_json(root / relative, {"version": "wikidebia-manual-remote-adoptions-1.0",
+                   "debate_id": manifest["debate_id"], "decision": existing[0]["instruction"],
+                   "entries": entries})
+        manifest.setdefault("editorial_controls", {})["manual_remote_adoption_path"] = relative
+    else:
+        (manifest.get("editorial_controls") or {}).pop("manual_remote_adoption_path", None)
+
+
+def _finish_progressive_copy(root, base, project_root, logical_ids):
+    digest = full_tree_sha256(root)
+    target = base / digest
+    if not target.exists():
+        try:
+            os.rename(root, target)
+        except OSError:
+            if not target.is_dir():
+                raise
+    assert_no_symlinks(target)
+    if target.is_symlink() or full_tree_sha256(target) != digest:
+        raise RenderError("Copie progressive existante divergente")
+    fsync_directory(base)
     return {"path": relative_to_project(target, project_root),
             "page_ids": logical_ids, "tree_sha256": digest,
             "publication_authorized": False, "full_release": False}
+
+
+def progressive_planner_report(project_root, root, manifest, batch):
+    """Check the exact in-memory result of batch preparation before planning.
+
+    This is not a full validator report or a new saved attestation. The
+    ordinary writers still reject this projection until paired execution
+    is explicitly supported. Never infer readiness from the manifest alone.
+    """
+    scope = manifest.get("publication_scope") or {}
+    if scope.get("kind") != "progressive_local_projection":
+        if batch is not None:
+            raise RenderError("Lot progressif fourni pour un autre type de corpus")
+        return None
+    if not isinstance(batch, dict) or batch.get("status") != "local_batch_prepared":
+        raise RenderError("Préparation locale du lot progressif requise")
+    info = batch.get("publication_copy") or {}
+    debate, work = batch.get("debate_id"), batch.get("work_id")
+    validate_debate_id(debate)
+    validate_work_id(work)
+    expected_root = (project_root / ".state/final-publication" / debate / work
+                     / "progressive-copies" / str(info.get("tree_sha256") or ""))
+    if (root != expected_root.resolve() or expected_root.is_symlink()
+            or (project_root / str(info.get("path") or "")).resolve() != root
+            or manifest.get("debate_id") != debate or scope.get("work_id") != work
+            or (manifest.get("translation_status") or {}).get("en") != "deferred"
+            or batch.get("independent_semantic_check") is not True
+            or batch.get("full_wikicode_validation") is not False
+            or batch.get("publication_authorized") is not False
+            or info.get("full_release") is not False or info.get("publication_authorized") is not False):
+        raise RenderError("Identité ou statut du lot progressif divergent")
+    assert_no_symlinks(root)
+    if full_tree_sha256(root) != info.get("tree_sha256"):
+        raise RenderError("Copie progressive modifiée depuis sa préparation")
+    candidates = {debate if row["page_id"] == "debate" else row["page_id"]: row
+                  for row in batch["pages"]}
+    ids = list(candidates)
+    if (not ids or len(ids) != len(batch["pages"]) or ids != scope.get("page_ids")
+            or ids != info.get("page_ids")):
+        raise RenderError("Périmètre du lot progressif divergent")
+    rows = manifest.get("pages") or []
+    if (len(rows) != 2 * len(ids) or {(row["language"], row["page_id"]) for row in rows}
+            != {(lang, pid) for lang in ("fr", "en") for pid in ids}):
+        raise RenderError("Paires FR/EN du lot progressif divergentes")
+    checked = set((batch.get("page_wikicode_validation") or {}).get("checked_page_ids") or [])
+    for row in rows:
+        path = (root / row["file_path"]).resolve()
+        if not path.is_relative_to(root) or not path.is_file() or sha256_file(path) != row["sha256"]:
+            raise RenderError("Fichier du lot progressif divergent")
+        if row["language"] == "en":
+            candidate = candidates[row["page_id"]]
+            if (candidate["page_id"] not in checked
+                    or row["canonical_title"] != candidate["title"]
+                    or row["sha256"] != candidate["render_sha256"]
+                    or row.get("semantic_sha256") != candidate["semantic_sha256"]):
+                raise RenderError("Page anglaise différente du contrôle indépendant")
+    return {"result": "scoped_pages_checked", "validator_version": VALIDATOR_VERSION,
+            "scope": copy.deepcopy(scope), "tree_sha256": info["tree_sha256"],
+            "full_corpus_validated": False, "publication_authorized": False,
+            "pages": [{"page_id": pid, "semantic_sha256": candidates[pid]["semantic_sha256"],
+                       "render_sha256": candidates[pid]["render_sha256"]} for pid in ids]}
+
+
+def restrict_progressive_publication_batch(project_root, batch, page_ids):
+    """Reuse the checked bytes after a local remote collision; do not review again."""
+    root = (project_root / batch["publication_copy"]["path"]).resolve()
+    manifest = load_json(root / "manifest.json")
+    progressive_planner_report(project_root, root, manifest, batch)
+    wanted = set(page_ids)
+    original = manifest["publication_scope"]["page_ids"]
+    if not wanted or not wanted <= set(original):
+        raise RenderError("Sous-lot progressif hors périmètre")
+    ids = [pid for pid in original if pid in wanted]
+    manifest["publication_scope"]["page_ids"] = ids
+    manifest["pages"] = [row for row in manifest["pages"] if row["page_id"] in wanted]
+    base = root.parent
+    with tempfile.TemporaryDirectory(prefix=".prepare-", dir=base) as temporary:
+        narrowed = Path(temporary) / "copy"
+        for relative in ["data/registre_debat.json", *[row["file_path"] for row in manifest["pages"]]]:
+            target = narrowed / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(root / relative, target)
+        _write_progressive_adoptions(narrowed, manifest)
+        write_json(narrowed / "manifest.json", manifest)
+        info = _finish_progressive_copy(narrowed, base, project_root, ids)
+    result = copy.deepcopy(batch)
+    result["pages"] = [row for row in batch["pages"]
+                       if (batch["debate_id"] if row["page_id"] == "debate" else row["page_id"]) in wanted]
+    result["publication_copy"] = info
+    return result
 
 
 def _wiki_record() -> dict[str, Any]:
