@@ -1045,29 +1045,11 @@ def _prepare_progressive_publication_locked(project_root: Path, debate_id: str, 
             raise FinalPublicationError("Lot progressif en reprise sans autorisation")
         return {**saved, "status": "progressive_publication_resume_required",
                 "remote_write_authorized": True}
-    batch = prepare_progressive_english_batch(project_root, debate_id, work_id, _stage_copy=True)
     transactions = list(_completed_progressive_transactions(project_root, debate_id, work_id))
     completed = _completed_progressive_pairs(project_root, debate_id, work_id, transactions)
-    already = set()
-    if batch.get("pages"):
-        original = batch["publication_copy"]
-        original_root = project_root / original["path"]
-        candidate_pairs = {}
-        for row in load_json(original_root / "manifest.json")["pages"]:
-            candidate_pairs.setdefault(row["page_id"], {})[row["language"]] = row
-        already = {pid for pid, pair in candidate_pairs.items()
-                   if _same_rendered_pair(completed.get(pid), pair)}
-        # Keep the canonical Debate anchor in later plans (normally skip);
-        # omit all other exact, previously completed pairs.
-        remaining = [pid for pid in original["page_ids"] if pid not in already or pid == debate_id]
-        if not (set(remaining) - already):
-            return {"status": "no_progressive_publication_prepared", "debate_id": debate_id,
-                    "work_id": work_id, "page_ids": [], "deferred_pages": [],
-                    "already_published_page_ids": sorted(already),
-                    "remote_write_authorized": False, "remote_write_performed": False,
-                    "full_release": False}
-        if remaining != original["page_ids"]:
-            batch = restrict_progressive_publication_batch(project_root, batch, remaining)
+    batch = prepare_progressive_english_batch(project_root, debate_id, work_id,
+                                              _stage_copy=True, _completed_pairs=completed)
+    already = set(batch.get("already_published_page_ids") or [])
     deferred = []
     while batch.get("pages"):
         info = batch["publication_copy"]
@@ -1448,12 +1430,14 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
             # Reuse the existing partial checks, never ask for new editorial
             # passes. Later work on other pages cannot change this approved pair.
             from wikidebia_render import prepare_progressive_english_batch
-            fresh_batch = prepare_progressive_english_batch(project_root, debate_id, work_id, _stage_copy=True)
+            ids = set(prepared["page_ids"])
+            local_ids = {"debate" if pid == debate_id else pid for pid in ids}
+            fresh_batch = prepare_progressive_english_batch(
+                project_root, debate_id, work_id, _stage_copy=True, _page_ids=local_ids)
             if not fresh_batch.get("pages"):
                 raise FinalPublicationError("Lot progressif devenu non éligible")
             fresh_root = project_root / fresh_batch["publication_copy"]["path"]
             old_rows = load_json(root / "manifest.json")["pages"]
-            ids = set(prepared["page_ids"])
             new_rows = [row for row in load_json(fresh_root / "manifest.json")["pages"] if row["page_id"] in ids]
             # Older preparations have the exact same bytes but lack the
             # optional occurrence IDs introduced for deferred quotations.

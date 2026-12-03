@@ -127,3 +127,5 @@ Candidat : diagnostic des citations différées ; deux nouveaux tests, 2479 atte
 Candidat : 2481 tests attendus, à confirmer en CI (publication différée et complément ciblé des citations). Aucune publication réelle.
 
 Candidat : conservation des citations publiées à plusieurs paragraphes, par la voie directe et par le résolveur. 2483 tests attendus, à confirmer en CI.
+
+Candidat : contrôles progressifs limités aux paires modifiées et au lot autorisé. Le test d'intégration existant vérifie la portée réelle du sous-processus de validation et l'absence de rappel lorsque tout est déjà publié. Compteur inchangé ; CI à confirmer.

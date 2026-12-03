@@ -1286,7 +1286,8 @@ def _progressive_french_validation_sources(project_root, debate_id, work_id, reg
 
 
 def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_id: str,
-                                      *, _stage_copy: bool = False) -> dict[str, Any]:
+                                      *, _stage_copy: bool = False, _page_ids=None,
+                                      _completed_pairs=None) -> dict[str, Any]:
     """Assemble exact candidate bytes and independently check each page.
 
     By default this remains an in-memory diagnostic. The internal staging
@@ -1305,6 +1306,37 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
     quote_policy = preview.pop("_working_quote_policy")
     ids = preview["first_quote_checked_batch_page_ids"]
     by_id = {row["page_id"]: row for row in preview["renderable_pages"]}
+    if _page_ids is not None:
+        ids = [pid for pid in ids if pid in _page_ids]
+    source, french_texts = None, {}
+    already = set()
+    if _completed_pairs and ids:
+        # Match the exact previously published pair before the independent
+        # validator or portable-registry call, not after staging another copy.
+        # The complete preview and quote audit above still see all candidates.
+        from wikidebia_final_publication import _same_rendered_pair
+        source, french_texts = _progressive_french_validation_sources(
+            project_root, debate_id, work_id, registry, ids)
+        nodes = {node["id"]: node for node in registry["graph"]["nodes"]}
+        for pid in ids:
+            logical = debate_id if pid == "debate" else pid
+            if logical not in _completed_pairs:
+                continue
+            typ = "debate" if pid == "debate" else "argument"
+            fr_title = (registry["debate"]["pages"]["fr"]["canonical_title"] if pid == "debate"
+                        else nodes[pid]["fr"]["canonical_title"])
+            pair = {
+                "fr": {"page_id": logical, "page_type": typ, "language": "fr",
+                       "canonical_title": fr_title,
+                       "sha256": hashlib.sha256(french_texts[pid].encode("utf-8")).hexdigest()},
+                "en": {"page_id": logical, "page_type": typ, "language": "en",
+                       "canonical_title": by_id[pid]["title"], "sha256": by_id[pid]["render_sha256"]},
+            }
+            if _same_rendered_pair(_completed_pairs[logical], pair):
+                already.add(pid)
+        ids = [pid for pid in ids if pid not in already or pid == "debate"]
+        if not (set(ids) - already):
+            ids = []
     wikicode_check = {"status": "not_required", "checked_page_ids": [], "deferred_pages": []}
     if ids:
         validator_src = (project_root / "validator" / "src").resolve()
@@ -1314,8 +1346,11 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
         if not python.is_file():
             python = Path(sys.executable)
         # Import only the exact installed validator, independently of the kit.
-        source, french_texts = _progressive_french_validation_sources(
-            project_root, debate_id, work_id, registry, ids)
+        if source is None:
+            source, french_texts = _progressive_french_validation_sources(
+                project_root, debate_id, work_id, registry, ids)
+        else:
+            french_texts = {pid: french_texts[pid] for pid in ids}
         code = ("import json,sys; sys.path.insert(0,sys.argv[1]); "
                 "from wikidebia_validator.editorial import verify_partial_semantic_scope; "
                 "from wikidebia_validator.wikicode import verify_progressive_wikicode_scope; "
@@ -1393,6 +1428,9 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
                  "detail": str(exc) if isinstance(exc, QuoteBridgeError) else type(exc).__name__}
                 for pid in sorted(refused)])
         ids = [pid for pid in ids if pid not in refused]
+    # A completed Debate anchor alone is not a new lot.
+    if _completed_pairs is not None and not (set(ids) - already):
+        ids = []
     deferred_quote_pages = [pid for pid in ids if by_id[pid].get("deferred_citation_ids")]
     result = {"status": "local_batch_prepared" if ids else "no_local_batch",
               "debate_id": debate_id, "work_id": work_id,
@@ -1404,6 +1442,9 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
               "independent_semantic_check": bool(ids), "full_wikicode_validation": False,
               "publication_authorized": False, "remote_checks_performed": False,
               "finalization_required": True}
+    if _completed_pairs is not None:
+        result["already_published_page_ids"] = sorted(
+            debate_id if pid == "debate" else pid for pid in already)
     if _stage_copy and ids:
         result["publication_copy"] = _materialize_progressive_publication_copy(
             project_root, debate_id, work_id, source, registry, review["final_values"],
