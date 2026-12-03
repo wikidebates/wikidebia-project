@@ -2611,19 +2611,8 @@ def _validate_dedicated_debate(row: Mapping[str, Any], node_id: str) -> dict[str
     return {"dedicated_debate": title, "dedicated_debate_equivalence_reviewed": True, "dedicated_debate_review_note": note}
 
 
-def _validate_argument(item: Mapping[str, Any], mapping: Mapping[str, str], sources: Mapping[str, Mapping[str, Any]], *, authoritative_source_page_origin: str | None = None, authoritative_source_preservation_policy: str | None = None, published_context=None) -> dict[str, Any]:
-    node_id = _text(item.get("id"), "identifiant d’argument")
-    row = item.get("translation") or {}
-    if row.get("status") != "approved":
-        raise TranslationReviewError(f"Traduction anglaise non approuvée pour {node_id}")
-    fr_meta = ((row.get("french") or {}).get("metadata") or {})
-    fr_content = ((row.get("french") or {}).get("content") or {})
-    embedded_source_page_origin = _french_source_page_origin(fr_meta, fr_content)
-    source_page_origin = authoritative_source_page_origin or embedded_source_page_origin
-    if source_page_origin not in {"new", "preexisting"} or embedded_source_page_origin != source_page_origin:
-        raise TranslationReviewError(f"La provenance française intégrée diverge du verrou français autoritatif pour {node_id}")
-    if str(row.get("source_page_origin") or source_page_origin) != source_page_origin:
-        raise TranslationReviewError(f"La provenance éditoriale française ne peut pas être modifiée pour {node_id}")
+def _validate_argument_titles(row, node_id, fr_meta):
+    """The same title checks serve page validation and independent link preparation."""
     canonical = _validate_title(row.get("canonical_title"), f"titre canonique anglais de {node_id}")
     displayed = _validate_title(row.get("displayed_title"), f"titre affiché anglais de {node_id}", displayed=True)
     # Translation preserves the validated source form, regardless of the French
@@ -2665,6 +2654,25 @@ def _validate_argument(item: Mapping[str, Any], mapping: Mapping[str, str], sour
             raise TranslationReviewError(f"Une proposition française ne peut pas devenir un fragment ou une autre forme non propositionnelle : {node_id}")
     if source_form == "proposition" and row.get("displayed_title_is_complete_proposition") is not True:
         raise TranslationReviewError(f"Un displayed-title source propositionnel doit rester propositionnel en anglais : {node_id}")
+    return (canonical, displayed, canonical_inventory_note, fr_canonical, fr_displayed,
+            source_form, target_form, semantic_inventory_note)
+
+
+def _validate_argument(item: Mapping[str, Any], mapping: Mapping[str, str], sources: Mapping[str, Mapping[str, Any]], *, authoritative_source_page_origin: str | None = None, authoritative_source_preservation_policy: str | None = None, published_context=None) -> dict[str, Any]:
+    node_id = _text(item.get("id"), "identifiant d’argument")
+    row = item.get("translation") or {}
+    if row.get("status") != "approved":
+        raise TranslationReviewError(f"Traduction anglaise non approuvée pour {node_id}")
+    fr_meta = ((row.get("french") or {}).get("metadata") or {})
+    fr_content = ((row.get("french") or {}).get("content") or {})
+    embedded_source_page_origin = _french_source_page_origin(fr_meta, fr_content)
+    source_page_origin = authoritative_source_page_origin or embedded_source_page_origin
+    if source_page_origin not in {"new", "preexisting"} or embedded_source_page_origin != source_page_origin:
+        raise TranslationReviewError(f"La provenance française intégrée diverge du verrou français autoritatif pour {node_id}")
+    if str(row.get("source_page_origin") or source_page_origin) != source_page_origin:
+        raise TranslationReviewError(f"La provenance éditoriale française ne peut pas être modifiée pour {node_id}")
+    (canonical, displayed, canonical_inventory_note, fr_canonical, fr_displayed,
+     source_form, target_form, semantic_inventory_note) = _validate_argument_titles(row, node_id, fr_meta)
     sections = _strings(row.get("sections"), f"sections de {node_id}")
     if sections != _expected_sections(fr_meta.get("rubriques") or [], preserve_source_order=bool(authoritative_source_preservation_policy)) or row.get("sections_exactly_mapped") is not True:
         raise TranslationReviewError(f"Sections anglaises divergentes pour {node_id}")

@@ -640,3 +640,91 @@ def test_documentary_projection_never_seals_even_if_reserved_page_is_locally_com
     assert owner not in translation.semantic_page_hashes(partial)
     assert path.read_bytes() == before
     assert not (workspace / "translated-copy").exists()
+
+
+@pytest.mark.parametrize("invalid_linked_title", [False, True])
+def test_progressive_local_preview_preserves_graph_and_draft(tmp_path, invalid_linked_title):
+    import copy
+    from wikidebia_render import preview_progressive_english_pages
+    from test_wikidebia_translation_review import common
+
+    project, workspace, work_id = make_french_locked(tmp_path)
+    prepare_fixture_translation(project, "debat_test", work_id)
+    complete_translation_review(workspace)
+    path = workspace / "reviews/en/translation_review.json"
+    original = common.load_json(path)
+    draft = copy.deepcopy(original)
+    registry = common.load_json(workspace / "content-reviewed-copy/data/registre_debat.json")
+    root = next(row["node_id"] for row in registry["graph"]["occurrences"] if row["depth"] == 1)
+    target = next(row for row in draft["arguments"] if row["id"] == root)
+    if invalid_linked_title:
+        target["translation"]["canonical_title"] = ""
+    common.write_json(path, draft)
+    translation.prepare_deferred_semantic_review(project, "debat_test", work_id, {root})
+    partial = translation.load_partial_semantic_review(project, "debat_test", work_id)
+    ready = set(translation.semantic_page_hashes(partial))
+    assert "debate" in ready and root not in ready
+    before = common.full_tree_sha256(workspace)
+    initial = preview_progressive_english_pages(project, "debat_test", work_id)
+    assert not initial["renderable_pages"]
+    assert common.full_tree_sha256(workspace) == before
+    for family, method in (("proposition_by_proposition", "Compare independent propositions"),
+                           ("risk_marker_review", "Independent review of risks")):
+        convergence.record_pass(project, "debat_test", work_id, method_family=family,
+            method=method, reviewer="Semantic reviewer",
+            note="All selected pages were compared with the locked French source.",
+            partial=True, scoped_page_ids=sorted(ready))
+    before = common.full_tree_sha256(workspace)
+    result = preview_progressive_english_pages(project, "debat_test", work_id)
+    assert result["publication_authorized"] is False
+    assert result["remote_checks_performed"] is False
+    assert result["finalization_required"] is True
+    assert common.full_tree_sha256(workspace) == before
+    assert not (workspace / "translated-copy").exists()
+    assert not (workspace / "rendered-copy").exists()
+    pages = {row["page_id"]: row for row in result["renderable_pages"]}
+    deferred = {row["page_id"]: row for row in result["deferred_pages"]}
+    assert root not in pages
+    assert "local_review_incomplete" in deferred[root]["reasons"]
+    assert set(pages) | set(deferred) == {"debate", *[row["id"] for row in draft["arguments"]]}
+    if invalid_linked_title:
+        assert result["debate_first_blocked"] is True
+        assert result["first_batch_page_ids"] == []
+        assert root in deferred["debate"]["missing_linked_titles"]
+        assert all(root not in row["linked_page_ids"] for row in pages.values())
+    else:
+        assert set(pages) == ready
+        assert result["first_batch_page_ids"][0] == "debate"
+        assert root in pages["debate"]["linked_page_ids"]
+        # The independently validated title is retained, not omitted simply
+        # because its destination argument body is incomplete.
+        assert all(len(row["render_sha256"]) == 64 for row in pages.values())
+
+        # Compare the exact local rendering to the ordinary full rendering
+        # once the reserved page is resolved; no separate renderer exists.
+        from wikidebia_render import _render_argument, _render_debate
+        import hashlib
+        common.write_json(path, original)
+        translation.finalize_review(project, "debat_test", work_id)
+        sealed = common.load_json(path)
+        fr = common.load_json(workspace / "content-reviewed-copy/data/fr_content_lock.json")
+        effective = sealed["final_values"]
+        french_sources = common.load_json(workspace / "content-reviewed-copy/data/sources.json")["sources"]
+        sources, remap = translation._merge_translated_sources_with_existing(french_sources, effective["sources"])
+        effective = translation._remap_final_source_ids(effective, remap)
+        by_source = {row["id"]: row for row in sources}
+        by_id = {row["id"]: row for row in effective["arguments"]}
+        fr_by_id = {row["id"]: row for row in fr["arguments"]}
+        nodes = {row["id"]: row for row in registry["graph"]["nodes"] if row["status"] == "active"}
+        for pid, row in by_id.items():
+            nodes[pid]["en"].update({key: row[key] for key in ("canonical_title", "displayed_title", "sections", "keywords")})
+        debate = effective["debate"]
+        registry["debate"]["pages"]["en"]["canonical_title"] = debate["canonical_title"]
+        for pid, row in pages.items():
+            if pid == "debate":
+                text = _render_debate(lang="en", registry=registry, metadata_lock={"debate": debate},
+                    content_lock={"debate": debate}, sources=by_source, source_content=fr["debate"])
+            else:
+                text = _render_argument(lang="en", node=nodes[pid], registry=registry,
+                    content=by_id[pid], sources=by_source, source_content=fr_by_id[pid])
+            assert hashlib.sha256(text.encode("utf-8")).hexdigest() == row["render_sha256"]

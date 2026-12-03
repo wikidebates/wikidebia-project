@@ -996,6 +996,178 @@ def _render_argument(
     return _template("Argument", params) + "\n"
 
 
+def preview_progressive_english_pages(project_root: Path, debate_id: str, work_id: str) -> dict[str, Any]:
+    """Render exact local candidates in memory, never a release or a write authorization.
+
+    A relation needs a validated destination title, not a fully translated
+    destination body. Preserve every occurrence and contextual label. An
+    unresolved destination title defers the dependent page only. Debate-first
+    remains the ordering rule for a future first publication.
+    """
+    from collections import defaultdict
+    from wikidebia_translation_review import (
+        _validate_argument_titles, _partition_documentary_sources,
+        _merge_translated_sources_with_existing, _remap_final_source_ids,
+        _reuses_existing_english_page, load_partial_semantic_review,
+        semantic_scope_coverage, TranslationReviewError,
+    )
+
+    workspace, _ = _load_workspace(project_root, debate_id, work_id)
+    review = load_partial_semantic_review(project_root, debate_id, work_id)
+    ledger_path = workspace / "reviews/en/semantic_convergence_review.json"
+    ledger = load_json(ledger_path, "registre sémantique") if ledger_path.is_file() else None
+    if ledger is not None and ledger.get("schema_version") != "1.2":
+        # Legacy passes are global; do not reinterpret them as per-page passes.
+        ledger = None
+    coverage = semantic_scope_coverage(ledger, review, allow_partial=True)
+    source = workspace / "content-reviewed-copy"
+    registry = load_json(source / "data/registre_debat.json", "registre du débat")
+    fr_meta = load_json(source / "data/fr_page_metadata_lock.json", "métadonnées françaises")
+    fr_content = load_json(source / "data/fr_content_lock.json", "contenu français")
+    draft = load_json(workspace / "reviews/en/translation_review.json", "brouillon anglais")
+    # These are authoritative French rows, not copies supplied by the draft.
+    metadata = {str(row.get("entity_id") or row["id"]): row for row in fr_meta["arguments"]}
+    bodies = {str(row["id"]): row for row in fr_content["arguments"]}
+    graph = registry["graph"]
+    nodes = {str(node["id"]): node for node in graph["nodes"] if node.get("status") == "active"}
+    reused = {pid for pid, node in nodes.items() if _reuses_existing_english_page(node)}
+    drafts = {row["id"]: row["translation"] for row in draft["arguments"]}
+    if (set(drafts) != set(nodes) - reused or len(drafts) != len(draft["arguments"])
+            or set(metadata) != set(nodes) or set(bodies) != set(nodes)):
+        raise RenderError("Population de traduction divergente pour l'aperçu progressif")
+    final = review["final_values"]
+    ready = {row["id"]: row for row in final["arguments"]}
+    if final.get("debate") is not None:
+        ready["debate"] = final["debate"]
+    titles = {}
+    claimed = defaultdict(set)
+    title_errors = {}
+    def title_key(title):
+        return " ".join(title.replace("_", " ").split()).casefold()
+
+    for pid, node in nodes.items():
+        row = node["en"] if pid in reused else drafts[pid]
+        proposed = row.get("canonical_title")
+        if isinstance(proposed, str) and proposed.strip():
+            claimed[title_key(proposed)].add(pid)
+        try:
+            if pid in reused:
+                canonical, displayed = row.get("canonical_title"), row.get("displayed_title")
+                if not all(isinstance(value, str) and value.strip() for value in (canonical, displayed)):
+                    raise TranslationReviewError("Titre réutilisé incomplet")
+            else:
+                if (row.get("status") != "approved"
+                        or row.get("french") != {"metadata": metadata[pid], "content": bodies[pid]}
+                        or any(row.get(field) is not True for field in (
+                            "title_is_idiomatic", "displayed_title_concision_reviewed",
+                            "displayed_title_semantically_equivalent", "metadata_equivalent_to_french"))):
+                    raise TranslationReviewError("Titre en attente de revue")
+                canonical, displayed, *_ = _validate_argument_titles(row, pid, metadata[pid])
+                if pid in ready and (canonical != ready[pid]["canonical_title"]
+                                     or displayed != ready[pid]["displayed_title"]):
+                    raise TranslationReviewError("Titre local divergent")
+            titles[pid] = (canonical, displayed)
+            node.setdefault("en", {}).update(canonical_title=canonical, displayed_title=displayed)
+            if pid in ready:
+                node["en"].update(sections=ready[pid]["sections"], keywords=ready[pid]["keywords"])
+        except TranslationReviewError as exc:
+            title_errors[pid] = str(exc)
+    proposed_debate = (draft.get("debate") or {}).get("canonical_title")
+    if isinstance(proposed_debate, str) and proposed_debate.strip():
+        claimed[title_key(proposed_debate)].add("debate")
+    if "debate" in ready:
+        titles["debate"] = (ready["debate"]["canonical_title"], None)
+        registry["debate"]["pages"]["en"]["canonical_title"] = titles["debate"][0]
+    for ids in claimed.values():
+        if len(ids) > 1:
+            for pid in ids:
+                title_errors[pid] = "Collision de titres canoniques"
+                titles.pop(pid, None)
+
+    dependencies = defaultdict(set)
+    for occurrence in graph.get("occurrences") or []:
+        if occurrence.get("depth") == 1:
+            dependencies["debate"].add(str(occurrence["node_id"]))
+    for edge in graph.get("edges") or []:
+        if edge.get("status") == "active" and edge.get("relation") in {"justification", "objection"}:
+            parent, child = str(edge["parent_node_id"]), str(edge["child_node_id"])
+            if parent not in nodes or child not in nodes:
+                raise RenderError("Relation hors des nœuds actifs")
+            if not (ready.get(parent) or {}).get("dedicated_debate"):
+                dependencies[parent].add(child)
+
+    french_sources = load_json(source / "data/sources.json", "sources françaises")["sources"]
+    _, by_source, _ = _partition_documentary_sources(
+        load_json(workspace / "data/sources_en_working.json", "sources anglaises"),
+        debate_id, {str(row["id"]) for row in french_sources})
+    # The common case merges the registry only once, not once per page.
+    # Fall back to the same merge for a page's own sources on a real conflict.
+    try:
+        merged, shared_remap = _merge_translated_sources_with_existing(
+            french_sources, list(by_source.values()))
+        shared_sources = {str(item["id"]): item for item in merged}
+    except TranslationReviewError:
+        shared_sources, shared_remap = None, None
+    known_titles = set(titles)
+    available_source_ids = set(by_source)
+    pages, deferred = [], []
+    for pid in ["debate", *sorted(drafts)]:
+        row = ready.get(pid)
+        missing = sorted(dependencies[pid] - known_titles)
+        reasons = []
+        if row is None:
+            reasons.append("local_review_incomplete")
+        elif len(coverage.get(pid, [])) != 2:
+            reasons.append("semantic_convergence_incomplete")
+        if pid in title_errors:
+            reasons.append("title_unavailable_or_conflicting")
+        if missing:
+            reasons.append("linked_title_unavailable_or_conflicting")
+        if reasons:
+            deferred.append({"page_id": pid, "reasons": reasons, "missing_linked_titles": missing})
+            continue
+        try:
+            # Merge the selected references using the canonical merge rules,
+            # without letting an unrelated source prevent this local preview.
+            fields = row["documentation"] if pid == "debate" else row["sources"]
+            ids = {sid for values in fields.values() for sid in values}
+            if not ids <= available_source_ids:
+                raise TranslationReviewError("Source anglaise du rendu local indisponible")
+            if shared_sources is None:
+                merged, remap = _merge_translated_sources_with_existing(
+                    french_sources, [by_source[sid] for sid in sorted(ids)])
+                source_by_id = {str(item["id"]): item for item in merged}
+            else:
+                source_by_id, remap = shared_sources, shared_remap
+            effective = _remap_final_source_ids(
+                {"debate": row if pid == "debate" else None,
+                 "arguments": [] if pid == "debate" else [row]}, remap)
+            if pid == "debate":
+                content = effective["debate"]
+                text = _render_debate(lang="en", registry=registry,
+                    metadata_lock={"debate": content}, content_lock={"debate": content},
+                    sources=source_by_id, source_content=fr_content["debate"])
+            else:
+                text = _render_argument(lang="en", node=nodes[pid],
+                    content=effective["arguments"][0], registry=registry,
+                    sources=source_by_id, source_content=bodies[pid])
+        except (TranslationReviewError, RenderError, KeyError) as exc:
+            deferred.append({"page_id": pid, "reasons": ["local_render_blocked"],
+                             "missing_linked_titles": [], "detail": str(exc)})
+            continue
+        pages.append({"page_id": pid, "title": titles[pid][0],
+                      "linked_page_ids": sorted(dependencies[pid]),
+                      "render_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                      "citation_count": len(row.get("citations") or [])})
+    page_ids = [row["page_id"] for row in pages]
+    return {"status": "local_preview", "publication_authorized": False,
+            "remote_checks_performed": False, "finalization_required": True,
+            "renderable_pages": pages, "deferred_pages": deferred,
+            "reused_english_page_ids": sorted(reused),
+            "first_batch_page_ids": page_ids if "debate" in page_ids else [],
+            "debate_first_blocked": "debate" not in page_ids}
+
+
 def _wiki_record() -> dict[str, Any]:
     return {
         "check_status": "unchecked", "decision": None, "remote_revision_id": None,
