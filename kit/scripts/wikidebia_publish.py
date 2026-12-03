@@ -1938,9 +1938,10 @@ class GenericPublisher:
         )
 
     def _verify_plan(self, plan: dict[str, Any], confirmation: str) -> None:
-        if ((self.manifest.get("publication_scope") or {}).get("kind") == "progressive_local_projection"
-                or (plan.get("publication_scope") or {}).get("kind") == "progressive_local_projection"):
-            raise PublicationError("Lot progressif préparé en lecture seule : exécution bilingue non raccordée")
+        self._progressive_execution_actions = {}
+        if ((plan.get("publication_scope") or {}).get("kind") == "progressive_local_projection"
+                and getattr(self, "_progressive_report", None) is None):
+            raise PublicationError("Lot progressif préparé en lecture seule")
         copy = dict(plan)
         claimed = copy.pop("plan_sha256", None)
         if not claimed or claimed != sha_object(copy) or confirmation != claimed:
@@ -1969,6 +1970,9 @@ class GenericPublisher:
             self._tags_for_action(action)
         if plan.get("blockers"):
             raise CollisionError("Le plan contient des bloqueurs")
+        if getattr(self, "_progressive_report", None) is not None:
+            self._progressive_execution_actions = {row["page_id"]: sha_object(row)
+                                                   for row in plan["actions"]}
 
     def _assert_paired_translation_authorization(self, plan: dict[str, Any]) -> None:
         """Fail closed for English translations outside a signed bilingual Work.
@@ -1977,6 +1981,14 @@ class GenericPublisher:
         resumed or page-filtered publication. A forged operation ID alone can
         never authorize an English edit.
         """
+        if getattr(self, "_progressive_report", None) is not None:
+            from wikidebia_final_publication import _assert_progressive_authorized_plan, FinalPublicationError
+            try:
+                _assert_progressive_authorized_plan(self.project_root, self.root,
+                                                    self.config_path, plan, "en")
+            except (FinalPublicationError, ValueError, OSError, TypeError, KeyError) as exc:
+                raise PublicationError("Autorisation bilingue progressive requise : " + str(exc)) from exc
+            return
         if (
             self.operation.get("kind") != "full_page"
             or self._english_translation_status() not in {"ready", "published"}
@@ -2460,7 +2472,9 @@ class GenericPublisher:
                 "revision_id": int(revision_id),
                 "status": "published",
             }
-        now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        instant = dt.datetime.now(dt.timezone.utc)
+        now = (instant if getattr(self, "_progressive_report", None) is not None
+               else instant.replace(microsecond=0)).isoformat().replace("+00:00", "Z")
         pages = sorted(previous_pages.values(), key=lambda row: (row.get("page_type", ""), row.get("page_id", "")))
         receipt: dict[str, Any] = {
             "receipt_version": "wikidebia-publication-state-receipt-1.0",
@@ -2507,6 +2521,9 @@ class GenericPublisher:
         _progress: dict[tuple[str, str], str] | None = None,
     ) -> dict[str, int]:
         self._verify_plan(plan, confirmation)
+        if getattr(self, "_progressive_report", None) is not None and any(
+                value is not None for value in (language, page_id, page_type)):
+            raise PublicationError("Le périmètre progressif approuvé ne peut pas être filtré à l'exécution")
         self._verify_debate_test_receipt(plan, debate_test_receipt)
         self._validate_local()
         self._prepare_logging()
@@ -2645,7 +2662,8 @@ class GenericPublisher:
 
     def _execute_action(self, action: dict[str, Any], user: str, summary: str) -> str:
         if (self.manifest.get("publication_scope") or {}).get("kind") == "progressive_local_projection":
-            raise PublicationError("Lot progressif préparé en lecture seule : exécution bilingue non raccordée")
+            if getattr(self, "_progressive_execution_actions", {}).get(action.get("page_id")) != sha_object(action):
+                raise PublicationError("Action progressive hors du plan bilingue autorisé")
         action_tags = self._tags_for_action(action)
         exists, revision_id, remote_text = self.adapter.read_page(action["title"])
         if action["operation"] == "create":

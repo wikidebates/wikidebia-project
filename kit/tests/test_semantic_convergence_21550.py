@@ -863,7 +863,8 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         assert set(row["page_id"] for row in fr_plan["operations"]["update"]) == logical
         assert all(row["edit_summary_policy"] == "french_interlanguage_addition"
                    for row in fr_plan["operations"]["update"])
-        assert common.load_json(plans_dir / "preflight.json")["status"] == "progressive_read_only"
+        assert common.load_json(plans_dir / "preflight.json")["status"] == "ready"
+        assert not (plans_dir / "authorization.json").exists()
         en_config = common.load_json(plans_dir / "english-publication-config.json")
         fr_config = common.load_json(plans_dir / "french-update-config.json")
         with pytest.raises(publisher.PublicationError):
@@ -883,6 +884,57 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         assert [row["page_id"] for row in narrowed["deferred_pages"]] == ["A0004"]
         assert adapter.write_count == 0
         assert not (plans_dir / "authorization.json").exists()
+
+        # The narrowed pair is now executable only through the existing
+        # authorization and writers. Simulate an interruption during FR.
+        digest = narrowed["publication_copy"]["tree_sha256"]
+        confirmation = narrowed["preflight_sha256"]
+        directory = project / narrowed["plan_directory"]
+        with pytest.raises(publication.FinalPublicationError, match="Confirmation"):
+            publication.publish_progressive_publication(project, "debat_test", work_id, digest)
+        assert not (directory / "authorization.json").exists()
+        assert adapter.write_count == 0
+        saved = common.load_json(directory / "baseline.json")["progressive_batch"]
+        config = common.load_json(directory / "french-update-config.json")
+        plan = common.load_json(directory / "french-update-plan.json")
+        unauthorized = update.PlanExecutor(config, adapter, directory / "french-update-config.json",
+                                           _progressive_batch=saved)
+        with pytest.raises(update.PlanConflict, match="autorisation"):
+            unauthorized.execute(plan, plan["plan_sha256"])
+        assert adapter.write_count == 0
+        expected_count = len(narrowed["page_ids"])
+        adapter.fail_after_writes = expected_count + 1
+        planning.setattr(publication, "check_or_record", lambda *a, **k: {
+            "status": publication.PUBLIC_VERIFIED, "report_sha256": "f" * 64})
+        with pytest.raises(RuntimeError, match="interruption"):
+            publication.publish_progressive_publication(
+                project, "debat_test", work_id, digest, confirm_preflight_sha256=confirmation)
+        assert adapter.write_count == expected_count + 1
+        authorization_bytes = (directory / "authorization.json").read_bytes()
+        assert (directory / "english-publication-receipt.json").is_file()
+        assert not (directory / "french-publication-receipt.json").exists()
+        # A normal preparation request during recovery must not replace the
+        # active lot or restart the independent validation of the draft.
+        resumed = publication.prepare_progressive_publication(project, "debat_test", work_id)
+        assert resumed["status"] == "progressive_publication_resume_required"
+        assert resumed["publication_copy"]["tree_sha256"] == digest
+        assert resumed["preflight_sha256"] == confirmation
+        assert adapter.write_count == expected_count + 1
+        assert not (plans_dir / "publication-preparation.json").exists()
+        adapter.fail_after_writes = None
+        result = publication.publish_progressive_publication(project, "debat_test", work_id, digest)
+        assert result["status"] == "progressive_published"
+        assert result["full_release"] is False
+        assert set(result["page_ids"]) == set(narrowed["page_ids"])
+        assert adapter.write_count == expected_count * 2
+        assert (directory / "authorization.json").read_bytes() == authorization_bytes
+        assert not (staged.parent.parent / "publication-receipt.json").exists()
+        assert not (workspace / "release-copy").exists()
+        assert publication.publish_progressive_publication(project, "debat_test", work_id, digest) == result
+        assert adapter.write_count == expected_count * 2
+        writes = [event for event in adapter.events if event[0] == "write"]
+        assert [event[1] for event in writes] == ["en"] * expected_count + ["fr"] * expected_count
+        assert adapter.pages[("en", collision["canonical_title"])] == (99, "{{Argument|summary=Unrelated}}")
     assert common.full_tree_sha256(workspace) == before
     # A page may have converged semantically and still contain malformed
     # rendered wikicode. Corrupt the candidate only, not the working review.

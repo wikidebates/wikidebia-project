@@ -1331,7 +1331,9 @@ def test_58_interlanguage_only_keeps_redirect_and_adds_direct_language_link(tmp_
 
 
 def test_59_interlanguage_only_executor_rechecks_pure_overlay(tmp_path):
-    remote = argument("Modification humaine conservée")
+    # A pure link overlay must preserve, not normalize, historical defects.
+    remote = argument("Modification humaine conservée").replace(
+        "|rubriques=", "|objections=\n|rubriques=")
     proposed = argument("Version corpus")
     config, path = make_fixture(tmp_path, languages=("fr",), old_pages=[("fr","A1","Titre",argument("Ancien"))], new_pages=[("fr","A1","Titre",proposed)])
     corpus=tmp_path/"corpus"/"demo"; en_dir=corpus/"output"/"en"; en_dir.mkdir(parents=True,exist_ok=True)
@@ -1345,6 +1347,10 @@ def test_59_interlanguage_only_executor_rechecks_pure_overlay(tmp_path):
     final = adapter.pages[("fr", "Titre")][1]
     assert "Modification humaine conservée" in final
     assert "|page=English title" in final
+    assert "|objections=\n" in final
+    assert module.only_french_interlanguage_overlay(remote, final, "argument", "English title")
+    with pytest.raises(module.UpdateError, match="Paramètre relationnel vide interdit"):
+        module.assert_relation_rendering_safe(remote, final, "fr", "argument")
 
 
 def test_59b_interlanguage_only_explicitly_retargets_superseded_title(tmp_path):

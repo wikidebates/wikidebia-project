@@ -3399,7 +3399,8 @@ class RemoteUpdatePlanner:
 
 
 class PlanExecutor:
-    def __init__(self, config: dict[str, Any], adapter: Any, config_path: Path) -> None:
+    def __init__(self, config: dict[str, Any], adapter: Any, config_path: Path,
+                 *, _progressive_batch: dict[str, Any] | None = None) -> None:
         self.config = config
         self.config_path = config_path.resolve()
         self.project_root = Path(config.get("project_root") or Path.cwd()).resolve()
@@ -3408,7 +3409,16 @@ class PlanExecutor:
         self.debate_id = str(config["debate_id"])
         self.languages = tuple(config.get("languages") or ("fr", "en"))
         self.interlanguage_only = config.get("interlanguage_only") is True
-        self.interlanguage_scope = _interlanguage_page_scope(config, self.manifest, self.languages)
+        self._progressive_batch = _progressive_batch
+        if _progressive_batch is not None:
+            from wikidebia_render import progressive_planner_report
+            if (not self.interlanguage_only or self.languages != ("fr",)
+                    or progressive_planner_report(self.project_root, self.corpus_root, self.manifest,
+                                                  _progressive_batch) is None):
+                raise UpdateError("Exécution progressive réservée aux liens français")
+            self.interlanguage_scope = frozenset(self.manifest["publication_scope"]["page_ids"])
+        else:
+            self.interlanguage_scope = _interlanguage_page_scope(config, self.manifest, self.languages)
         self.adapter = adapter if hasattr(adapter, "user_rights") else UpdateAdapter(adapter)
         self.logs_dir = self._resolve(config.get("logs_dir") or "logs")
         self.state_dir = self._resolve(config.get("published_state_dir") or ".state/published")
@@ -3420,9 +3430,11 @@ class PlanExecutor:
         return path.resolve() if path.is_absolute() else (self.project_root / path).resolve()
 
     def verify_plan(self, plan: dict[str, Any], confirmation: str) -> None:
-        if ((self.manifest.get("publication_scope") or {}).get("kind") == "progressive_local_projection"
-                or (plan.get("publication_scope") or {}).get("kind") == "progressive_local_projection"):
-            raise PlanConflict("Lot progressif préparé en lecture seule : exécution bilingue non raccordée")
+        self._progressive_execution_rows = {}
+        progressive = ((self.manifest.get("publication_scope") or {}).get("kind") == "progressive_local_projection"
+                       or (plan.get("publication_scope") or {}).get("kind") == "progressive_local_projection")
+        if progressive and getattr(self, "_progressive_batch", None) is None:
+            raise PlanConflict("Lot progressif préparé en lecture seule : autorisation bilingue requise")
         unsigned = dict(plan)
         claimed = unsigned.pop("plan_sha256", None)
         if not claimed or claimed != sha_object(unsigned) or confirmation != claimed:
@@ -3453,8 +3465,9 @@ class PlanExecutor:
                            or "only_interlanguage_addition" not in (row.get("preconditions") or [])
                            for row in operations.get("update") or [])):
                 raise PlanConflict("Plan interlangue hors du périmètre exact autorisé")
-            _scoped_interlanguage_previous_state(
-                self.state_dir / self.debate_id / "fr/latest.json", self.debate_id)
+            prior_path = self.state_dir / self.debate_id / "fr/latest.json"
+            if not progressive or prior_path.exists() or prior_path.is_symlink():
+                _scoped_interlanguage_previous_state(prior_path, self.debate_id)
         # An update plan is not a two-wiki translation transaction.  Refuse
         # even historically signed EN mutations before acquiring locks or
         # contacting MediaWiki; final publication uses GenericPublisher instead.
@@ -3475,6 +3488,16 @@ class PlanExecutor:
                 issues = canonical_title_structure_issues(str(target or ""))
                 if issues:
                     raise PlanConflict(f"Titre canonique à revoir avant {name} : {target} ({', '.join(issues)})")
+        if progressive:
+            from wikidebia_final_publication import _assert_progressive_authorized_plan, FinalPublicationError
+            try:
+                _assert_progressive_authorized_plan(self.project_root, self.corpus_root,
+                                                    self.config_path, plan, "fr")
+            except (FinalPublicationError, ValueError, OSError, TypeError, KeyError) as exc:
+                raise PlanConflict("Autorisation bilingue progressive requise : " + str(exc)) from exc
+            self._progressive_execution_rows = {
+                row["page_id"]: sha_object({**row, "operation": "update"})
+                for row in operations.get("update") or []}
 
     def _selected_operations(self, plan: dict[str, Any], *, only_delete: bool, no_delete: bool) -> list[dict[str, Any]]:
         operations = plan.get("operations") or {}
@@ -4420,7 +4443,8 @@ class PlanExecutor:
     def _execute_one(self, row: dict[str, Any], user: str, plan: dict[str, Any]) -> dict[str, Any]:
         if ((self.manifest.get("publication_scope") or {}).get("kind") == "progressive_local_projection"
                 or (plan.get("publication_scope") or {}).get("kind") == "progressive_local_projection"):
-            raise PlanConflict("Lot progressif préparé en lecture seule : exécution bilingue non raccordée")
+            if getattr(self, "_progressive_execution_rows", {}).get(row.get("page_id")) != sha_object(row):
+                raise PlanConflict("Action française hors du lot bilingue autorisé")
         operation = row["operation"]
         title = row["title"]
         if (
@@ -4460,19 +4484,24 @@ class PlanExecutor:
                 return result
             if revision_id != row.get("expected_revision_id") or sha_text(remote_text) != row.get("old_sha256"):
                 raise LocalUpdateConflict(f"Modification distante intervenue depuis le plan : {title}")
-            assert_relation_rendering_safe(
-                remote_text, desired, row["language"], row["page_type"],
-            )
-            self._assert_summary_scope(row, remote_text, desired)
-            self._assert_citation_scope(row, remote_text, desired)
-            summary = self._expected_row_summary(row, operation, plan, remote_text)
             if row.get("edit_summary_policy") == "french_interlanguage_addition":
                 expected_title = self._english_title_for(str(row.get("page_id") or ""), str(row.get("page_type") or ""))
-                if not only_french_interlanguage_overlay(
+                if row.get("language") != "fr" or not only_french_interlanguage_overlay(
                     remote_text, desired, str(row.get("page_type") or ""), expected_title,
                     row.get("previous_interlanguage_title"),
                 ):
                     raise PlanConflict(f"La modification n'est plus un ajout interlangue pur : {row.get('page_id')}")
+                # The exact overlay already proves that every other byte is
+                # preserved. Requiring current structural norms here would
+                # block historical empty relations, ligatures or redirects
+                # that this link-only transaction is not authorized to edit.
+            else:
+                assert_relation_rendering_safe(
+                    remote_text, desired, row["language"], row["page_type"],
+                )
+                self._assert_summary_scope(row, remote_text, desired)
+                self._assert_citation_scope(row, remote_text, desired)
+            summary = self._expected_row_summary(row, operation, plan, remote_text)
             new_rev = self.adapter.write_page(title=title, text=desired, summary=summary, tags=["chatgpt"], expected_user=user, create_only=False, base_revision_id=revision_id)
             repair = (
                 lambda: self._attest_french_interlanguage_tag(row, plan, new_rev, desired, user)
@@ -4921,11 +4950,15 @@ class PlanExecutor:
                 if self.interlanguage_scope is not None:
                     # Only the selected rows were observed in this execution.
                     # Retain exact earlier rows, never report them as newly checked.
-                    prior = _scoped_interlanguage_previous_state(
-                        self.state_dir / self.debate_id / language / "latest.json", self.debate_id)
-                    untouched = [row for row in prior["pages"] if row["page_id"] not in active_ids]
+                    prior_path = self.state_dir / self.debate_id / language / "latest.json"
+                    if (getattr(self, "_progressive_batch", None) is not None
+                            and not prior_path.exists() and not prior_path.is_symlink()):
+                        prior = None
+                    else:
+                        prior = _scoped_interlanguage_previous_state(prior_path, self.debate_id)
+                    untouched = [row for row in (prior or {}).get("pages", []) if row["page_id"] not in active_ids]
                     pages.extend(untouched)
-                    carried = {"source_state_sha256": prior["state_sha256"],
+                    carried = {"source_state_sha256": (prior or {}).get("state_sha256"),
                                "page_ids": sorted(row["page_id"] for row in untouched)}
                 state: dict[str, Any] = {
                     "state_version": STATE_VERSION,
