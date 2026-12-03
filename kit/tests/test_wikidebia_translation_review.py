@@ -1160,10 +1160,10 @@ def test_translation_risk_profile_shrinks_dense_review_units():
     assert dense["recommended_unit_size"] <= 6
 
 
-def test_translation_risk_profile_keeps_simple_page_at_default_ten():
+def test_translation_risk_profile_allows_large_simple_units():
     simple = translation._translation_risk_profile({}, {"summary": "Une prémisse simple conduit à une conclusion simple.", "citations": [], "sources": {}})
     assert simple["level"] == "low"
-    assert simple["recommended_unit_size"] == 10
+    assert simple["recommended_unit_size"] >= 100
 
 # Historical test-name alias retained for non-regression traceability.
 def test_english_argument_name_is_a_preserved_import_parameter():
@@ -1759,3 +1759,41 @@ def test_invalid_contextual_label_only_defers_its_authoritative_parent(tmp_path)
     assert not partial["publication_authorized"]
     common.write_json(path, original)
     assert translation.finalize_review(project, "debat_test", work_id)["status"] == "en_translation_review_finalized"
+
+
+def test_adaptive_review_units_keep_order_on_large_corpus():
+    simple = {"summary": "word " * 70, "citations": [], "sources": {}}
+    dense = {"summary": "word " * 2000, "citations": [], "sources": {}}
+    rows = [{"id": str(i), "review_risk": translation._translation_risk_profile({}, dense if i % 20 == 0 else simple)} for i in range(1300)]
+    units = translation._build_translation_review_units(rows)
+    assert [pid for unit in units for pid in unit["page_ids"]] == [str(i) for i in range(1300)]
+    assert len(units) < 100
+    assert all(unit["estimated_review_words"] <= translation.DEFAULT_REVIEW_WORD_BUDGET or len(unit["page_ids"]) == 1 for unit in units)
+
+
+def test_review_volume_is_indicative_and_keeps_large_page_whole():
+    small = translation._translation_risk_profile({}, {"summary": "short " * 10})
+    huge = translation._translation_risk_profile({}, {"summary": "long " * 10000})
+    rows = [{"id": "A1", "review_risk": small}, {"id": "A2", "review_risk": huge}, {"id": "A3", "review_risk": small}]
+    units = translation._build_translation_review_units(rows, target_review_words=500)
+    assert [unit["page_ids"] for unit in units] == [["A1"], ["A2"], ["A3"]]
+    assert units[1]["estimated_review_words"] > 500
+
+
+def test_finalization_does_not_require_separate_unit_or_global_attestations(tmp_path):
+    project, workspace, work_id = make_french_locked(tmp_path)
+    prepare_fixture_translation(project, "debat_test", work_id)
+    complete_translation_review(workspace)
+    path = workspace / "reviews/en/translation_review.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["review_units"] = [{"id": "U001", "page_ids": [row["id"] for row in data["arguments"]], "target_size": 1, "status": "pending"}]
+    data["global_review"] = {"blocking_issues": ["Unresolved editorial issue"]}
+    common.write_json(path, data)
+    with pytest.raises(translation.TranslationReviewError, match="blocages"):
+        translation.finalize_review(project, "debat_test", work_id)
+    data["global_review"]["blocking_issues"] = []
+    common.write_json(path, data)
+    assert translation.finalize_review(project, "debat_test", work_id)["status"] == "en_translation_review_finalized"
+    sealed = json.loads(path.read_text(encoding="utf-8"))
+    assert sealed["review_units"] == data["review_units"]
+    assert sealed["global_review"] == data["global_review"]

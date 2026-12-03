@@ -104,3 +104,16 @@ def test_seal_rejects_french_field_injection(tmp_path: Path, monkeypatch):
             project, "debat_test", "EDIT-TEST-001", "U001",
             reviewer="Reviewer", note="Complete bilingual unit review", unit_status="approved",
         )
+
+
+def test_unit_patch_can_be_sealed_without_generic_review_attestation(tmp_path, monkeypatch):
+    project, workspace, review_path = _fixture(tmp_path, monkeypatch)
+    prepared = patch_module.prepare_patch(project, "debat_test", "EDIT-TEST-001", "U001")
+    path = project / prepared["patch_path"]
+    draft = json.loads(path.read_text())
+    draft["arguments"][0]["translation"]["status"] = "approved"
+    path.write_text(json.dumps(draft), encoding="utf-8")
+    sealed = patch_module.seal_patch(project, "debat_test", "EDIT-TEST-001", "U001")
+    assert sealed["unit_decision"] == {}
+    patch_module.apply_patch(project, "debat_test", "EDIT-TEST-001", "U001", confirm_patch_sha256=sealed["patch_sha256"])
+    assert json.loads(review_path.read_text())["review_units"][0]["status"] == "pending"

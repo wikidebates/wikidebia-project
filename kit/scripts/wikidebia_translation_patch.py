@@ -125,7 +125,7 @@ def _current_packet(project_root: Path, patch: Mapping[str, Any]) -> dict[str, A
 
 def seal_patch(
     project_root: Path, debate_id: str, work_id: str, unit_id: str, *,
-    reviewer: str, note: str, unit_status: str,
+    reviewer: str = "", note: str = "", unit_status: str | None = None,
 ) -> dict[str, Any]:
     project_root = project_root.expanduser().resolve()
     workspace, _meta = _load_workspace(project_root, debate_id, validate_work_id(work_id))
@@ -146,14 +146,21 @@ def seal_patch(
             "Préflight mécanique bloqué : " + ", ".join(codes)
         )
     reviewer, note = reviewer.strip(), note.strip()
-    if len(reviewer) < 3 or len(note) < 12 or unit_status not in {"pending", "approved"}:
-        raise TranslationPatchError("Relecteur, note explicite et statut d’unité valides sont obligatoires")
+    if unit_status not in {None, "pending", "approved"}:
+        raise TranslationPatchError("Statut d’unité invalide")
     sealed = copy.deepcopy(patch)
     sealed["status"] = "sealed"
-    sealed["unit_decision"] = {
-        "status": unit_status, "reviewer": reviewer, "reviewed_at": now_iso(), "note": note,
-    }
-    sealed["sealed_at"] = sealed["unit_decision"]["reviewed_at"]
+    sealed["sealed_at"] = now_iso()
+    decision = {}
+    if unit_status is not None:
+        decision["status"] = unit_status
+    if reviewer:
+        decision["reviewer"] = reviewer
+    if note:
+        decision["note"] = note
+    if decision:
+        decision["reviewed_at"] = sealed["sealed_at"]
+    sealed["unit_decision"] = decision
     sealed["patch_sha256"] = None
     sealed["patch_sha256"] = sha_object({key: value for key, value in sealed.items() if key != "patch_sha256"})
     write_json(path, sealed)
@@ -244,9 +251,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.prepare:
         result = prepare_patch(args.project_root, args.debate_id, args.work_id, args.unit_id, overwrite=args.overwrite)
     elif args.seal:
-        if not args.reviewer or not args.note or not args.unit_status:
-            raise TranslationPatchError("--seal exige --reviewer, --note et --unit-status")
-        result = seal_patch(args.project_root, args.debate_id, args.work_id, args.unit_id, reviewer=args.reviewer, note=args.note, unit_status=args.unit_status)
+        result = seal_patch(args.project_root, args.debate_id, args.work_id, args.unit_id, reviewer=args.reviewer or "", note=args.note or "", unit_status=args.unit_status)
     else:
         if not args.confirm_patch_sha256:
             raise TranslationPatchError("--apply exige --confirm-patch-sha256")

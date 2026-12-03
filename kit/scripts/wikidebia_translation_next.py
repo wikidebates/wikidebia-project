@@ -87,8 +87,7 @@ def prepare_next_unit(
             "next_action": "edit_translation_patch",
             "seal_command_template": (
                 f"./wikidebia corpus-workspace-translation-patch {debate_id} "
-                f"--work-id {work_id} --unit-id {unit_id} --seal "
-                "--reviewer <identité> --unit-status approved --note <note>"
+                f"--work-id {work_id} --unit-id {unit_id} --seal"
             ),
             "remote_access_performed": False,
             "remote_write_performed": False,
