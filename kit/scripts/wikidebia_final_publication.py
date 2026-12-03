@@ -24,6 +24,7 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import json
+import logging
 import os
 import re
 import shutil
@@ -902,17 +903,94 @@ def _pending_progressive_directory(project_root, debate_id, work_id):
     return pending[0] if pending else None
 
 
-def _completed_progressive_transactions(project_root, debate_id, work_id):
-    """Reuse the ordinary prepared plans and their completed writing receipts."""
+def _historical_progressive_receipt(directory, debate_id, work_id):
+    """Read the recorded result, not a reconstruction of its old preflight."""
+    path = directory / "publication-receipt.json"
+    if (directory.is_symlink() or not re.fullmatch(r"[a-f0-9]{64}", directory.name)
+            or not path.is_file() or path.is_symlink()):
+        raise FinalPublicationError("Reçu historique de lot progressif absent ou invalide")
+    receipt = load_json(path, "reçu historique de lot progressif")
+    ids = receipt.get("page_ids")
+    if (receipt.get("receipt_sha256") != _canonical(receipt, "receipt_sha256")
+            or receipt.get("schema") != FINAL_RECEIPT_SCHEMA
+            or receipt.get("status") != "progressive_published"
+            or receipt.get("full_release") is not False
+            or receipt.get("debate_id") != debate_id or receipt.get("work_id") != work_id
+            or not isinstance(receipt.get("completed_at"), str)
+            or not isinstance(ids, list) or not ids
+            or any(not isinstance(pid, str) or not pid for pid in ids)
+            or len(ids) != len(set(ids))
+            or receipt.get("publication_scope") != {
+                "kind": "progressive_local_projection", "work_id": work_id, "page_ids": ids}):
+        raise FinalPublicationError("Résultat historique de lot progressif divergent")
+    return receipt
+
+
+def _historical_progressive_lot(root, directory, receipt):
+    """Reuse only the historical data still consumed by publication.
+
+    A finished transaction does not need its original validator report,
+    preparation, baseline, safety plan, preflight or a new tree hash.
+    The existing completion and write results bind the two plans; the
+    English plan binds the manifest and the configuration used to classify
+    same-Work quotation updates. Final reconciliation still compares the
+    cumulative published states and actual planned page contents.
+    """
+    def read(path):
+        if not path.is_file() or path.is_symlink():
+            raise FinalPublicationError("Document historique absent : " + path.name)
+        return load_json(path, "document historique progressif")
+
+    if root.is_symlink():
+        raise FinalPublicationError("Copie historique progressive invalide")
+    manifest_path = root / "manifest.json"
+    manifest = read(manifest_path)
+    scope = receipt["publication_scope"]
+    if (manifest.get("debate_id") != receipt["debate_id"]
+            or manifest.get("publication_scope") != scope):
+        raise FinalPublicationError("Périmètre historique progressif divergent")
+    manifest_sha = sha256_file(manifest_path)
+    plans = {
+        "en_plan": read(directory / "english-publication-plan.json"),
+        "fr_plan": read(directory / "french-update-plan.json"),
+        "en_config": read(directory / "english-publication-config.json"),
+    }
+    en_plan, fr_plan = plans["en_plan"], plans["fr_plan"]
+    if (en_plan.get("package_fingerprints", {}).get("manifest_sha256") != manifest_sha
+            or en_plan.get("package_fingerprints", {}).get("config_sha256") !=
+                sha256_file(directory / "english-publication-config.json")
+            or fr_plan.get("new_manifest_sha256") != manifest_sha):
+        raise FinalPublicationError("Plan historique progressif rattaché à une autre copie")
+    for language, name in (("en", "english"), ("fr", "french")):
+        plan = plans[language + "_plan"]
+        if (plan.get("publication_scope") != scope
+                or plan.get("plan_sha256") != _canonical(plan, "plan_sha256")):
+            raise FinalPublicationError("Plan historique progressif divergent : " + language)
+        written = _progressive_write_receipt(directory, plans, language)
+        if written["receipt_sha256"] != receipt.get(name + "_receipt_sha256"):
+            raise FinalPublicationError("Résultat historique d'écriture divergent : " + language)
+    return plans
+
+
+def _completed_progressive_transactions(project_root, debate_id, work_id, *, best_effort=False):
+    """Read completed lots without replaying the closed transactions.
+
+    For a new lot, unusable historical data only prevents reuse of that
+    particular history. The ordinary remote collision checks still apply.
+    Final cumulative reconciliation may require the missing facts.
+    """
     base = project_root / ".state/final-publication" / debate_id / work_id
     for path in sorted((base / "progressive-plans").glob("*/publication-receipt.json")):
         root = base / "progressive-copies" / path.parent.name
-        prepared, baseline, plans, preflight, authorization = _load_progressive_transaction(
-            project_root, root, path.parent)
-        receipt = (_progressive_completion(path.parent, prepared, baseline, plans, preflight, authorization)
-                   if authorization is not None else None)
-        if receipt is None:
-            raise FinalPublicationError("Lot progressif publié sans transaction complète")
+        try:
+            receipt = _historical_progressive_receipt(path.parent, debate_id, work_id)
+            plans = _historical_progressive_lot(root, path.parent, receipt)
+        except (FinalPublicationError, CorpusBuildError, OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
+            if not best_effort:
+                raise FinalPublicationError("Historique progressif inutilisable : " + str(exc)) from exc
+            logging.getLogger(__name__).warning(
+                "Lot historique %s non réutilisé : %s", path.parent.name, exc)
+            continue
         yield root, path.parent, plans, receipt
 
 
@@ -1045,7 +1123,8 @@ def _prepare_progressive_publication_locked(project_root: Path, debate_id: str, 
             raise FinalPublicationError("Lot progressif en reprise sans autorisation")
         return {**saved, "status": "progressive_publication_resume_required",
                 "remote_write_authorized": True}
-    transactions = list(_completed_progressive_transactions(project_root, debate_id, work_id))
+    transactions = list(_completed_progressive_transactions(
+        project_root, debate_id, work_id, best_effort=True))
     completed = _completed_progressive_pairs(project_root, debate_id, work_id, transactions)
     batch = prepare_progressive_english_batch(project_root, debate_id, work_id,
                                               _stage_copy=True, _completed_pairs=completed)
@@ -1261,24 +1340,30 @@ def _progressive_work_grant(project_root, debate_id, work_id, reference=None):
         auth_path = directory / "authorization.json"
         if not auth_path.is_file() or auth_path.is_symlink():
             continue
-        candidate = load_json(auth_path, "autorisation progressive")
-        if candidate.get("authorize_remaining_progressive_lots") is not True:
-            continue
-        # Reject a recursive or transplanted reference before opening the
-        # transaction. The originating permission must be explicit.
-        if "inherited_progressive_authorization" in candidate:
-            raise FinalPublicationError("Consentement progressif récursif")
-        root = base / "progressive-copies" / directory.name
-        prepared, baseline, plans, preflight, authorization = _load_progressive_transaction(
-            project_root, root, directory)
-        if authorization is None or _progressive_completion(
-                directory, prepared, baseline, plans, preflight, authorization) is None:
-            raise FinalPublicationError("Consentement progressif sans lot d'origine terminé")
-        grant = {"lot_tree_sha256": directory.name,
-                 "authorization_sha256": authorization["authorization_sha256"]}
-        if reference is not None and reference != grant:
-            raise FinalPublicationError("Consentement progressif différent de l'autorisation d'origine")
-        return grant
+        try:
+            candidate = load_json(auth_path, "autorisation progressive")
+            if candidate.get("authorize_remaining_progressive_lots") is not True:
+                continue
+            receipt = _historical_progressive_receipt(directory, debate_id, work_id)
+            if (candidate.get("schema") != AUTHORIZATION_SCHEMA
+                    or candidate.get("status") != "authorized"
+                    or candidate.get("remote_write_authorized") is not True
+                    or candidate.get("execution_started") is not True
+                    or "inherited_progressive_authorization" in candidate
+                    or candidate.get("authorization_sha256") != _canonical(candidate, "authorization_sha256")
+                    or any(candidate.get(key) != receipt.get(key) for key in
+                           ("authorization_sha256", "baseline_sha256", "preflight_sha256"))):
+                raise FinalPublicationError("Consentement progressif historique divergent")
+            grant = {"lot_tree_sha256": directory.name,
+                     "authorization_sha256": candidate["authorization_sha256"]}
+            if reference is not None and reference != grant:
+                raise FinalPublicationError("Consentement progressif différent de l'autorisation d'origine")
+            return grant
+        except (FinalPublicationError, CorpusBuildError, OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
+            if reference is not None:
+                raise FinalPublicationError("Consentement progressif d'origine inutilisable : " + str(exc)) from exc
+            logging.getLogger(__name__).warning(
+                "Consentement historique %s non réutilisé : %s", directory.name, exc)
     if reference is not None:
         raise FinalPublicationError("Consentement progressif d'origine absent")
     return None
