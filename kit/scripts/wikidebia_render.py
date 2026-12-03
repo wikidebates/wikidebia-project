@@ -1272,11 +1272,42 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
             raise RenderError("Périmètre sémantique divergent du validateur indépendant")
     else:
         independent = {}
+    # Portable evidence is a dependency of selected quotations only.
+    # Run the existing registry checker once for the exact eligible subset,
+    # without correspondence searches or renewed editorial reviews.
+    from wikidebia_quote_auto import check_portable_registry
+    from wikidebia_quote_bridge import QuoteBridgeError
+    portable_ids = set(preview["quote_preflight"]["portable_registry_recheck_page_ids"]) & set(ids)
+    portable_check = {"status": "not_required", "checked_page_ids": [], "deferred_pages": []}
+    if portable_ids:
+        arguments = [row for row in review["final_values"]["arguments"] if row["id"] in portable_ids]
+        workspace, _ = _load_workspace(project_root, debate_id, work_id)
+        try:
+            lock = workspace / "content-reviewed-copy" / "data/fr_content_lock.json"
+            outcome = check_portable_registry(project_root, arguments,
+                hashlib.sha256(lock.read_bytes()).hexdigest(), defer_conflicts=True)
+            if (not isinstance(outcome, dict) or outcome.get("publication_authorized") is not False
+                    or not isinstance(outcome.get("deferred_page_ids"), list)
+                    or not set(outcome["deferred_page_ids"]) <= portable_ids):
+                raise QuoteBridgeError("portable_registry_scope_mismatch")
+            refused = set(outcome["deferred_page_ids"])
+            portable_check.update(status="partial" if refused else "checked",
+                checked_page_ids=sorted(portable_ids - refused),
+                deferred_pages=[{"page_id": pid, "reason": "portable_registry_review_required"}
+                                for pid in sorted(refused)])
+        except (ValueError, RuntimeError, OSError, KeyError, TypeError, AttributeError) as exc:
+            refused = portable_ids
+            portable_check.update(status="unavailable", deferred_pages=[
+                {"page_id": pid, "reason": "portable_registry_unavailable",
+                 "detail": str(exc) if isinstance(exc, QuoteBridgeError) else type(exc).__name__}
+                for pid in sorted(refused)])
+        ids = [pid for pid in ids if pid not in refused]
     by_id = {row["page_id"]: row for row in preview["renderable_pages"]}
     return {"status": "local_batch_prepared" if ids else "no_local_batch",
             "debate_id": debate_id, "work_id": work_id,
             "pages": [{**by_id[pid], "semantic_sha256": independent[pid]} for pid in ids],
             "quote_preflight": preview["quote_preflight"],
+            "portable_registry_check": portable_check,
             "independent_semantic_check": bool(ids), "full_wikicode_validation": False,
             "publication_authorized": False, "remote_checks_performed": False,
             "finalization_required": True}

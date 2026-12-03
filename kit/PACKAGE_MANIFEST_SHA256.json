@@ -5,7 +5,7 @@
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
   "declared_file_count": 584,
-  "declared_test_count": 2464,
+  "declared_test_count": 2465,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -1184,7 +1184,7 @@
     {
       "path": "TEST_REPORT.txt",
       "size_bytes": 15753,
-      "sha256": "8bf4ddfcd8cb44f402e6e295d5a930bf20642a8c2c1fc39eab4f21fec5f0a630"
+      "sha256": "642bb532fa341cd9ff252b597dcd1f3c7fcc4942fe93a0e78f803a0eb5369f53"
     },
     {
       "path": "VERSIONS.json",
@@ -1953,8 +1953,8 @@
     },
     {
       "path": "scripts/wikidebia_quote_auto.py",
-      "size_bytes": 37591,
-      "sha256": "d70466a4adba7fa0434f6aa1ca8f08709c7e297d5299b9047f43054e92bd3b7c"
+      "size_bytes": 38747,
+      "sha256": "66383cf130901b08586e872cc40d2342efe2c507644aec9d52fa3c7d1bc408a9"
     },
     {
       "path": "scripts/wikidebia_quote_bridge.py",
@@ -2033,8 +2033,8 @@
     },
     {
       "path": "scripts/wikidebia_render.py",
-      "size_bytes": 130271,
-      "sha256": "074fdc87097b7e31481d4290b299491af56ed00eb9a9afcc7d9982e767cca1f3"
+      "size_bytes": 132468,
+      "sha256": "5cd7a1bd0287edcecc22ad5529279d3709252f1b49dcafeb96df43a6e81fd9ae"
     },
     {
       "path": "scripts/wikidebia_retro_tag.py",
@@ -2468,8 +2468,8 @@
     },
     {
       "path": "tests/test_semantic_convergence_21550.py",
-      "size_bytes": 48168,
-      "sha256": "06475e5dd3149cbe0f899f4cf810282632a493d9bbfc581a63a0750f88651a20"
+      "size_bytes": 50848,
+      "sha256": "84300580c03443135e9761f1e440650a4f43bece20c2599b6f8b8a5192e29223"
     },
     {
       "path": "tests/test_semantic_regression_corpus_21551.py",
@@ -2723,8 +2723,8 @@
     },
     {
       "path": "tests/test_wikidebia_quote_auto.py",
-      "size_bytes": 31638,
-      "sha256": "09373d6ae17e96fd62ca0b97f63bb7314ad7bfe766d355c83e31913e9b0212fd"
+      "size_bytes": 33754,
+      "sha256": "4e2dca58cb6b1305cc336efd442206791eb06cc8aacf6c09c1208329696927b6"
     },
     {
       "path": "tests/test_wikidebia_quote_bridge.py",
