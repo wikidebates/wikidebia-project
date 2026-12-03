@@ -85,7 +85,8 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def add_fourth_argument(corpus: Path, *, distinct_fourth_quote: bool = False) -> None:
+def add_fourth_argument(corpus: Path, *, distinct_fourth_quote: bool = False,
+                        fourth_without_quote: bool = False) -> None:
     registry_path = corpus / "data/registre_debat.json"
     projection_path = corpus / "graph/graphe_argumentatif.json"
     provenance_path = corpus / "data/import_provenance.json"
@@ -134,7 +135,12 @@ def add_fourth_argument(corpus: Path, *, distinct_fourth_quote: bool = False) ->
     source = corpus / "imports/fr/arguments/A0003.wiki"
     target = corpus / "imports/fr/arguments/A0004.wiki"
     shutil.copyfile(source, target)
-    if distinct_fourth_quote:
+    if fourth_without_quote:
+        original = target.read_text(encoding="utf-8")
+        citation = "|citations={{Citation|citation=Le raisonnement conserve sa portée dans ce cas.|auteurs=John Smith|article=An Original Article|date=1971}}"
+        assert original.count(citation) == 1
+        target.write_text(original.replace(citation, ""), encoding="utf-8")
+    elif distinct_fourth_quote:
         original = target.read_text(encoding="utf-8")
         passage = "Le raisonnement conserve sa portée dans ce cas."
         assert original.count(passage) == 1
@@ -158,9 +164,11 @@ def add_fourth_argument(corpus: Path, *, distinct_fourth_quote: bool = False) ->
     common.write_json(provenance_path, provenance)
 
 
-def make_workspace(tmp_path: Path, *, distinct_fourth_quote: bool = False) -> tuple[Path, Path, str]:
+def make_workspace(tmp_path: Path, *, distinct_fourth_quote: bool = False,
+                   fourth_without_quote: bool = False) -> tuple[Path, Path, str]:
     project, corpus = make_promoted_project(tmp_path)
-    add_fourth_argument(corpus, distinct_fourth_quote=distinct_fourth_quote)
+    add_fourth_argument(corpus, distinct_fourth_quote=distinct_fourth_quote,
+                        fourth_without_quote=fourth_without_quote)
     work_id = "EDIT-REVIEW-001"
     workspace_tool.create_workspace(project, "debat_test", work_id)
     validator_root = Path(__file__).resolve().parents[2] / "validator"

@@ -740,12 +740,13 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
     from test_wikidebia_quote_index_contract import snapshot
     import wikidebia_quote_index_contract as q
 
-    project, workspace, work_id = make_french_locked(tmp_path)
+    project, workspace, work_id = make_french_locked(tmp_path, fourth_without_quote=True)
     prepare_fixture_translation(project, "debat_test", work_id)
     complete_translation_review(workspace, stage_quote_index=False)
     draft = common.load_json(workspace / "reviews/en/translation_review.json")
-    reserved = next(row["id"] for row in draft["arguments"]
-                    if not row["translation"]["citations"])
+    assert not next(row["translation"]["citations"] for row in draft["arguments"]
+                    if row["id"] == "A0004")
+    reserved = "A0003"
     translation.prepare_deferred_semantic_review(project, "debat_test", work_id, {reserved})
     partial = translation.load_partial_semantic_review(project, "debat_test", work_id)
     ready = set(translation.semantic_page_hashes(partial))
@@ -764,6 +765,7 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
     rendered = {row["page_id"]: row for row in preview["renderable_pages"]}
     quoted = {pid for pid, row in rendered.items() if row["citation_count"]}
     assert quoted and "debate" in rendered
+    assert "A0004" in rendered and "A0004" not in quoted
     first = prepare_progressive_english_batch(project, "debat_test", work_id)
     assert first["independent_semantic_check"] is True
     assert {row["page_id"] for row in first["pages"]} == set(rendered) - quoted
