@@ -679,6 +679,17 @@ du passage n'est exigé. L'empreinte du candidat dans la revue peut être
 omise : le kit la lie mécaniquement, sans inventer d'attestation. Plusieurs
 revues effectivement documentées peuvent être traitées en un lot.
 
+**Ouvrage réparti entre plusieurs chapitres ou URL.** La même commande accepte également un objet contenant `shared_reviews` (groupes nommés) et `rows` (les lignes habituelles). Déclarer une seule fois par édition les champs communs, la revue bibliographique et, lorsque les preuves le permettent, les droits couvrant tous les passages du groupe. Chaque ligne conserve le texte exact, sa localisation, l'URL constatée et sa revue de complétude propre. Le kit développe mécaniquement ces décisions dans les preuves ordinaires, qui restent compatibles avec la sélection et la reprise existantes.
+
+Chaque groupe de `shared_reviews` contient :
+- `target_urls` : liste explicite des URL de chapitres couvertes, sans déduction par préfixe ou par domaine ;
+- `edition` : champs communs de la fiche existante, dont `authors` et `work`, sans `link`, `page` ni `location` ;
+- `edition_review` : revue commune complète, avec ses preuves et les crédits de traduction réellement vérifiés ;
+- `applies_to_all_members: true` : attestation explicite que la décision couvre toutes les lignes rattachées au groupe ;
+- `rights_review` (facultatif) : revue commune uniquement si les droits documentés couvrent effectivement toutes ces occurrences. Une exception de citation contextuelle reste individuelle.
+
+Dans une ligne, remplacer `review` par `shared_review`, contenant `group` (nom du groupe), `edition` (champs spécifiques : `article`, `volume`, `issue`, `location`, `page`, sans écraser un champ commun), `evidence_urls` (incluant l'URL exacte du passage), `note` (preuve de rattachement du chapitre à l'édition), `completeness_review` (fiche existante). Fournir aussi `rights_review` dans la ligne si le groupe n'en contient pas. Les lignes indépendantes peuvent garder la fiche `review` classique. Les groupes de plusieurs chapitres sont des décisions explicites du relecteur, pas des rapprochements automatiques d'éditions ; une traduction ou édition différente exige un autre groupe. Une ligne invalide empêche les écritures du lot avant production des preuves. Aucun nouveau certificat, aucune commande supplémentaire, aucun changement des formats de preuve ni de l'autorisation de publication.
+
 Les chemins `evidence_path` obtenus se transmettent ensemble à la
 commande existante de sélection (`--evidence` répété). Pour un workflow
 documentaire en attente, une preuve directe peut remplir une occurrence

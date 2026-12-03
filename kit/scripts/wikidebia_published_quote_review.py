@@ -249,10 +249,95 @@ def write_private(workspace, value, kind):
     return path
 
 
+def _local_review_groups(batch):
+    """Accept the original row list or a batch sharing explicit edition decisions."""
+    if isinstance(batch, list):
+        return {}, batch
+    if (not isinstance(batch, dict) or set(batch) != {"shared_reviews", "rows"}
+            or not isinstance(batch["shared_reviews"], dict) or not batch["shared_reviews"]):
+        fail("published_quote_invalid_shared_batch")
+    groups = batch["shared_reviews"]
+    common_fields = set(contract.EDITION_FIELDS) - {"link", "location", "page"}
+    for name, group in groups.items():
+        required = {"target_urls", "edition", "edition_review", "applies_to_all_members"}
+        if (not isinstance(name, str) or not name.strip()
+                or not isinstance(group, dict) or not required <= set(group)
+                or set(group) - required - {"rights_review"}
+                or group["applies_to_all_members"] is not True):
+            fail("published_quote_invalid_shared_review")
+        urls = group["target_urls"]
+        if (not isinstance(urls, list) or not urls
+                or any(not isinstance(url, str) for url in urls)
+                or len(urls) != len(set(urls))):
+            fail("published_quote_invalid_shared_target_urls")
+        for url in urls:
+            _check(contract.https, url)
+        edition = group["edition"]
+        if (not isinstance(edition, dict) or not set(edition) <= common_fields
+                or not edition.get("authors") or not edition.get("work")):
+            fail("published_quote_invalid_shared_edition")
+        ed = group["edition_review"]
+        if not isinstance(ed, dict):
+            fail("published_quote_invalid_shared_edition")
+        _check(contract.text, ed.get("note"), 20)
+        _check(contract._urls, ed.get("evidence_urls"))
+        if "rights_review" in group:
+            rights = group["rights_review"]
+            if (not isinstance(rights, dict)
+                    or rights.get("basis") not in
+                       {"public_domain", "compatible_license", "explicit_permission"}):
+                # A contextual quotation exception is never an edition-wide grant.
+                fail("published_quote_contextual_rights_cannot_be_shared")
+    return groups, batch["rows"]
+
+
+def _expand_shared_review(candidate, groups, binding):
+    """Expand actual shared and passage decisions into the unchanged v1 proof.
+
+    No equivalence, coverage or rights decision is inferred from a URL prefix,
+    an author, a work title, or another quotation's successful review.
+    """
+    required = {"group", "edition", "evidence_urls", "note", "completeness_review"}
+    if (not isinstance(binding, dict) or not required <= set(binding)
+            or set(binding) - required - {"rights_review"}
+            or not isinstance(binding["group"], str)
+            or binding["group"] not in groups):
+        fail("published_quote_invalid_shared_review_binding")
+    group = groups[binding["group"]]
+    if candidate["target_url"] not in group["target_urls"]:
+        fail("published_quote_shared_target_not_reviewed")
+    specific = binding["edition"]
+    if (not isinstance(specific, dict)
+            or not set(specific) <= {"article", "volume", "issue", "location", "page"}
+            or set(specific) & set(group["edition"])):
+        fail("published_quote_shared_edition_override")
+    urls = binding["evidence_urls"]
+    _check(contract._urls, urls)
+    if candidate["target_url"] not in urls:
+        fail("published_quote_shared_passage_evidence_missing")
+    note = _check(contract.text, binding["note"], 20)
+    if ("rights_review" in binding) == ("rights_review" in group):
+        fail("published_quote_shared_rights_scope_ambiguous")
+    decision = blank(candidate)
+    decision["status"] = "reviewed_for_proposal"
+    decision["edition"].update(copy.deepcopy(group["edition"]))
+    decision["edition"].update(copy.deepcopy(specific))
+    decision["edition"]["link"] = candidate["target_url"]
+    decision["edition_review"] = copy.deepcopy(group["edition_review"])
+    ed = decision["edition_review"]
+    ed["note"] += "\nPassage-specific edition check: " + note
+    ed["evidence_urls"] = list(dict.fromkeys(ed["evidence_urls"] + urls))
+    decision["rights_review"] = copy.deepcopy(
+        group["rights_review"] if "rights_review" in group else binding["rights_review"])
+    decision["completeness_review"] = copy.deepcopy(binding["completeness_review"])
+    return decision
+
+
 def local_batch(workspace, lock, items, owners, rows):
     """Stage direct observations or finish stored candidates without rerunning
     the resolver. A batch supplies real editorial decisions, never defaults.
     """
+    groups, rows = _local_review_groups(rows)
     if not isinstance(rows, list) or not rows:
         fail("published_quote_local_batch_empty")
     indexed = bridge.unique_rows(items, "id")
@@ -261,8 +346,11 @@ def local_batch(workspace, lock, items, owners, rows):
     for entry in rows:
         if not isinstance(entry, dict):
             fail("published_quote_local_batch_invalid_row")
+        review_fields = set(entry) & {"review", "shared_review"}
+        if len(review_fields) > 1:
+            fail("published_quote_local_batch_invalid_row")
         if "candidate_sha256" in entry:
-            if set(entry) != {"candidate_sha256", "review"}:
+            if not review_fields or set(entry) != {"candidate_sha256"} | review_fields:
                 fail("published_quote_local_batch_invalid_row")
             sha = entry["candidate_sha256"]
             if not bridge.is_digest(sha):
@@ -276,7 +364,7 @@ def local_batch(workspace, lock, items, owners, rows):
                 fail("published_quote_local_candidate_digest_mismatch")
         else:
             required = {"citation_id", "target_url", "quote", "locator"}
-            if not required <= set(entry) or set(entry) - required - {"review"}:
+            if not required <= set(entry) or set(entry) - required - review_fields:
                 fail("published_quote_local_batch_invalid_row")
             cid = entry["citation_id"]
             if not isinstance(cid, str) or cid not in indexed:
@@ -298,6 +386,9 @@ def local_batch(workspace, lock, items, owners, rows):
                 fail("published_quote_local_review_invalid")
             # Bind the actual candidate, not an asserted new editorial fact.
             decision.setdefault("candidate_sha256", sha)
+            evidence = make_evidence(candidate, sha, decision)
+        elif "shared_review" in entry:
+            decision = _expand_shared_review(candidate, groups, entry["shared_review"])
             evidence = make_evidence(candidate, sha, decision)
         prepared.append((cid, sha, candidate, evidence))
     # Validate the entire input before producing any immutable files.
