@@ -905,8 +905,9 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         assert adapter.write_count == 0
         assert not (plans_dir / "authorization.json").exists()
 
-        # The narrowed pair is now executable only through the existing
-        # authorization and writers. Simulate an interruption during FR.
+        # Simulate interruption during EN, a producer-only kit upgrade,
+        # then interruption during FR. The same authorization and plan
+        # must survive both restarts.
         digest = narrowed["publication_copy"]["tree_sha256"]
         confirmation = narrowed["preflight_sha256"]
         directory = project / narrowed["plan_directory"]
@@ -923,12 +924,44 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
             unauthorized.execute(plan, plan["plan_sha256"])
         assert adapter.write_count == 0
         expected_count = len(narrowed["page_ids"])
-        adapter.fail_after_writes = expected_count + 1
+        assert expected_count > 1
+        adapter.fail_after_writes = 1
         planning.setattr(publication, "check_or_record", lambda *a, **k: {
             "status": publication.PUBLIC_VERIFIED, "report_sha256": "f" * 64})
         with pytest.raises(RuntimeError, match="interruption"):
             orchestration.publish_prepared_workflow(project, "debat_test", confirmation)
+        assert adapter.write_count == 1
+        original_proofs = {name: (directory / name).read_bytes() for name in (
+            "authorization.json", "preflight.json", "english-publication-plan.json",
+            "french-update-plan.json", "baseline.json")}
+        original_fingerprints = publisher.GenericPublisher._package_fingerprints
+
+        def upgraded_fingerprints(self):
+            value = original_fingerprints(self)
+            for key in ("validator_fingerprint", "kit_script_sha256", "title_structure_rules_sha256"):
+                value[key] = "e" * 64
+            return value
+
+        planning.setattr(publisher.GenericPublisher, "_package_fingerprints", upgraded_fingerprints)
+        adapter.fail_after_writes = expected_count + 1
+        # A real change in the planned inputs or rendered output remains
+        # blocking before any additional remote write.
+        with monkeypatch.context() as incompatible:
+            incompatible.setattr(publisher.GenericPublisher, "_package_fingerprints",
+                                 lambda self: {**upgraded_fingerprints(self), "config_sha256": "d" * 64})
+            with pytest.raises(publisher.PublicationError, match="configuration du lot progressif"):
+                orchestration.publish_prepared_workflow(project, "debat_test")
+        with monkeypatch.context() as incompatible:
+            original_remote_text = publisher.GenericPublisher._remote_content_text
+            incompatible.setattr(publisher.GenericPublisher, "_remote_content_text",
+                                 lambda self, lang, text: original_remote_text(self, lang, text) + "\\nchanged")
+            with pytest.raises(publisher.PublicationError, match="Contenu progressif différent"):
+                orchestration.publish_prepared_workflow(project, "debat_test")
+        assert adapter.write_count == 1
+        with pytest.raises(RuntimeError, match="interruption"):
+            orchestration.publish_prepared_workflow(project, "debat_test")
         assert adapter.write_count == expected_count + 1
+        assert all((directory / name).read_bytes() == raw for name, raw in original_proofs.items())
         with pytest.raises(publication.FinalPublicationError, match="Reçu d’écriture progressif absent"):
             orchestration.publish_prepared_workflow(project, "debat_test", verify_only=True)
         assert adapter.write_count == expected_count + 1
