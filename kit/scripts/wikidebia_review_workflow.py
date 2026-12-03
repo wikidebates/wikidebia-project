@@ -3851,10 +3851,28 @@ def publish_prepared_workflow(
 
 def status_summary(project_root: Path, debate_id: str) -> dict[str, Any]:
     state = _load_workflow(project_root, validate_debate_id(debate_id))
+    if state.get("work_id"):
+        workspace = _workspace_path(project_root, debate_id, str(state["work_id"]))
+        if (workspace / PARTIAL_SEMANTIC_PATH).is_file():
+            from wikidebia_render import preview_progressive_english_pages
+            try:
+                state["progressive_publication_preview"] = preview_progressive_english_pages(
+                    project_root, debate_id, str(state["work_id"]))
+            except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
+                # Read-only diagnostics must never prevent ordinary status/resume.
+                state["progressive_publication_preview"] = {
+                    "status": "unavailable", "publication_authorized": False,
+                    "detail": str(exc)}
     return state
 
 
 def _print_user_result(state: Mapping[str, Any]) -> None:
+    preview = state.get("progressive_publication_preview") or {}
+    if preview.get("status") == "local_preview":
+        print(f"Aperçu local : {len(preview['renderable_pages'])} pages anglaises convergées et rendables, "
+              f"{len(preview['deferred_pages'])} différées. Aucune publication autorisée.")
+        if preview["debate_first_blocked"]:
+            print("Le premier lot reste en attente de la page Debate ou de ses titres liés.")
     if state.get("status") == QUOTE_DOCUMENTARY_STATUS:
         receipt = state["quote_documentary_deferred"]
         candidates = len(receipt["plan"]["candidate_hashes"])
