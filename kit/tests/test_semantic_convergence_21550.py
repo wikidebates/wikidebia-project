@@ -980,8 +980,10 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         # another publication. Keep the actual plans, results and explicit
         # consent; neither another lot nor final state reconciliation should
         # require replaying the original preflight or full tree.
-        for name in ("publication-preparation.json", "baseline.json", "preflight.json",
-                     "safety-update-plan.json", "safety-update-config.json"):
+        # Ordinary create/skip lots no longer build a third remote plan.
+        assert not (directory / "safety-update-plan.json").exists()
+        assert not (directory / "safety-update-config.json").exists()
+        for name in ("publication-preparation.json", "baseline.json", "preflight.json"):
             (directory / name).rename(directory / (name + ".archived"))
         # Explicit replay is a no-op even without historical preparation.
         events_before = list(adapter.events)
@@ -1063,8 +1065,14 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
             return actual_run(command, *args, **kwargs)
         with monkeypatch.context() as scoped:
             scoped.setattr(subprocess, "run", observed_run)
-            second_receipt = orchestration.publish_prepared_workflow(
-                project, "debat_test")["progressive_publication"]
+            # Authenticated writes succeed but the independent public audit
+            # observes a discrepancy. Keep the result and continue the Work.
+            scoped.setattr(publication, "check_or_record", lambda *a, **k: {
+                "status": publication.PUBLIC_PARTIAL, "report_sha256": "e" * 64})
+            second_result = orchestration.publish_prepared_workflow(project, "debat_test")
+            second_receipt = second_result["progressive_publication"]
+            assert second_receipt["public_visibility_status"] == publication.PUBLIC_PARTIAL
+            assert second_result["progressive_publication_run"]["public_visibility_warnings"]
         assert observed_scopes and all(ids == {"debate", "A0004"} for ids in observed_scopes)
         assert second_receipt["status"] == "progressive_published"
         grant = common.load_json(second_dir / "authorization.json")

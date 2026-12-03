@@ -48,7 +48,7 @@ from wikidebia_publish import (
 from wikidebia_release_info import KIT_VERSION, VALIDATOR_VERSION
 from wikidebia_update import RemoteUpdatePlanner, PlanExecutor, build_adapter, sha_object
 from wikidebia_public_visibility import (
-    VERIFIED as PUBLIC_VERIFIED, UNCONFIRMED as PUBLIC_UNCONFIRMED,
+    VERIFIED as PUBLIC_VERIFIED, UNCONFIRMED as PUBLIC_UNCONFIRMED, PARTIAL as PUBLIC_PARTIAL,
     PublicVisibilityError, check_or_record,
 )
 from wikidebia_workflow_baseline import (
@@ -728,31 +728,27 @@ def _load_or_build_plans(
     _completed_page_ids: Iterable[str] = (),
     _same_work_updates=None,
 ) -> dict[str, Any]:
-    # FR overlays already preserve every other remote parameter. For a
-    # progressive projection, compare EN with the update planner and FR
-    # with the ordinary interlanguage planner, as for preserved imports.
+    # Ordinary progressive creation/skip requires only the actual EN writer
+    # and FR link-overlay plans. Keep the historical comparison for replacements
+    # and for the complete release, including already prepared older lots.
     progressive = _progressive_batch is not None
     planner_kwargs = {"_progressive_batch": _progressive_batch} if progressive else {}
-    safety_config_path, safety_config = _update_config(
-        project_root, debate_id, release_copy, state_dir,
-        ["en"] if preserved or progressive else ["fr", "en"], "safety-update-config.json"
-    )
-    if preserved:
-        safety_config['preserved_source_publication'] = True
-        write_json(safety_config_path, safety_config)
-    safety_adapter = build_adapter(safety_config, project_root)
-    # Pages that belonged to an earlier, broader graph remain valid wiki pages
-    # even when the current Work no longer references them.  Final publication
-    # must therefore leave them untouched instead of planning remote deletions.
-    safety_plan = RemoteUpdatePlanner(safety_config, safety_adapter, safety_config_path,
-                                      **planner_kwargs).build_plan(mode="no_delete")
     same_work_updates = _same_work_updates or {}
     approved_updates = {**same_work_updates, **_approved_english_updates(release_copy)}
-    write_json(state_dir / "safety-update-plan.json", safety_plan)
-    # Preserve the signed read-only diagnostic even when the automatic gate
-    # rejects it.  Authorization has not been created at this point, so saving
-    # the plan cannot start a remote write and exposes the exact blocker for a
-    # deterministic repair/resume.
+    safety_config_path = safety_config = safety_plan = None
+    if not progressive or approved_updates:
+        safety_config_path, safety_config = _update_config(
+            project_root, debate_id, release_copy, state_dir,
+            ["en"] if preserved or progressive else ["fr", "en"], "safety-update-config.json"
+        )
+        if preserved:
+            safety_config["preserved_source_publication"] = True
+            write_json(safety_config_path, safety_config)
+        safety_adapter = build_adapter(safety_config, project_root)
+        # No retirement is inferred from absence in a partial or narrower graph.
+        safety_plan = RemoteUpdatePlanner(safety_config, safety_adapter, safety_config_path,
+                                          **planner_kwargs).build_plan(mode="no_delete")
+        write_json(state_dir / "safety-update-plan.json", safety_plan)
 
     # Exact FR execution plan, rebuilt separately so its signed state contains only
     # the interlanguage updates and cannot accidentally execute EN create rows.
@@ -799,7 +795,8 @@ def _load_or_build_plans(
     if not progressive:
         _assert_safe_update_plan(safety_plan, full=True, approved_updates=approved_updates)
         _assert_safe_update_plan(fr_plan, full=False)
-    write_json(state_dir / "safety-update-plan.json", safety_plan)
+    if safety_plan is not None:
+        write_json(state_dir / "safety-update-plan.json", safety_plan)
     write_json(state_dir / "french-update-plan.json", fr_plan)
 
     if preserved:
@@ -815,6 +812,25 @@ def _load_or_build_plans(
     en_adapter = build_adapter(en_config, project_root)
     en_publisher = GenericPublisher(en_config, en_adapter, en_config_path, **planner_kwargs)
     en_plan = _reorder_english_plan(en_publisher.build_plan())
+    if safety_plan is None:
+        # The old comparison also prevented creating a second canonical title
+        # for an already published logical page. Preserve that local guard
+        # without another complete planner or remote read.
+        from wikidebia_workflow_baseline import _load_signed_published_state
+        previous = _load_signed_published_state(project_root, debate_id, "en")
+        prior_titles = {row["page_id"]: row["canonical_title"] for row in previous[1]["pages"]} if previous else {}
+        for action in en_plan["actions"]:
+            pid = action["page_id"]
+            if pid in prior_titles and prior_titles[pid] != action["title"]:
+                en_plan["blockers"].append({
+                    "language": "en", "page_id": pid, "title": action["title"],
+                    "classification": "published_title_changed",
+                    "note": "Le titre anglais déjà publié est différent ; aucun renommage automatique.",
+                })
+        en_plan = _reorder_english_plan(en_plan)
+        # Stale, unapproved diagnostic plans need not survive a fresh preparation.
+        for name in ("safety-update-plan.json", "safety-update-config.json"):
+            (state_dir / name).unlink(missing_ok=True)
     if not progressive:
         _assert_safe_english_plan(en_plan, approved_updates)
     write_json(state_dir / "english-publication-plan.json", en_plan)
@@ -851,30 +867,43 @@ def _progressive_plan_conflicts(plans, page_ids, approved):
             indexed[pid].append(row)
         return indexed
 
-    safety_by_id = index_operations(plans["safety_plan"], "en")
+    safety_plan = plans.get("safety_plan")
+    safety_by_id = index_operations(safety_plan, "en") if safety_plan is not None else None
+    if safety_by_id is None and approved:
+        raise FinalPublicationError("Une modification anglaise autorisée exige le plan de comparaison")
     french_by_id = index_operations(plans["fr_plan"], "fr")
     actions = index_english(plans["en_plan"]["actions"])
     blockers = index_english(plans["en_plan"]["blockers"])
     result = {}
     for pid in page_ids:
-        safety = {"operations": safety_by_id[pid]}
+        safety = {"operations": safety_by_id[pid]} if safety_by_id is not None else None
         french = {"operations": french_by_id[pid]}
         english = {"actions": actions[pid], "blockers": blockers[pid]}
         try:
-            _assert_safe_update_plan(safety, full=True, approved_updates=approved)
             _assert_safe_update_plan(french, full=False)
             _assert_safe_english_plan(english, approved)
-            s = [(kind, row) for kind, rows in safety["operations"].items() for row in rows]
             f = [(kind, row) for kind, rows in french["operations"].items() for row in rows]
-            if len(s) != 1 or len(f) != 1 or len(english["actions"]) != 1:
+            if len(f) != 1 or len(english["actions"]) != 1:
                 raise FinalPublicationError("Paire bilingue incomplète dans les plans")
             action = english["actions"][0]
-            kind, row = s[0]
-            if (kind != action["operation"] or row["title"] != action["title"]
-                    or row["new_sha256"] != action["desired_sha256"]
-                    or row.get("observed_revision_id") != action.get("remote_revision_id")
-                    or row.get("remote_sha256") != action.get("remote_sha256")):
-                raise FinalPublicationError("Les deux plans anglais divergent")
+            if safety is None:
+                # A skip must attest the exact planned bytes, not just a
+                # whitespace-normalized equivalence. Updates retain comparison.
+                if (action["operation"] not in {"create", "skip"}
+                        or (action["operation"] == "skip"
+                            and action.get("remote_sha256") != action.get("desired_sha256"))):
+                    raise FinalPublicationError("Le plan anglais ordinaire ne permet que création ou réutilisation exacte")
+            else:
+                _assert_safe_update_plan(safety, full=True, approved_updates=approved)
+                s = [(kind, row) for kind, rows in safety["operations"].items() for row in rows]
+                if len(s) != 1:
+                    raise FinalPublicationError("Paire bilingue incomplète dans les plans")
+                kind, row = s[0]
+                if (kind != action["operation"] or row["title"] != action["title"]
+                        or row["new_sha256"] != action["desired_sha256"]
+                        or row.get("observed_revision_id") != action.get("remote_revision_id")
+                        or row.get("remote_sha256") != action.get("remote_sha256")):
+                    raise FinalPublicationError("Les deux plans anglais divergent")
         except FinalPublicationError as exc:
             result[pid] = str(exc)
     return result
@@ -1205,7 +1234,7 @@ def _prepare_progressive_publication_locked(project_root: Path, debate_id: str, 
                         "publication_copy": info, "plan_directory": _relative(state_dir, project_root),
                         "release_copy_tree_sha256": info["tree_sha256"],
                         "preflight_sha256": preflight["preflight_sha256"],
-                        **{key + "_plan_sha256": plans[key + "_plan"]["plan_sha256"]
+                        **{key + "_plan_sha256": (plans.get(key + "_plan") or {}).get("plan_sha256")
                            for key in ("en", "fr", "safety")},
                         "remote_write_authorized": False, "remote_write_performed": False,
                         "full_release": False}
@@ -1276,9 +1305,18 @@ def _load_progressive_transaction(project_root, root, state_dir):
             or preflight.get("remote_write_performed") is not False):
         raise FinalPublicationError("Préparation bilingue progressive incohérente")
     progressive_planner_report(project_root, root, manifest, batch)
-    plans = _load_saved_plans(project_root, state_dir)
+    # Legacy preparations always bind a safety digest. An explicitly null
+    # digest in both existing documents is the ordinary two-plan path.
+    if ("safety_plan_sha256" not in prepared or "safety_plan_sha256" not in preflight
+            or prepared["safety_plan_sha256"] != preflight["safety_plan_sha256"]):
+        raise FinalPublicationError("Plan de comparaison progressif divergent")
+    require_safety = prepared["safety_plan_sha256"] is not None
+    plans = _load_saved_plans(project_root, state_dir, require_safety=require_safety)
     manifest_sha = sha256_file(root / "manifest.json")
-    for key, field in (("en", "english"), ("fr", "french"), ("safety", "safety")):
+    fields = [("en", "english"), ("fr", "french")]
+    if require_safety:
+        fields.append(("safety", "safety"))
+    for key, field in fields:
         plan, config, config_path = (plans[key + "_plan"], plans[key + "_config"], plans[key + "_config_path"])
         if (plan.get("publication_scope") != scope or plan.get("remote_write_authorized") is not False
                 or plan.get("plan_sha256") != _canonical(plan, "plan_sha256")
@@ -1626,8 +1664,15 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
         public = check_or_record(state_dir, debate_id, work_id, plans["en_plan"], plans["fr_plan"],
                                  manifest_sha256=sha256_file(root / "manifest.json"),
                                  verify_html=False)
-        if public["status"] not in {PUBLIC_VERIFIED, PUBLIC_UNCONFIRMED}:
-            raise FinalPublicationError("Visibilité publique du lot divergente", remote_execution_started=True)
+        if public["status"] not in {PUBLIC_VERIFIED, PUBLIC_UNCONFIRMED, PUBLIC_PARTIAL}:
+            raise FinalPublicationError("Rapport public du lot invalide", remote_execution_started=True)
+        # Both writers have already attested the exact revisions. An independent
+        # public discrepancy remains a visible diagnostic, not a reason to
+        # reopen the completed writes or block independent later lots.
+        if public["status"] != PUBLIC_VERIFIED:
+            logging.getLogger(__name__).warning(
+                "Lot écrit et attesté ; contrôle public : %s. Voir %s",
+                public["status"], state_dir / "public-visibility-report.json")
         receipt = {"schema": FINAL_RECEIPT_SCHEMA, "schema_version": "1.0",
                    "status": "progressive_published", "debate_id": debate_id, "work_id": work_id,
                    "completed_at": now_iso(), "full_release": False,
@@ -1649,13 +1694,15 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
         return receipt
 
 
-def _load_saved_plans(project_root: Path, state_dir: Path) -> dict[str, Any]:
+def _load_saved_plans(project_root: Path, state_dir: Path, *, require_safety: bool = True) -> dict[str, Any]:
     result: dict[str, Any] = {}
     mapping = {
         "safety": ("safety-update-config.json", "safety-update-plan.json"),
         "fr": ("french-update-config.json", "french-update-plan.json"),
         "en": ("english-publication-config.json", "english-publication-plan.json"),
     }
+    if not require_safety:
+        del mapping["safety"]
     for key, (config_name, plan_name) in mapping.items():
         config_path = state_dir / config_name
         plan_path = state_dir / plan_name
@@ -1665,7 +1712,10 @@ def _load_saved_plans(project_root: Path, state_dir: Path) -> dict[str, Any]:
         result[f"{key}_config"] = load_json(config_path, f"configuration finale {key}")
         result[f"{key}_plan"] = load_json(plan_path, f"plan final {key}")
     approved_updates = (result["en_config"].get("operation") or {}).get("approved_existing_updates") or {}
-    _assert_safe_update_plan(result["safety_plan"], full=True, approved_updates=approved_updates)
+    if require_safety:
+        _assert_safe_update_plan(result["safety_plan"], full=True, approved_updates=approved_updates)
+    elif approved_updates:
+        raise FinalPublicationError("Une modification anglaise autorisée exige le plan de comparaison")
     _assert_safe_update_plan(result["fr_plan"], full=False)
     _assert_safe_english_plan(result["en_plan"], approved_updates)
     return result
@@ -1687,7 +1737,7 @@ def _observe_preflight(project_root: Path, plans: Mapping[str, Any], *,
         "schema_version": "1.0",
         "checked_at": now_iso(),
         "status": "ready",
-        "safety_plan_sha256": plans["safety_plan"].get("plan_sha256"),
+        "safety_plan_sha256": (plans.get("safety_plan") or {}).get("plan_sha256"),
         "english_plan_sha256": plans["en_plan"].get("plan_sha256"),
         "french_plan_sha256": plans["fr_plan"].get("plan_sha256"),
         "remote_snapshots": snapshots,
