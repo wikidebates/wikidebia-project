@@ -756,6 +756,8 @@ def _instructions(review_type: str, debate_id: str, work_id: str | None, editabl
             "Toute référence bibliographique utilisée sur la page Debate doit renseigner `document_kind` et, dans l’usage Debate, `documentary_scope=foundational_work` ou `broad_synthesis`, avec une justification de sélection spécifique. Une source trop étroite doit être retirée de la bibliographie générale plutôt que requalifiée artificiellement.",
             "Pour une source Web ou vidéo ayant un auteur, renseignez `verification.authorship_verified=true` uniquement après vérification explicite. Si `authors` reproduit le nom du site, revérifiez l’attribution : omettez l’auteur lorsqu’aucune responsabilité distincte n’est créditée au lieu de recopier mécaniquement le site.",
         ]
+    if review_type == "en_translation_correction" and list(editable) == [EN_PAGE_CORRECTION_PATH]:
+        lines += ["", "Correction anticipée pendant une attente documentaire : corrigez uniquement les pages identifiées par les constats certains. Ne modifiez ni le vocabulaire partagé, ni les sources, ni les attestations globales, ni les pages ou libellés contextuels hors périmètre. Conservez les sources françaises et les occurrences de citations. La correction doit modifier les valeurs sémantiques signalées sur chaque page ciblée."]
     if review_type in {"semantic_convergence_1", "semantic_convergence_2"}:
         lines += [
             "",
@@ -1858,9 +1860,17 @@ def _park_documentary_return(state, base, manifest, plan):
 def _schedule_deferred_documentary_semantic(project_root, state, workspace):
     """Offer real local semantic passes without changing the parked draft or receipt."""
     if state.get("quote_documentary_semantic_findings"):
-        # The continuation package must present the already reported errors.
-        # Do not solicit another pass on the same known-defective text.
-        return False
+        # A localized finding can be corrected without consulting the registry.
+        # An unlocalized finding still belongs to the ordinary continuation.
+        try:
+            scope = _deferred_semantic_correction_scope(state, workspace)
+        except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError):
+            return False
+        if scope is None:
+            return False
+        state["phase"] = "en_translation_correction"
+        state["status"] = "running"
+        return True
     receipt = state.get("quote_documentary_deferred") or {}
     try:
         if (receipt.get("schema") != "wikidebia-quote-documentary-deferred-1"
@@ -2142,9 +2152,10 @@ def _page_correction_ids(review, report):
     return set(pending)
 
 
-def _prepare_page_correction(workspace: Path, review):
-    report = load_json(workspace / PAGE_PREFLIGHT_REPORT, "diagnostic des arguments anglais")
-    scope = _page_correction_ids(review, report)
+def _prepare_page_correction(workspace: Path, review, *, scope=None):
+    if scope is None:
+        report = load_json(workspace / PAGE_PREFLIGHT_REPORT, "diagnostic des arguments anglais")
+        scope = _page_correction_ids(review, report)
     if scope is None:
         return EN_REVIEW_PATH
     projected = copy.deepcopy(review)
@@ -2154,7 +2165,7 @@ def _prepare_page_correction(workspace: Path, review):
     return EN_PAGE_CORRECTION_PATH
 
 
-def _merge_page_correction(workspace: Path, prepared):
+def _merge_page_correction(workspace: Path, prepared, *, scope=None):
     """Merge a verified partial return without replacing any omitted argument.
 
     This working projection is neither a page lock nor a validation receipt.
@@ -2168,8 +2179,9 @@ def _merge_page_correction(workspace: Path, prepared):
     if (prepared.get("correction_base_sha256") != _sha256_file(full_path)
             or returned.get("correction_base_sha256") != prepared.get("correction_base_sha256")):
         raise WorkflowError("Base de la correction anglaise ciblée modifiée")
-    report = load_json(workspace / PAGE_PREFLIGHT_REPORT, "diagnostic des arguments anglais")
-    scope = _page_correction_ids(original, report)
+    if scope is None:
+        report = load_json(workspace / PAGE_PREFLIGHT_REPORT, "diagnostic des arguments anglais")
+        scope = _page_correction_ids(original, report)
     rows = returned.get("arguments")
     if (scope is None or not isinstance(rows, list) or len(rows) != len(scope)
             or any(not isinstance(row, dict) or not isinstance(row.get("id"), str) for row in rows)
@@ -2189,8 +2201,129 @@ def _merge_page_correction(workspace: Path, prepared):
     partial_path.unlink()
 
 
+def _deferred_semantic_correction_scope(state, workspace):
+    """Reuse the parked receipt and its exact, localized semantic findings."""
+    if not state.get("quote_documentary_semantic_findings"):
+        return None
+    findings = load_json(workspace / "reviews/en/semantic_convergence_findings.json", "constats sémantiques")
+    if findings.get("scoped_semantic_findings") is not True:
+        return None
+    receipt = state["quote_documentary_deferred"]
+    if (receipt.get("schema") != "wikidebia-quote-documentary-deferred-1"
+            or receipt.get("publication_authorized") is not False
+            or receipt.get("receipt_sha256") != canonical_json_sha256(
+                {k: v for k, v in receipt.items() if k != "receipt_sha256"})
+            or receipt["review_file_sha256"] != _sha256_file(workspace / EN_REVIEW_PATH)
+            or receipt["sources_file_sha256"] != _sha256_file(workspace / EN_SOURCES_PATH)
+            or receipt["plan"]["work_id"] != state["work_id"]
+            or receipt["plan"]["source_lock_sha256"] != _sha256_file(
+                workspace / "content-reviewed-copy/data/fr_content_lock.json")):
+        raise WorkflowError("Brouillon documentaire divergent avant correction sémantique")
+    outputs = {EN_PAGE_CORRECTION_PATH, PARTIAL_SEMANTIC_PATH, PAGE_PREFLIGHT_REPORT,
+               SEMANTIC_SCOPE_PATH, SEMANTIC_RECEIPT_PATH, "reviews/en/semantic_review_response.json",
+               "reviews/en/semantic_convergence_findings.json", "workspace.json"}
+    for row in receipt["context_files"]:
+        path = workspace / row["target_path"]
+        _assert_regular_file(path, "Contexte documentaire conservé")
+        if (row["target_path"] in outputs or not path.resolve().is_relative_to(workspace.resolve())
+                or _sha256_file(path) != row["sha256"]):
+            raise WorkflowError("Contexte documentaire incompatible avec la correction anticipée")
+    draft = load_json(workspace / EN_REVIEW_PATH, "brouillon documentaire")
+    arguments, citations = _documentary_draft_rows(draft)
+    plan = receipt["plan"]
+    pending = set(plan["candidate_hashes"]) | set(plan.get("known_correspondence_hashes", {}))
+    if not pending or not pending <= set(citations):
+        raise WorkflowError("Périmètre des citations réservées divergent")
+    reserved_pages = {citations[cid][0] for cid in pending}
+    failed = findings.get("failed_page_ids")
+    if (not isinstance(failed, list) or not failed
+            or any(not isinstance(pid, str) for pid in failed)
+            or len(failed) != len(set(failed))
+            or not set(failed) <= ({"debate", *arguments} - reserved_pages)
+            or findings.get("debate_id") != state["debate_id"]
+            or findings.get("work_id") != state["work_id"]):
+        raise WorkflowError("Constats hors des pages indépendantes du brouillon")
+    return set(failed)
+
+
+def _prepare_deferred_semantic_correction(project_root, state, workspace):
+    scope = _deferred_semantic_correction_scope(state, workspace)
+    if scope is None:
+        raise WorkflowError("Correction documentaire anticipée sans constat localisé")
+    review = load_json(workspace / EN_REVIEW_PATH, "brouillon documentaire")
+    editable = _prepare_page_correction(workspace, review, scope=scope - {"debate"})
+    return create_review_package(
+        project_root, state, review_type="en_translation_correction", base=workspace,
+        editable_paths=[editable],
+        context_paths=[EN_SOURCES_PATH, PAGE_PREFLIGHT_REPORT,
+                       "reviews/en/semantic_convergence_findings.json",
+                       "content-reviewed-copy/data/registre_debat.json"],
+        counts={"correction_arguments": len(scope - {"debate"}),
+                "correct_debate": "debate" in scope, "documentary_wait_correction": True})
+
+
+def _complete_deferred_semantic_correction(project_root, state, workspace, before, after, scope):
+    """Merge a real correction, then rebind only the existing draft receipt."""
+    if before == after:
+        raise WorkflowError("Correction anglaise sans progrès")
+    permitted = {"arguments", "relation_labels"} | ({"debate"} if "debate" in scope else set())
+    if ({k: v for k, v in before.items() if k not in permitted}
+            != {k: v for k, v in after.items() if k not in permitted}):
+        raise WorkflowError("Correction anticipée hors des champs sémantiques ciblés")
+    if (before.get("debate") or {}).get("french") != (after.get("debate") or {}).get("french"):
+        raise WorkflowError("Source française de Debate modifiée")
+    old_pages, old_quotes = _documentary_draft_rows(before)
+    new_pages, new_quotes = _documentary_draft_rows(after)
+    if set(old_pages) != set(new_pages) or set(old_quotes) != set(new_quotes):
+        raise WorkflowError("Couverture du brouillon documentaire modifiée")
+    for pid, row in old_pages.items():
+        if ((row.get("translation") or {}).get("french")
+                != (new_pages[pid].get("translation") or {}).get("french")
+                or (pid not in scope and row != new_pages[pid])):
+            raise WorkflowError("Page hors correction ou source française modifiée : " + pid)
+    for cid, (pid, quote) in old_quotes.items():
+        if new_quotes[cid][0] != pid or new_quotes[cid][1].get("source") != quote.get("source"):
+            raise WorkflowError("Source de citation modifiée : " + cid)
+    labels = before.get("relation_labels") or []
+    new_labels = after.get("relation_labels") or []
+    if not isinstance(new_labels, list) or len(labels) != len(new_labels):
+        raise WorkflowError("Couverture des libellés contextuels modifiée")
+    for old, new in zip(labels, new_labels):
+        if old == new:
+            continue
+        editable = {"translated_text", "equivalent_to_french", "review_note"}
+        if (not isinstance(new, dict) or old.get("source_page_id") not in scope
+                or {k: v for k, v in old.items() if k not in editable}
+                   != {k: v for k, v in new.items() if k not in editable}):
+            raise WorkflowError("Libellé contextuel hors correction")
+    _assert_quote_review_provenance(before, after)
+    receipt = copy.deepcopy(state["quote_documentary_deferred"])
+    plan = receipt["plan"]
+    pending = set(plan["candidate_hashes"]) | set(plan.get("known_correspondence_hashes", {}))
+    owners = {old_quotes[cid][0] for cid in pending}
+    prepare_deferred_semantic_review(project_root, str(state["debate_id"]), str(state["work_id"]), owners)
+    partial = load_partial_semantic_review(project_root, str(state["debate_id"]), str(state["work_id"]))
+    from wikidebia_translation_review import semantic_page_hashes
+    hashes = semantic_page_hashes(partial)
+    ledger = load_json(workspace / SEMANTIC_RECEIPT_PATH, "registre sémantique")
+    previous = ledger["passes"][-1]
+    if (not scope <= set(hashes) or not scope <= set(previous["failed_page_ids"])
+            or any(hashes[pid] == previous["page_sha256"][pid] for pid in scope)):
+        raise WorkflowError("Correction sans modification sémantique vérifiable sur toutes les pages ciblées")
+    receipt["review_file_sha256"] = _sha256_file(workspace / EN_REVIEW_PATH)
+    receipt.pop("receipt_sha256")
+    receipt["receipt_sha256"] = canonical_json_sha256(receipt)
+    state["quote_documentary_deferred"] = receipt
+    state.pop("quote_documentary_semantic_findings", None)
+    state["phase"] = QUOTE_DOCUMENTARY_PHASE
+    state["status"] = QUOTE_DOCUMENTARY_STATUS
+    _schedule_deferred_documentary_semantic(project_root, state, workspace)
+
+
 def _prepare_translation_package(project_root: Path, state: dict[str, Any], *, correction: bool = False) -> dict[str, Any]:
     workspace, meta = _current_workspace_meta(project_root, state)
+    if correction and state.get("quote_documentary_deferred"):
+        return _prepare_deferred_semantic_correction(project_root, state, workspace)
     quote_preparation = None
     if not correction:
         prepare_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]), overwrite=False)
@@ -2356,8 +2489,8 @@ def _finish_partial_semantic_findings(project_root, state, workspace, findings):
     state.pop("quote_index_blocker", None)
     (workspace / PARTIAL_SEMANTIC_PATH).unlink(missing_ok=True)
     if state.get("quote_documentary_deferred"):
-        # The documentary receipt binds both editable files. Keep them intact
-        # and carry the findings in the existing continuation package.
+        # The parked receipt stays unchanged until a real correction has
+        # been imported through the ordinary scoped correction transaction.
         write_json(workspace / "reviews/en/semantic_convergence_findings.json", findings)
         if not findings.get("scoped_semantic_findings"):
             # Preserve the ordinary global invalidation for unlocalized errors,
@@ -2371,6 +2504,7 @@ def _finish_partial_semantic_findings(project_root, state, workspace, findings):
         state["quote_documentary_semantic_findings"] = True
         state["phase"] = QUOTE_DOCUMENTARY_PHASE
         state["status"] = QUOTE_DOCUMENTARY_STATUS
+        _schedule_deferred_documentary_semantic(project_root, state, workspace)
         return
     if not findings.get("scoped_semantic_findings"):
         # No safe localization: retain the original findings as context,
@@ -3398,18 +3532,25 @@ def import_review(
             raise WorkflowError(f"Un fichier éditable local a changé hors réimport : {row.get('target_path')}")
 
     scoped_prepared = None
+    documentary_correction_scope = None
     if _review_editable_row(manifest, EN_PAGE_CORRECTION_PATH) is not None:
         if manifest["review_type"] != "en_translation_correction" or _review_editable_row(manifest, EN_REVIEW_PATH) is not None:
             raise WorkflowError("Paquet de correction anglaise ciblée incompatible")
         scoped_prepared = load_json(base / EN_PAGE_CORRECTION_PATH, "correction ciblée préparée")
         if scoped_prepared.get("correction_base_sha256") != _sha256_file(base / EN_REVIEW_PATH):
             raise WorkflowError("Base de la correction anglaise ciblée modifiée")
+        if state.get("quote_documentary_deferred"):
+            documentary_correction_scope = _deferred_semantic_correction_scope(state, base)
+            if (documentary_correction_scope is None
+                    or {row["target_path"] for row in manifest["editable_files"]} != {EN_PAGE_CORRECTION_PATH}):
+                raise WorkflowError("Paquet de correction documentaire anticipée incompatible")
 
     # Identify documentary deferrals before installing editable files. Public
     # index collection is deliberately postponed until local editorial checks
     # pass and the returned draft has been durably imported.
     deferred = None
-    if manifest["review_type"] in {"en_translation_review", "en_translation_correction", "en_documentation_correction"}:
+    if (documentary_correction_scope is None
+            and manifest["review_type"] in {"en_translation_review", "en_translation_correction", "en_documentation_correction"}):
         deferred = _deferred_documentary_return(state, base, manifest, files)
 
     transaction = _capture_import_transaction(
@@ -3425,7 +3566,8 @@ def import_review(
     try:
         _install_editable_files(base, manifest, files)
         if scoped_prepared is not None:
-            _merge_page_correction(base, scoped_prepared)
+            _merge_page_correction(base, scoped_prepared,
+                scope=None if documentary_correction_scope is None else documentary_correction_scope - {"debate"})
         review_type = str(manifest["review_type"])
         if review_type == "fr_content_review":
             auth_path = base / HISTORICAL_AUTHORIZATION_PATH
@@ -3516,7 +3658,10 @@ def import_review(
                     and not any(row.get("target_path") == FRENCH_NORMALIZATION_RECEIPT
                                 for row in manifest.get("context_files") or [])):
                 prepare_translation_review(project_root, debate_id, str(state["work_id"]), overwrite=False)
-            if deferred is not None:
+            if documentary_correction_scope is not None:
+                _complete_deferred_semantic_correction(project_root, state, base, old_english, english,
+                                                       documentary_correction_scope)
+            elif deferred is not None:
                 _park_documentary_return(state, base, manifest, deferred)
                 _schedule_deferred_documentary_semantic(project_root, state, base)
             else:
@@ -3724,7 +3869,7 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
             print("Pour les correspondances réservées, rechercher une récupération ciblée du passage "
                   "et de sa preuve ; la présence d’une métadonnée seule ne suffit pas.")
         if state.get("quote_documentary_semantic_findings"):
-            print("Des constats sémantiques sont conservés et seront inclus dans le paquet de continuation.")
+            print("Les constats non corrigés sont conservés pour une correction ciblée ou la continuation.")
         print("Ne pas relancer en boucle la synchronisation d’un registre inchangé ni refaire les revues acquises. "
               "Reprendre après un apport de preuve ou une correction ciblée. "
               "La finalisation et la publication globales restent en attente.")
