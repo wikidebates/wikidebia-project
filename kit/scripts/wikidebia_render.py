@@ -1056,7 +1056,7 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
         _validate_argument_titles, _partition_documentary_sources,
         _merge_translated_sources_with_existing, _remap_final_source_ids,
         _reuses_existing_english_page, load_partial_semantic_review,
-        semantic_scope_coverage, TranslationReviewError,
+        semantic_scope_coverage, TranslationReviewError, PLACE_POLICY,
     )
 
     workspace, _ = _load_workspace(project_root, debate_id, work_id)
@@ -1225,14 +1225,64 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
     if _include_page_text:
         result["_working_review"] = review
         result["_semantic_ledger"] = ledger
+        result["_working_registry"] = registry
+        result["_working_quote_policy"] = {
+            "citation_place_policy": PLACE_POLICY,
+            **({"published_quote_contract": draft["published_quote_contract"]}
+               if draft.get("published_quote_contract") is not None else {}),
+        }
     return result
 
 
+def _progressive_french_validation_sources(project_root, debate_id, work_id, registry, ids):
+    """Use the ordinary French source hierarchy for page-local shape checks."""
+    workspace, _ = _load_workspace(project_root, debate_id, work_id)
+    source = workspace / "content-reviewed-copy"
+    fr_content = load_json(source / "data/fr_content_lock.json", "contenu français")
+    fr_meta = load_json(source / "data/fr_page_metadata_lock.json", "métadonnées françaises")
+    from wikidebia_translation_source import POLICY, verify_frozen_source
+    if fr_content.get("source_preservation_policy") == POLICY:
+        # The independent validator reads the same verified import directly.
+        verify_frozen_source(source, fr_meta, fr_content)
+        return source, dict.fromkeys(ids, None)
+    published = _published_content_checkpoint(project_root, debate_id, work_id, fr_content)
+    if published is not None:
+        return source, {pid: (published / ("debate/debate.wiki" if pid == "debate"
+                                          else f"arguments/{pid}.wiki")).read_text(encoding="utf-8")
+                        for pid in ids}
+    rows = {row["id"]: row for row in fr_content["arguments"]}
+    rows["debate"] = fr_content["debate"]
+    provenance = load_json(source / "data/import_provenance.json", "provenance française")
+    imports = {("debate" if row["kind"] == "debate" else row["page_id"]): row
+               for row in provenance["pages"]}
+    source_by_id = {row["id"]: row for row in
+                    load_json(source / "data/sources.json", "sources françaises")["sources"]}
+    nodes = {node["id"]: node for node in registry["graph"]["nodes"]}
+    result = {}
+    for pid in ids:
+        imported = imports.get(pid)
+        content = rows[pid]
+        if content.get("page_origin") == "preexisting" and imported:
+            path = source / imported["import_path"]
+            if not path.is_file() or sha256_file(path) != imported["sha256"]:
+                raise RenderError("Source française historique divergente : " + pid)
+            result[pid] = path.read_text(encoding="utf-8")
+        elif pid == "debate":
+            result[pid] = _render_debate(lang="fr", registry=registry, metadata_lock=fr_meta,
+                                         content_lock=fr_content, sources=source_by_id,
+                                         include_interlanguage=False)
+        else:
+            result[pid] = _render_argument(lang="fr", node=nodes[pid], content=content,
+                                           registry=registry, sources=source_by_id,
+                                           include_interlanguage=False)
+    return source, result
+
+
 def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_id: str) -> dict[str, Any]:
-    """Assemble exact candidate bytes and independently verify their passes.
+    """Assemble exact candidate bytes and independently check each page.
 
     No filesystem publication package, new attestation or remote write is
-    created. Final wikicode validation and the ordinary paired authorization
+    created. Corpus-wide validation and the ordinary paired authorization
     still belong to the publication path.
     """
     import subprocess
@@ -1243,7 +1293,11 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
                                                 _include_page_text=True)
     review = preview.pop("_working_review")
     ledger = preview.pop("_semantic_ledger")
+    registry = preview.pop("_working_registry")
+    quote_policy = preview.pop("_working_quote_policy")
     ids = preview["first_quote_checked_batch_page_ids"]
+    by_id = {row["page_id"]: row for row in preview["renderable_pages"]}
+    wikicode_check = {"status": "not_required", "checked_page_ids": [], "deferred_pages": []}
     if ids:
         validator_src = (project_root / "validator" / "src").resolve()
         if not (validator_src / "wikidebia_validator" / "editorial.py").is_file():
@@ -1252,24 +1306,53 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
         if not python.is_file():
             python = Path(sys.executable)
         # Import only the exact installed validator, independently of the kit.
+        source, french_texts = _progressive_french_validation_sources(
+            project_root, debate_id, work_id, registry, ids)
         code = ("import json,sys; sys.path.insert(0,sys.argv[1]); "
                 "from wikidebia_validator.editorial import verify_partial_semantic_scope; "
+                "from wikidebia_validator.wikicode import verify_progressive_wikicode_scope; "
                 "data=json.load(sys.stdin); "
-                "print(json.dumps(verify_partial_semantic_scope(data['receipt'], "
-                "data['review'], data['page_ids'])))")
+                "print(json.dumps({'semantic': verify_partial_semantic_scope(data['receipt'], "
+                "data['review'], data['page_ids']), 'wikicode': verify_progressive_wikicode_scope("
+                "data['source'], data['registry'], data['review']['final_values'], "
+                "data['pages'], data['french_texts'], data['quote_policy'])}))")
         completed = subprocess.run(
             [str(python), "-I", "-B", "-c", code, str(validator_src)],
-            input=json.dumps({"receipt": ledger, "review": review, "page_ids": ids},
-                             ensure_ascii=False), text=True, capture_output=True, check=False)
+            input=json.dumps({"receipt": ledger, "review": review, "page_ids": ids,
+                              "source": str(source), "registry": registry,
+                              "pages": [by_id[pid] for pid in ids], "french_texts": french_texts,
+                              "quote_policy": quote_policy}, ensure_ascii=False),
+            text=True, capture_output=True, check=False)
         if completed.returncode:
-            raise RenderError("Convergence du lot refusée par le validateur indépendant")
+            # Preserve the actionable diagnostic instead of hiding a missing
+            # dependency or inconsistent source behind a generic rejection.
+            raise RenderError("Convergence ou wikicode du lot refusé par le validateur indépendant : "
+                              + completed.stderr[-1000:].strip())
         try:
-            independent = json.loads(completed.stdout)
-        except ValueError as exc:
+            response = json.loads(completed.stdout)
+            independent = response["semantic"]
+            checked_wikicode = response["wikicode"]
+        except (ValueError, KeyError, TypeError) as exc:
             raise RenderError("Réponse du validateur indépendant illisible") from exc
         hashes = semantic_page_hashes(review)
         if independent != {pid: hashes[pid] for pid in ids}:
             raise RenderError("Périmètre sémantique divergent du validateur indépendant")
+        if (not isinstance(checked_wikicode, dict) or set(checked_wikicode) != set(ids)
+                or any(not isinstance(value, dict)
+                       or value.get("render_sha256") != by_id[pid]["render_sha256"]
+                       or type(value.get("passed")) is not bool
+                       or not isinstance(value.get("findings"), list)
+                       for pid, value in checked_wikicode.items())):
+            raise RenderError("Périmètre wikicode divergent du validateur indépendant")
+        passed = [pid for pid in ids if checked_wikicode[pid]["passed"]]
+        wikicode_check.update(
+            status="checked" if len(passed) == len(ids) else "partial",
+            checked_page_ids=passed,
+            deferred_pages=[{"page_id": pid, "reason": "page_wikicode_invalid",
+                             "findings": checked_wikicode[pid]["findings"]}
+                            for pid in ids if pid not in passed])
+        # Do not bypass Debate-first on an initial batch.
+        ids = passed if "debate" in passed else []
     else:
         independent = {}
     # Portable evidence is a dependency of selected quotations only.
@@ -1302,12 +1385,12 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
                  "detail": str(exc) if isinstance(exc, QuoteBridgeError) else type(exc).__name__}
                 for pid in sorted(refused)])
         ids = [pid for pid in ids if pid not in refused]
-    by_id = {row["page_id"]: row for row in preview["renderable_pages"]}
     return {"status": "local_batch_prepared" if ids else "no_local_batch",
             "debate_id": debate_id, "work_id": work_id,
             "pages": [{**by_id[pid], "semantic_sha256": independent[pid]} for pid in ids],
             "quote_preflight": preview["quote_preflight"],
             "portable_registry_check": portable_check,
+            "page_wikicode_validation": wikicode_check,
             "independent_semantic_check": bool(ids), "full_wikicode_validation": False,
             "publication_authorized": False, "remote_checks_performed": False,
             "finalization_required": True}

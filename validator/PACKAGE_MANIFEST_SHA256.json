@@ -2093,8 +2093,8 @@
     },
     {
       "path": "src/wikidebia_validator/wikicode.py",
-      "size_bytes": 177225,
-      "sha256": "bc33e935ea84ad39b369eef23edda59c3b3921376eb00ccedfce23978f54c1aa"
+      "size_bytes": 185234,
+      "sha256": "d7898a6cb7d425dd4b9da4e4bece75acae8f822f63d5971a938b2aa1498e85bf"
     },
     {
       "path": "src/wikidebia_validator/workflow.py",
