@@ -755,7 +755,7 @@ def _load_or_build_plans(
         write_json(en_config_path, en_config)
     late_reuse = None if preserved or progressive else _discover_late_existing_english_reuse(
         project_root, release_copy, state_dir, fr_plan, en_config,
-        already_published_page_ids=_completed_page_ids,
+        **({"already_published_page_ids": _completed_page_ids} if _completed_page_ids else {}),
     )
     if late_reuse:
         excluded_english = set(late_reuse.get("excluded_english_page_ids") or [])
@@ -1955,7 +1955,8 @@ def prepare_final_release(
     preserved = baseline["fr"]["mode"] == PRESERVED_IMPORT_MODE
     completed_ids = (baseline.get("en") or {}).get("progressive_page_ids") or []
     plans = _load_or_build_plans(project_root, debate_id, work_id, release_copy, state_dir,
-                                 preserved=preserved, _completed_page_ids=completed_ids)
+                                 preserved=preserved,
+                                 **({"_completed_page_ids": completed_ids} if completed_ids else {}))
     preflight = _preflight(project_root, state_dir, plans)
     if preserved:
         _verify_preserved_preflight(release_copy, baseline, preflight)
