@@ -251,6 +251,8 @@ def semantic_content_payload(review: Mapping[str, Any]) -> dict[str, Any]:
         if french.get("citations") or arg.get("citations"):
             item["fr_citations"] = copy.deepcopy(french.get("citations") or [])
             item["en_citations"] = copy.deepcopy(arg.get("citations") or [])
+        if arg.get("deferred_citation_ids"):
+            item["deferred_citation_ids"] = copy.deepcopy(arg["deferred_citation_ids"])
         if arg.get("relation_labels"):
             item["relation_labels"] = copy.deepcopy(arg["relation_labels"])
         if arg.get("dedicated_debate"):
@@ -944,7 +946,7 @@ def _validate_published_citation(row, source, node_id, context):
 
 def _validate_citations(
     rows: Any, french_rows: Sequence[Mapping[str, Any]], node_id: str, *, preserve_source_collection: bool = False,
-    published_context=None,
+    published_context=None, deferred_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     if not isinstance(rows, list):
         raise TranslationReviewError(f"Liste de citations anglaises absente pour {node_id}")
@@ -959,6 +961,11 @@ def _validate_citations(
         if row.get("source") != source:
             raise TranslationReviewError(f"Les paramètres source de la citation {citation_id} ont été modifiés")
         if row.get("status") != "approved":
+            # A pending occurrence is never emitted as a Quote. Its complete
+            # source and working row remain in the original draft.
+            if deferred_ids is not None and row.get("status") == "pending":
+                deferred_ids.append(citation_id)
+                continue
             raise TranslationReviewError(f"Traduction de citation non approuvée : {citation_id}")
         origin = row.get("translation_origin", "ai_translation")
         if origin == "published_translation":
@@ -2769,7 +2776,7 @@ def _validate_argument_titles(row, node_id, fr_meta):
             source_form, target_form, semantic_inventory_note)
 
 
-def _validate_argument(item: Mapping[str, Any], mapping: Mapping[str, str], sources: Mapping[str, Mapping[str, Any]], *, authoritative_source_page_origin: str | None = None, authoritative_source_preservation_policy: str | None = None, published_context=None) -> dict[str, Any]:
+def _validate_argument(item: Mapping[str, Any], mapping: Mapping[str, str], sources: Mapping[str, Mapping[str, Any]], *, authoritative_source_page_origin: str | None = None, authoritative_source_preservation_policy: str | None = None, published_context=None, defer_pending_citations: bool = False) -> dict[str, Any]:
     node_id = _text(item.get("id"), "identifiant d’argument")
     row = item.get("translation") or {}
     if row.get("status") != "approved":
@@ -2909,9 +2916,10 @@ def _validate_argument(item: Mapping[str, Any], mapping: Mapping[str, str], sour
                 raise TranslationReviewError(f"Donnée chiffrée anglaise non vérifiée dans {node_id}")
     from wikidebia_translation_source import POLICY
 
+    pending_citation_ids = [] if defer_pending_citations else None
     citations = _validate_citations(
         row.get("citations"), fr_content.get("citations") or [], node_id,
-        published_context=published_context,
+        published_context=published_context, deferred_ids=pending_citation_ids,
         preserve_source_collection=(
             source_page_origin == "preexisting"
             and authoritative_source_preservation_policy == POLICY
@@ -2922,6 +2930,11 @@ def _validate_argument(item: Mapping[str, Any], mapping: Mapping[str, str], sour
         passages = validate_translations(row.get("citation_passages", []), fr_content.get("citation_passages") or [], node_id)
     except ValueError as exc:
         raise TranslationReviewError(str(exc)) from exc
+    # Prose surrounding quotations can depend on the missing text. Until
+    # that prose has a dedicated editorial treatment, never silently move,
+    # remove or publish it without its quotation.
+    if pending_citation_ids and passages:
+        raise TranslationReviewError("Passages autour d'une citation différée à examiner : " + node_id)
     for passage in passages:
         _assert_english_wikicode_localized(passage["text"], "passage hors Citation de " + node_id)
     selected = row.get("sources")
@@ -2975,6 +2988,7 @@ def _validate_argument(item: Mapping[str, Any], mapping: Mapping[str, str], sour
     return {
         **({"existing_english_update": copy.deepcopy(existing_update)} if existing_update is not None else {}),
         **dedicated_debate_review,
+        **({"deferred_citation_ids": pending_citation_ids} if pending_citation_ids else {}),
         "id": node_id, "canonical_title": canonical, "displayed_title": displayed,
         "sections": sections, "keywords": keywords, "summary": summary, "citations": citations, "citation_passages": passages, "sources": final_sources,
         "summary_provenance": summary_provenance or ("historical_absent" if summary_absent else "translated_source"),
@@ -3066,7 +3080,7 @@ def _citation_page_findings(row, french, node_id, *, preserve_source_collection,
 def _validate_argument_pages(items, keyword_map, by_source, fr_meta_by_id, fr_content_by_id,
                              source_policy, published_context):
     from wikidebia_translation_source import POLICY
-    final_arguments, blocked = [], []
+    final_arguments, blocked, deferred_candidates = [], [], []
     for item in items:
         node_id = str(item.get("id") or "")
         fr_meta = fr_meta_by_id.get(node_id)
@@ -3088,7 +3102,23 @@ def _validate_argument_pages(items, keyword_map, by_source, fr_meta_by_id, fr_co
                     and (fr_content or {}).get("source_preservation_policy") == POLICY),
                 published_context=published_context)
             blocked.append({"page_id": node_id, "error": str(exc), "citations": citation_findings})
-    return final_arguments, blocked
+            if (isinstance(row, dict)
+                    and row.get("french") == {"metadata": fr_meta, "content": fr_content}
+                    and isinstance(row.get("citations"), list)
+                    and any(isinstance(c, dict) and c.get("status") == "pending" for c in row["citations"])):
+                try:
+                    candidate = _validate_argument(item, keyword_map, by_source,
+                        authoritative_source_page_origin=authoritative_origin,
+                        authoritative_source_preservation_policy=source_policy,
+                        published_context=published_context, defer_pending_citations=True)
+                except TranslationReviewError:
+                    # An independent substantive defect must not be hidden
+                    # merely because a quotation is also missing.
+                    pass
+                else:
+                    if candidate.get("deferred_citation_ids"):
+                        deferred_candidates.append(candidate)
+    return final_arguments, blocked, deferred_candidates
 
 
 def _attach_contextual_relation_labels(review, source, metadata_lock, content_lock,
@@ -3112,7 +3142,8 @@ def _attach_contextual_relation_labels(review, source, metadata_lock, content_lo
 
 
 def _write_partial_semantic_review(workspace, review, source, metadata_lock, content_lock,
-                                   active_nodes, final_debate, final_arguments, blocked):
+                                   active_nodes, final_debate, final_arguments, blocked,
+                                   deferred_candidates=()):
     """Local working values, never an approved translation or a publication proof.
 
     Use exactly the canonical finalizer's validated argument values, including
@@ -3123,7 +3154,7 @@ def _write_partial_semantic_review(workspace, review, source, metadata_lock, con
     path.unlink(missing_ok=True)
     blocked_ids = {row["page_id"] for row in blocked}
     ready = [copy.deepcopy(row) for row in final_arguments if row["id"] not in blocked_ids]
-    if not ready:
+    if not ready and not deferred_candidates:
         return
     debate = copy.deepcopy(final_debate)
     # Labels were already checked once, against the source, by the finalizer.
@@ -3141,6 +3172,10 @@ def _write_partial_semantic_review(workspace, review, source, metadata_lock, con
         "final_values": {"debate": debate, "arguments": ready},
         "publication_authorized": False,
     }
+    # Keep these separately from final_values until the same-Work completion
+    # route is installed. They are diagnostics, not publishable pages.
+    if deferred_candidates:
+        value["deferred_quote_candidates"] = copy.deepcopy(list(deferred_candidates))
     value["semantic_content_sha256"] = semantic_content_sha256(value)
     value["review_sha256"] = translation_review_sha256(value)
     write_json(path, value)
@@ -3171,10 +3206,34 @@ def load_partial_semantic_review(project_root, debate_id, work_id):
     return value
 
 
+def load_progressive_working_review(project_root, debate_id, work_id):
+    """Reuse the checked projection with pending quotations omitted.
+
+    This is only an in-memory page projection. It does not finalize the
+    translation or remove anything from the documentary working registers.
+    Existing English pages are excluded from this initial-publication path.
+    """
+    value = load_partial_semantic_review(project_root, debate_id, work_id)
+    candidates = [row for row in value.get("deferred_quote_candidates", [])
+                  if row.get("page_origin") == "new" and not row.get("existing_english_update")]
+    if not candidates:
+        return value
+    workspace, _ = _load_workspace(project_root, debate_id, work_id)
+    draft = load_json(workspace / "reviews/en/translation_review.json", "brouillon anglais")
+    selected = {row["id"] for row in candidates}
+    if selected & {row["id"] for row in value["final_values"]["arguments"]}:
+        raise TranslationReviewError("Projection de citations différées dupliquée")
+    value["final_values"]["arguments"].extend(copy.deepcopy(candidates))
+    value["arguments"].extend(copy.deepcopy([row for row in draft["arguments"] if row["id"] in selected]))
+    value["semantic_content_sha256"] = semantic_content_sha256(value)
+    value["review_sha256"] = translation_review_sha256(value)
+    return value
+
+
 def _report_incomplete_pages(workspace, debate_id, work_id, arguments, blocked,
                              *, scope="individual_argument_checks_only",
                              documentary_blockers=None, debate_error=None,
-                             dependency_blockers=None, report_only=False):
+                             dependency_blockers=None, report_only=False, deferred_candidates=()):
     blocked_ids = {row["page_id"] for row in blocked}
     ready = [arg["id"] for arg in arguments if arg["id"] not in blocked_ids]
     report = {"schema": "wikidebia-en-translation-page-preflight-1",
@@ -3188,6 +3247,12 @@ def _report_incomplete_pages(workspace, debate_id, work_id, arguments, blocked,
         report["debate_error"] = debate_error
     if dependency_blockers:
         report["dependency_blockers"] = dependency_blockers
+    if deferred_candidates:
+        report["deferred_quote_candidates"] = [
+            {"page_id": row["id"], "deferred_citation_ids": row["deferred_citation_ids"],
+             "validated_citation_count": len(row["citations"])}
+            for row in deferred_candidates
+        ]
     write_json(workspace / PAGE_PREFLIGHT_REPORT, report)
     if report_only:
         return report
@@ -3326,11 +3391,13 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str, *,
     if profile is not None and profile != EVIDENCE:
         raise TranslationReviewError("Contrat de provenance des citations anglaises inconnu")
     published_context = _published_quote_context(source) if profile == EVIDENCE else None
-    final_arguments, blocked = _validate_argument_pages(
+    final_arguments, blocked, deferred_candidates = _validate_argument_pages(
         items, keyword_map, by_source, fr_meta_by_id, fr_content_by_id,
         source_policy, published_context)
     label_errors = _attach_contextual_relation_labels(
-        review, source, metadata_lock, content_lock, active_nodes, final_debate, final_arguments)
+        review, source, metadata_lock, content_lock, active_nodes, final_debate,
+        [*final_arguments, *deferred_candidates])
+    deferred_candidates = [row for row in deferred_candidates if row["id"] not in label_errors]
     blocked_by_id = {row["page_id"]: row for row in blocked}
     for owner, errors in label_errors.items():
         if owner == "debate":
@@ -3350,23 +3417,26 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str, *,
         blocked.extend({"page_id": pid, "error": "Citation réservée en attente de preuve documentaire",
                         "citations": []} for pid in sorted(_documentary_pending_pages - blocked_ids))
         _write_partial_semantic_review(workspace, review, source, metadata_lock, content_lock,
-                                       active_nodes, final_debate, final_arguments, blocked)
+                                       active_nodes, final_debate, final_arguments, blocked,
+                                       deferred_candidates=deferred_candidates)
         return _report_incomplete_pages(
             workspace, debate_id, work_id, final_arguments, blocked,
             scope="individual_checks_waiting_documentary_receipts",
             documentary_blockers=documentary_blockers, debate_error=debate_error,
-             dependency_blockers=dependency_blockers, report_only=True)
+             dependency_blockers=dependency_blockers, report_only=True,
+             deferred_candidates=deferred_candidates)
     if blocked or documentary_blockers or debate_error or dependency_blockers:
         # A source problem blocks its dependent pages, not examination of
         # the independent ones. The full registry must still pass before seal.
         _write_partial_semantic_review(workspace, review, source, metadata_lock, content_lock,
-                                       active_nodes, final_debate, final_arguments, blocked)
+                                       active_nodes, final_debate, final_arguments, blocked,
+                                       deferred_candidates=deferred_candidates)
         _report_incomplete_pages(
             workspace, debate_id, work_id, final_arguments, blocked,
             scope=("individual_and_documentary_checks" if documentary_blockers
                    else "individual_argument_checks_only"),
             documentary_blockers=documentary_blockers, debate_error=debate_error,
-             dependency_blockers=dependency_blockers)
+             dependency_blockers=dependency_blockers, deferred_candidates=deferred_candidates)
     # No extra success certificate or permanent dependency is created.
     preflight_path.unlink(missing_ok=True)
     has_published = any(c.get("translation_origin") == "published_translation"

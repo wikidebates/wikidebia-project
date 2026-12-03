@@ -1055,12 +1055,12 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
     from wikidebia_translation_review import (
         _validate_argument_titles, _partition_documentary_sources,
         _merge_translated_sources_with_existing, _remap_final_source_ids,
-        _reuses_existing_english_page, load_partial_semantic_review,
+        _reuses_existing_english_page, load_progressive_working_review,
         semantic_known_failures, read_optional_semantic_audit, TranslationReviewError, PLACE_POLICY,
     )
 
     workspace, _ = _load_workspace(project_root, debate_id, work_id)
-    review = load_partial_semantic_review(project_root, debate_id, work_id)
+    review = load_progressive_working_review(project_root, debate_id, work_id)
     ledger_path = workspace / "reviews/en/semantic_convergence_review.json"
     ledger = read_optional_semantic_audit(ledger_path)
     semantic_failures = semantic_known_failures(ledger, review, allow_partial=True)
@@ -1203,6 +1203,10 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
                 "linked_page_ids": sorted(dependencies[pid]),
                 "render_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
                 "citation_count": len(row.get("citations") or [])}
+        if pid != "debate":
+            page["citation_ids"] = [c["id"] for c in row.get("citations") or []]
+        if row.get("deferred_citation_ids"):
+            page["deferred_citation_ids"] = copy.deepcopy(row["deferred_citation_ids"])
         if _include_page_text:
             page["rendered_text"] = text
         pages.append(page)
@@ -1389,8 +1393,10 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
                  "detail": str(exc) if isinstance(exc, QuoteBridgeError) else type(exc).__name__}
                 for pid in sorted(refused)])
         ids = [pid for pid in ids if pid not in refused]
+    deferred_quote_pages = [pid for pid in ids if by_id[pid].get("deferred_citation_ids")]
     result = {"status": "local_batch_prepared" if ids else "no_local_batch",
               "debate_id": debate_id, "work_id": work_id,
+              "deferred_quote_page_ids": deferred_quote_pages,
               "pages": [{**by_id[pid], "semantic_sha256": independent[pid]} for pid in ids],
               "quote_preflight": preview["quote_preflight"],
               "portable_registry_check": portable_check,
@@ -1482,6 +1488,10 @@ def _materialize_progressive_publication_copy(project_root, debate_id, work_id, 
                            if key not in {"creation-date", "date-création"}})}
                 if lang == "en":
                     row["semantic_sha256"] = page["semantic_sha256"]
+                    if not is_debate:
+                        row["citation_ids"] = copy.deepcopy(page["citation_ids"])
+                        if page.get("deferred_citation_ids"):
+                            row["deferred_citation_ids"] = copy.deepcopy(page["deferred_citation_ids"])
                 if adoption:
                     row["existing_english_update"] = copy.deepcopy(adoption)
                     permission = {"decision": "explicit_user_request", "action": "edit",
@@ -1583,7 +1593,9 @@ def progressive_planner_report(project_root, root, manifest, batch):
             if (candidate["page_id"] not in checked
                     or row["canonical_title"] != candidate["title"]
                     or row["sha256"] != candidate["render_sha256"]
-                    or row.get("semantic_sha256") != candidate["semantic_sha256"]):
+                    or row.get("semantic_sha256") != candidate["semantic_sha256"]
+                    or row.get("citation_ids") != candidate.get("citation_ids")
+                    or row.get("deferred_citation_ids") != candidate.get("deferred_citation_ids")):
                 raise RenderError("Page anglaise différente du contrôle indépendant")
     return {"result": "scoped_pages_checked", "validator_version": VALIDATOR_VERSION,
             "scope": copy.deepcopy(scope), "tree_sha256": info["tree_sha256"],

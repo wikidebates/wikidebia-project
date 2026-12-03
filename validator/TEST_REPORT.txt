@@ -1,6 +1,6 @@
 Wikidéb’IA Validator 0.4.113 — rapport de tests
 
-Tests pytest : 1251 réussis
+Tests pytest : 1252 réussis
 Norme active : 1.2.95
 Kit recommandé : 2.16.55
 
@@ -48,3 +48,5 @@ Candidat : contrôle indépendant des répétitions héritées à partir des oct
 Candidat TRN-005, TRN-006 et TRN-018 : unités adaptatives indicatives, suppression des attestations globales et clôtures d'unité génériques ; contrôles substantiels conservés. Copies normatives identiques ; validation de l'arbre final par la CI.
 
 Candidat : revue sémantique intégrée sans reçu de convergence obligatoire ; contrôles des audits déclarés et constats réels préservés. Un nouveau test, 1251 attendus en CI.
+
+Candidat : 1252 tests attendus, à confirmer en CI (population de citations différées).

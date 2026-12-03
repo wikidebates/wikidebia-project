@@ -151,3 +151,34 @@ def test_independent_partial_semantic_scope_checks_current_projection_and_actual
     changed["final_values"]["arguments"][0]["summary"] = "Unsealed mutation."
     with pytest.raises(ValueError):
         e.verify_partial_semantic_scope(None, changed, ["A0001"])
+
+
+def test_deferred_quote_population_checks_exact_pending_occurrences():
+    import copy
+    import pytest
+    from wikidebia_validator.editorial import verify_deferred_quote_population
+
+    source = {"citations": [{"id": "C1", "citation": "Premier passage."},
+                            {"id": "C2", "citation": "Deuxième passage."}]}
+    argument = {"id": "A1", "page_origin": "new",
+                "citations": [{"id": "C1", "source": source["citations"][0]}],
+                "deferred_citation_ids": ["C2"]}
+    draft = {"status": "approved", "citations": [
+        {"id": "C1", "status": "approved", "source": source["citations"][0]},
+        {"id": "C2", "status": "pending", "source": source["citations"][1]}]}
+    verify_deferred_quote_population(argument, source, draft)
+    for mutate in (
+        lambda a: a.update(deferred_citation_ids=["C3"]),
+        lambda a: a.update(deferred_citation_ids=["C1", "C2"]),
+        lambda a: a.update(citations=[]),
+        lambda a: a.update(page_origin="preexisting"),
+        lambda a: a.update(citation_passages=[{"id": "P1"}]),
+    ):
+        altered = copy.deepcopy(argument)
+        mutate(altered)
+        with pytest.raises(ValueError):
+            verify_deferred_quote_population(altered, source, draft)
+    altered = copy.deepcopy(draft)
+    altered["citations"][1]["status"] = "approved"
+    with pytest.raises(ValueError):
+        verify_deferred_quote_population(argument, source, altered)

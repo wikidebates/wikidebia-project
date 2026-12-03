@@ -916,6 +916,22 @@ class GenericPublisher:
     ) -> bool:
         if not self._is_new_english_translation_page(row):
             return True
+        # A deferred quotation is an update to a page already created by
+        # this Work, not another first creation. The final planner derives
+        # this decision from completed lots and the existing published state.
+        decision = (self.operation.get("approved_existing_updates") or {}).get(row.get("page_id")) or {}
+        if decision.get("decision") in {"same_work_deferred_quote_completion", "same_work_deferred_quote_reuse"}:
+            return (
+                row.get("page_type") == "argument"
+                and decision.get("page_id") == row.get("page_id")
+                and decision.get("title") == title
+                and decision.get("observed_revision_id") == revision_id
+                and decision.get("observed_sha256") == sha_text(remote_text)
+                and bool(decision.get("previous_lot_receipt_sha256"))
+                and (bool(decision.get("added_citation_ids"))
+                     if decision["decision"] == "same_work_deferred_quote_completion"
+                     else decision.get("proposed_sha256") == decision.get("observed_sha256"))
+            )
         observed = self.adapter.read_revision(title, revision_id)
         if not observed:
             return False
@@ -1202,6 +1218,10 @@ class GenericPublisher:
         return title
 
     def _summary_for_page(self, language: str, page_id: str, page_type: str) -> str:
+        completion = (self.operation.get("approved_existing_updates") or {}).get(page_id) or {}
+        if language == "en" and completion.get("decision") == "same_work_deferred_quote_completion":
+            count = len(completion["added_citation_ids"])
+            return "Addition of deferred quotation" if count == 1 else f"Addition of {count} deferred quotations"
         # A translated English page receives a page-specific cross-wiki source link.
         # The source title comes from the locked French page manifest with the same
         # logical page id; it is never inferred from the English title.

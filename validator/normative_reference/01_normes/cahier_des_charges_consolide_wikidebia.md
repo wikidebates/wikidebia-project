@@ -650,3 +650,5 @@ Dans tous les modèles documentaires FR/EN (citations, bibliographie, sitographi
 ## Consolidation 1.2.94 — réutilisation documentaire sans répétition
 
 Le § 7.4 définit la portée des attestations documentaires réutilisables et leur contrôle indépendant. Python présélectionne les citations intégralement attestées avant le ZIP. Lorsque le registre enrichi est disponible, les correspondances revalidées mais insuffisamment attestées restent réservées dans un brouillon conservé ; leur complément est traité hors Codex. Aucun droit de publication, de conservation ou de transfert n'est inféré d'une correspondance linguistique. Aucun inventaire historique ni métrique de crédits supplémentaire.
+
+La publication des nouvelles pages Argument est indépendante des citations encore en attente (RND-003, RND-011). Les passages manquants restent au registre documentaire ; aucun substitut IA automatique. Ajouter ultérieurement les seules occurrences différées sur les pages créées par le Work, via les plans existants.

@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.55 — rapport de tests
 
-Tests pytest : 2477 réussis
+Tests pytest : 2481 réussis
 Norme : 1.2.95
 Validateur : 0.4.113
 
@@ -121,3 +121,7 @@ Candidat : deux nouveaux tests de régression couvrent les dépendances lexicale
 Candidat : six tests supplémentaires couvrent l'allocation adaptative sur 1 300 arguments, les pages dépassant le volume indicatif, la finalisation sans attestations génériques, les dépendances réelles du worklist, la reprise d'un fragment et le scellement d'un correctif sans décision d'unité. Compteur candidat 2474 à confirmer en CI. Aucune publication réelle.
 
 Candidat : revue sémantique intégrée, aucun reçu supplémentaire obligatoire, reprise des anciens Works, trois nouveaux tests et adaptation des parcours progressifs synthétiques. 2477 tests attendus, à confirmer en CI ; aucune publication réelle.
+
+Candidat : diagnostic des citations différées ; deux nouveaux tests, 2479 attendus en CI. Aucune publication réelle ni activation de la publication des pages incomplètes.
+
+Candidat : 2481 tests attendus, à confirmer en CI (publication différée et complément ciblé des citations). Aucune publication réelle.
