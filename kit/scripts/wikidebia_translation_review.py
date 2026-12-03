@@ -273,7 +273,9 @@ def semantic_convergence_receipt_sha256(receipt: Mapping[str, Any]) -> str:
 def semantic_page_payloads(review):
     """Split the existing semantic payload, without inventing a second review."""
     payload = semantic_content_payload(review)
-    pages = {"debate": payload["debate"]}
+    pages = {}
+    if review.get("status") != "partial_semantic_ready" or (review.get("final_values") or {}).get("debate") is not None:
+        pages["debate"] = payload["debate"]
     for row in payload["arguments"]:
         pid = row["id"]
         if not isinstance(pid, str) or not pid or pid in pages:
@@ -291,7 +293,7 @@ def semantic_page_hashes(review):
     }
 
 
-def semantic_scope_coverage(receipt, review):
+def semantic_scope_coverage(receipt, review, *, allow_partial=False):
     """Return the last independent clean passes for each exact current page.
 
     The ledger may describe a previous seal in the same Work. A failed
@@ -301,12 +303,22 @@ def semantic_scope_coverage(receipt, review):
     def digest(value):
         return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
-    if (review.get("status") != "approved"
+    partial = allow_partial and review.get("status") == "partial_semantic_ready"
+    if ((review.get("status") != "approved" and not partial)
             or review.get("review_sha256") != translation_review_sha256(review)
             or review.get("semantic_content_sha256") != semantic_content_sha256(review)
             or not digest(review.get("prepared_content_reviewed_copy_sha256"))):
-        raise TranslationReviewError("Revue scellée ou base française invalide pour la convergence par page")
+        raise TranslationReviewError("Revue ou base française invalide pour la convergence par page")
     current = semantic_page_hashes(review)
+    known = set(current)
+    if partial:
+        population = review.get("argument_population")
+        if (not isinstance(population, list) or any(not isinstance(pid, str) or not pid for pid in population)
+                or len(population) != len(set(population)) or "debate" in population):
+            raise TranslationReviewError("Population française invalide pour la projection sémantique")
+        known = {"debate", *population}
+        if not set(current) <= known:
+            raise TranslationReviewError("Page hors population de la projection sémantique")
     coverage = {pid: [] for pid in current}
     if receipt is None:
         return coverage
@@ -334,7 +346,7 @@ def semantic_scope_coverage(receipt, review):
                 or not digest(row.get("translation_review_sha256"))
                 or not digest(row.get("semantic_content_sha256"))
                 or not isinstance(scope, dict) or not scope
-                or any(pid not in current or not digest(sha) for pid, sha in scope.items())
+                or any(pid not in known or not digest(sha) for pid, sha in scope.items())
                 or not isinstance(failed, list)
                 or any(not isinstance(pid, str) or pid not in scope for pid in failed)
                 or len(failed) != len(set(failed))
@@ -343,6 +355,10 @@ def semantic_scope_coverage(receipt, review):
             raise TranslationReviewError("Passe sémantique par page invalide")
         failures = set(failed)
         for pid, sha in scope.items():
+            if pid not in current:
+                # A formerly reviewed page can be temporarily unavailable in
+                # a partial working projection. Its original passes are kept.
+                continue
             previous = coverage[pid]
             if pid in failures or sha != current[pid]:
                 coverage[pid] = []
@@ -355,9 +371,9 @@ def semantic_scope_coverage(receipt, review):
     return coverage
 
 
-def next_semantic_scope(review, receipt=None):
+def next_semantic_scope(review, receipt=None, *, allow_partial=False):
     """Group pages still needing a pass; do not make a package per page."""
-    coverage = semantic_scope_coverage(receipt, review)
+    coverage = semantic_scope_coverage(receipt, review, allow_partial=allow_partial)
     pending = [pid for pid, passes in coverage.items() if len(passes) < 2]
     if not pending:
         return None
@@ -1031,6 +1047,7 @@ class TranslationQuoteIndexRequired(TranslationReviewError):
 
 
 PAGE_PREFLIGHT_REPORT = "reports/en_translation_page_preflight.json"
+PARTIAL_SEMANTIC_PATH = "reviews/en/semantic_ready_working.json"
 
 
 class TranslationPagesIncomplete(TranslationReviewError):
@@ -2955,6 +2972,90 @@ def _validate_argument_pages(items, keyword_map, by_source, fr_meta_by_id, fr_co
     return final_arguments, blocked
 
 
+def _attach_contextual_relation_labels(review, source, metadata_lock, content_lock,
+                                       active_nodes, final_debate, final_arguments):
+    if (_requires_relation_label_review(metadata_lock, content_lock)
+            or _historical_relation_labels_required(content_lock)):
+        from wikidebia_translation_source import validate_relation_labels
+        reused_ids = {str(node.get("id")) for node in active_nodes
+                      if _reuses_existing_english_page(node)}
+        contextual = validate_relation_labels(review.get("relation_labels"), source,
+                                              exclude_target_node_ids=reused_ids)
+        by_page = collections.defaultdict(list)
+        for row in contextual:
+            by_page[row["source_page_id"]].append(row)
+        if final_debate is not None:
+            final_debate["relation_labels"] = by_page["debate"]
+        for argument in final_arguments:
+            argument["relation_labels"] = by_page[argument["id"]]
+
+
+def _write_partial_semantic_review(workspace, review, source, metadata_lock, content_lock,
+                                   active_nodes, final_debate, final_arguments, blocked):
+    """Local working values, never an approved translation or a publication proof.
+
+    Use exactly the canonical finalizer's validated argument values, including
+    contextual relation labels. The existing per-page pass ledger can later
+    compare these exact payloads to the fully finalized review.
+    """
+    path = workspace / PARTIAL_SEMANTIC_PATH
+    path.unlink(missing_ok=True)
+    blocked_ids = {row["page_id"] for row in blocked}
+    ready = [copy.deepcopy(row) for row in final_arguments if row["id"] not in blocked_ids]
+    if not ready:
+        return
+    debate = copy.deepcopy(final_debate)
+    try:
+        _attach_contextual_relation_labels(review, source, metadata_lock, content_lock,
+                                           active_nodes, debate, ready)
+    except TranslationReviewError:
+        # Without a verified relation-label projection, do not claim exact
+        # semantic coverage. The usual correction path remains available.
+        return
+    ids = {row["id"] for row in ready}
+    value = {
+        "schema": "wikidebia-en-semantic-working-projection-1.0",
+        "status": "partial_semantic_ready",
+        "debate_id": review["debate_id"], "work_id": review["work_id"],
+        "prepared_content_reviewed_copy_sha256": review["prepared_content_reviewed_copy_sha256"],
+        "draft_sha256": sha256_bytes((workspace / "reviews/en/translation_review.json").read_bytes()),
+        "working_sources_sha256": sha256_bytes((workspace / "data/sources_en_working.json").read_bytes()),
+        "argument_population": [row["id"] for row in review["arguments"]],
+        "arguments": [copy.deepcopy(row) for row in review["arguments"] if row["id"] in ids],
+        "debate": copy.deepcopy(review.get("debate")),
+        "final_values": {"debate": debate, "arguments": ready},
+        "publication_authorized": False,
+    }
+    value["semantic_content_sha256"] = semantic_content_sha256(value)
+    value["review_sha256"] = translation_review_sha256(value)
+    write_json(path, value)
+
+
+def load_partial_semantic_review(project_root, debate_id, work_id):
+    workspace, meta = _load_workspace(project_root, debate_id, work_id)
+    if meta.get("status") != "en_translation_review_ready":
+        raise TranslationReviewError("La projection sémantique exige un brouillon anglais")
+    _assert_source_unchanged(project_root, debate_id, meta)
+    source = _assert_content_copy(workspace, meta)
+    draft_path = workspace / "reviews/en/translation_review.json"
+    draft = load_json(draft_path, "brouillon anglais")
+    value = load_json(workspace / PARTIAL_SEMANTIC_PATH, "projection sémantique de travail")
+    report = load_json(workspace / PAGE_PREFLIGHT_REPORT, "diagnostic des arguments anglais")
+    if (draft.get("status") != "draft"
+            or value.get("schema") != "wikidebia-en-semantic-working-projection-1.0"
+            or value.get("status") != "partial_semantic_ready"
+            or value.get("publication_authorized") is not False
+            or value.get("debate_id") != debate_id or value.get("work_id") != work_id
+            or value.get("prepared_content_reviewed_copy_sha256") != full_tree_sha256(source)
+            or value.get("draft_sha256") != sha256_bytes(draft_path.read_bytes())
+            or value.get("working_sources_sha256") != sha256_bytes((workspace / "data/sources_en_working.json").read_bytes())
+            or value.get("argument_population") != [row["id"] for row in draft["arguments"]]
+            or set(row["id"] for row in value["final_values"]["arguments"]) != set(report["locally_ready"])):
+        raise TranslationReviewError("Projection sémantique de travail périmée ou divergente")
+    semantic_scope_coverage(None, value, allow_partial=True)
+    return value
+
+
 def _report_incomplete_pages(workspace, debate_id, work_id, arguments, blocked,
                              *, scope="individual_argument_checks_only",
                              documentary_blockers=None, debate_error=None):
@@ -3017,6 +3118,7 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
     review_path = workspace / "reviews/en/translation_review.json"
     review = load_json(review_path, "revue anglaise")
     if review.get("status") == "approved" and review.get("review_sha256"):
+        (workspace / PARTIAL_SEMANTIC_PATH).unlink(missing_ok=True)
         if review.get("review_sha256") != translation_review_sha256(review):
             raise TranslationReviewError("Empreinte de revue anglaise invalide")
         if review.get("prepared_content_reviewed_copy_sha256") != full_tree_sha256(source):
@@ -3027,6 +3129,7 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
     if review.get("prepared_content_reviewed_copy_sha256") != full_tree_sha256(source):
         raise TranslationReviewError("Base française divergente pour la revue anglaise")
     verify_bound_normalization(project_root, workspace, source, meta, review)
+    (workspace / PARTIAL_SEMANTIC_PATH).unlink(missing_ok=True)
     registry, metadata_lock, content_lock, vocabulary_fr = _source_snapshot(source)
     french_source_rows = load_json(source / "data/sources.json", "sources françaises").get("sources") or []
     french_ids = {str(row.get("id")) for row in french_source_rows}
@@ -3052,6 +3155,7 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
     if (review.get("debate") or {}).get("french") != {"metadata": metadata_lock.get("debate"), "content": content_lock.get("debate")}:
         raise TranslationReviewError("La source française intégrée de Debate diffère du snapshot autoritatif")
     debate_error = None
+    final_debate = None
     try:
         final_debate = _validate_debate(
             review.get("debate") or {}, keyword_map, by_source, debate_id,
@@ -3090,6 +3194,8 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
     if blocked or documentary_blockers:
         # A source problem blocks its dependent pages, not examination of
         # the independent ones. The full registry must still pass before seal.
+        _write_partial_semantic_review(workspace, review, source, metadata_lock, content_lock,
+                                       active_nodes, final_debate, final_arguments, blocked)
         _report_incomplete_pages(
             workspace, debate_id, work_id, final_arguments, blocked,
             scope=("individual_and_documentary_checks" if documentary_blockers
@@ -3143,27 +3249,13 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
         if quote_audit["status"] != "clear_exact_literal_scope":
             findings = _duplicate_page_findings(final_arguments, quote_audit)
             if findings:
+                _write_partial_semantic_review(workspace, review, source, metadata_lock, content_lock,
+                                               active_nodes, final_debate, final_arguments, findings)
                 _report_incomplete_pages(workspace, debate_id, work_id, final_arguments, findings,
                                          scope="individual_and_quote_duplicate_checks")
             raise TranslationReviewError("Doublons exacts de citations anglaises : voir reports/en_quote_duplicate_audit.json")
-    if (
-        _requires_relation_label_review(metadata_lock, content_lock)
-        or _historical_relation_labels_required(content_lock)
-    ):
-        from wikidebia_translation_source import validate_relation_labels
-        reused_ids = {
-            str(node.get("id"))
-            for node in active_nodes
-            if _reuses_existing_english_page(node)
-        }
-        contextual_labels = validate_relation_labels(
-            review.get("relation_labels"),
-            source,
-            exclude_target_node_ids=reused_ids,
-        )
-        final_debate["relation_labels"] = [r for r in contextual_labels if r["source_page_id"] == "debate"]
-        for argument in final_arguments:
-            argument["relation_labels"] = [r for r in contextual_labels if r["source_page_id"] == argument["id"]]
+    _attach_contextual_relation_labels(review, source, metadata_lock, content_lock,
+                                       active_nodes, final_debate, final_arguments)
     canonical_titles = [row["canonical_title"].casefold() for row in final_arguments]
     reused_titles = [
         str((node.get("en") or {}).get("canonical_title") or "").casefold()
