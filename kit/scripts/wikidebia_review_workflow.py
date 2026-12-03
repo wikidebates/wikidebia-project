@@ -3286,6 +3286,9 @@ def start_workflow(
             state["updated_at"] = now_iso()
             _save_workflow(project_root, state)
         state = _resume_after_access_preflight(project_root, state)
+        resumed = _progressive_workflow_request(project_root, state, resume_only=True)
+        if resumed is not None:
+            return resumed
         if _local_review_resume(project_root, state):
             # Return an existing review without any remote access or advance.
             return state
@@ -3826,11 +3829,77 @@ def import_review(
         return advanced
 
 
+def _progressive_workflow_request(project_root, state, confirmation=None, *,
+                                  verify_only=False, resume_only=False):
+    """Route the ordinary workflow command to an exact partial publication.
+
+    A lot's ordinary preparation and authorization are its durable state.
+    Do not add a workflow phase, a second authorization or a new saved
+    pointer. The editorial review, including a pending ZIP, is unchanged.
+    """
+    from wikidebia_final_publication import (
+        _pending_progressive_directory, prepare_progressive_publication,
+        publish_progressive_publication,
+    )
+    work = state.get("work_id")
+    phase = state.get("phase")
+    if not work or phase in {"published", "already_translated"}:
+        return None
+    debate = validate_debate_id(state["debate_id"])
+    # Old local review fixtures and unbound legacy workflows do not represent
+    # a publishable Work. Do not change their normal resume contract.
+    try:
+        work = validate_work_id(str(work))
+    except (ValueError, RuntimeError):
+        return None
+    base = project_root / ".state/final-publication" / debate / work
+    plan_root = base / "progressive-plans"
+    pending = _pending_progressive_directory(project_root, debate, work) if plan_root.is_dir() else None
+    final_started = any((base / name).exists() or (base / name).is_symlink()
+                        for name in ("authorization.json", PENDING_PLAN_MIGRATION, "publication-receipt.json"))
+    if pending is not None:
+        if final_started:
+            raise WorkflowError("Un lot progressif et une publication finale sont simultanément ouverts")
+        result = publish_progressive_publication(
+            project_root, debate, work, pending.name,
+            confirm_preflight_sha256=confirmation, verify_only=verify_only)
+        return {**state, "progressive_publication": result}
+    if resume_only or final_started:
+        return None
+    if (phase not in _EN_PENDING_REVIEW_TYPES | {QUOTE_DOCUMENTARY_PHASE, "en_translation_finalize"}
+            or not (_workspace_path(project_root, debate, work) / PARTIAL_SEMANTIC_PATH).is_file()):
+        return None
+    if confirmation is None:
+        if verify_only:
+            raise WorkflowError("La reprise en lecture seule exige un lot progressif déjà autorisé")
+        result = prepare_progressive_publication(project_root, debate, work)
+    else:
+        matches = []
+        for path in plan_root.glob("*/publication-preparation.json"):
+            if path.is_symlink() or not path.is_file():
+                continue
+            saved = load_json(path, "préparation progressive")
+            if saved.get("preflight_sha256") == confirmation:
+                matches.append(path.parent.name)
+        if len(matches) != 1:
+            raise WorkflowError("Aucun préflight progressif préparé de manière unique ne correspond à la confirmation")
+        result = publish_progressive_publication(
+            project_root, debate, work, matches[0],
+            confirm_preflight_sha256=confirmation, verify_only=verify_only)
+    return {**state, "progressive_publication": result}
+
+
 def publish_prepared_workflow(
     project_root: Path, debate_id: str, preflight_sha256: str | None = None,
     *, verify_only: bool = False,
 ) -> dict[str, Any]:
     state = _load_workflow(project_root, validate_debate_id(debate_id))
+    if preflight_sha256 is not None and len(preflight_sha256) != 64:
+        raise WorkflowError("Empreinte SHA-256 du préflight obligatoire pour la première autorisation")
+    progressive = _progressive_workflow_request(
+        project_root, state, preflight_sha256, verify_only=verify_only)
+    if progressive is not None:
+        return progressive
     final_dir = project_root / ".state/final-publication" / debate_id / str(state.get("work_id") or "")
     started = any((final_dir / name).exists() or (final_dir / name).is_symlink()
                   for name in ("authorization.json", PENDING_PLAN_MIGRATION))
@@ -3867,6 +3936,22 @@ def status_summary(project_root: Path, debate_id: str) -> dict[str, Any]:
 
 
 def _print_user_result(state: Mapping[str, Any]) -> None:
+    progressive = state.get("progressive_publication") or {}
+    if progressive.get("status") == "progressive_publication_prepared":
+        print(f"Lot progressif préparé : {len(progressive['page_ids'])} couples FR/EN, "
+              f"{len(progressive.get('deferred_pages', []))} différés.")
+        print("La revue du reste du débat est conservée ; aucune écriture n'est autorisée.")
+        print(f"./wikidebia workflow-publish {state.get('debate_id')} --confirm-preflight-sha256 "
+              f"{progressive['preflight_sha256']}")
+    elif progressive.get("status") in {"progressive_published", "progressive_publication_already_published"}:
+        print(f"Lot progressif publié : {len(progressive['page_ids'])} couples FR/EN.")
+        print("Les arguments précédemment publiés et la revue en cours sont conservés.")
+    elif progressive.get("status") == "no_progressive_publication_prepared":
+        print("Aucun nouveau lot publiable : "
+              f"{len(progressive.get('already_published_page_ids', []))} couples déjà publiés, "
+              f"{len(progressive.get('deferred_pages', []))} différés.")
+    elif progressive.get("status") == "progressive_publication_resume_required":
+        print(f"Reprendre le lot déjà autorisé : ./wikidebia workflow-publish {state.get('debate_id')}")
     preview = state.get("progressive_publication_preview") or {}
     if preview.get("status") == "local_preview":
         print(f"Aperçu local : {len(preview['renderable_pages'])} pages anglaises convergées et rendables, "
@@ -4030,7 +4115,7 @@ def build_parser() -> argparse.ArgumentParser:
     imp.add_argument("--authorize-historical-changes", action="store_true", help="Enregistrer le consentement propriétaire pour les seuls deltas historiques explicitement déclarés dans ce ZIP")
     publication = sub.add_parser("workflow-publish")
     publication.add_argument("debate_id")
-    publication.add_argument("--confirm-preflight-sha256", help="Obligatoire uniquement pour la première autorisation")
+    publication.add_argument("--confirm-preflight-sha256", help="Confirmer un plan préparé ; sans empreinte, reprendre le lot autorisé ou préparer un lot progressif")
     publication.add_argument("--verify-only", action="store_true", help="Reprendre le contrôle public après les deux reçus d’écriture, sans écriture wiki")
     status = sub.add_parser("workflow-status")
     status.add_argument("debate_id")
@@ -4078,7 +4163,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         _print_user_result(state)
     if args.command == "workflow-publish" and state.get("status") != "published":
-        return 2
+        progressive = state.get("progressive_publication") or {}
+        if progressive.get("status") not in {"progressive_publication_prepared",
+                "progressive_published", "progressive_publication_already_published",
+                "no_progressive_publication_prepared"}:
+            return 2
     if args.command == "publish-preserved" and state.get("status") not in {"published", "publication_prepared"}:
         return 2
     return 0

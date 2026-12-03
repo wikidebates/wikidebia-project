@@ -846,15 +846,31 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
     import wikidebia_final_publication as publication
     import wikidebia_publish as publisher
     import wikidebia_update as update
+    import wikidebia_review_workflow as orchestration
     from test_wikidebia_remote_update import FakeAdapter
+    workflow_state = {
+        "schema": orchestration.WORKFLOW_SCHEMA, "debate_id": "debat_test",
+        "debate_title": "Débat test", "work_id": work_id,
+        "short_code": orchestration.derive_short_code("debat_test"),
+        "phase": "semantic_convergence_2", "status": "awaiting_review",
+        "pending_review": {"review_type": "semantic_convergence_2", "work_id": work_id},
+    }
+    orchestration._save_workflow(project, workflow_state)
     remote = {("fr", row["canonical_title"]): (i + 10, (staged / row["file_path"]).read_text(encoding="utf-8"))
               for i, row in enumerate(manifest["pages"]) if row["language"] == "fr"}
     adapter = FakeAdapter(remote)
     adapter.available_change_tags = lambda: {"chatgpt", "translated-fr"}
     with monkeypatch.context() as planning:
         planning.setattr(publication, "build_adapter", lambda *args: adapter)
-        prepared = publication.prepare_progressive_publication(project, "debat_test", work_id)
+        command = orchestration.publish_prepared_workflow(project, "debat_test")
+        prepared = command["progressive_publication"]
         assert prepared["status"] == "progressive_publication_prepared", prepared
+        assert orchestration._load_workflow(project, "debat_test") == workflow_state
+        with pytest.raises(orchestration.WorkflowError, match="préflight progressif"):
+            orchestration.publish_prepared_workflow(project, "debat_test", "f" * 64)
+        with pytest.raises(orchestration.WorkflowError, match="lecture seule"):
+            orchestration.publish_prepared_workflow(project, "debat_test", verify_only=True)
+        assert adapter.write_count == 0
         assert set(prepared["page_ids"]) == logical
         plans_dir = project / prepared["plan_directory"]
         en_plan = common.load_json(plans_dir / "english-publication-plan.json")
@@ -882,7 +898,7 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         collision = next(row for row in manifest["pages"]
                          if row["language"] == "en" and row["page_id"] == "A0004")
         adapter.pages[("en", collision["canonical_title"])] = (99, "{{Argument|summary=Unrelated}}")
-        narrowed = publication.prepare_progressive_publication(project, "debat_test", work_id)
+        narrowed = orchestration.publish_prepared_workflow(project, "debat_test")["progressive_publication"]
         assert narrowed["status"] == "progressive_publication_prepared", narrowed
         assert set(narrowed["page_ids"]) == logical - {"A0004"}
         assert [row["page_id"] for row in narrowed["deferred_pages"]] == ["A0004"]
@@ -911,8 +927,10 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         planning.setattr(publication, "check_or_record", lambda *a, **k: {
             "status": publication.PUBLIC_VERIFIED, "report_sha256": "f" * 64})
         with pytest.raises(RuntimeError, match="interruption"):
-            publication.publish_progressive_publication(
-                project, "debat_test", work_id, digest, confirm_preflight_sha256=confirmation)
+            orchestration.publish_prepared_workflow(project, "debat_test", confirmation)
+        assert adapter.write_count == expected_count + 1
+        with pytest.raises(publication.FinalPublicationError, match="Reçu d’écriture progressif absent"):
+            orchestration.publish_prepared_workflow(project, "debat_test", verify_only=True)
         assert adapter.write_count == expected_count + 1
         authorization_bytes = (directory / "authorization.json").read_bytes()
         assert (directory / "english-publication-receipt.json").is_file()
@@ -926,7 +944,9 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         assert adapter.write_count == expected_count + 1
         assert not (plans_dir / "publication-preparation.json").exists()
         adapter.fail_after_writes = None
-        result = publication.publish_progressive_publication(project, "debat_test", work_id, digest)
+        resumed_workflow = orchestration.start_workflow(project, "Débat test", debate_id="debat_test")
+        result = resumed_workflow["progressive_publication"]
+        assert orchestration._load_workflow(project, "debat_test") == workflow_state
         assert result["status"] == "progressive_published"
         assert result["full_release"] is False
         assert set(result["page_ids"]) == set(narrowed["page_ids"])
@@ -971,10 +991,10 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         for event in adapter.events:
             if event[0] == "read_pages":
                 assert not unchanged_titles.intersection(event[2])
-        second_receipt = publication.publish_progressive_publication(
-            project, "debat_test", work_id, second["publication_copy"]["tree_sha256"],
-            confirm_preflight_sha256=second["preflight_sha256"])
+        second_receipt = orchestration.publish_prepared_workflow(
+            project, "debat_test", second["preflight_sha256"])["progressive_publication"]
         assert second_receipt["status"] == "progressive_published"
+        assert orchestration._load_workflow(project, "debat_test") == workflow_state
         assert adapter.write_count == expected_count * 2 + 2
         for lang in ("fr", "en"):
             current = common.load_json(project / f".state/published/debat_test/{lang}/latest.json")
@@ -991,8 +1011,10 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
                     continue
                 assert rows[row["page_id"]] == row
             assert "A0004" in rows
-        exhausted = publication.prepare_progressive_publication(project, "debat_test", work_id)
+        exhausted = orchestration.publish_prepared_workflow(project, "debat_test")["progressive_publication"]
         assert exhausted["status"] == "no_progressive_publication_prepared"
+        assert orchestration.main(["--project-root", str(project), "--machine-readable",
+                                   "workflow-publish", "debat_test"]) == 0
         assert set(exhausted["already_published_page_ids"]) == logical
         assert adapter.write_count == expected_count * 2 + 2
 
