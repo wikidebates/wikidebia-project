@@ -397,3 +397,95 @@ def test_actual_english_snapshot_is_strict_except_for_definitive_argument_confli
     else:
         with pytest.raises(final.FinalPublicationError, match="apparue"):
             final._remote_snapshot_for_english(adapter, plan, "ChatGPT", defer_argument_conflicts=True)
+
+
+def test_automatic_noop_final_closure_reuses_work_grant(tmp_path, monkeypatch):
+    debate, work = "demo", "EDIT-20261121-001"
+    release = tmp_path / "release"
+    release.mkdir()
+    manifest = {"pages": [
+        {"language": language, "page_id": debate, "canonical_title": title}
+        for language, title in (("en", "Question?"), ("fr", "Question ?"))]}
+    _write(release / "manifest.json", manifest)
+    digest = "d" * 64
+    baseline = {
+        "debate_id": debate, "work_id": work,
+        "en": {"mode": "progressively_published_by_this_work", "progressive_page_ids": [debate],
+               "progressive_pages": [{"page_id": debate, "canonical_title": "Question?",
+                                      "content_sha256": digest}]},
+        "fr": {"mode": "published_checkpoint_state", "progressive_page_ids": [debate]},
+        "release": {"release_copy_tree_sha256": final.full_tree_sha256(release)},
+    }
+    baseline["baseline_sha256"] = final._canonical(baseline, "baseline_sha256")
+    en = {"language": "en", "page_id": debate, "operation": "skip", "title": "Question?",
+          "desired_sha256": digest, "remote_sha256": digest}
+    fr = {"language": "fr", "page_id": debate, "title": "Question ?",
+          "new_sha256": digest, "remote_sha256": digest}
+    plans = {
+        "en_plan": {"plan_sha256": "e" * 64, "actions": [en], "blockers": []},
+        "fr_plan": {"plan_sha256": "f" * 64, "operations": {"skip": [fr]}},
+        "safety_plan": {"plan_sha256": "5" * 64, "operations": {"skip": [en, fr]}},
+    }
+    assert final._same_work_noop_plans(release, baseline, plans)
+    en["operation"] = "create"
+    assert not final._same_work_noop_plans(release, baseline, plans)
+    en["operation"] = "skip"
+    plans["fr_plan"]["operations"]["update"] = [fr]
+    assert not final._same_work_noop_plans(release, baseline, plans)
+    del plans["fr_plan"]["operations"]["update"]
+    directory = final._state_dir(tmp_path, debate, work)
+    _write(directory / "baseline.json", baseline)
+    grant = {"lot_tree_sha256": "a" * 64, "authorization_sha256": "b" * 64}
+    monkeypatch.setattr(final, "_progressive_work_grant", lambda *a, **k: grant)
+    monkeypatch.setattr(final, "seal_workflow_release_baseline", lambda *a, **k: baseline)
+    monkeypatch.setattr(final, "_load_or_build_plans", lambda *a, **k: plans)
+    monkeypatch.setattr(final, "_load_saved_plans", lambda *a, **k: plans)
+    def observe(*args, **kwargs):
+        value = {"status": "ready", "checked_at": "2026-12-03T00:00:00Z",
+                 "remote_snapshots": [], "english_plan_sha256": "e" * 64,
+                 "french_plan_sha256": "f" * 64, "safety_plan_sha256": "5" * 64}
+        value["preflight_sha256"] = final._canonical(value, "preflight_sha256")
+        return value
+    monkeypatch.setattr(final, "_observe_preflight", observe)
+    def unexpected(*args, **kwargs):
+        pytest.fail("A skip-only closure must not reopen documentary checks")
+    for name in ("_quote_preflight", "_check_current_portable_package", "_verify_quote_authorization", "_fresh_quote_resume"):
+        monkeypatch.setattr(final, name, unexpected)
+    prepared = final.prepare_final_release(tmp_path, debate, work, release)
+    assert final.progressive_noop_confirmation(tmp_path, debate, work, release) == prepared["preflight_sha256"]
+    assert not (directory / "authorization.json").exists()
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(final, "_migrate_english_publication_order", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        final.publish_final_release(tmp_path, debate, work, release,
+            confirm_preflight_sha256=prepared["preflight_sha256"], _reuse_progressive_consent=True)
+    authorization = json.loads((directory / "authorization.json").read_text())
+    assert authorization["inherited_progressive_authorization"] == grant
+    with pytest.raises(KeyboardInterrupt):
+        final.publish_final_release(tmp_path, debate, work, release)
+    en["operation"] = "create"
+    with pytest.raises(final.FinalPublicationError, match="clôture sans écriture"):
+        final.publish_final_release(tmp_path, debate, work, release)
+
+
+def test_workflow_closes_already_published_work_without_second_confirmation(tmp_path, monkeypatch):
+    debate, work = "demo", "EDIT-20261121-001"
+    state = {"schema": workflow.WORKFLOW_SCHEMA, "debate_id": debate, "work_id": work,
+             "phase": "publication_prepared", "status": "publication_prepared"}
+    workflow._save_workflow(tmp_path, state)
+    monkeypatch.setattr(workflow, "_current_workspace_meta", lambda *a: (tmp_path, {}))
+    monkeypatch.setattr(workflow, "reconcile_published_workspace", lambda *a: None)
+    # Use the module actually imported by the workflow (other tests reload it).
+    import importlib
+    active = importlib.import_module("wikidebia_final_publication")
+    monkeypatch.setattr(active, "_progressive_work_grant", lambda *a, **k: {"existing": True})
+    monkeypatch.setattr(active, "progressive_noop_confirmation", lambda *a: "c" * 64)
+    def publish(*args, **kwargs):
+        assert kwargs["confirm_preflight_sha256"] == "c" * 64
+        assert kwargs["_reuse_progressive_consent"] is True
+        return {"status": "published", "remote_write_performed": False}
+    monkeypatch.setattr(workflow, "publish_final_release", publish)
+    result = workflow.publish_prepared_workflow(tmp_path, debate)
+    assert result["status"] == "published"
+    assert result["final_publication"]["remote_write_performed"] is False

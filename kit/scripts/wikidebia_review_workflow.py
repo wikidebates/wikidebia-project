@@ -2990,17 +2990,26 @@ def _mechanical_advance(
                     }
                     state["updated_at"] = now_iso()
                     _save_workflow(project_root, state)
-                    return state
-                if not confirm_preflight_sha256 and not started:
-                    # A prepared plan without existing permission still requires
-                    # its first explicit confirmation.
-                    return state
+                automatic_noop = False
                 try:
+                    if not confirm_preflight_sha256 and not started:
+                        # Reuse the existing Work opt-in only for an exact
+                        # complete skip-only closure. A real edit still requires
+                        # the ordinary final permission.
+                        if verify_only:
+                            return state
+                        from wikidebia_final_publication import progressive_noop_confirmation
+                        confirm_preflight_sha256 = progressive_noop_confirmation(
+                            project_root, debate_id, str(state["work_id"]), release_copy)
+                        if not confirm_preflight_sha256:
+                            return state
+                        automatic_noop = True
                     publication = publish_final_release(
                         project_root, debate_id, str(state["work_id"]), release_copy,
                         allow_preserved=bool(state.get("preserved_publication_release_sha256")),
                         confirm_preflight_sha256=confirm_preflight_sha256,
                         **({"verify_only": True} if verify_only else {}),
+                        **({"_reuse_progressive_consent": True} if automatic_noop else {}),
                     )
                 except FinalPublicationError as exc:
                     state["phase"] = "final_publication"
@@ -4046,12 +4055,17 @@ def publish_prepared_workflow(
     final_dir = project_root / ".state/final-publication" / debate_id / str(state.get("work_id") or "")
     started = any((final_dir / name).exists() or (final_dir / name).is_symlink()
                   for name in ("authorization.json", PENDING_PLAN_MIGRATION))
+    grant = False
+    if (preflight_sha256 is None and not started and not verify_only
+            and state.get("phase") in {"release_ready", "publication_prepared"}):
+        from wikidebia_final_publication import _progressive_work_grant
+        grant = bool(_progressive_work_grant(project_root, debate_id, str(state.get("work_id") or "")))
     if state.get("phase") not in {
         "publication_prepared", "final_publication", "final_publication_resume",
-    } and not (state.get("phase") == "release_ready" and started):
+    } and not (state.get("phase") == "release_ready" and (started or grant)):
         raise WorkflowError("Aucune publication finale préparée ou reprise attestée pour ce débat")
     if ((preflight_sha256 is not None and len(preflight_sha256) != 64)
-            or (preflight_sha256 is None and not started)):
+            or (preflight_sha256 is None and not started and not grant)):
         raise WorkflowError("Empreinte SHA-256 du préflight obligatoire pour la première autorisation")
     if verify_only and not started:
         raise WorkflowError("La reprise en lecture seule exige une publication déjà autorisée")
@@ -4222,6 +4236,8 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
             print(f"URL publique contrôlée : {final.get('public_debate_url')}")
         elif final.get("public_visibility_status") == "visibilité publique non confirmée":
             print("Workflow Wikidéb’IA terminé : écritures attestées ; visibilité publique non confirmée.")
+        elif final.get("public_visibility_status") == "publication partielle":
+            print("Workflow clôturé sur les publications acquises ; des écarts de visibilité publique restent signalés.")
             print(f"URL prévue : {final.get('public_debate_url')}")
             print("Le contrôle public restant est facultatif pour la clôture et ne réédite aucune page.")
             print(f"./.venv/bin/python kit/scripts/wikidebia_public_visibility.py {state.get('debate_id')} --work-id {state.get('work_id')} --project-root .")
