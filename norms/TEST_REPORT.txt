@@ -11,3 +11,5 @@ Candidat RND-010 : conservation des répétitions littérales héritées du verr
 Candidat TRN-005, TRN-006 et TRN-018 : unités adaptatives indicatives, suppression des attestations globales et clôtures d'unité génériques ; contrôles substantiels conservés. Copies normatives identiques ; validation de l'arbre final par la CI.
 
 Candidat TRN-024, TRN-027, TRN-033, TRN-034 : revue intégrée, convergence complémentaire facultative ; contrôles substantiels maintenus. CI à confirmer.
+
+Candidat : alignement normatif de la publication avec citations différées ; validation CI attendue.
