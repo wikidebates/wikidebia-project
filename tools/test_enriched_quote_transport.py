@@ -353,10 +353,146 @@ def exercise(resolver, expected_sha, legacy_root):
     print("V2/V3/V4 encrypted transport and portable projection: pinned export/query, exact fragment transfer, atomic import, cache recovery, revocation and independent verification passed; synthetic only")
 
 
+def exercise_shared_chapters(resolver, producer):
+    """The new recording tool writes data readable by the unchanged client pin."""
+    assert subprocess.check_output(
+        ["git", "-C", str(producer), "rev-parse", "HEAD"], text=True).strip() == "9ed5f53ddf1fae77533213035068bc28e2925231"
+    import wikidebia_quote_auto as auto
+    import wikidebia_quote_receipt_snapshot as snapshot
+    import wikidebia_published_quote_review as published
+    from wikidebia_validator import published_quote_contract as independent
+    from test_translation_handoff import locked, request
+    from translation_handoff import prepare_handoff
+    from alignment_store import encode
+    from citation_registry import CitationRegistry, fingerprint
+    from documentary_attestations import COMMON_EDITION_FIELDS
+    from documentary_preparation import REPLY, plan_reviews, request_for, summarize
+    from test_citation_registry import RAW, QUOTE, candidate, document, ref, review
+    from work_library import WorkLibrary
+
+    policy = published.contract.documentary_policy_sha256()
+    origin = published.contract.DOCUMENTARY_ORIGIN
+    today = datetime.now(timezone.utc).date().isoformat()
+    with TemporaryDirectory(prefix="shared-chapter-transport-") as tmp:
+        base = Path(tmp)
+        state, dest, web, private = [base / name for name in ("state", "dest", "web", "private")]
+        for path in (state, dest, web, private):
+            path.mkdir(mode=0o700)
+        docs = [document(url="https://www.marxists.org/archive/test/chapter-" + str(i) + ".htm")
+                for i in range(2)]
+        raws = [RAW.replace(QUOTE, "Passage français synthétique " + str(i)) for i in range(2)]
+        with WorkLibrary(state / "works.sqlite3") as lib:
+            reg = CitationRegistry(lib.db)
+            receipts = []
+            for raw, doc in zip(raws, docs):
+                rf, cand = ref(raw), candidate(doc)
+                receipts.append(reg.record(raw, rf, doc, cand,
+                    review(raw, rf, doc, cand, "boundary_adjustment", [[0, 20]]))["entry_sha256"])
+            plan = plan_reviews(reg, request_for(receipts, target_origin=origin,
+                target_policy_sha256=policy), as_of=today)
+        (state / "works.sqlite3").chmod(0o600)
+        common = {"reviewer": "Synthetic editor", "reviewed_on": "2026-01-01",
+                  "valid_until": None, "evidence_urls": ["https://example.org/edition"],
+                  "note": "Synthetic shared edition review of both explicit chapter documents."}
+        metadata = dict.fromkeys(COMMON_EDITION_FIELDS - {"link"})
+        metadata.update(authors="Synthetic author", work="Synthetic work", publisher="Synthetic publisher")
+        reviews = []
+        for kind, decision in (
+            ("edition", {"metadata": metadata, "applies_to_all_passages": True,
+                         "missing_metadata_reviewed": True, "translation_credit_reviewed": True}),
+            ("rights_document", {"status": "reuse_reviewed", "basis": "public_domain",
+                                 "conditions": "Synthetic conditions for both chapters.",
+                                 "all_passages_covered": True, "all_conditions_representable": True}),
+        ):
+            reviews.append({"task_sha256s": [key for key, task in plan["tasks"].items()
+                                              if task["scope"]["kind"] == kind],
+                            "reviewed_target_urls": [doc.url for doc in docs],
+                            "review": common, "decision": decision})
+        page_by_receipt = dict(zip(receipts, ("12", "28")))
+        for key, task in plan["tasks"].items():
+            scope = task["scope"]
+            if scope["kind"] == "passage":
+                reviews.append({"task_sha256": key,
+                                "review": {**common, "evidence_urls": [
+                                    plan["documents"][task["document_sha256"]]["url"]]},
+                                "decision": {"status": "confirmed",
+                                             "page": page_by_receipt[scope["receipt_sha256"]],
+                                             "location": None, "same_work_and_authorship_confirmed": True,
+                                             "full_meaning_and_boundaries_confirmed": True,
+                                             "passage_metadata_reviewed": True}})
+        reply = {"schema": REPLY, "plan_sha256": fingerprint(plan), "reviews": reviews}
+        plan_path, reply_path = private / "plan.json", private / "reply.json"
+        for path, value in ((plan_path, plan), (reply_path, reply)):
+            path.write_text(encode(value) + "\n", encoding="utf-8")
+            path.chmod(0o600)
+        # Only recording needs the new producer. The snapshot, transfer,
+        # lookup and validator all continue to use the previously tested pin.
+        args = ["--state", str(state), "record-attestations",
+                "--plan", str(plan_path), "--plan-sha256", fingerprint(plan),
+                "--reply", str(reply_path), "--sha256", fingerprint(reply)]
+        result = auto.runner._invoke(producer / "registry_transfer.py", private, args, 60)
+        assert result["inserted"] == 6 and result["remaining_missing_by_kind"] == {}
+        key_file = private / "key"
+        key_file.write_text("a"*64)
+        key_file.chmod(0o600)
+        exported = snapshot.publish(ROOT, resolver, state, key_file, web, include_attestations=True)
+        assert exported["entries"] == 2 and exported["attestations"] == 6
+        raw, sha = snapshot.unseal((web / snapshot.FILENAME).read_bytes(), "a"*64)
+        imported = auto.import_received(ROOT, resolver, dest, raw, sha)
+        assert imported["inserted"] == 2 and imported["attestations_inserted"] == 6
+        items = [locked(text, cid=f"A{i:04d}-C001", title=f"Fixture {i}", revision=i+7)
+                 for i, text in enumerate(raws, 1)]
+        req = request(*items)
+        owners = {item["id"]: item["id"].split("-")[0] for item in items}
+        pages = {(item["wiki_title"], item["revision"]): text for item, text in zip(items, raws)}
+        # Synthetic audit maps the original French occurrence to the exact
+        # reviewed English chapter rather than performing a live request.
+        # Each chapter uses a separate request to avoid ambiguity in the
+        # synthetic audit fixture.
+        candidates = []
+        with WorkLibrary(dest / "works.sqlite3") as lib:
+            reg = CitationRegistry(lib.db)
+            def never_retrieve(case):
+                raise AssertionError("Prepared chapter review must not search")
+            for item, doc in zip(items, docs):
+                single = request(item)
+                assert single["source_lock_sha256"] == req["source_lock_sha256"]
+                audit = SimpleNamespace(document=lambda *args, current=doc: current, publication={})
+                retrieval = SimpleNamespace(client=SimpleNamespace(events=[]), retrieve=never_retrieve)
+                handoff = prepare_handoff(single, reg, retrieval,
+                    lambda title, rev: pages[title, rev], audit, search_missing=False)
+                candidates.extend(published.prepare(single, handoff, published.bridge.digest(handoff),
+                    single["source_lock_sha256"], [item], {item["id"]: owners[item["id"]]}))
+            assert len(candidates) == 2
+            # A different passage in the same chapter retains document scopes.
+            next_raw = RAW.replace(QUOTE, "Nouveau passage synthétique.")
+            rf, cand = ref(next_raw), candidate(docs[0])
+            next_receipt = reg.record(next_raw, rf, docs[0], cand,
+                review(next_raw, rf, docs[0], cand, "boundary_adjustment", [[21, 43]]))["entry_sha256"]
+            later = plan_reviews(reg, request_for([next_receipt], target_origin=origin,
+                target_policy_sha256=policy), as_of=today)
+            assert summarize(later)["missing_by_kind"] == {"passage": 1}
+        outcome = published.query_portable_reviews(ROOT, resolver, dest, candidates,
+            target_policy_sha256=policy, as_of=today)
+        assert not outcome["pending"] and len(outcome["evidence"]) == 2
+        assert outcome["publication_authorized"] is False
+        for cand, doc, page in zip(candidates, docs, ("12", "28")):
+            value = outcome["evidence"][cand["item"]["id"]]
+            proof = independent.verify_portable_evidence(value, req["source_lock_sha256"],
+                cand["item"], cand["page_id"], target_policy_sha256=policy, as_of=today)
+            params = {p["name"]: p["value"] for p in proof["parameters"]}
+            assert params["link"] == doc.url and params["page"] == page
+            assert params["quote"] == cand["plain_quote"] and params["work"] == "Synthetic work"
+    print("Shared chapter reviews: new recorder, unchanged client pin and independent validator compatible; synthetic only")
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--resolver-root", type=Path, required=True)
     p.add_argument("--expected-sha", required=True)
     p.add_argument("--legacy-root", type=Path, required=True)
+    p.add_argument("--grouped-producer-root", type=Path)
     args = p.parse_args()
     exercise(args.resolver_root.resolve(), args.expected_sha, args.legacy_root.resolve())
+    if args.grouped_producer_root:
+        exercise_shared_chapters(args.resolver_root.resolve(), args.grouped_producer_root.resolve())

@@ -74,4 +74,11 @@ jobs:
           ref: 488f05ac1d787a4abd9d9630b3b25eb75648eb53
           path: _resolver_legacy
           persist-credentials: false
-      - run: python tools/test_enriched_quote_transport.py --resolver-root _resolver --expected-sha 516309f66bf83576bd1f74b6f3e182871f2eacf1 --legacy-root _resolver_legacy
+      # The producer's new compact replies must remain readable by the old pin.
+      - uses: actions/checkout@v7
+        with:
+          repository: wikinuma/wikidebia-quote-resolver
+          ref: 9ed5f53ddf1fae77533213035068bc28e2925231
+          path: _resolver_grouped
+          persist-credentials: false
+      - run: python tools/test_enriched_quote_transport.py --resolver-root _resolver --expected-sha 516309f66bf83576bd1f74b6f3e182871f2eacf1 --legacy-root _resolver_legacy --grouped-producer-root _resolver_grouped
