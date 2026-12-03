@@ -802,7 +802,7 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
 
     stage_fixture_quote_index(workspace)
     before = common.full_tree_sha256(workspace)
-    batch = prepare_progressive_english_batch(project, "debat_test", work_id)
+    batch = prepare_progressive_english_batch(project, "debat_test", work_id, _stage_copy=True)
     assert {row["page_id"] for row in batch["pages"]} == set(rendered), batch["page_wikicode_validation"]
     assert batch["pages"][0]["page_id"] == "debate"
     assert batch["page_wikicode_validation"]["status"] == "checked"
@@ -812,6 +812,29 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         assert row["render_sha256"] == rendered[row["page_id"]]["render_sha256"]
         assert hashlib.sha256(row["rendered_text"].encode("utf-8")).hexdigest() == row["render_sha256"]
         assert row["semantic_sha256"] == translation.semantic_page_hashes(partial)[row["page_id"]]
+    assert common.full_tree_sha256(workspace) == before
+    copy_info = batch["publication_copy"]
+    staged = project / copy_info["path"]
+    manifest = common.load_json(staged / "manifest.json")
+    logical = {"debat_test" if pid == "debate" else pid for pid in rendered}
+    assert manifest["translation_status"]["en"] == "deferred"
+    assert manifest["publication_scope"]["kind"] == "progressive_local_projection"
+    assert set(copy_info["page_ids"]) == logical
+    assert {(row["language"], row["page_id"]) for row in manifest["pages"]} == {
+        (lang, pid) for lang in ("fr", "en") for pid in logical}
+    assert common.full_tree_sha256(staged) == copy_info["tree_sha256"]
+    assert copy_info["full_release"] is copy_info["publication_authorized"] is False
+    for row in manifest["pages"]:
+        raw = (staged / row["file_path"]).read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == row["sha256"]
+        if row["language"] == "fr":
+            assert raw == (checkpoint / row["file_path"]).read_bytes()
+        else:
+            pid = "debate" if row["page_type"] == "debate" else row["page_id"]
+            assert row["sha256"] == rendered[pid]["render_sha256"]
+    assert not (workspace / "release-copy").exists()
+    assert not (staged / "reports/release_report.json").exists()
+    assert not (staged.parent.parent / "authorization.json").exists()
     assert common.full_tree_sha256(workspace) == before
     # A page may have converged semantically and still contain malformed
     # rendered wikicode. Corrupt the candidate only, not the working review.

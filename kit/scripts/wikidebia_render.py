@@ -1243,12 +1243,18 @@ def _progressive_french_validation_sources(project_root, debate_id, work_id, reg
     from wikidebia_translation_source import POLICY, verify_frozen_source
     if fr_content.get("source_preservation_policy") == POLICY:
         # The independent validator reads the same verified import directly.
+        # Retain those exact bytes as the French input of the paired plan.
         verify_frozen_source(source, fr_meta, fr_content)
-        return source, dict.fromkeys(ids, None)
+        receipt = load_json(source / "data/source_preservation_receipt.json",
+                            "reçu de préservation")
+        imports = {("debate" if row["kind"] == "debate" else row["page_id"]): row
+                   for row in receipt["pages"]}
+        return source, {pid: (source / imports[pid]["import_path"]).read_bytes().decode("utf-8")
+                        for pid in ids}
     published = _published_content_checkpoint(project_root, debate_id, work_id, fr_content)
     if published is not None:
         return source, {pid: (published / ("debate/debate.wiki" if pid == "debate"
-                                          else f"arguments/{pid}.wiki")).read_text(encoding="utf-8")
+                                          else f"arguments/{pid}.wiki")).read_bytes().decode("utf-8")
                         for pid in ids}
     rows = {row["id"]: row for row in fr_content["arguments"]}
     rows["debate"] = fr_content["debate"]
@@ -1266,7 +1272,7 @@ def _progressive_french_validation_sources(project_root, debate_id, work_id, reg
             path = source / imported["import_path"]
             if not path.is_file() or sha256_file(path) != imported["sha256"]:
                 raise RenderError("Source française historique divergente : " + pid)
-            result[pid] = path.read_text(encoding="utf-8")
+            result[pid] = path.read_bytes().decode("utf-8")
         elif pid == "debate":
             result[pid] = _render_debate(lang="fr", registry=registry, metadata_lock=fr_meta,
                                          content_lock=fr_content, sources=source_by_id,
@@ -1278,12 +1284,13 @@ def _progressive_french_validation_sources(project_root, debate_id, work_id, reg
     return source, result
 
 
-def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_id: str) -> dict[str, Any]:
+def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_id: str,
+                                      *, _stage_copy: bool = False) -> dict[str, Any]:
     """Assemble exact candidate bytes and independently check each page.
 
-    No filesystem publication package, new attestation or remote write is
-    created. Corpus-wide validation and the ordinary paired authorization
-    still belong to the publication path.
+    By default this remains an in-memory diagnostic. The internal staging
+    option materializes the same verified scope as paired planner inputs,
+    never a release, a new attestation or a remote write authorization.
     """
     import subprocess
     import sys
@@ -1385,15 +1392,126 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
                  "detail": str(exc) if isinstance(exc, QuoteBridgeError) else type(exc).__name__}
                 for pid in sorted(refused)])
         ids = [pid for pid in ids if pid not in refused]
-    return {"status": "local_batch_prepared" if ids else "no_local_batch",
-            "debate_id": debate_id, "work_id": work_id,
-            "pages": [{**by_id[pid], "semantic_sha256": independent[pid]} for pid in ids],
-            "quote_preflight": preview["quote_preflight"],
-            "portable_registry_check": portable_check,
-            "page_wikicode_validation": wikicode_check,
-            "independent_semantic_check": bool(ids), "full_wikicode_validation": False,
-            "publication_authorized": False, "remote_checks_performed": False,
-            "finalization_required": True}
+    result = {"status": "local_batch_prepared" if ids else "no_local_batch",
+              "debate_id": debate_id, "work_id": work_id,
+              "pages": [{**by_id[pid], "semantic_sha256": independent[pid]} for pid in ids],
+              "quote_preflight": preview["quote_preflight"],
+              "portable_registry_check": portable_check,
+              "page_wikicode_validation": wikicode_check,
+              "independent_semantic_check": bool(ids), "full_wikicode_validation": False,
+              "publication_authorized": False, "remote_checks_performed": False,
+              "finalization_required": True}
+    if _stage_copy and ids:
+        result["publication_copy"] = _materialize_progressive_publication_copy(
+            project_root, debate_id, work_id, source, registry, review["final_values"],
+            result["pages"], french_texts)
+    return result
+
+
+def _materialize_progressive_publication_copy(project_root, debate_id, work_id, source,
+                                               registry, final_values, pages, french_texts):
+    """Provide the ordinary planners with immutable, exact FR/EN page pairs.
+
+    This is deliberately not a full-corpus manifest or a release. No global
+    state is advanced; the French inputs are source bytes, not a local
+    interlanguage rewrite. The existing remote planner must compute any
+    link overlay from the live French revision.
+    """
+    source_manifest = load_json(source / "manifest.json", "manifest français")
+    if (source_manifest.get("translation_status") or {}).get("en") != "deferred":
+        raise RenderError("Le lot progressif exige une source encore différée")
+    fr_lock = load_json(source / "data/fr_content_lock.json", "contenu français")
+    french = {row["id"]: row for row in fr_lock["arguments"]}
+    french["debate"] = fr_lock["debate"]
+    english = {row["id"]: row for row in final_values["arguments"]}
+    english["debate"] = final_values.get("debate")
+    nodes = {node["id"]: node for node in registry["graph"]["nodes"]}
+    ids = [row["page_id"] for row in pages]
+    if not ids or len(ids) != len(set(ids)) or not set(ids) <= set(french_texts):
+        raise RenderError("Périmètre du lot bilingue divergent")
+    logical_ids = [debate_id if pid == "debate" else pid for pid in ids]
+    if len(set(logical_ids)) != len(logical_ids):
+        raise RenderError("Identifiants du lot bilingue ambigus")
+    base = assert_control_directory(
+        project_root / ".state/final-publication" / debate_id / work_id / "progressive-copies",
+        project_root, create=True)
+    with tempfile.TemporaryDirectory(prefix=".prepare-", dir=base) as temporary:
+        root = Path(temporary) / "copy"
+        root.mkdir()
+        manifest = {key: copy.deepcopy(source_manifest[key]) for key in
+                    ("manifest_version", "debate_id", "release_version", "corpus_version",
+                     "global_status", "normative_versions") if key in source_manifest}
+        manifest.update({
+            "debate_id": debate_id,
+            "translation_status": copy.deepcopy(source_manifest["translation_status"]),
+            "core_files": {"registry": "data/registre_debat.json"},
+            "publication_scope": {"kind": "progressive_local_projection",
+                                  "work_id": work_id, "page_ids": logical_ids},
+            "pages": [],
+        })
+        write_json(root / "data/registre_debat.json", registry)
+        for page in pages:
+            pid = page["page_id"]
+            is_debate = pid == "debate"
+            logical = debate_id if is_debate else pid
+            typ = "debate" if is_debate else "argument"
+            fr_title = (registry["debate"]["pages"]["fr"]["canonical_title"] if is_debate
+                        else nodes[pid]["fr"]["canonical_title"])
+            en = english[pid]
+            if not isinstance(en, dict) or page["title"] != en["canonical_title"]:
+                raise RenderError("Titre anglais du lot divergent : " + pid)
+            for lang, title, text, content in (
+                ("fr", fr_title, french_texts[pid], french[pid]),
+                ("en", page["title"], page["rendered_text"], en),
+            ):
+                if not isinstance(text, str) or not text or not title:
+                    raise RenderError("Source du lot bilingue absente : " + pid)
+                data = text.encode("utf-8")
+                digest = hashlib.sha256(data).hexdigest()
+                if lang == "en" and digest != page["render_sha256"]:
+                    raise RenderError("Octets anglais du lot divergents : " + pid)
+                rel = (f"output/{lang}/debate/debate.wiki" if is_debate
+                       else f"output/{lang}/arguments/{pid}.wiki")
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                adoption = content.get("existing_english_update") if lang == "en" else None
+                row = {"page_id": logical, "page_type": typ, "language": lang,
+                       "canonical_title": title, "file_path": rel, "sha256": digest,
+                       "status": "generated",
+                       "page_origin": "preexisting" if adoption else content.get("page_origin", "new"),
+                       "preserved_parameters": copy.deepcopy({
+                           key: value for key, value in (content.get("preserved_parameters") or {}).items()
+                           if key not in {"creation-date", "date-création"}})}
+                if lang == "en":
+                    row["semantic_sha256"] = page["semantic_sha256"]
+                if adoption:
+                    row["existing_english_update"] = copy.deepcopy(adoption)
+                    permission = {"decision": "explicit_user_request", "action": "edit",
+                                  "instruction": adoption["instruction"]}
+                    row["summary_change_authorization"] = copy.deepcopy(permission)
+                    row["citation_change_authorization"] = copy.deepcopy(permission)
+                manifest["pages"].append(row)
+        manifest["pages"].sort(key=lambda row: (0 if row["language"] == "fr" else 1,
+                                                0 if row["page_type"] == "debate" else 1,
+                                                row["page_id"]))
+        write_json(root / "manifest.json", manifest)
+        digest = full_tree_sha256(root)
+        target = base / digest
+        if not target.exists():
+            try:
+                os.rename(root, target)
+            except OSError:
+                # An identical concurrent preparation may have won the race.
+                if not target.is_dir():
+                    raise
+        assert_no_symlinks(target)
+        if target.is_symlink() or full_tree_sha256(target) != digest:
+            raise RenderError("Copie progressive existante divergente")
+        fsync_directory(base)
+    return {"path": relative_to_project(target, project_root),
+            "page_ids": logical_ids, "tree_sha256": digest,
+            "publication_authorized": False, "full_release": False}
 
 
 def _wiki_record() -> dict[str, Any]:
