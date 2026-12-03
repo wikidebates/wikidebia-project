@@ -694,7 +694,8 @@ def test_progressive_local_preview_preserves_graph_and_draft(tmp_path, invalid_l
             assert hashlib.sha256(text.encode("utf-8")).hexdigest() == row["render_sha256"]
 
 
-def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages(tmp_path, monkeypatch):
+@pytest.mark.parametrize("defer_last_quote", [False, True])
+def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages(tmp_path, monkeypatch, defer_last_quote):
     import hashlib
     import shutil
     from datetime import datetime, timedelta, timezone
@@ -1176,6 +1177,38 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
     # observer, and full-validator reports for this synthetic fixture are
     # simulated. The earlier progressive validation uses the real validator.
     monkeypatch.undo()
+    if defer_last_quote:
+        review_path = workspace / "reviews/en/translation_review.json"
+        original_draft = common.load_json(review_path)
+        provisional_draft = copy.deepcopy(original_draft)
+        target = next(row["translation"] for row in provisional_draft["arguments"] if row["id"] == reserved)
+        quote = target["citations"][0]
+        cid = quote["id"]
+        target["citations"][0] = translation._blank_citation(quote["source"])
+        common.write_json(review_path, provisional_draft)
+        translation.prepare_deferred_semantic_review(project, "debat_test", work_id, {reserved})
+        prepared_local = prepare_progressive_english_batch(project, "debat_test", work_id, _stage_copy=True)
+        assert reserved in prepared_local["deferred_quote_page_ids"], prepared_local["page_wikicode_validation"]
+        provisional_root = project / prepared_local["publication_copy"]["path"]
+        candidate = next(row for row in common.load_json(provisional_root / "manifest.json")["pages"]
+                         if row["page_id"] == reserved and row["language"] == "en")
+        assert candidate["deferred_citation_ids"] == [cid]
+        assert cid not in candidate["citation_ids"]
+        monkeypatch.setattr(publication, "build_adapter", lambda *args: adapter)
+        monkeypatch.setattr(publication, "check_or_record", lambda *a, **k: {
+            "status": publication.PUBLIC_VERIFIED, "report_sha256": "f" * 64})
+        writes_before = adapter.write_count
+        provisional = publication.prepare_progressive_publication(project, "debat_test", work_id)
+        assert set(provisional["page_ids"]) == {"debat_test", reserved}, provisional
+        receipt = publication.publish_progressive_publication(
+            project, "debat_test", work_id, provisional["publication_copy"]["tree_sha256"],
+            _reuse_work_consent=True)
+        assert receipt["status"] == "progressive_published"
+        assert adapter.write_count == writes_before + 2
+        old_english = adapter.pages[("en", candidate["canonical_title"])]
+        assert "|quotes=" not in old_english[1] if not candidate["citation_ids"] else True
+        assert common.load_json(review_path) == provisional_draft
+        common.write_json(review_path, original_draft)
     sealed = translation.finalize_review(project, "debat_test", work_id)
     assert not (workspace / "reviews/en/semantic_convergence_review.json").exists()
     translation.apply_review(project, "debat_test", work_id, sealed["review_sha256"])
@@ -1195,8 +1228,9 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
     # The deferred argument was present in the original French checkpoint
     # and has not been edited by either progressive lot.
     remaining_fr = next(row for row in initial_fr["pages"] if row["page_id"] == reserved)
-    assert adapter.pages[("fr", remaining_fr["canonical_title"])] == (
-        remaining_fr["revision_id"], revisions[remaining_fr["canonical_title"]]["text"])
+    if not defer_last_quote:
+        assert adapter.pages[("fr", remaining_fr["canonical_title"])] == (
+            remaining_fr["revision_id"], revisions[remaining_fr["canonical_title"]]["text"])
     final_manifest = common.load_json(release_copy / "manifest.json")
     assert {row["page_id"] for row in final_manifest["pages"] if row["language"] == "en"} == logical | {reserved}
     published_before = {
@@ -1231,12 +1265,23 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
     assert not (final_dir / "authorization.json").exists()
     final_baseline = common.load_json(final_dir / "baseline.json")
     assert final_baseline["en"]["mode"] == "progressively_published_by_this_work"
-    assert set(final_baseline["en"]["progressive_page_ids"]) == logical
+    assert set(final_baseline["en"]["progressive_page_ids"]) == (logical | {reserved} if defer_last_quote else logical)
     final_en = common.load_json(final_dir / "english-publication-plan.json")
     final_fr = common.load_json(final_dir / "french-update-plan.json")
     assert {row["page_id"] for row in final_en["actions"] if row["operation"] == "skip"} == logical
-    assert [row["page_id"] for row in final_en["actions"] if row["operation"] == "create"] == [reserved]
-    assert [row["page_id"] for row in final_fr["operations"]["update"]] == [reserved]
+    if defer_last_quote:
+        assert not [row for row in final_en["actions"] if row["operation"] == "create"]
+        addition = next(row for row in final_en["actions"] if row["page_id"] == reserved)
+        assert addition["operation"] == "update"
+        assert addition["edit_summary"] == "Addition of deferred quotation"
+        assert not final_fr["operations"]["update"]
+        decision = common.load_json(final_dir / "english-publication-config.json")["operation"]["approved_existing_updates"][reserved]
+        assert decision["decision"] == "same_work_deferred_quote_completion"
+        assert decision["added_citation_ids"] == [cid]
+        assert "owner_approved" not in decision
+    else:
+        assert [row["page_id"] for row in final_en["actions"] if row["operation"] == "create"] == [reserved]
+        assert [row["page_id"] for row in final_fr["operations"]["update"]] == [reserved]
     with pytest.raises(publication.FinalPublicationError):
         publication.publish_final_release(project, "debat_test", work_id, release_copy)
     assert adapter.write_count == writes_before
@@ -1244,11 +1289,12 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         project, "debat_test", work_id, release_copy,
         confirm_preflight_sha256=final["preflight_sha256"])
     assert closed["status"] == "published"
-    assert adapter.write_count == writes_before + 2
+    expected_writes = writes_before + (1 if defer_last_quote else 2)
+    assert adapter.write_count == expected_writes
     assert all(adapter.pages[key] == row for key, row in published_before.items())
     assert common.full_tree_sha256(project / "corpus/debat_test") == released["release_copy_tree_sha256"]
     assert publication.publish_final_release(project, "debat_test", work_id, release_copy) == closed
-    assert adapter.write_count == writes_before + 2
+    assert adapter.write_count == expected_writes
 
 
 def test_one_optional_clean_pass_is_preserved_without_requiring_second(tmp_path):

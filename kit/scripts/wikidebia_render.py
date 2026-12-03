@@ -1393,12 +1393,7 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
                  "detail": str(exc) if isinstance(exc, QuoteBridgeError) else type(exc).__name__}
                 for pid in sorted(refused)])
         ids = [pid for pid in ids if pid not in refused]
-    # Until quote-only completion is connected, do not feed a provisional
-    # page to the existing publication planners. The independent rendering
-    # diagnostic above already checks it on the ordinary path.
     deferred_quote_pages = [pid for pid in ids if by_id[pid].get("deferred_citation_ids")]
-    if _stage_copy:
-        ids = [pid for pid in ids if pid not in deferred_quote_pages]
     result = {"status": "local_batch_prepared" if ids else "no_local_batch",
               "debate_id": debate_id, "work_id": work_id,
               "deferred_quote_page_ids": deferred_quote_pages,

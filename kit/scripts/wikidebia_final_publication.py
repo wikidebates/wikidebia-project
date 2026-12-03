@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Safe final MediaWiki publication for an editorial workflow release.
 
-The normal path is intentionally mechanical once the two semantic convergence
-passes and the local ``release_ready`` seal already exist.  No editorial review
+The normal path is intentionally mechanical once the integrated editorial
+review and the local ``release_ready`` seal already exist. No editorial review
 is reopened.  Before the first write this module:
 
 * seals the Work-scoped bilingual baseline;
@@ -1209,6 +1209,9 @@ def _load_progressive_transaction(project_root, root, state_dir):
                 or fingerprints.get("config_sha256") != sha256_file(config_path)):
             raise FinalPublicationError("Fichiers du plan progressif modifiés : " + key)
     approvals = (plans["en_config"].get("operation") or {}).get("approved_existing_updates") or {}
+    declared = _approved_english_updates(root)
+    if any(approvals.get(pid) != decision for pid, decision in declared.items()):
+        raise FinalPublicationError("Décision éditoriale anglaise différente du lot")
     if _progressive_plan_conflicts(plans, scope["page_ids"], approvals):
         raise FinalPublicationError("Paire progressive non publiable")
     expected = {(row["language"], row["page_id"], row["title"], row["operation"])
@@ -1393,9 +1396,9 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
     """Execute one prepared lot through the existing paired writers.
 
     This internal entry point does not install the projection or close the
-    Work. Future validated creations may reuse an explicit Work opt-in
-    recorded on the original authorization; otherwise exact confirmation
-    is still required. The opt-in never extends to existing EN edits.
+    Work. Future validated creations and exact deferred-quotation additions
+    on pages created by this Work may reuse its explicit opt-in. The opt-in
+    never extends to unrelated existing EN edits.
     """
     from wikidebia_review_workflow import _final_publication_lock
     from wikidebia_corpus_build import validate_debate_id
@@ -1443,7 +1446,15 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
             old_rows = load_json(root / "manifest.json")["pages"]
             ids = set(prepared["page_ids"])
             new_rows = [row for row in load_json(fresh_root / "manifest.json")["pages"] if row["page_id"] in ids]
-            if new_rows != old_rows:
+            # Older preparations have the exact same bytes but lack the
+            # optional occurrence IDs introduced for deferred quotations.
+            comparable = []
+            for old, new in zip(old_rows, new_rows):
+                row = dict(new)
+                if "citation_ids" not in old and not new.get("deferred_citation_ids"):
+                    row.pop("citation_ids", None)
+                comparable.append(row)
+            if len(new_rows) != len(old_rows) or comparable != old_rows:
                 raise FinalPublicationError("Les pages approuvées ont changé : préparer le lot concerné")
             fresh = _observe_preflight(project_root, plans, defer_english_argument_conflicts=True)
             conflicts = _revalidation_argument_conflicts(preflight, fresh, plans)
