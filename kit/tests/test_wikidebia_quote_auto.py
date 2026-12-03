@@ -499,6 +499,47 @@ def test_final_portable_registry_check_reuses_only_current_identical_attestation
     assert calls == (["settings"] if case == "missing_config" else ["settings", "query"])
 
 
+def test_progressive_portable_registry_checks_multiple_pages_in_one_query(tmp_path, monkeypatch):
+    from copy import deepcopy
+    from test_wikidebia_published_quote_review import portable_fixture
+
+    contract = auto.published.contract
+    monkeypatch.setattr(contract, "PORTABLE_ACTIVE", True)
+    candidates, wrappers, arguments = [], {}, []
+    for page_id in ("A0001", "A0002"):
+        src, row = fixture(source_item=item(page_id + "-C001"))
+        req = {"schema": auto.bridge.REQUEST, "source_lock_sha256": LOCK, "items": [src]}
+        handoff = envelope(req, [row])
+        candidate, = auto.published.prepare(req, handoff, auto.bridge.digest(handoff),
+                                            LOCK, [src], {src["id"]: page_id})
+        wrapper = portable_fixture(candidate)
+        candidates.append(candidate)
+        wrappers[src["id"]] = wrapper
+        arguments.append({"id": page_id, "citations": [{
+            "id": src["id"], "translation_origin": "published_translation",
+            "published_quote_evidence": contract.lockable_portable_evidence(wrapper),
+        }]})
+    saved = deepcopy(arguments)
+    calls = []
+    monkeypatch.setattr(auto, "_configured_registry",
+                        lambda *a, **kw: (tmp_path, tmp_path, "prepared", None, "local"))
+
+    def lookup(*a, **kw):
+        calls.append(a[3])
+        return {"evidence": {"A0001-C001": wrappers["A0001-C001"]},
+                "pending": {"A0002-C001": ["passage:missing"]},
+                "blocked_local": [], "publication_authorized": False}
+
+    monkeypatch.setattr(auto.published, "query_portable_reviews", lookup)
+    result = auto.check_portable_registry(tmp_path, arguments, LOCK, defer_conflicts=True)
+    assert result == {"checked": 1, "deferred_page_ids": ["A0002"],
+                      "publication_authorized": False, "fresh_documentary_verification": False}
+    assert calls == [candidates]
+    with pytest.raises(auto.bridge.QuoteBridgeError, match="A0002-C001"):
+        auto.check_portable_registry(tmp_path, arguments, LOCK)
+    assert arguments == saved and calls == [candidates, candidates]
+
+
 @pytest.mark.parametrize("fresh", [True, False])
 def test_final_publication_reports_snapshot_freshness_without_blocking(tmp_path, monkeypatch, capsys, fresh):
     import wikidebia_final_publication as final

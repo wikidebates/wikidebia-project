@@ -730,7 +730,7 @@ def test_progressive_local_preview_preserves_graph_and_draft(tmp_path, invalid_l
             assert hashlib.sha256(text.encode("utf-8")).hexdigest() == row["render_sha256"]
 
 
-def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages(tmp_path):
+def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages(tmp_path, monkeypatch):
     import hashlib
     import shutil
     from datetime import datetime, timedelta, timezone
@@ -795,6 +795,44 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
     blocked = prepare_progressive_english_batch(project, "debat_test", work_id)
     assert {row["page_id"] for row in blocked["pages"]} == set(rendered) - {owner["id"]}
     assert blocked["quote_preflight"]["deferred_pages"][0]["reason"] == "exact_quote_duplicate"
+    assert common.full_tree_sha256(workspace) == before
+
+    # Simulate the registry's response at the existing batch boundary;
+    # the actual portable evidence and strict/partial query behavior are
+    # tested by test_progressive_portable_registry_checks_multiple_pages_in_one_query.
+    import wikidebia_render as render
+    import wikidebia_quote_auto as auto
+    stage_fixture_quote_index(workspace)
+    original = render._progressive_quote_preflight
+    def mark_portable(*args, **kwargs):
+        result = original(*args, **kwargs)
+        result["portable_registry_recheck_page_ids"] = sorted(quoted)
+        return result
+    monkeypatch.setattr(render, "_progressive_quote_preflight", mark_portable)
+    calls = []
+    def registry_check(root, arguments, lock_sha, *, defer_conflicts):
+        assert root == project and defer_conflicts
+        assert {row["id"] for row in arguments} == quoted
+        assert lock_sha == hashlib.sha256((workspace / "content-reviewed-copy" /
+                                           "data/fr_content_lock.json").read_bytes()).hexdigest()
+        calls.append(True)
+        return {"checked": len(quoted) - 1, "deferred_page_ids": [owner["id"]],
+                "publication_authorized": False, "fresh_documentary_verification": False}
+    monkeypatch.setattr(auto, "check_portable_registry", registry_check)
+    before = common.full_tree_sha256(workspace)
+    portable = prepare_progressive_english_batch(project, "debat_test", work_id)
+    assert calls == [True]
+    assert {row["page_id"] for row in portable["pages"]} == set(rendered) - {owner["id"]}
+    assert portable["portable_registry_check"]["checked_page_ids"] == sorted(quoted - {owner["id"]})
+    assert portable["portable_registry_check"]["deferred_pages"] == [
+        {"page_id": owner["id"], "reason": "portable_registry_review_required"}]
+    assert portable["publication_authorized"] is False
+    def unavailable(*args, **kwargs):
+        raise auto.bridge.QuoteBridgeError("registry unavailable")
+    monkeypatch.setattr(auto, "check_portable_registry", unavailable)
+    portable = prepare_progressive_english_batch(project, "debat_test", work_id)
+    assert {row["page_id"] for row in portable["pages"]} == set(rendered) - quoted
+    assert portable["portable_registry_check"]["status"] == "unavailable"
     assert common.full_tree_sha256(workspace) == before
     assert not (workspace / "translated-copy").exists()
     assert not (workspace / "release-copy").exists()

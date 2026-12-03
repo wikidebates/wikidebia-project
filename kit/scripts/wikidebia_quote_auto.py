@@ -581,7 +581,8 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
 
 
 
-def check_portable_registry(project, arguments, lock_sha, *, environ=None, synchronize=False):
+def check_portable_registry(project, arguments, lock_sha, *, environ=None, synchronize=False,
+                            defer_conflicts=False):
     """Compare selected portable evidence to one current registry query.
 
     No new correspondence search, source download, editorial decision or model
@@ -595,26 +596,41 @@ def check_portable_registry(project, arguments, lock_sha, *, environ=None, synch
     underlying legal or textual claims were newly researched.
     """
     contract = published.contract
-    selected, candidates = {}, []
+    selected, candidates, owners, invalid_pages = {}, [], {}, set()
     for argument in arguments:
         for row in argument.get("citations") or []:
             proof = row.get("published_quote_evidence")
             if not isinstance(proof, dict) or "documentary_proof" not in proof:
                 continue
             cid = row.get("id")
-            if (not isinstance(cid, str) or cid in selected
-                    or row.get("translation_origin") != "published_translation"):
+            if isinstance(cid, str) and cid in owners:
+                # A non-unique identity makes the query scope ambiguous.
                 raise bridge.QuoteBridgeError("portable_registry_occurrence_mismatch")
-            candidate = proof.get("candidate") or {}
-            item = candidate.get("item")
-            if not isinstance(item, dict) or item.get("id") != cid:
-                raise bridge.QuoteBridgeError("portable_registry_occurrence_mismatch")
-            # At finalization and publication the existing independent contract
-            # also verifies the actual French import and the rendered fields.
-            contract.verify_evidence(proof, lock_sha, item, argument["id"])
+            if isinstance(cid, str):
+                owners[cid] = argument["id"]
+            try:
+                if (not isinstance(cid, str)
+                        or row.get("translation_origin") != "published_translation"):
+                    raise bridge.QuoteBridgeError("portable_registry_occurrence_mismatch")
+                candidate = proof.get("candidate") or {}
+                item = candidate.get("item")
+                if not isinstance(item, dict) or item.get("id") != cid:
+                    raise bridge.QuoteBridgeError("portable_registry_occurrence_mismatch")
+                # The independent contract also verifies the actual French
+                # import and rendered fields before any publication.
+                contract.verify_evidence(proof, lock_sha, item, argument["id"])
+            except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                if not defer_conflicts:
+                    raise
+                invalid_pages.add(argument["id"])
+                continue
             selected[cid] = proof
             candidates.append(candidate)
     if not selected:
+        if defer_conflicts and invalid_pages:
+            return {"checked": 0, "deferred_page_ids": sorted(invalid_pages),
+                    "publication_authorized": False,
+                    "fresh_documentary_verification": False}
         return None
     project = Path(project).resolve()
     settings = _configured_registry(project, os.environ if environ is None else environ,
@@ -644,11 +660,15 @@ def check_portable_registry(project, arguments, lock_sha, *, environ=None, synch
             return result
         if comparable(fresh) != comparable(previous):
             refused.add(cid)
-    if refused:
+    if refused and not defer_conflicts:
         raise bridge.QuoteBridgeError(
             "portable_registry_review_required: " + ", ".join(sorted(refused)))
-    result = {"checked": len(selected), "publication_authorized": False,
+    result = {"checked": len(selected) - len(refused), "publication_authorized": False,
               "fresh_documentary_verification": False}
+    if defer_conflicts:
+        # Keep the strict ordinary release gate unchanged. The progressive
+        # caller may retain other pages from this same authenticated query.
+        result["deferred_page_ids"] = sorted(invalid_pages | {owners[cid] for cid in refused})
     snapshot = (transfer or {}).get("snapshot_status")
     if synchronize and snapshot is not None:
         result["registry_snapshot"] = dict(snapshot)
