@@ -84,3 +84,7 @@ Pour les pages françaises préexistantes, conserver chaque `titre-affiché` con
 - Pour le transport statique chiffré vérifié, utiliser la configuration dédiée de `WIKIDEBIA_QUOTE_RECEIPTS_KEY` et le checkout épinglé par défaut (voir [installation](../deploy/README_QUOTE_RECEIPTS.md)). Ne jamais afficher la clé, importer un fichier non authentifié ou contourner une panne/expiration en repartant d'une base vide. Les anciennes configurations explicites du relais HTTPS restent prises en charge.
 
 - Conserver les répétitions de citations déjà présentes sur des pages françaises distinctes. Ne pas modifier le passage pour rendre artificiellement uniques ses traductions ; le kit signale les répétitions liées au verrou sans les bloquer. Les nouveaux doublons et collisions publiques non liées restent à résoudre.
+
+## Publication progressive
+
+- Utiliser `workflow-publish` pour reprendre ou préparer les lots convergés ; ne pas attendre une release globale pour les pages indépendantes admissibles. Présenter le périmètre à l'utilisateur et ne passer `--authorize-remaining-lots` qu'en présence de son consentement explicite aux lots successifs du même Work. Réutiliser ensuite cette autorisation sans redemander les empreintes ; les modifications anglaises préexistantes et la clôture globale gardent leur confirmation propre. Voir `kit/GUIDE_PUBLICATION.md`.

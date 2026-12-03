@@ -151,6 +151,16 @@ Le workflow de reprise publie le français deux fois avant traduction :
 
 Le premier checkpoint préserve le contenu/classification importé ; le second se calcule contre l’état publié du premier et interdit les mutations structurelles. Les deux utilisent des résumés MediaWiki individualisés.
 
+### Publication progressive avant la clôture
+
+Après les deux checkpoints français, `./wikidebia workflow-publish <debate_id>` prépare un lot de pages déjà validées indépendamment. Les pages encore en correction restent en revue. Pour autoriser ce lot uniquement, confirmer son préflight comme ci-dessus. Pour autoriser également les futurs lots admissibles du même Work :
+
+```bash
+./wikidebia workflow-publish <debate_id> --confirm-preflight-sha256 <sha256> --authorize-remaining-lots
+```
+
+Une fois le lot d'origine terminé, la même commande ordinaire sans empreinte prépare puis publie les prochains lots admissibles (créations ou pages équivalentes EN, puis liens FR). Elle ne demande pas une nouvelle confirmation pour ces lots. Sans l'option explicite, chaque nouveau lot nécessite sa confirmation. Une mise à jour EN préexistante ou la clôture globale conserve sa confirmation propre. En cas d'interruption, reprendre avec la commande ordinaire ; une actualisation compatible des composants ne révoque pas les plans et autorisations progressifs inchangés. Le moteur recontrôle chaque lot, ne réécrit pas les pages déjà attestées et ne confond jamais un lot publié avec la clôture complète du débat.
+
 ### Arrêt avant publication bilingue finale
 
 Après le rendu et la préparation des plans, le workflow s'arrête à `publication_prepared` sans écriture finale. Les plans et le préflight signés se trouvent dans `.state/final-publication/<debate_id>/<work_id>/`. Relisez-les avant de confirmer :

@@ -348,8 +348,8 @@
     },
     {
       "path": "GUIDE_PUBLICATION.md",
-      "size_bytes": 14201,
-      "sha256": "2434becbe843895e5c4641f6b7d6acab49d4dd71d2b60d11081d8b4f96d62509"
+      "size_bytes": 15438,
+      "sha256": "4ce33fe76376109c9e37d54221eb6e369dd0ec0272163e09d5f860e2a8414d8a"
     },
     {
       "path": "GUIDE_QUOTE_RESOLVER_BRIDGE.md",
@@ -1078,8 +1078,8 @@
     },
     {
       "path": "README.md",
-      "size_bytes": 36104,
-      "sha256": "fe000bb19ee36499ba751c0bbcfd538e852a88f33ab4695be6fd6f8755765955"
+      "size_bytes": 36652,
+      "sha256": "593124d0cd0961b0e6c01b33830dee4f266f5cce1133222f035fcfe092fdeb36"
     },
     {
       "path": "REGRESSION_AUDIT_2.15.38.md",

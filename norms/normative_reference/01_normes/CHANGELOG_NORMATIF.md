@@ -862,3 +862,9 @@ Toutes les exigences 1.1.6 restent actives sauf contradiction explicite ci-dessu
 ## Conservation des répétitions sources — candidat
 
 - RND-010 : distinguer les répétitions françaises déjà verrouillées des nouveaux doublons anglais ; conserver les occurrences historiques et vérifier indépendamment leur liaison au verrou autoritatif. Exclure les correspondances publiques des seules pages sœurs dont la révision est effectivement attestée. Les nouveaux doublons et collisions publiques non liées restent bloquants.
+
+## 3 décembre 2026 — continuité de la publication progressive
+
+- Autorise les lots de pages indépendamment convergées et contrôlées avant la clôture globale ; les autres pages restent en revue.
+- Réutilise le consentement explicite aux lots successifs du même Work, sans l'étendre aux mises à jour anglaises ni à la clôture finale.
+- Conserve les plans autorisés après une actualisation compatible de l'implémentation et réutilise les publications attestées à la clôture.
