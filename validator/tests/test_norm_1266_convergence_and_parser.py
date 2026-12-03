@@ -215,3 +215,10 @@ def test_scoped_convergence_validator_requires_two_independent_passes_per_exact_
                              cache={"manifest.json": {"editorial_controls": controls}})
         metrics = _validate_semantic_convergence(ctx, controls, False)
         assert bool(metrics["issues"]) == (change != "none"), change
+
+
+def test_integrated_editorial_review_does_not_require_separate_audit(tmp_path):
+    ctx = PackageContext(tmp_path, Report("0.4.113", str(tmp_path), ["editorial"]), cache={})
+    result = _validate_semantic_convergence(ctx, {"translation_semantic_review_schema_version": "1.4"}, False)
+    assert result == {"required": False, "status": "absent"}
+    assert not [f for f in ctx.report.findings if f.code == "WDV-BIL-009" and f.level == "ERROR"]

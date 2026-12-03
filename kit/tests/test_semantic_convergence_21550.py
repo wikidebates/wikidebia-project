@@ -24,14 +24,15 @@ def _sealed(tmp_path: Path):
     return project, workspace, work_id, sealed
 
 
-def test_apply_is_blocked_before_two_convergent_passes(tmp_path: Path):
+def test_apply_without_separate_semantic_passes(tmp_path: Path):
     project, workspace, work_id, sealed = _sealed(tmp_path)
-    try:
-        translation.apply_review(project, "debat_test", work_id, sealed["review_sha256"])
-    except translation.TranslationReviewError as exc:
-        assert "passes sémantiques" in str(exc)
-    else:
-        raise AssertionError("application must be blocked without semantic convergence")
+    result = translation.apply_review(project, "debat_test", work_id, sealed["review_sha256"])
+    assert result["status"] == "en_translation_applied"
+    assert not (workspace / "reviews/en/semantic_convergence_review.json").exists()
+    assert not (workspace / "translated-copy/reviews/en/semantic_convergence_review.json").exists()
+    lock = json.loads((workspace / "translated-copy/data/en_translation_lock.json").read_text())
+    assert lock["semantic_convergence_pass_count"] == 0
+    assert lock["semantic_convergence_receipt_sha256"] is None
 
 
 def test_two_distinct_zero_error_passes_converge_and_apply(tmp_path: Path):
@@ -666,7 +667,8 @@ def test_progressive_local_preview_preserves_graph_and_draft(tmp_path, invalid_l
     assert "debate" in ready and root not in ready
     before = common.full_tree_sha256(workspace)
     initial = preview_progressive_english_pages(project, "debat_test", work_id)
-    assert not initial["renderable_pages"]
+    assert initial["renderable_pages"]
+    assert all(row["page_id"] in ready for row in initial["renderable_pages"])
     assert common.full_tree_sha256(workspace) == before
     for family, method in (("proposition_by_proposition", "Compare independent propositions"),
                            ("risk_marker_review", "Independent review of risks")):
@@ -1299,3 +1301,31 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
     assert common.full_tree_sha256(project / "corpus/debat_test") == released["release_copy_tree_sha256"]
     assert publication.publish_final_release(project, "debat_test", work_id, release_copy) == closed
     assert adapter.write_count == writes_before + 2
+
+
+def test_one_optional_clean_pass_is_preserved_without_requiring_second(tmp_path):
+    project, workspace, work_id, sealed = _sealed(tmp_path)
+    convergence.record_pass(project, "debat_test", work_id,
+        method_family="proposition_by_proposition", method="Compare independent propositions", reviewer="Reviewer",
+        note="The selected pages were compared with the locked French source.")
+    path = workspace / "reviews/en/semantic_convergence_review.json"
+    before = path.read_bytes()
+    assert translation.apply_review(project, "debat_test", work_id, sealed["review_sha256"])["status"] == "en_translation_applied"
+    assert path.read_bytes() == before
+    assert not (workspace / "translated-copy/reviews/en/semantic_convergence_review.json").exists()
+
+
+def test_actual_scoped_semantic_failure_still_defers_only_its_page(tmp_path):
+    project, workspace, work_id, sealed = _sealed(tmp_path)
+    review = json.loads((workspace / "reviews/en/translation_review.json").read_text())
+    ids = list(translation.semantic_page_hashes(review))
+    target = next(pid for pid in ids if pid != "debate")
+    convergence.record_pass(project, "debat_test", work_id,
+        method_family="risk_marker_review", method="Review semantic risks", reviewer="Reviewer",
+        note="One certain error has been identified in a specific current page.",
+        scoped_page_ids=ids, failed_page_ids=[target], new_certain_errors=1)
+    receipt = json.loads((workspace / "reviews/en/semantic_convergence_review.json").read_text())
+    assert translation.semantic_known_failures(receipt, review) == {target}
+    with pytest.raises(translation.TranslationReviewError, match="Constats sémantiques non corrigés"):
+        translation.apply_review(project, "debat_test", work_id, sealed["review_sha256"])
+    assert not (workspace / "translated-copy").exists()

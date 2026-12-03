@@ -2214,11 +2214,59 @@ def _semantic_scope_coverage(receipt, review, *, allow_partial=False):
     return coverage
 
 
-def verify_partial_semantic_scope(receipt, review, page_ids):
-    """Independently verify existing clean passes for a proposed local batch.
+def _semantic_known_failures(receipt, review, *, allow_partial=False):
+    """Return actual unresolved findings, never infer an error from missing passes.
 
-    This does not approve the translation, validate its rendered wikicode or
-    authorize publication. The complete-corpus gate remains unchanged.
+    The validated review remains authoritative. Optional old audit records
+    cannot establish readiness; only current, integrity-checked findings
+    can defer a page. An absent, stale or damaged optional receipt is not a
+    content error. Original receipt bytes are left untouched.
+    """
+    coverage = _semantic_scope_coverage(None, review, allow_partial=allow_partial)
+    if not isinstance(receipt, dict):
+        return set()
+    if receipt.get("schema_version") == "1.2":
+        try:
+            _semantic_scope_coverage(receipt, review, allow_partial=allow_partial)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return set()
+        current = _semantic_page_hashes(review)
+        failed = set()
+        for row in receipt["passes"]:
+            for pid, digest in row["page_sha256"].items():
+                if current.get(pid) != digest:
+                    continue
+                if pid in row["failed_page_ids"]:
+                    failed.add(pid)
+                else:
+                    failed.discard(pid)
+        return failed
+    # Global legacy passes cannot be turned into local coverage. Only an
+    # actual global finding bound to exactly this complete semantic payload
+    # can defer the complete review.
+    if allow_partial and review.get("status") == "partial_semantic_ready":
+        return set()
+    if (receipt.get("schema_version") not in {"1.0", "1.1"}
+            or receipt.get("receipt_sha256") != _canonical_object_sha256(receipt, 'receipt_sha256')
+            or receipt.get("semantic_content_sha256") != review.get("semantic_content_sha256")
+            or any(receipt.get(key) not in {None, review.get(key)} for key in ("debate_id", "work_id"))):
+        return set()
+    passes = receipt.get("passes")
+    if isinstance(passes, list):
+        for row in reversed(passes):
+            if (isinstance(row, dict)
+                    and row.get("semantic_content_sha256") == review.get("semantic_content_sha256")
+                    and row.get("translation_review_sha256") == receipt.get("translation_review_sha256")
+                    and type(row.get("new_certain_errors")) is int):
+                return set(coverage) if row["new_certain_errors"] > 0 else set()
+    return set()
+
+
+def verify_partial_semantic_scope(receipt, review, page_ids):
+    """Independently verify a locally reviewed batch and actual open findings.
+
+    Separate semantic passes are optional. This does not approve the whole
+    translation, validate its rendered wikicode or authorize publication.
     """
     if (not isinstance(review, dict)
             or review.get("schema") != "wikidebia-en-semantic-working-projection-1.0"
@@ -2229,10 +2277,10 @@ def verify_partial_semantic_scope(receipt, review, page_ids):
             or any(not isinstance(pid, str) or not pid for pid in page_ids)
             or len(page_ids) != len(set(page_ids))):
         raise ValueError("Périmètre du lot sémantique invalide")
-    coverage = _semantic_scope_coverage(receipt, review, allow_partial=True)
-    if not set(page_ids) <= set(coverage) or any(len(coverage[pid]) != 2 for pid in page_ids):
-        raise ValueError("Convergence indépendante incomplète pour le lot")
+    failures = _semantic_known_failures(receipt, review, allow_partial=True)
     current = _semantic_page_hashes(review)
+    if not set(page_ids) <= set(current) or set(page_ids) & failures:
+        raise ValueError("Revue locale incomplète ou constat sémantique non corrigé pour le lot")
     return {pid: current[pid] for pid in page_ids}
 
 
@@ -2242,8 +2290,8 @@ def _validate_semantic_convergence(ctx: PackageContext, controls: dict[str, Any]
     if english_deferred and not path:
         return {'required': False, 'status': 'deferred'}
     if not path:
-        if str(controls.get('translation_semantic_review_schema_version') or '') in {'1.3', '1.4'}:
-            ctx.report.error('WDV-BIL-009', 'Reçu de convergence sémantique absent pour une traduction utilisant la revue 1.3', path='manifest.json')
+        # The integrated editorial review is sufficient. A separate audit
+        # can be declared, in which case its original claims are still checked.
         return {'required': False, 'status': 'absent'}
     if schema_version not in {'1.0', '1.1', '1.2'} or not ctx.exists(path):
         ctx.report.error('WDV-BIL-009', 'Reçu de convergence sémantique déclaré mais absent ou de version incorrecte', path=path or 'manifest.json')
