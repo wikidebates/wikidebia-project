@@ -976,6 +976,29 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         assert [event[1] for event in writes] == ["en"] * expected_count + ["fr"] * expected_count
         assert adapter.pages[("en", collision["canonical_title"])] == (99, "{{Argument|summary=Unrelated}}")
 
+        # Closed preparation artifacts are historical, not dependencies of
+        # another publication. Keep the actual plans, results and explicit
+        # consent; neither another lot nor final state reconciliation should
+        # require replaying the original preflight or full tree.
+        for name in ("publication-preparation.json", "baseline.json", "preflight.json",
+                     "safety-update-plan.json", "safety-update-config.json"):
+            (directory / name).rename(directory / (name + ".archived"))
+        origin_auth = common.load_json(directory / "authorization.json")
+        reference = {"lot_tree_sha256": digest,
+                     "authorization_sha256": origin_auth["authorization_sha256"]}
+        assert publication._progressive_work_grant(project, "debat_test", work_id) == reference
+        assert publication._progressive_work_grant(
+            project, "debat_test", work_id, reference=reference) == reference
+        altered_auth = dict(origin_auth, authorize_remaining_progressive_lots=False)
+        common.write_json(directory / "authorization.json", altered_auth)
+        try:
+            assert publication._progressive_work_grant(project, "debat_test", work_id) is None
+            with pytest.raises(publication.FinalPublicationError):
+                publication._progressive_work_grant(
+                    project, "debat_test", work_id, reference=reference)
+        finally:
+            (directory / "authorization.json").write_bytes(authorization_bytes)
+
         # A completed lot is not a request to check or publish its Arguments
         # again. Keep Debate as a read-only anchor while the conflict remains.
         deferred_again = publication.prepare_progressive_publication(project, "debat_test", work_id)
