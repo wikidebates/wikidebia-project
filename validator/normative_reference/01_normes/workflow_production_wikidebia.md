@@ -1,6 +1,6 @@
 ## Workflow 1.2.76 — convergence après revue des changements de forme
 
-Avant la première passe de convergence, tout changement de forme d’un `displayed-title` est classé et justifié. Une proposition source devenue non-proposition bloque la revue ; une transformation idiomatique recevable ne passe qu’après attestation du même acte de langage, de la même thèse et de la même portée. Les risques sémantiques des Arguments et de Debate doivent tous posséder leurs preuves source/cible avant scellement. Les deux passes de convergence portent ensuite sur cet état exact.
+Pendant la revue éditoriale intégrée, tout changement de forme d’un `displayed-title` est classé et justifié. Une proposition source devenue non-proposition bloque la revue ; une transformation idiomatique recevable ne passe qu’après attestation du même acte de langage, de la même thèse et de la même portée. Les risques sémantiques des Arguments et de Debate doivent tous posséder leurs preuves source/cible avant scellement. Les relectures complémentaires, si elles sont utiles, portent sur cet état exact.
 
 # Workflow de production Wikidéb’IA — norme 1.2.76
 
@@ -28,7 +28,7 @@ commande utilisateur
 → validation/finalisation/application automatiques
 → prochain paquet ChatGPT
 → …
-→ convergence sémantique
+→ fidélité sémantique vérifiée pendant la traduction
 → rendu + release_ready
 ```
 
@@ -311,7 +311,7 @@ Pour une page anglaise créée comme traduction d’une page française verrouil
 
 ## Étape de convergence sémantique 1.2.66
 
-Après finalisation de la revue anglaise et après toute dernière correction sémantique, exécuter deux passes sémantiques indépendantes consécutives sur exactement la même empreinte. Les méthodes déclarées doivent être distinctes et chaque passe doit conclure `new_certain_errors=0`. Avec les reçus 1.0/1.1, une erreur sémantique ou une mutation de la charge invalide la chaîne globale. Le registre 1.2 conserve dans le même fichier la portée et l'empreinte exactes de chaque page effectivement examinée lors d'une passe réelle. Les pages inchangées sans constat certain conservent leurs passes ; seules les pages modifiées ou signalées doivent retrouver deux passes propres de familles distinctes. Un constat non localisable invalide la chaîne globale. Aucune passe globale ancienne n'est convertie rétroactivement en couverture par page. L'orchestrateur regroupe les pages non convergées en lots, sans commande ni reçu individuel supplémentaire. Les passes peuvent commencer sur une projection de travail des pages ayant passé les contrôles individuels, même si d'autres pages ou références restent en correction. La projection utilise les valeurs exactes calculées par le finaliseur canonique, les libellés contextuels validés et la même base française ; elle reste distincte d'une revue approuvée, n'autorise aucune publication et ne peut pas déclarer le registre global convergé. Après la finalisation complète, le kit et le validateur vérifient la couverture des pages sur les valeurs finales exactes. Seules les passes dont la charge de page reste identique sont réutilisables. Une refinalisation non sémantique du même Work conserve le reçu 1.1 original si son intégrité, ses deux passes indépendantes, l'identité du Work et du débat, l'intégrité du nouveau scellement et l'égalité de l'empreinte sémantique recalculée sont vérifiées. Ne jamais modifier les empreintes des passes originales. L'application de la traduction est bloquée tant que le reçu n'est pas `converged`. Le reçu et ses empreintes sont ensuite vérifiés lors du rendu, de la release et de l'extraction fraîche.
+La revue sémantique est intégrée à la traduction. Les passages difficiles peuvent être relus en supplément, mais aucune double passe indépendante ni aucun reçu de convergence n'est exigé avant application ou publication. La projection locale du finaliseur canonique suffit pour préparer les pages prêtes au contrôle indépendant de rendu et de publication, même si d'autres pages sont encore en correction. Les anciens registres 1.0/1.1 et 1.2 restent lisibles avec leur sémantique originelle ; les passes réellement effectuées sont conservées et ne sont jamais réécrites. Si un audit existant est déclaré convergé, les critères historiques d'indépendance et d'intégrité s'appliquent à cette déclaration. Un constat certain encore applicable au contenu exact empêche uniquement l'application ou la publication de la page concernée ; un constat non localisé doit être examiné dans son périmètre réel. Les étapes supplémentaires anciennes sans retour sont facultatives à la reprise. Ne pas produire de reçu de convergence fictif.
 
 
 ## Checkpoint français avant traduction

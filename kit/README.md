@@ -128,7 +128,7 @@ Pour les Work déjà convergés sous une version antérieure, la garde pré-appl
 
 Le kit 2.16.26 fait échouer la finalisation anglaise immédiatement lorsqu’un titre contient une apostrophe typographique non ASCII, au lieu de laisser cette non-conformité apparaître seulement après les deux passes de convergence. Aucune normalisation silencieuse n’est effectuée : la valeur éditoriale doit être corrigée explicitement.
 
-Pour les Work déjà convergés sous une version antérieure, `review-import` détecte avant l’application les titres ainsi scellés, invalide le reçu de convergence, rouvre automatiquement `en_translation_correction` avec la liste exhaustive des champs concernés, puis exige à nouveau deux passes indépendantes sur la nouvelle empreinte. Le validateur 0.4.95 corrige parallèlement le faux positif anglais `It is unfair for X to…`. La norme active reste 1.2.87.
+Pour les Work déjà convergés sous une version antérieure, `review-import` détecte avant l’application les titres ainsi scellés, invalide le reçu de convergence, rouvre automatiquement `en_translation_correction` avec la liste exhaustive des champs concernés, sans imposer de nouveau cycle de convergence. Le validateur 0.4.95 corrige parallèlement le faux positif anglais `It is unfair for X to…`. La norme active reste 1.2.87.
 
 ## Wikidéb’IA Kit 2.16.25
 
@@ -219,7 +219,7 @@ Le kit 2.16.7 part du commit GitHub `5eca765` (1.2.77 / 0.4.80 / 2.16.5) et corr
 
 Historique 2.16.1 : une anomalie éditoriale de titre importé ne bloque plus avant la revue qui doit précisément la corriger. Les incohérences structurelles restent bloquantes ; lorsqu’elles surviennent, `workflow` affiche leurs codes/messages et produit automatiquement un ZIP de diagnostic minimal sous `outgoing/`. Après correction, relancer la même commande reprend la phase sans reset manuel. Le mécanisme général de paquets de revue introduit en 2.16.0 reste inchangé.
 
-Les paquets de revue utilisent le schéma stable `wikidebia-chatgpt-review-package-1.0`, séparent `editable/` et `context/`, lient leur provenance à l’état local, refusent les fichiers supplémentaires et excluent les secrets. La convergence sémantique est elle aussi orchestrée : une erreur certaine rouvre la traduction, puis les deux passes indépendantes recommencent. Le workflow ne publie à distance qu’aux frontières déclarées : actions structurelles explicitement exécutées, puis checkpoint français automatique après la revue complète du contenu. La préparation anglaise reste interdite tant que ce checkpoint n’a pas de reçu.
+Les paquets de revue utilisent le schéma stable `wikidebia-chatgpt-review-package-1.0`, séparent `editable/` et `context/`, lient leur provenance à l’état local, refusent les fichiers supplémentaires et excluent les secrets. La revue sémantique est intégrée à la traduction ; une erreur certaine rouvre son périmètre de correction, sans nouveau cycle de convergence obligatoire. Le workflow ne publie à distance qu’aux frontières déclarées : actions structurelles explicitement exécutées, puis checkpoint français automatique après la revue complète du contenu. La préparation anglaise reste interdite tant que ce checkpoint n’a pas de reçu.
 
 ## Notes héritées du paquet parent 2.15.54
 

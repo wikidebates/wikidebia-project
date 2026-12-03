@@ -1056,17 +1056,14 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
         _validate_argument_titles, _partition_documentary_sources,
         _merge_translated_sources_with_existing, _remap_final_source_ids,
         _reuses_existing_english_page, load_partial_semantic_review,
-        semantic_scope_coverage, TranslationReviewError, PLACE_POLICY,
+        semantic_known_failures, read_optional_semantic_audit, TranslationReviewError, PLACE_POLICY,
     )
 
     workspace, _ = _load_workspace(project_root, debate_id, work_id)
     review = load_partial_semantic_review(project_root, debate_id, work_id)
     ledger_path = workspace / "reviews/en/semantic_convergence_review.json"
-    ledger = load_json(ledger_path, "registre sémantique") if ledger_path.is_file() else None
-    if ledger is not None and ledger.get("schema_version") != "1.2":
-        # Legacy passes are global; do not reinterpret them as per-page passes.
-        ledger = None
-    coverage = semantic_scope_coverage(ledger, review, allow_partial=True)
+    ledger = read_optional_semantic_audit(ledger_path)
+    semantic_failures = semantic_known_failures(ledger, review, allow_partial=True)
     source = workspace / "content-reviewed-copy"
     registry = load_json(source / "data/registre_debat.json", "registre du débat")
     fr_meta = load_json(source / "data/fr_page_metadata_lock.json", "métadonnées françaises")
@@ -1164,8 +1161,8 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
         reasons = []
         if row is None:
             reasons.append("local_review_incomplete")
-        elif len(coverage.get(pid, [])) != 2:
-            reasons.append("semantic_convergence_incomplete")
+        elif pid in semantic_failures:
+            reasons.append("unresolved_semantic_finding")
         if pid in title_errors:
             reasons.append("title_unavailable_or_conflicting")
         if missing:

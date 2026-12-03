@@ -370,6 +370,75 @@ def semantic_scope_coverage(receipt, review, *, allow_partial=False):
     return coverage
 
 
+def semantic_known_failures(receipt, review, *, allow_partial=False):
+    """Return actual unresolved findings, never infer an error from missing passes.
+
+    The validated review remains authoritative. Optional old audit records
+    cannot establish readiness; only current, integrity-checked findings
+    can defer a page. An absent, stale or damaged optional receipt is not a
+    content error. Original receipt bytes are left untouched.
+    """
+    coverage = semantic_scope_coverage(None, review, allow_partial=allow_partial)
+    if not isinstance(receipt, dict):
+        return set()
+    if receipt.get("schema_version") == "1.2":
+        try:
+            semantic_scope_coverage(receipt, review, allow_partial=allow_partial)
+        except (TranslationReviewError, ValueError, TypeError, KeyError, AttributeError):
+            return set()
+        current = semantic_page_hashes(review)
+        failed = set()
+        for row in receipt["passes"]:
+            for pid, digest in row["page_sha256"].items():
+                if current.get(pid) != digest:
+                    continue
+                if pid in row["failed_page_ids"]:
+                    failed.add(pid)
+                else:
+                    failed.discard(pid)
+        return failed
+    # Global legacy passes cannot be turned into local coverage. Only an
+    # actual global finding bound to exactly this complete semantic payload
+    # can defer the complete review.
+    if allow_partial and review.get("status") == "partial_semantic_ready":
+        return set()
+    if (receipt.get("schema_version") not in {"1.0", "1.1"}
+            or receipt.get("receipt_sha256") != semantic_convergence_receipt_sha256(receipt)
+            or receipt.get("semantic_content_sha256") != review.get("semantic_content_sha256")
+            or any(receipt.get(key) not in {None, review.get(key)} for key in ("debate_id", "work_id"))):
+        return set()
+    passes = receipt.get("passes")
+    if isinstance(passes, list):
+        for row in reversed(passes):
+            if (isinstance(row, dict)
+                    and row.get("semantic_content_sha256") == review.get("semantic_content_sha256")
+                    and row.get("translation_review_sha256") == receipt.get("translation_review_sha256")
+                    and type(row.get("new_certain_errors")) is int):
+                return set(coverage) if row["new_certain_errors"] > 0 else set()
+    return set()
+
+
+def read_optional_semantic_audit(path: Path):
+    try:
+        return load_json(path, "registre sémantique facultatif") if path.is_file() else None
+    except (CorpusBuildError, ValueError, OSError):
+        return None
+
+
+def reusable_semantic_audit(workspace, review):
+    """Keep an exact existing completed audit if available; never synthesize one."""
+    receipt = read_optional_semantic_audit(workspace / "reviews/en/semantic_convergence_review.json")
+    failures = semantic_known_failures(receipt, review)
+    if failures:
+        raise TranslationReviewError("Constats sémantiques non corrigés : " + ", ".join(sorted(failures)))
+    if receipt is not None:
+        try:
+            verify_semantic_convergence_receipt(receipt, review)
+        except (TranslationReviewError, ValueError, TypeError, KeyError, AttributeError):
+            return None
+    return receipt
+
+
 def next_semantic_scope(review, receipt=None, *, allow_partial=False):
     """Group pages still needing a pass; do not make a package per page."""
     coverage = semantic_scope_coverage(receipt, review, allow_partial=allow_partial)
@@ -3477,16 +3546,15 @@ def _merge_summary_review(path: Path, arguments: Sequence[Mapping[str, Any]], de
     write_json(path, data)
 
 
-def _build_translated_copy(project_root: Path, source: Path, target: Path, review: Mapping[str, Any], debate_id: str, work_id: str) -> dict[str, Any]:
+def _build_translated_copy(project_root: Path, source: Path, target: Path, review: Mapping[str, Any], debate_id: str, work_id: str, *, convergence_receipt=None) -> dict[str, Any]:
     shutil.copytree(source, target, symlinks=False, copy_function=shutil.copy2)
-    convergence_source = target.parent / "reviews/en/semantic_convergence_review.json"
-    if not convergence_source.is_file():
-        raise TranslationReviewError("Reçu de convergence sémantique absent avant construction de translated-copy")
-    convergence_receipt = load_json(convergence_source, "reçu de convergence sémantique")
-    verify_semantic_convergence_receipt(convergence_receipt, review)
     convergence_target = target / "reviews/en/semantic_convergence_review.json"
-    convergence_target.parent.mkdir(parents=True, exist_ok=True)
-    write_json(convergence_target, convergence_receipt)
+    if convergence_receipt is not None:
+        convergence_target.parent.mkdir(parents=True, exist_ok=True)
+        write_json(convergence_target, convergence_receipt)
+    else:
+        # A previous corpus may carry an unrelated optional audit.
+        convergence_target.unlink(missing_ok=True)
     reviewed_final = review["final_values"]
     french_sources = load_json(target / "data/sources.json", "sources françaises")
     merged_sources, documentary_source_id_remap = _merge_translated_sources_with_existing(
@@ -3569,8 +3637,8 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
         "review_sha256": review["review_sha256"], "french_metadata_review_sha256": review["french_metadata_review_sha256"],
         "french_content_review_sha256": review["french_content_review_sha256"],
         "semantic_content_sha256": review.get("semantic_content_sha256"),
-        "semantic_convergence_receipt_sha256": convergence_receipt.get("receipt_sha256"),
-        "semantic_convergence_pass_count": len(convergence_receipt.get("passes") or []),
+        "semantic_convergence_receipt_sha256": convergence_receipt.get("receipt_sha256") if convergence_receipt else None,
+        "semantic_convergence_pass_count": len(convergence_receipt.get("passes") or []) if convergence_receipt else 0,
         "applied_at": timestamp,
         "relations_and_occurrences_unchanged": True, "argument_count": len(final["arguments"]),
         "vocabulary_count": len(final["vocabulary"]), "source_count": len(final["sources"]),
@@ -3694,8 +3762,11 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
     controls["translation_validation_mode"] = "differential"
     controls["translation_semantic_review_schema_version"] = "1.4"
     controls["semantic_marker_engine_version"] = "1.3"
-    controls["semantic_convergence_review_path"] = "reviews/en/semantic_convergence_review.json"
-    controls["semantic_convergence_review_schema_version"] = convergence_receipt["schema_version"]
+    controls.pop("semantic_convergence_review_path", None)
+    controls.pop("semantic_convergence_review_schema_version", None)
+    if convergence_receipt is not None:
+        controls["semantic_convergence_review_path"] = "reviews/en/semantic_convergence_review.json"
+        controls["semantic_convergence_review_schema_version"] = convergence_receipt["schema_version"]
     controls["quote_completeness_review_schema_version"] = "1.0"
     controls["documentary_resource_registry_path"] = "data/documentary_resources.json"
     controls["documentary_resource_registry_schema_version"] = "1.0"
@@ -3723,11 +3794,7 @@ def apply_review(project_root: Path, debate_id: str, work_id: str, confirm_revie
         raise TranslationReviewError("L’empreinte confirmée ne correspond pas à la revue anglaise")
     if review.get("prepared_content_reviewed_copy_sha256") != full_tree_sha256(source):
         raise TranslationReviewError("content-reviewed-copy a changé depuis la finalisation anglaise")
-    convergence_path = workspace / "reviews/en/semantic_convergence_review.json"
-    if not convergence_path.is_file():
-        raise TranslationReviewError("Deux passes sémantiques convergentes sont requises avant application")
-    convergence_receipt = load_json(convergence_path, "reçu de convergence sémantique")
-    verify_semantic_convergence_receipt(convergence_receipt, review)
+    convergence_receipt = reusable_semantic_audit(workspace, review)
     target = workspace / "translated-copy"
     if target.is_dir():
         if meta.get("status") != "en_translation_applied":
@@ -3755,7 +3822,8 @@ def apply_review(project_root: Path, debate_id: str, work_id: str, confirm_revie
     temp = Path(tempfile.mkdtemp(prefix=".translated-copy.tmp-", dir=workspace))
     try:
         shutil.rmtree(temp)
-        result = _build_translated_copy(project_root, source, temp, review, debate_id, work_id)
+        result = _build_translated_copy(project_root, source, temp, review, debate_id, work_id,
+                                        convergence_receipt=convergence_receipt)
         if has_normalization:
             write_json(temp / FRENCH_NORMALIZATION_RECEIPT, load_json(workspace / FRENCH_NORMALIZATION_RECEIPT))
         for rel in ("imports",):

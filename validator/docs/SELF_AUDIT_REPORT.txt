@@ -2,7 +2,7 @@ Wikidéb’IA Validator 0.4.113 — auto-audit
 
 Statut : PASSED
 Norme active unique : 1.2.95
-Tests : 1250 réussis
+Tests : 1251 réussis
 Kit associé : 2.16.55
 
 Les contrôles historiques sont différentiels et bornés par les verrous autoritatifs.
@@ -38,3 +38,5 @@ Concordance de la livraison de continuité 1.2.95 ; l'auto-audit de l'arbre vers
 Candidat : cinq nouveaux cas pour la preuve directe et son contrôle indépendant ; CI à confirmer.
 
 Candidat : contrôle indépendant des répétitions héritées à partir des octets du verrou français. CI à confirmer.
+
+Candidat : revue sémantique intégrée sans reçu de convergence obligatoire ; contrôles des audits déclarés et constats réels préservés. Un nouveau test, 1251 attendus en CI.

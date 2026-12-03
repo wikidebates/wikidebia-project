@@ -184,7 +184,7 @@ def test_workflow_recovers_legacy_blocked_access_without_claiming_success(tmp_pa
     ("fr_metadata_review", "awaiting_review"),
     ("fr_content_review", "awaiting_review"),
     ("en_translation_review", "awaiting_review"),
-    ("semantic_convergence_2", "blocked_access_preflight"),
+    ("en_translation_correction", "blocked_access_preflight"),
 ])
 def test_resume_waiting_review_is_local(tmp_path, monkeypatch, review_type, status):
     project = _project(tmp_path)

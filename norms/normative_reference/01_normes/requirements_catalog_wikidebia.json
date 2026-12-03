@@ -7043,7 +7043,7 @@
     {
       "id": "TRN-024",
       "domain": "translation",
-      "statement": "Before applying a finalized English translation, each page must have two independent clean semantic passes using distinct methods and method families on its exact semantic payload and unchanged locked French base. Version 1.2 records batches and page-local failures; version 1.0/1.1 global receipts remain supported. The actual scoped passes may start on canonical locally validated working values before the complete review is approved, provided they are reused only on exact final page payloads with the same locked French base. A partial working projection cannot itself establish global convergence or publication eligibility.",
+      "statement": "Semantic fidelity is reviewed during translation. A locally validated page can enter ordinary full or progressive rendering and publication checks without separate independent semantic passes or a convergence receipt. Additional rereads are optional and focus on real difficulty. Actual unresolved findings bound to current content remain blocking for the affected scope. Historical global and page-scoped audit receipts remain readable and are not rewritten. A local projection does not approve the whole corpus or authorize publication.",
       "disposition": "active",
       "enforcement": "kit+validator+tests+human-review",
       "sources": [
@@ -7082,7 +7082,7 @@
     {
       "id": "TRN-027",
       "domain": "translation",
-      "statement": "The semantic convergence receipt is separate from the reviewed artifact, canonically hashed and bound to the original translation-review hash and semantic-content hash. A later sealed review in the same debate and Work may reuse the unchanged 1.1 receipt only when its exact semantic payload is independently recomputed and matches, the current seal and original receipt are intact, and the original passes remain bound to the reviewed artifact. For legacy global receipts, a later semantic mutation or known semantic error invalidates the global convergence. Version 1.2 preserves actual pass rows and independently recomputes page coverage: a changed page or localized certain error invalidates that page only, and an unlocalized certain error requires global restart. The receipt hash is propagated through the translation lock, release inventory/receipt and fresh-archive verification.",
+      "statement": "Optional semantic audit receipts remain bound to their actual reviewed payloads. Version 1.0/1.1 receipts retain global meaning; version 1.2 records actual page-scoped passes and failures. Reuse an existing converged audit only after checking its original integrity and exact current payload; retain original pass rows. When a separate audit is absent, incomplete or stale, do not manufacture a new receipt or require further clean passes. The translation lock and release identify an exact declared completed audit only when one is available.",
       "disposition": "active",
       "enforcement": "kit+validator+schema+tests",
       "sources": [
@@ -7186,7 +7186,7 @@
     {
       "id": "TRN-033",
       "domain": "translation",
-      "statement": "Current semantic-convergence receipts classify each pass with a normalized method_family. The final two clean passes must use distinct allowed method families in addition to distinct concrete method descriptions; merely rewording the same family does not establish independence, and distinct reviewers are not required by themselves.",
+      "statement": "When an optional historical or additional audit is declared converged, its two final clean passes must use distinct allowed method families and methods on the same payload. This defines an independent convergence claim, not a prerequisite for integrated translation, rendering or publication.",
       "disposition": "active",
       "enforcement": "kit+validator+schema+tests+human-review",
       "sources": [
@@ -7311,7 +7311,7 @@
     {
       "id": "TRN-034",
       "domain": "translation",
-      "statement": "Semantic convergence is orchestrated in externally reviewed batches. In version 1.2 each page obtains two independent clean passes on its exact semantic payload; a localized error reopens only the affected correction scope, preserving unaffected actual passes. Unlocalized errors trigger a global restart. No legacy global pass is retroactively turned into page-local evidence.",
+      "statement": "The ordinary workflow proceeds directly from integrated translation review to application and rendering, or exposes locally validated pages for progressive publication. Optional audit findings reopen only their actual correction scope. Existing passes and pending package history are preserved; no automatic second pass or new audit receipt is required after correction. Legacy global passes are never converted into page-local evidence.",
       "disposition": "active",
       "enforcement": "kit+tests+human-review",
       "sources": [

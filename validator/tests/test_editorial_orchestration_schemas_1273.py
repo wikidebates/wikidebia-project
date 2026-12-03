@@ -76,7 +76,7 @@ def test_schema_catalog_and_capabilities_publish_orchestration_contracts():
     assert caps["accepts"]["chatgpt_review_package"][0]["schema"] == "wikidebia-chatgpt-review-package-1.0"
 
 
-def test_independent_partial_semantic_scope_reuses_only_exact_clean_pages():
+def test_independent_partial_semantic_scope_checks_current_projection_and_actual_findings():
     import copy
     import pytest
     from wikidebia_validator import editorial as e
@@ -127,8 +127,13 @@ def test_independent_partial_semantic_scope_reuses_only_exact_clean_pages():
     changed = copy.deepcopy(review)
     changed["final_values"]["arguments"][0]["summary"] = "Another proposition."
     seal(changed)
-    with pytest.raises(ValueError):
-        e.verify_partial_semantic_scope(receipt, changed, ["A0001"])
+    # The current reviewed projection is authoritative; stale clean audit
+    # rows do not attest the changed page and do not require new passes.
+    changed_hashes = e._semantic_page_hashes(changed)
+    assert changed_hashes != hashes
+    assert e._semantic_scope_coverage(receipt, changed, allow_partial=True) == {"A0001": []}
+    assert e.verify_partial_semantic_scope(receipt, changed, ["A0001"]) == changed_hashes
+    assert e.verify_partial_semantic_scope(None, review, ["A0001"]) == hashes
     failed = copy.deepcopy(receipt)
     failed["passes"][-1].update(new_certain_errors=1, failed_page_ids=["A0001"])
     seal_receipt(failed)
@@ -137,5 +142,12 @@ def test_independent_partial_semantic_scope_reuses_only_exact_clean_pages():
     forged = copy.deepcopy(receipt)
     forged["passes"][-1]["page_sha256"]["A9999"] = "c"*64
     seal_receipt(forged)
+    # A malformed optional audit cannot provide any proof. The separate
+    # strict audit checker still refuses it; integrated readiness does not
+    # depend on it.
     with pytest.raises(ValueError):
-        e.verify_partial_semantic_scope(forged, review, ["A0001"])
+        e._semantic_scope_coverage(forged, review, allow_partial=True)
+    assert e.verify_partial_semantic_scope(forged, review, ["A0001"]) == hashes
+    changed["final_values"]["arguments"][0]["summary"] = "Unsealed mutation."
+    with pytest.raises(ValueError):
+        e.verify_partial_semantic_scope(None, changed, ["A0001"])
