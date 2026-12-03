@@ -696,6 +696,7 @@ def test_progressive_local_preview_preserves_graph_and_draft(tmp_path, invalid_l
 
 @pytest.mark.parametrize("defer_last_quote", [False, True])
 def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages(tmp_path, monkeypatch, defer_last_quote):
+    import copy
     import hashlib
     import shutil
     from datetime import datetime, timedelta, timezone
@@ -1206,7 +1207,8 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         assert receipt["status"] == "progressive_published"
         assert adapter.write_count == writes_before + 2
         old_english = adapter.pages[("en", candidate["canonical_title"])]
-        assert "|quotes=" not in old_english[1] if not candidate["citation_ids"] else True
+        if not candidate["citation_ids"]:
+            assert "|quotes=" not in old_english[1]
         assert common.load_json(review_path) == provisional_draft
         common.write_json(review_path, original_draft)
     sealed = translation.finalize_review(project, "debat_test", work_id)

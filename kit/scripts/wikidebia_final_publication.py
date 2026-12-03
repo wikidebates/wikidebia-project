@@ -1877,7 +1877,11 @@ def _migrate_english_publication_order(
     if not _english_plan_needs_debate_first_migration(old_plan):
         return dict(plans), dict(preflight), dict(authorization)
     with _plan_migration(state_dir, "publication-order-migrations") as history:
-        en_config_path, en_config = _english_config(project_root, debate_id, release_copy, state_dir)
+        same_work_updates = {pid: decision for pid, decision in
+            ((plans["en_config"].get("operation") or {}).get("approved_existing_updates") or {}).items()
+            if decision.get("decision") == "same_work_deferred_quote_completion"}
+        en_config_path, en_config = _english_config(project_root, debate_id, release_copy, state_dir,
+            **({"same_work_updates": same_work_updates} if same_work_updates else {}))
         en_config = _apply_late_reuse_to_english_config(state_dir, en_config)
         write_json(en_config_path, en_config)
         en_adapter = build_adapter(en_config, project_root)
@@ -1957,7 +1961,11 @@ def _migrate_english_plan_after_kit_change(
         return dict(plans), dict(preflight), dict(authorization)
 
     with _plan_migration(state_dir, "kit-change-plan-migrations") as history:
-        en_config_path, en_config = _english_config(project_root, debate_id, release_copy, state_dir)
+        same_work_updates = {pid: decision for pid, decision in
+            ((plans["en_config"].get("operation") or {}).get("approved_existing_updates") or {}).items()
+            if decision.get("decision") == "same_work_deferred_quote_completion"}
+        en_config_path, en_config = _english_config(project_root, debate_id, release_copy, state_dir,
+            **({"same_work_updates": same_work_updates} if same_work_updates else {}))
         en_config = _apply_late_reuse_to_english_config(state_dir, en_config)
         write_json(en_config_path, en_config)
         en_adapter = build_adapter(en_config, project_root)
