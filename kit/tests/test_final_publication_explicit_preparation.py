@@ -327,8 +327,8 @@ def test_approved_argument_conflict_reaches_existing_writer_without_new_approval
     def enter_writer(*args, **kwargs):
         # The approved plan was not rewritten to target the conflicting
         # revision, and the next independent page is still in the plan.
-        plans = args[4]
-        authorization = args[6]
+        plans = args[5]
+        authorization = args[7]
         assert plans["en_plan"]["actions"] == [action, second]
         assert authorization["preflight_deferred_english_page_ids"] == ["A0001"]
         assert authorization["preflight_sha256"] == prepared["preflight_sha256"]

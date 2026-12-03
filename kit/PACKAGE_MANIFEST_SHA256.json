@@ -5,7 +5,7 @@
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
   "declared_file_count": 584,
-  "declared_test_count": 2451,
+  "declared_test_count": 2463,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -308,8 +308,8 @@
     },
     {
       "path": "GUIDE_EDITORIAL_ORCHESTRATION.md",
-      "size_bytes": 22857,
-      "sha256": "da52cdaddd4d4280bbf13e7aa5087d9a3e214ab3632eae40a5b754b139fe64b8"
+      "size_bytes": 23283,
+      "sha256": "6e3ff38fb3e3f67a5327114f65fddfcc381c8f7b86f6ac71cf1235f457e16182"
     },
     {
       "path": "GUIDE_EDITORIAL_REVIEW.md",
@@ -348,8 +348,8 @@
     },
     {
       "path": "GUIDE_PUBLICATION.md",
-      "size_bytes": 13481,
-      "sha256": "3473c487bc22a0cd8e8b8b3f73d20c8ae99cf1056de734ac401bd1f61cf094ea"
+      "size_bytes": 14201,
+      "sha256": "2434becbe843895e5c4641f6b7d6acab49d4dd71d2b60d11081d8b4f96d62509"
     },
     {
       "path": "GUIDE_QUOTE_RESOLVER_BRIDGE.md",
@@ -1184,7 +1184,7 @@
     {
       "path": "TEST_REPORT.txt",
       "size_bytes": 15753,
-      "sha256": "565b6051a07690141278b91bc44e7486ab9544c6f3bc4f3d50240410a45d8201"
+      "sha256": "ec0b8137c82f029a766c8b0455345ea7c76115ec2314f9c02bc1cefaef47626a"
     },
     {
       "path": "VERSIONS.json",
@@ -1848,8 +1848,8 @@
     },
     {
       "path": "scripts/wikidebia_final_publication.py",
-      "size_bytes": 95187,
-      "sha256": "5ee8a16a0341d4e2b9f8512410a532f65dd854341c4ada3bdc956431e87e84c8"
+      "size_bytes": 98677,
+      "sha256": "310ff5ad483652c95fc9e71dbb9bf8f3990e8767f013fb979a826b7f8c62fa22"
     },
     {
       "path": "scripts/wikidebia_fr_alias_pageids.py",
@@ -2258,8 +2258,8 @@
     },
     {
       "path": "tests/test_final_publication_explicit_preparation.py",
-      "size_bytes": 15397,
-      "sha256": "40974debeab73a2eaac376e31d7f2e8ba8f1a5a9ff818e4be27dc55d463a393a"
+      "size_bytes": 20810,
+      "sha256": "d23be39f577dc6af2400f666b36445d9ef1dff142996c655469918963c765f94"
     },
     {
       "path": "tests/test_final_publication_late_reuse.py",
