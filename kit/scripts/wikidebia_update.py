@@ -4484,19 +4484,24 @@ class PlanExecutor:
                 return result
             if revision_id != row.get("expected_revision_id") or sha_text(remote_text) != row.get("old_sha256"):
                 raise LocalUpdateConflict(f"Modification distante intervenue depuis le plan : {title}")
-            assert_relation_rendering_safe(
-                remote_text, desired, row["language"], row["page_type"],
-            )
-            self._assert_summary_scope(row, remote_text, desired)
-            self._assert_citation_scope(row, remote_text, desired)
-            summary = self._expected_row_summary(row, operation, plan, remote_text)
             if row.get("edit_summary_policy") == "french_interlanguage_addition":
                 expected_title = self._english_title_for(str(row.get("page_id") or ""), str(row.get("page_type") or ""))
-                if not only_french_interlanguage_overlay(
+                if row.get("language") != "fr" or not only_french_interlanguage_overlay(
                     remote_text, desired, str(row.get("page_type") or ""), expected_title,
                     row.get("previous_interlanguage_title"),
                 ):
                     raise PlanConflict(f"La modification n'est plus un ajout interlangue pur : {row.get('page_id')}")
+                # The exact overlay already proves that every other byte is
+                # preserved. Requiring current structural norms here would
+                # block historical empty relations, ligatures or redirects
+                # that this link-only transaction is not authorized to edit.
+            else:
+                assert_relation_rendering_safe(
+                    remote_text, desired, row["language"], row["page_type"],
+                )
+                self._assert_summary_scope(row, remote_text, desired)
+                self._assert_citation_scope(row, remote_text, desired)
+            summary = self._expected_row_summary(row, operation, plan, remote_text)
             new_rev = self.adapter.write_page(title=title, text=desired, summary=summary, tags=["chatgpt"], expected_user=user, create_only=False, base_revision_id=revision_id)
             repair = (
                 lambda: self._attest_french_interlanguage_tag(row, plan, new_rev, desired, user)
