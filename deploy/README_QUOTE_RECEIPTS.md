@@ -93,6 +93,23 @@ Vérifier dans le bilan privé le nombre de reçus importés et les états des o
 
 Si le test réussit, le mode integrated (par défaut) ne lance la recherche que sur les absences explicites du premier passage. La sélection et la revue des droits restent séparées. Pour le relais dynamique historique, un service inaccessible ou une réponse altérée doit bloquer avant le lookup. Le transport statique chiffré distingue désormais préparation sur snapshot authentifié et contrôle distant de publication. La procédure ne nécessite aucun accès SSH depuis Codex, mais elle exige une configuration initiale du serveur et des secrets par son administrateur.
 
+## Revues groupées de chapitres, sans migration des clients
+
+Pour le producteur qui enregistre les revues documentaires, le commit
+`9ed5f53ddf1fae77533213035068bc28e2925231` du résolveur ajoute les groupes de tâches
+`task_sha256s` et leurs `reviewed_target_urls` dans les réponses compactes
+à `record-attestations`. Voir le guide du producteur
+`experiments/REGISTRY-TRANSFER.md`. Cette extension produit uniquement
+les attestations ordinaires déjà compatibles avec V2/V3/V4 : un client
+Codex n'a pas à changer son pin, ni à réimporter ou recréer son registre
+pour cette seule évolution. Le producteur peut employer le nouvel objet
+Git pour enregistrer ces revues, sans modifier la branche de sa campagne
+ni le service de transfert. La consultation habituelle reprend ensuite
+les attestations des chapitres déjà revus. Un nouveau chapitre demande
+un rattachement explicite et les décisions d'édition/droits qui le
+couvrent ; un nouveau passage conserve sa revue individuelle.
+Le transfert et le stockage des fragments ne sont pas modifiés.
+
 ## Migration coordonnée vers V2, V3 ou V4
 
 La nouvelle version du kit et du validateur lit V1, V2, V3 et V4. Le nouveau
