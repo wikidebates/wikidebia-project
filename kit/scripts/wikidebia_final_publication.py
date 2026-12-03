@@ -53,7 +53,7 @@ from wikidebia_public_visibility import (
 from wikidebia_workflow_baseline import (
     WorkflowBaselineError,
     seal_workflow_release_baseline,
-    PRESERVED_IMPORT_MODE,
+    PRESERVED_IMPORT_MODE, BASELINE_SCHEMA,
 )
 
 FINAL_RECEIPT_SCHEMA = "wikidebia-final-publication-receipt-1.0"
@@ -735,6 +735,10 @@ def _load_or_build_plans(
     # live French page remains authoritative: human summaries, citations and
     # graph relations added after the editorial snapshot must be preserved.
     fr_config["interlanguage_only"] = True
+    if progressive:
+        # Keep recovery receipts local to this exact lot, but merge the
+        # published page inventory into the ordinary debate-wide state.
+        fr_config["receipts_dir"] = str(state_dir / "receipts")
     if preserved:
         fr_config["preserved_source_publication"] = True
     write_json(fr_config_path, fr_config)
@@ -743,6 +747,9 @@ def _load_or_build_plans(
                                   **planner_kwargs).build_plan(mode="no_delete")
 
     en_config_path, en_config = _english_config(project_root, debate_id, release_copy, state_dir)
+    if progressive:
+        en_config["receipts_dir"] = str(state_dir / "receipts")
+        write_json(en_config_path, en_config)
     late_reuse = None if preserved or progressive else _discover_late_existing_english_reuse(
         project_root, release_copy, state_dir, fr_plan, en_config
     )
@@ -844,6 +851,13 @@ def _progressive_plan_conflicts(plans, page_ids, approved):
 
 
 def prepare_progressive_publication(project_root: Path, debate_id: str, work_id: str) -> dict[str, Any]:
+    from wikidebia_review_workflow import _final_publication_lock
+    project_root = project_root.resolve()
+    with _final_publication_lock(project_root, debate_id):
+        return _prepare_progressive_publication_locked(project_root, debate_id, work_id)
+
+
+def _prepare_progressive_publication_locked(project_root: Path, debate_id: str, work_id: str) -> dict[str, Any]:
     """Prepare existing bilingual plans for independently checked pages.
 
     A remote conflict on an Argument defers its FR/EN pair, not the
@@ -859,23 +873,56 @@ def prepare_progressive_publication(project_root: Path, debate_id: str, work_id:
         root = (project_root / info["path"]).resolve()
         state_dir = assert_control_directory(
             root.parent.parent / "progressive-plans" / root.name, project_root, create=True)
+        preparation_path = state_dir / "publication-preparation.json"
+        if preparation_path.is_file():
+            saved, baseline, plans, preflight, authorization = _load_progressive_transaction(
+                project_root, root, state_dir)
+            if authorization is not None:
+                return {**saved, "status": "progressive_publication_resume_required",
+                        "remote_write_authorized": True}
+            try:
+                fresh = _observe_preflight(project_root, plans)
+            except FinalPublicationError:
+                fresh = None
+            if fresh is not None and fresh["remote_snapshots"] == preflight["remote_snapshots"]:
+                return saved
         plans = _load_or_build_plans(project_root, debate_id, work_id, root, state_dir,
                                      _progressive_batch=batch)
         ids = info["page_ids"]
         conflicts = _progressive_plan_conflicts(plans, ids, _approved_english_updates(root))
         if not conflicts:
             preflight = _observe_preflight(project_root, plans)
-            preflight["status"] = "progressive_read_only"
-            preflight["publication_scope"] = {"kind": "progressive_local_projection",
-                                                "work_id": work_id, "page_ids": ids}
+            scope = {"kind": "progressive_local_projection", "work_id": work_id, "page_ids": ids}
+            preflight["publication_scope"] = scope
             preflight["preflight_sha256"] = _canonical(preflight, "preflight_sha256")
+            # Reuse the normal baseline, preparation and authorization files;
+            # the baseline binds a projection, never claims a complete release.
+            compact = copy.deepcopy(batch)
+            for row in compact["pages"]:
+                row.pop("rendered_text", None)
+            baseline = {"schema": BASELINE_SCHEMA, "schema_version": "1.0",
+                        "debate_id": debate_id, "work_id": work_id, "attested_at": now_iso(),
+                        "publication_scope": scope, "full_release": False,
+                        "release": {"release_copy_tree_sha256": info["tree_sha256"]},
+                        "fr": {"mode": "progressive_published_source"},
+                        "progressive_batch": compact}
+            baseline["baseline_sha256"] = _canonical(baseline, "baseline_sha256")
+            write_json(state_dir / "baseline.json", baseline)
             write_json(state_dir / "preflight.json", preflight)
-            return {"status": "progressive_publication_prepared", "debate_id": debate_id,
-                    "work_id": work_id, "page_ids": ids, "deferred_pages": deferred,
-                    "publication_copy": info, "plan_directory": _relative(state_dir, project_root),
-                    "preflight_sha256": preflight["preflight_sha256"],
-                    "remote_write_authorized": False, "remote_write_performed": False,
-                    "full_release": False}
+            prepared = {"schema": PREPARED_PUBLICATION_SCHEMA, "schema_version": "1.0",
+                        "status": "progressive_publication_prepared", "debate_id": debate_id,
+                        "work_id": work_id, "page_ids": ids, "deferred_pages": deferred,
+                        "prepared_at": now_iso(), "baseline_sha256": baseline["baseline_sha256"],
+                        "publication_copy": info, "plan_directory": _relative(state_dir, project_root),
+                        "release_copy_tree_sha256": info["tree_sha256"],
+                        "preflight_sha256": preflight["preflight_sha256"],
+                        **{key + "_plan_sha256": plans[key + "_plan"]["plan_sha256"]
+                           for key in ("en", "fr", "safety")},
+                        "remote_write_authorized": False, "remote_write_performed": False,
+                        "full_release": False}
+            prepared["preparation_sha256"] = _canonical(prepared, "preparation_sha256")
+            write_json(preparation_path, prepared)
+            return prepared
         deferred.extend({"page_id": pid, "reason": reason} for pid, reason in conflicts.items())
         remaining = [pid for pid in ids if pid not in conflicts]
         if debate_id not in remaining:
@@ -884,6 +931,276 @@ def prepare_progressive_publication(project_root: Path, debate_id: str, work_id:
     return {"status": "no_progressive_publication_prepared", "debate_id": debate_id,
             "work_id": work_id, "page_ids": [], "deferred_pages": deferred,
             "remote_write_authorized": False, "remote_write_performed": False, "full_release": False}
+
+
+def _load_progressive_transaction(project_root, root, state_dir):
+    """Read the exact existing paired transaction, without granting authority."""
+    from wikidebia_corpus_build import validate_debate_id, assert_no_symlinks
+    from wikidebia_editorial_workspace import validate_work_id
+    from wikidebia_render import progressive_planner_report
+    project_root, root, state_dir = project_root.resolve(), root.resolve(), state_dir.resolve()
+    manifest = load_json(root / "manifest.json", "manifest progressif")
+    scope = manifest.get("publication_scope") or {}
+    debate, work = validate_debate_id(manifest["debate_id"]), validate_work_id(scope["work_id"])
+    digest = root.name
+    base = project_root / ".state/final-publication" / debate / work
+    if (scope.get("kind") != "progressive_local_projection"
+            or not re.fullmatch(r"[a-f0-9]{64}", digest)
+            or root != base / "progressive-copies" / digest
+            or state_dir != base / "progressive-plans" / digest
+            or root.is_symlink() or state_dir.is_symlink()):
+        raise FinalPublicationError("Identité de la transaction progressive divergente")
+    assert_no_symlinks(root)
+    def signed(name, field):
+        path = state_dir / name
+        if not path.is_file() or path.is_symlink():
+            raise FinalPublicationError("Preuve de publication progressive manquante : " + name)
+        value = load_json(path, name)
+        if value.get(field) != _canonical(value, field):
+            raise FinalPublicationError("Preuve de publication progressive modifiée : " + name)
+        return value
+
+    prepared = signed("publication-preparation.json", "preparation_sha256")
+    baseline = signed("baseline.json", "baseline_sha256")
+    preflight = signed("preflight.json", "preflight_sha256")
+    info = prepared.get("publication_copy") or {}
+    batch = baseline.get("progressive_batch")
+    if (prepared.get("schema") != PREPARED_PUBLICATION_SCHEMA
+            or prepared.get("status") != "progressive_publication_prepared"
+            or baseline.get("schema") != BASELINE_SCHEMA or preflight.get("schema") != PREFLIGHT_SCHEMA
+            or prepared.get("debate_id") != debate or prepared.get("work_id") != work
+            or baseline.get("debate_id") != debate or baseline.get("work_id") != work
+            or prepared.get("full_release") is not False or baseline.get("full_release") is not False
+            or prepared.get("remote_write_authorized") is not False
+            or prepared.get("remote_write_performed") is not False
+            or prepared.get("baseline_sha256") != baseline["baseline_sha256"]
+            or prepared.get("preflight_sha256") != preflight["preflight_sha256"]
+            or prepared.get("plan_directory") != _relative(state_dir, project_root)
+            or prepared.get("release_copy_tree_sha256") != digest
+            or baseline.get("release", {}).get("release_copy_tree_sha256") != digest
+            or info != (batch or {}).get("publication_copy")
+            or baseline.get("publication_scope") != scope or preflight.get("publication_scope") != scope
+            or prepared.get("page_ids") != scope.get("page_ids")
+            or preflight.get("status") != "ready"
+            or preflight.get("remote_write_authorized") is not False
+            or preflight.get("remote_write_performed") is not False):
+        raise FinalPublicationError("Préparation bilingue progressive incohérente")
+    progressive_planner_report(project_root, root, manifest, batch)
+    plans = _load_saved_plans(project_root, state_dir)
+    manifest_sha = sha256_file(root / "manifest.json")
+    for key, field in (("en", "english"), ("fr", "french"), ("safety", "safety")):
+        plan, config, config_path = (plans[key + "_plan"], plans[key + "_config"], plans[key + "_config_path"])
+        if (plan.get("publication_scope") != scope or plan.get("remote_write_authorized") is not False
+                or plan.get("plan_sha256") != _canonical(plan, "plan_sha256")
+                or plan.get("plan_sha256") != prepared.get(key + "_plan_sha256")
+                or plan.get("plan_sha256") != preflight.get(field + "_plan_sha256")
+                or config.get("debate_id") != debate or Path(config["corpus_root"]).resolve() != root
+                or config_path.is_symlink()):
+            raise FinalPublicationError("Plan progressif ou périmètre divergent : " + key)
+        fingerprints = plan.get("package_fingerprints") if key == "en" else {
+            "manifest_sha256": plan.get("new_manifest_sha256"), "config_sha256": plan.get("config_sha256")}
+        if (fingerprints.get("manifest_sha256") != manifest_sha
+                or fingerprints.get("config_sha256") != sha256_file(config_path)):
+            raise FinalPublicationError("Fichiers du plan progressif modifiés : " + key)
+    if _progressive_plan_conflicts(plans, scope["page_ids"], _approved_english_updates(root)):
+        raise FinalPublicationError("Paire progressive non publiable")
+    expected = {(row["language"], row["page_id"], row["title"], row["operation"])
+                for row in plans["en_plan"]["actions"]}
+    expected.update(("fr", row["page_id"], row["title"], kind)
+                    for kind in ("update", "skip") for row in plans["fr_plan"]["operations"].get(kind, []))
+    snapshots = preflight.get("remote_snapshots") or []
+    if (len(snapshots) != len(expected) or len(expected) != 2 * len(scope["page_ids"])
+            or {(row["language"], row["page_id"], row["title"], row["operation"])
+                for row in snapshots} != expected
+            or any(row["exists"] is not (row["operation"] != "create") for row in snapshots)):
+        raise FinalPublicationError("Le préflight progressif ne couvre pas exactement les deux langues")
+    authorization = None
+    auth_path = state_dir / "authorization.json"
+    if auth_path.exists() or auth_path.is_symlink():
+        authorization = signed("authorization.json", "authorization_sha256")
+        if (authorization.get("schema") != AUTHORIZATION_SCHEMA
+                or authorization.get("status") != "authorized"
+                or authorization.get("remote_write_authorized") is not True
+                or authorization.get("execution_started") is not True
+                or authorization.get("baseline_sha256") != baseline["baseline_sha256"]
+                or authorization.get("preflight_sha256") != preflight["preflight_sha256"]):
+            raise FinalPublicationError("Autorisation progressive divergente")
+    return prepared, baseline, plans, preflight, authorization
+
+
+def _progressive_write_receipt(state_dir, plans, language):
+    path = state_dir / ("english-publication-receipt.json" if language == "en"
+                        else "french-publication-receipt.json")
+    if not path.is_file() or path.is_symlink():
+        raise FinalPublicationError("Reçu d’écriture progressif absent : " + language)
+    value = load_json(path, "reçu d’écriture progressif")
+    statuses = {"published"} if language == "en" else {"published", "verified_no_changes"}
+    if (value.get("receipt_sha256") != _canonical(value, "receipt_sha256")
+            or value.get("status") not in statuses
+            or value.get("plan_sha256") != plans[language + "_plan"]["plan_sha256"]):
+        raise FinalPublicationError("Reçu d’écriture progressif divergent : " + language)
+    return value
+
+
+def _assert_progressive_authorized_plan(project_root, root, config_path, plan, language):
+    """Shared writer gate: the same ordinary authorization covers both plans."""
+    state_dir = config_path.parent
+    prepared, baseline, plans, preflight, authorization = _load_progressive_transaction(
+        project_root, root, state_dir)
+    if (authorization is None or config_path != plans[language + "_config_path"]
+            or plan != plans[language + "_plan"]):
+        raise FinalPublicationError("Lot progressif préparé en lecture seule : autorisation bilingue exacte requise")
+    if language == "fr":
+        # The French overlay may begin only after the actual English writer
+        # finished and the current corresponding revisions still match its state.
+        _progressive_write_receipt(state_dir, plans, "en")
+        en_config = plans["en_config"]
+        state_path = Path(en_config["published_state_dir"]) / prepared["debate_id"] / "en/latest.json"
+        if not state_path.is_file() or state_path.is_symlink():
+            raise FinalPublicationError("État anglais publié absent avant les liens français")
+        state = load_json(state_path, "état anglais publié")
+        if (state.get("state_sha256") != _canonical(state, "state_sha256")
+                or state.get("debate_id") != prepared["debate_id"] or state.get("language") != "en"
+                or state.get("plan_sha256") != plans["en_plan"]["plan_sha256"]):
+            raise FinalPublicationError("État anglais publié divergent")
+        rows = {row["page_id"]: row for row in state["pages"]}
+        if len(rows) != len(state["pages"]):
+            raise FinalPublicationError("État anglais publié dupliqué")
+        actions = plans["en_plan"]["actions"]
+        adapter = build_adapter(en_config, project_root)
+        user = en_config["sites"]["en"]["expected_user"]
+        adapter.open_language("en", user)
+        try:
+            adapter.assert_identity(user)
+            observed = _read_preflight_pages(adapter, [row["title"] for row in actions])
+            for action in actions:
+                row = rows.get(action["page_id"]) or {}
+                exists, revision, text = observed[action["title"]]
+                if (not exists or not revision or revision != row.get("revision_id")
+                        or row.get("canonical_title") != action["title"]
+                        or row.get("status") != "published"
+                        or sha_text(text) != row.get("content_sha256")
+                        or row.get("content_sha256") not in {action["desired_sha256"],
+                            action.get("remote_sha256") if action["operation"] == "skip" else None}):
+                    raise FinalPublicationError("Page anglaise modifiée avant ajout du lien : " + action["title"])
+        finally:
+            adapter.close_language()
+    return baseline["progressive_batch"]
+
+
+def publish_progressive_publication(project_root: Path, debate_id: str, work_id: str,
+                                    batch_tree_sha256: str, *,
+                                    confirm_preflight_sha256: str | None = None) -> dict[str, Any]:
+    """Execute one prepared lot through the existing paired writers.
+
+    This internal entry point does not install the projection or close the
+    Work. An ordinary retry without a confirmation can only reuse an already
+    recorded authorization, never create one.
+    """
+    from wikidebia_review_workflow import _final_publication_lock
+    from wikidebia_corpus_build import validate_debate_id
+    from wikidebia_editorial_workspace import validate_work_id
+    project_root = project_root.resolve()
+    validate_debate_id(debate_id)
+    validate_work_id(work_id)
+    if not re.fullmatch(r"[a-f0-9]{64}", batch_tree_sha256):
+        raise FinalPublicationError("Empreinte de lot progressif invalide")
+    base = project_root / ".state/final-publication" / debate_id / work_id
+    root = base / "progressive-copies" / batch_tree_sha256
+    state_dir = base / "progressive-plans" / batch_tree_sha256
+    with _final_publication_lock(project_root, debate_id):
+        prepared, baseline, plans, preflight, authorization = _load_progressive_transaction(
+            project_root, root, state_dir)
+        if confirm_preflight_sha256 is not None and confirm_preflight_sha256 != preflight["preflight_sha256"]:
+            raise FinalPublicationError("Confirmation différente du préflight progressif")
+        if authorization is None:
+            if not confirm_preflight_sha256:
+                raise FinalPublicationError("Confirmation du préflight obligatoire avant première publication progressive")
+            # Reuse the existing partial checks, never ask for new editorial
+            # passes. Later work on other pages cannot change this approved pair.
+            from wikidebia_render import prepare_progressive_english_batch
+            fresh_batch = prepare_progressive_english_batch(project_root, debate_id, work_id, _stage_copy=True)
+            if not fresh_batch.get("pages"):
+                raise FinalPublicationError("Lot progressif devenu non éligible")
+            fresh_root = project_root / fresh_batch["publication_copy"]["path"]
+            old_rows = load_json(root / "manifest.json")["pages"]
+            ids = set(prepared["page_ids"])
+            new_rows = [row for row in load_json(fresh_root / "manifest.json")["pages"] if row["page_id"] in ids]
+            if new_rows != old_rows:
+                raise FinalPublicationError("Les pages approuvées ont changé : préparer le lot concerné")
+            fresh = _observe_preflight(project_root, plans, defer_english_argument_conflicts=True)
+            conflicts = _revalidation_argument_conflicts(preflight, fresh, plans)
+            if conflicts:
+                fresh["deferred_english_page_ids"] = conflicts
+                fresh["preflight_sha256"] = _canonical(fresh, "preflight_sha256")
+            authorization = _authorization(state_dir, baseline, preflight, revalidation=fresh)
+
+        completion_path = state_dir / "publication-receipt.json"
+        if completion_path.is_file():
+            value = load_json(completion_path, "reçu de lot progressif")
+            if (value.get("receipt_sha256") != _canonical(value, "receipt_sha256")
+                    or value.get("status") != "progressive_published"
+                    or value.get("full_release") is not False
+                    or value.get("preflight_sha256") != preflight["preflight_sha256"]
+                    or value.get("authorization_sha256") != authorization["authorization_sha256"]):
+                raise FinalPublicationError("Reçu de clôture progressive divergent")
+            return value
+        batch = baseline["progressive_batch"]
+        if not (state_dir / "english-publication-receipt.json").is_file():
+            adapter = build_adapter(plans["en_config"], project_root)
+            publisher = GenericPublisher(plans["en_config"], adapter, plans["en_config_path"],
+                                         _progressive_batch=batch)
+            counts = publisher.publish(plan=plans["en_plan"], confirmation=plans["en_plan"]["plan_sha256"])
+            value = {"status": "published", "completed_at": now_iso(), "counts": counts,
+                     "plan_sha256": plans["en_plan"]["plan_sha256"]}
+            value["receipt_sha256"] = _canonical(value, "receipt_sha256")
+            write_json(state_dir / "english-publication-receipt.json", value)
+        en_receipt = _progressive_write_receipt(state_dir, plans, "en")
+        if not (state_dir / "french-publication-receipt.json").is_file():
+            adapter = build_adapter(plans["fr_config"], project_root)
+            executor = PlanExecutor(plans["fr_config"], adapter, plans["fr_config_path"],
+                                    _progressive_batch=batch)
+            plan = plans["fr_plan"]
+            mutations = bool(plan["operations"].get("update"))
+            mode = "full_update" if mutations else "no_changes"
+            underlying = None
+            if (Path(plans["fr_config"]["receipts_dir"]) / debate_id / "latest.json").is_file():
+                underlying = executor.resume_latest_receipt(plan, plan["plan_sha256"],
+                                                           expected_execution_mode=mode)
+            if underlying is None:
+                underlying = (executor.execute(plan, plan["plan_sha256"]) if mutations
+                              else executor.attest_no_changes(plan, plan["plan_sha256"]))
+            value = {"status": "published" if mutations else "verified_no_changes",
+                     "completed_at": now_iso(), "plan_sha256": plan["plan_sha256"],
+                     "underlying_receipt_sha256": underlying["receipt_sha256"],
+                     "counts": underlying["counts"]}
+            value["receipt_sha256"] = _canonical(value, "receipt_sha256")
+            write_json(state_dir / "french-publication-receipt.json", value)
+        fr_receipt = _progressive_write_receipt(state_dir, plans, "fr")
+        # Only the selected pairs are audited; the registry can still contain
+        # unrelated deferred or reused nodes.
+        public = check_or_record(state_dir, debate_id, work_id, plans["en_plan"], plans["fr_plan"],
+                                 manifest_sha256=sha256_file(root / "manifest.json"))
+        if public["status"] not in {PUBLIC_VERIFIED, PUBLIC_UNCONFIRMED}:
+            raise FinalPublicationError("Visibilité publique du lot divergente", remote_execution_started=True)
+        receipt = {"schema": FINAL_RECEIPT_SCHEMA, "schema_version": "1.0",
+                   "status": "progressive_published", "debate_id": debate_id, "work_id": work_id,
+                   "completed_at": now_iso(), "full_release": False,
+                   "page_ids": prepared["page_ids"], "publication_scope": baseline["publication_scope"],
+                   "baseline_sha256": baseline["baseline_sha256"],
+                   "preflight_sha256": preflight["preflight_sha256"],
+                   "authorization_sha256": authorization["authorization_sha256"],
+                   "english_receipt_sha256": en_receipt["receipt_sha256"],
+                   "french_receipt_sha256": fr_receipt["receipt_sha256"],
+                   "public_visibility_status": public["status"],
+                   "public_visibility_report_sha256": public["report_sha256"],
+                   "remote_write_performed": bool(en_receipt["counts"].get("created", 0)
+                       or en_receipt["counts"].get("updated", 0) or fr_receipt["counts"].get("updated", 0)
+                       or fr_receipt["counts"].get("already_done", 0)),
+                   "semantic_convergence_reused_without_rerun": True}
+        receipt["receipt_sha256"] = _canonical(receipt, "receipt_sha256")
+        write_json(completion_path, receipt)
+        return receipt
 
 
 def _load_saved_plans(project_root: Path, state_dir: Path) -> dict[str, Any]:
