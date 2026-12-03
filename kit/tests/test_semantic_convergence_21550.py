@@ -802,7 +802,14 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
     # tested by test_progressive_portable_registry_checks_multiple_pages_in_one_query.
     import wikidebia_render as render
     import wikidebia_quote_auto as auto
-    stage_fixture_quote_index(workspace)
+    # The next census must be newer than the conflicting one.
+    now = datetime.now(timezone.utc)
+    clean = snapshot()
+    clean.update(started_utc=(now-timedelta(seconds=10)).isoformat(),
+                 finished_utc=now.isoformat())
+    clean_path = tmp_path / "clean-index.json"
+    common.write_json(clean_path, clean)
+    select_refresh(workspace, clean_path, q.digest(clean))
     original = render._progressive_quote_preflight
     def mark_portable(*args, **kwargs):
         result = original(*args, **kwargs)

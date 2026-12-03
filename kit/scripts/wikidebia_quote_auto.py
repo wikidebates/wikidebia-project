@@ -619,7 +619,7 @@ def check_portable_registry(project, arguments, lock_sha, *, environ=None, synch
                 # The independent contract also verifies the actual French
                 # import and rendered fields before any publication.
                 contract.verify_evidence(proof, lock_sha, item, argument["id"])
-            except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            except (ValueError, KeyError, TypeError, AttributeError):
                 if not defer_conflicts:
                     raise
                 invalid_pages.add(argument["id"])
