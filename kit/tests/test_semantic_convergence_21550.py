@@ -499,7 +499,7 @@ def test_documentary_reservation_does_not_delay_independent_semantic_passes(tmp_
     import wikidebia_review_workflow as wf
     import wikidebia_published_quote_contract as contract
     from test_wikidebia_translation_review import common
-    from test_editorial_orchestration_2160 import returned_semantic_zip
+    from test_editorial_orchestration_2160 import returned_semantic_zip, rewrite_zip
 
     project, workspace, work_id = make_french_locked(tmp_path)
     prepare_fixture_translation(project, "debat_test", work_id)
@@ -541,7 +541,7 @@ def test_documentary_reservation_does_not_delay_independent_semantic_passes(tmp_
     assert state["partial_semantic_pending"] is True
     assert saved["plan"]["known_correspondence_hashes"] == {cid: "e"*64}
     ready_ids = {"debate", *[row["id"] for row in draft["arguments"] if row["id"] != owner["id"]]}
-    target = next(pid for pid in ready_ids if pid != "debate")
+    target = sorted(ready_ids - {"debate"})[0]
     for number, family, method in ((1, "proposition_by_proposition", "Compare all propositions"),
                                    (2, "risk_marker_review", "Independent review of risks")):
         assert state["pending_review"]["review_type"] == f"semantic_convergence_{number}"
@@ -550,14 +550,10 @@ def test_documentary_reservation_does_not_delay_independent_semantic_passes(tmp_
             scope = json.loads(archive.read("context/" + wf.SEMANTIC_SCOPE_PATH))
             assert set(scope["page_ids"]) == ready_ids
         returned = tmp_path / f"documentary-wait-pass-{number}.zip"
-        findings = [{"page_id": target, "field": "summary", "issue": "Local semantic finding"}] if semantic_error else []
+        findings = [{"page_id": target, "field": "summary", "issue": "Local semantic finding"}] if semantic_error and number == 2 else []
         returned_semantic_zip(outgoing, returned, family=family, method=method,
-                              errors=int(semantic_error), findings=findings)
+                              errors=int(bool(findings)), findings=findings)
         state = wf.import_review(project, "debat_test", returned)
-        if semantic_error:
-            break
-    assert state["phase"] == wf.QUOTE_DOCUMENTARY_PHASE
-    assert state["status"] == wf.QUOTE_DOCUMENTARY_STATUS and state["pending_review"] is None
     assert state["quote_documentary_deferred"] == saved
     assert "partial_semantic_pending" not in state
     assert path.read_bytes() == before
@@ -566,12 +562,65 @@ def test_documentary_reservation_does_not_delay_independent_semantic_passes(tmp_
     receipt = common.load_json(workspace / wf.SEMANTIC_RECEIPT_PATH)
     assert receipt["status"] != "converged"
     assert all(owner["id"] not in row["page_sha256"] for row in receipt["passes"])
+    assert len(receipt["passes"]) == 2
     if semantic_error:
+        assert state["pending_review"]["review_type"] == "en_translation_correction"
         assert state["quote_documentary_semantic_findings"] is True
         findings = common.load_json(workspace / "reviews/en/semantic_convergence_findings.json")
         assert findings["failed_page_ids"] == [target]
-    else:
-        assert len(receipt["passes"]) == 2
+        correction = project / state["pending_review"]["package_path"]
+        with zipfile.ZipFile(correction) as z:
+            assert "editable/" + wf.EN_SOURCES_PATH not in z.namelist()
+            assert "context/" + wf.EN_SOURCES_PATH in z.namelist()
+            scoped = json.loads(z.read("editable/" + wf.EN_PAGE_CORRECTION_PATH))
+            assert [row["id"] for row in scoped["arguments"]] == [target]
+
+        # A no-op or a change to shared vocabulary must not replace the parked
+        # draft or consume the correction. No registry or index access is allowed.
+        with pytest.raises(wf.WorkflowError, match="sans progrès"):
+            wf.import_review(project, "debat_test", correction)
+        def edit(root, shared=False):
+            file = root / "editable" / wf.EN_PAGE_CORRECTION_PATH
+            value = common.load_json(file)
+            value["arguments"][0]["translation"]["summary"] = value["arguments"][0]["translation"]["summary"].lower()
+            if shared:
+                value["vocabulary"][0]["note"] = "Unrelated change to the shared vocabulary"
+            common.write_json(file, value)
+        invalid = tmp_path / "invalid-independent-correction.zip"
+        rewrite_zip(correction, invalid, lambda root: edit(root, shared=True))
+        with pytest.raises(wf.WorkflowError, match="hors des champs"):
+            wf.import_review(project, "debat_test", invalid)
+        assert path.read_bytes() == before
+        assert wf._load_workflow(project, "debat_test") == state
+        corrected = tmp_path / "independent-correction.zip"
+        rewrite_zip(correction, corrected, edit)
+        state = wf.import_review(project, "debat_test", corrected)
+        updated = state["quote_documentary_deferred"]
+        assert updated["plan"] == saved["plan"]
+        assert updated["context_files"] == saved["context_files"]
+        assert updated["sources_file_sha256"] == saved["sources_file_sha256"]
+        assert updated["review_file_sha256"] != saved["review_file_sha256"]
+        assert "quote_documentary_semantic_findings" not in state
+        actual = common.load_json(path)
+        assert all(row == next(old for old in draft["arguments"] if old["id"] == row["id"])
+                   for row in actual["arguments"] if row["id"] != target)
+        assert (workspace / wf.EN_SOURCES_PATH).read_bytes() == sources_before
+        for number, family, method in ((1, "proposition_by_proposition", "Compare corrected proposition"),
+                                       (2, "risk_marker_review", "Independent corrected risk review")):
+            assert state["pending_review"]["review_type"] == f"semantic_convergence_{number}"
+            outgoing = project / state["pending_review"]["package_path"]
+            with zipfile.ZipFile(outgoing) as z:
+                assert json.loads(z.read("context/" + wf.SEMANTIC_SCOPE_PATH))["page_ids"] == [target]
+            returned = tmp_path / f"corrected-pass-{number}.zip"
+            returned_semantic_zip(outgoing, returned, family=family, method=method, errors=0)
+            state = wf.import_review(project, "debat_test", returned)
+        assert state["quote_documentary_deferred"] == updated
+        final_receipt = common.load_json(workspace / wf.SEMANTIC_RECEIPT_PATH)
+        assert final_receipt["passes"][:2] == receipt["passes"]
+        assert len(final_receipt["passes"]) == 4
+    assert state["phase"] == wf.QUOTE_DOCUMENTARY_PHASE
+    assert state["status"] == wf.QUOTE_DOCUMENTARY_STATUS and state["pending_review"] is None
+    assert not (workspace / "translated-copy").exists()
     assert not wf._schedule_deferred_documentary_semantic(project, state, workspace)
 
 
