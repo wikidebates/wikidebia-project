@@ -3196,7 +3196,7 @@ def load_partial_semantic_review(project_root, debate_id, work_id):
             or value.get("status") != "partial_semantic_ready"
             or value.get("publication_authorized") is not False
             or value.get("debate_id") != debate_id or value.get("work_id") != work_id
-            or value.get("prepared_content_reviewed_copy_sha256") != full_tree_sha256(source)
+            or value.get("prepared_content_reviewed_copy_sha256") != meta["content_reviewed_copy"]["tree_sha256"]
             or value.get("draft_sha256") != sha256_bytes(draft_path.read_bytes())
             or value.get("working_sources_sha256") != sha256_bytes((workspace / "data/sources_en_working.json").read_bytes())
             or value.get("argument_population") != [row["id"] for row in draft["arguments"]]

@@ -1,0 +1,79 @@
+"""Autonomous progressive publication uses existing Work consent and one local preparation."""
+import importlib
+
+import wikidebia_final_publication as final
+import wikidebia_review_workflow as workflow
+
+
+STATE = {"debate_id": "demo", "work_id": "EDIT-20261203-001", "phase": "en_translation_finalize"}
+
+
+def test_drain_progressive_lots_until_no_more_ready(monkeypatch, tmp_path):
+    outcomes = iter([
+        {"status": "progressive_published", "receipt_sha256": "a", "page_ids": ["demo", "A0001"]},
+        {"status": "progressive_published", "receipt_sha256": "b", "page_ids": ["demo", "A0002"]},
+        {"status": "no_progressive_publication_prepared", "page_ids": []},
+    ])
+    monkeypatch.setattr(workflow, "_progressive_workflow_once",
+                        lambda root, state, *a, **k: {**state, "progressive_publication": next(outcomes)})
+    monkeypatch.setattr(final, "_progressive_work_grant", lambda *a: {"existing": True})
+    result = workflow._progressive_workflow_request(tmp_path, STATE)
+    assert result["progressive_publication"]["status"] == "progressive_published"
+    assert result["progressive_publication"]["receipt_sha256"] == "b"
+    assert result["progressive_publication_run"]["stop_status"] == "no_progressive_publication_prepared"
+    assert result["progressive_publication_run"]["completed_lots"] == 2
+    assert result["progressive_publication_run"]["page_ids"] == ["A0001", "A0002", "demo"]
+
+
+def test_drain_stops_if_same_receipt_returns(monkeypatch, tmp_path):
+    calls = []
+    def once(root, state, *a, **k):
+        calls.append(1)
+        return {**state, "progressive_publication": {
+            "status": "progressive_published", "receipt_sha256": "same", "page_ids": ["demo", "A0001"]}}
+    monkeypatch.setattr(workflow, "_progressive_workflow_once", once)
+    monkeypatch.setattr(final, "_progressive_work_grant", lambda *a: {"existing": True})
+    result = workflow._progressive_workflow_request(tmp_path, STATE)
+    assert len(calls) == 2
+    assert result["progressive_publication_run"]["completed_lots"] == 1
+
+
+def test_no_automatic_next_lot_without_work_consent(monkeypatch, tmp_path):
+    calls = []
+    def once(root, state, *a, **k):
+        calls.append(1)
+        return {**state, "progressive_publication": {
+            "status": "progressive_published", "receipt_sha256": "one", "page_ids": ["demo"]}}
+    monkeypatch.setattr(workflow, "_progressive_workflow_once", once)
+    monkeypatch.setattr(final, "_progressive_work_grant", lambda *a: None)
+    result = workflow._progressive_workflow_request(tmp_path, STATE)
+    assert len(calls) == 1
+    assert "progressive_publication_run" not in result
+
+
+def test_immediate_preparation_and_publication_share_one_lock(monkeypatch, tmp_path):
+    from contextlib import contextmanager
+    events = []
+    prepared = {"status": "progressive_publication_prepared",
+                "publication_copy": {"tree_sha256": "a" * 64}}
+    @contextmanager
+    def lock(*args):
+        events.append("lock")
+        yield
+        events.append("unlock")
+    def prepare(*args):
+        events.append("prepare")
+        return prepared
+    def publish(*args, **kwargs):
+        events.append("publish")
+        assert kwargs["_prepared_under_lock"] is prepared
+        assert kwargs["_reuse_work_consent"] is True
+        return {"status": "progressive_published"}
+    # The complete test suite can reload this module through another
+    # fixture. Patch the exact instance imported by the publication helper.
+    monkeypatch.setattr(importlib.import_module("wikidebia_review_workflow"), "_final_publication_lock", lock)
+    monkeypatch.setattr(final, "_prepare_progressive_publication_locked", prepare)
+    monkeypatch.setattr(final, "publish_progressive_publication", publish)
+    assert final.prepare_and_publish_progressive_publication(
+        tmp_path, "demo", "EDIT-20261203-001")["status"] == "progressive_published"
+    assert events == ["lock", "prepare", "publish", "unlock"]

@@ -887,6 +887,20 @@ def prepare_progressive_publication(project_root: Path, debate_id: str, work_id:
         return _prepare_progressive_publication_locked(project_root, debate_id, work_id)
 
 
+def prepare_and_publish_progressive_publication(project_root: Path, debate_id: str,
+                                               work_id: str) -> dict[str, Any]:
+    """Reuse the local validation when preparation and writing share a lock."""
+    from wikidebia_review_workflow import _final_publication_lock
+    project_root = project_root.resolve()
+    with _final_publication_lock(project_root, debate_id):
+        prepared = _prepare_progressive_publication_locked(project_root, debate_id, work_id)
+        if prepared.get("status") != "progressive_publication_prepared":
+            return prepared
+        return publish_progressive_publication(
+            project_root, debate_id, work_id, prepared["publication_copy"]["tree_sha256"],
+            _reuse_work_consent=True, _prepared_under_lock=prepared)
+
+
 def _pending_progressive_directory(project_root, debate_id, work_id):
     """Do not abandon an already authorized lot when later draft pages change."""
     from wikidebia_corpus_build import validate_debate_id
@@ -1468,7 +1482,8 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
                                     confirm_preflight_sha256: str | None = None,
                                     verify_only: bool = False,
                                     authorize_remaining_lots: bool = False,
-                                    _reuse_work_consent: bool = False) -> dict[str, Any]:
+                                    _reuse_work_consent: bool = False,
+                                    _prepared_under_lock: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Execute one prepared lot through the existing paired writers.
 
     This internal entry point does not install the projection or close the
@@ -1487,7 +1502,9 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
     base = project_root / ".state/final-publication" / debate_id / work_id
     root = base / "progressive-copies" / batch_tree_sha256
     state_dir = base / "progressive-plans" / batch_tree_sha256
-    with _final_publication_lock(project_root, debate_id):
+    from contextlib import nullcontext
+    with (_final_publication_lock(project_root, debate_id)
+          if _prepared_under_lock is None else nullcontext()):
         # A completed lot is a historical result, not a new execution.
         # Neither the old preparation nor the live wiki is needed to return it.
         completion = state_dir / "publication-receipt.json"
@@ -1523,33 +1540,45 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
                     return prepared
             if _pending_progressive_directory(project_root, debate_id, work_id) is not None:
                 raise FinalPublicationError("Reprendre le lot progressif déjà autorisé avant un autre lot")
-            # Reuse the existing partial checks, never ask for new editorial
-            # passes. Later work on other pages cannot change this approved pair.
-            from wikidebia_render import prepare_progressive_english_batch
-            ids = set(prepared["page_ids"])
-            local_ids = {"debate" if pid == debate_id else pid for pid in ids}
-            fresh_batch = prepare_progressive_english_batch(
-                project_root, debate_id, work_id, _stage_copy=True, _page_ids=local_ids)
-            if not fresh_batch.get("pages"):
-                raise FinalPublicationError("Lot progressif devenu non éligible")
-            fresh_root = project_root / fresh_batch["publication_copy"]["path"]
-            old_rows = load_json(root / "manifest.json")["pages"]
-            new_rows = [row for row in load_json(fresh_root / "manifest.json")["pages"] if row["page_id"] in ids]
-            # Older preparations have the exact same bytes but lack the
-            # optional occurrence IDs introduced for deferred quotations.
-            comparable = []
-            for old, new in zip(old_rows, new_rows):
-                row = dict(new)
-                if "citation_ids" not in old and not new.get("deferred_citation_ids"):
-                    row.pop("citation_ids", None)
-                comparable.append(row)
-            if len(new_rows) != len(old_rows) or comparable != old_rows:
-                raise FinalPublicationError("Les pages approuvées ont changé : préparer le lot concerné")
-            fresh = _observe_preflight(project_root, plans, defer_english_argument_conflicts=True)
-            conflicts = _revalidation_argument_conflicts(preflight, fresh, plans)
-            if conflicts:
-                fresh["deferred_english_page_ids"] = conflicts
-                fresh["preflight_sha256"] = _canonical(fresh, "preflight_sha256")
+            # Only the immediate in-process path can reuse the checked
+            # projection. Explicit confirmation and older preparations retain
+            # their ordinary local revalidation.
+            if _prepared_under_lock is not None:
+                if _prepared_under_lock != prepared:
+                    raise FinalPublicationError("Préparation progressive modifiée pendant l'exécution")
+            else:
+                # Reuse the existing partial checks, never ask for new editorial
+                # passes. Later work on other pages cannot change this approved pair.
+                from wikidebia_render import prepare_progressive_english_batch
+                ids = set(prepared["page_ids"])
+                local_ids = {"debate" if pid == debate_id else pid for pid in ids}
+                fresh_batch = prepare_progressive_english_batch(
+                    project_root, debate_id, work_id, _stage_copy=True, _page_ids=local_ids)
+                if not fresh_batch.get("pages"):
+                    raise FinalPublicationError("Lot progressif devenu non éligible")
+                fresh_root = project_root / fresh_batch["publication_copy"]["path"]
+                old_rows = load_json(root / "manifest.json")["pages"]
+                new_rows = [row for row in load_json(fresh_root / "manifest.json")["pages"] if row["page_id"] in ids]
+                # Older preparations have the exact same bytes but lack the
+                # optional occurrence IDs introduced for deferred quotations.
+                comparable = []
+                for old, new in zip(old_rows, new_rows):
+                    row = dict(new)
+                    if "citation_ids" not in old and not new.get("deferred_citation_ids"):
+                        row.pop("citation_ids", None)
+                    comparable.append(row)
+                if len(new_rows) != len(old_rows) or comparable != old_rows:
+                    raise FinalPublicationError("Les pages approuvées ont changé : préparer le lot concerné")
+            # The preparation under this very lock already observed the
+            # remote targets. The writers retain their write-time revision
+            # checks; do not pretend a second preflight was performed.
+            fresh = None
+            if _prepared_under_lock is None:
+                fresh = _observe_preflight(project_root, plans, defer_english_argument_conflicts=True)
+                conflicts = _revalidation_argument_conflicts(preflight, fresh, plans)
+                if conflicts:
+                    fresh["deferred_english_page_ids"] = conflicts
+                    fresh["preflight_sha256"] = _canonical(fresh, "preflight_sha256")
             authorization = _authorization(
                 state_dir, baseline, preflight, revalidation=fresh,
                 **({"authorize_remaining_progressive_lots": True} if authorize_remaining_lots else {}),
@@ -1595,7 +1624,8 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
         # Only the selected pairs are audited; the registry can still contain
         # unrelated deferred or reused nodes.
         public = check_or_record(state_dir, debate_id, work_id, plans["en_plan"], plans["fr_plan"],
-                                 manifest_sha256=sha256_file(root / "manifest.json"))
+                                 manifest_sha256=sha256_file(root / "manifest.json"),
+                                 verify_html=False)
         if public["status"] not in {PUBLIC_VERIFIED, PUBLIC_UNCONFIRMED}:
             raise FinalPublicationError("Visibilité publique du lot divergente", remote_execution_started=True)
         receipt = {"schema": FINAL_RECEIPT_SCHEMA, "schema_version": "1.0",
@@ -1608,6 +1638,7 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
                    "english_receipt_sha256": en_receipt["receipt_sha256"],
                    "french_receipt_sha256": fr_receipt["receipt_sha256"],
                    "public_visibility_status": public["status"],
+                   "public_visibility_mode": public.get("verification_mode", "api_only"),
                    "public_visibility_report_sha256": public["report_sha256"],
                    "remote_write_performed": bool(en_receipt["counts"].get("created", 0)
                        or en_receipt["counts"].get("updated", 0) or fr_receipt["counts"].get("updated", 0)

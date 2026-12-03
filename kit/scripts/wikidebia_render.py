@@ -1241,11 +1241,11 @@ def _progressive_french_validation_sources(project_root, debate_id, work_id, reg
     source = workspace / "content-reviewed-copy"
     fr_content = load_json(source / "data/fr_content_lock.json", "contenu français")
     fr_meta = load_json(source / "data/fr_page_metadata_lock.json", "métadonnées françaises")
-    from wikidebia_translation_source import POLICY, verify_frozen_source
+    from wikidebia_translation_source import POLICY
     if fr_content.get("source_preservation_policy") == POLICY:
-        # The independent validator reads the same verified import directly.
-        # Retain those exact bytes as the French input of the paired plan.
-        verify_frozen_source(source, fr_meta, fr_content)
+        # The progressive preview has just checked the locked source tree.
+        # The independent validator also checks the preservation receipt and
+        # source bytes. Do not reparse and compare every French import again.
         receipt = load_json(source / "data/source_preservation_receipt.json",
                             "reçu de préservation")
         imports = {("debate" if row["kind"] == "debate" else row["page_id"]): row

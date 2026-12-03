@@ -567,3 +567,17 @@ def test_final_publisher_refuses_concrete_public_error_or_unattested_writes(tmp_
     expected_status = visibility.PARTIAL if case == "missing_page" else visibility.UNCONFIRMED
     assert json.loads((state_dir / "public-visibility-report.json").read_text())["status"] == expected_status
     assert not (state_dir / "publication-receipt.json").exists()
+
+
+def test_api_only_visibility_checks_pairs_without_individual_html_requests():
+    client = AnonymousFake(hide_html={("en", "An actual argument")})
+    en, fr = _plans()
+    result = visibility.verify_public_visibility(
+        "demo", "EDIT-20261121-001", en, fr, client=client,
+        verify_html=False,
+    )
+    assert result["status"] == visibility.VERIFIED
+    assert result["verification_mode"] == "api_only"
+    assert result["english_pages_verified"] == result["french_links_verified"] == 2
+    assert len(client.calls) == 2
+    assert all(call[0] == "public_api" for call in client.calls)
