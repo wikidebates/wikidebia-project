@@ -1175,3 +1175,92 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
     assert common.full_tree_sha256(workspace) == before
     assert not (workspace / "translated-copy").exists()
     assert not (workspace / "release-copy").exists()
+
+    # Close the same Work using the real renderer, release builder, final
+    # planners and paired writers. Only the external wiki, its anonymous
+    # observer, and full-validator reports for this synthetic fixture are
+    # simulated. The earlier progressive validation uses the real validator.
+    monkeypatch.undo()
+    sealed = translation.finalize_review(project, "debat_test", work_id)
+    pending = convergence.refresh_scoped_receipt(project, "debat_test", work_id)
+    assert pending["pending_pages"] == [reserved]
+    for family, method in (("proposition_by_proposition", "Compare remaining propositions"),
+                           ("risk_marker_review", "Independent remaining risk review")):
+        converged = convergence.record_pass(
+            project, "debat_test", work_id, method_family=family, method=method,
+            reviewer="Synthetic reviewer",
+            note="The remaining page was compared with the locked French source.",
+            scoped_page_ids=[reserved])
+    assert converged["status"] == "converged"
+    translation.apply_review(project, "debat_test", work_id, sealed["review_sha256"])
+    from test_wikidebia_render import approve_fixture_placements
+    from test_wikidebia_release import writing_validator, release
+    import wikidebia_render as full_render
+    approve_fixture_placements(workspace)
+    monkeypatch.setattr(full_render, "_run_validator", writing_validator)
+    monkeypatch.setattr(release, "_run_validator", writing_validator)
+    rendered_full = full_render.render_workspace(
+        project, "debat_test", work_id, sealed["review_sha256"])
+    released = release.release_workspace(
+        project, "debat_test", work_id, rendered_full["rendered_copy_tree_sha256"])
+    assert released["status"] == "release_ready"
+    release_copy = workspace / "release-copy"
+
+    # The French checkpoint was already published in the fixture, including
+    # the argument deferred during both earlier English lots.
+    remaining_fr = next(row for row in initial_fr["pages"] if row["page_id"] == reserved)
+    adapter.pages[("fr", remaining_fr["canonical_title"])] = (
+        remaining_fr["revision_id"],
+        (checkpoint / "output/fr/arguments" / f"{reserved}.wiki").read_text(encoding="utf-8"))
+    final_manifest = common.load_json(release_copy / "manifest.json")
+    assert {row["page_id"] for row in final_manifest["pages"] if row["language"] == "en"} == logical | {reserved}
+    published_before = {
+        (row["language"], row["canonical_title"]): adapter.pages[(row["language"], row["canonical_title"])]
+        for row in final_manifest["pages"] if row["page_id"] in logical
+    }
+    checkpoint_receipt = common.load_json(state / "publication-receipt.json")
+    final_state = {**workflow_state, "phase": "release_ready", "status": "release_ready",
+                   "french_content_publication": checkpoint_receipt}
+    final_state.pop("pending_review", None)
+    orchestration._save_workflow(project, final_state)
+    monkeypatch.setattr(publication, "build_adapter", lambda *args: adapter)
+    validator_report = {"validator_version": publication.VALIDATOR_VERSION,
+                        "result": "passed", "summary": {"errors": 0, "warnings": 0}}
+    monkeypatch.setattr(publication.RemoteUpdatePlanner, "_validate_new_corpus", lambda self: validator_report)
+    monkeypatch.setattr(publication.GenericPublisher, "_validate_structural_scopes", lambda self: validator_report)
+
+    def simulated_public_report(directory, debate_id, work_id, en_plan, fr_plan, **kwargs):
+        n = len(en_plan["actions"])
+        report = {"status": publication.PUBLIC_VERIFIED, "public_debate_url": "https://example.invalid/debate",
+                  "english_pages_checked": n, "english_pages_verified": n,
+                  "french_links_checked": n, "french_links_verified": n}
+        report["report_sha256"] = publication._canonical(report, "report_sha256")
+        common.write_json(directory / "public-visibility-report.json", report)
+        return report
+
+    monkeypatch.setattr(publication, "check_or_record", simulated_public_report)
+    writes_before = adapter.write_count
+    final = publication.prepare_final_release(project, "debat_test", work_id, release_copy)
+    assert final["status"] == "publication_prepared"
+    final_dir = directory.parent.parent
+    assert not (final_dir / "authorization.json").exists()
+    final_baseline = common.load_json(final_dir / "baseline.json")
+    assert final_baseline["en"]["mode"] == "progressively_published_by_this_work"
+    assert set(final_baseline["en"]["progressive_page_ids"]) == logical
+    final_en = common.load_json(final_dir / "english-publication-plan.json")
+    final_fr = common.load_json(final_dir / "french-update-plan.json")
+    assert {row["page_id"] for row in final_en["actions"] if row["operation"] == "skip"} == logical
+    assert [row["page_id"] for row in final_en["actions"] if row["operation"] == "create"] == [reserved]
+    assert [row["page_id"] for row in final_fr["operations"]["update"]] == [reserved]
+    with pytest.raises(publication.FinalPublicationError):
+        publication.publish_final_release(project, "debat_test", work_id, release_copy)
+    assert adapter.write_count == writes_before
+    closed = publication.publish_final_release(
+        project, "debat_test", work_id, release_copy,
+        confirm_preflight_sha256=final["preflight_sha256"])
+    assert closed["status"] == "published"
+    assert adapter.write_count == writes_before + 2
+    assert all(adapter.pages[key] == row for key, row in published_before.items())
+    assert common.full_tree_sha256(project / "corpus/debat_test") == released["release_copy_tree_sha256"]
+    assert publication.publish_final_release(project, "debat_test", work_id, release_copy) == closed
+    assert adapter.write_count == writes_before + 2
