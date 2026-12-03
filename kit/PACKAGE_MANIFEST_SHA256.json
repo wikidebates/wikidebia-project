@@ -5,7 +5,7 @@
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
   "declared_file_count": 584,
-  "declared_test_count": 2477,
+  "declared_test_count": 2479,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -428,8 +428,8 @@
     },
     {
       "path": "GUIDE_TRANSLATION_REVIEW.md",
-      "size_bytes": 38526,
-      "sha256": "1a689c42ce0b7a5aa0d44b77cd4bfd31e1d730f909f7308460178be6cad4384c"
+      "size_bytes": 39275,
+      "sha256": "706edf109bb0d9e108bed5928d9e12e739450a04cc69ac912198b56ed5f36174"
     },
     {
       "path": "GUIDE_TRANSLATION_SOURCE_PRESERVATION.md",
@@ -1183,8 +1183,8 @@
     },
     {
       "path": "TEST_REPORT.txt",
-      "size_bytes": 16641,
-      "sha256": "17372fc983d99f3372866126c2f8d7cc75114af2cf843b121552e0bffadcd727"
+      "size_bytes": 16817,
+      "sha256": "7440c80f050aa7da74fc0906b300d65bb5593416517dc4034bb3ccddb225d185"
     },
     {
       "path": "VERSIONS.json",
@@ -2118,8 +2118,8 @@
     },
     {
       "path": "scripts/wikidebia_translation_review.py",
-      "size_bytes": 247709,
-      "sha256": "430580afe987112fa937707c97880224c1cfb454263afe72a163d4cd0b893232"
+      "size_bytes": 250743,
+      "sha256": "6f3827ccebdee8a7eb05364e587b00141815d930c11431791a7d977404840aee"
     },
     {
       "path": "scripts/wikidebia_translation_source.py",
@@ -2548,8 +2548,8 @@
     },
     {
       "path": "tests/test_wikidebia_access_preflight.py",
-      "size_bytes": 12132,
-      "sha256": "d26165d27130ca6f6d2f0b8eb3d96d35597432a35406127997e95cb1734b1a3d"
+      "size_bytes": 12135,
+      "sha256": "a418391e1798a016893708fd05ccc4f9da4f341130eebd33200378d31654502a"
     },
     {
       "path": "tests/test_wikidebia_approved_preflight.py",
@@ -2873,8 +2873,8 @@
     },
     {
       "path": "tests/test_wikidebia_translation_review.py",
-      "size_bytes": 108455,
-      "sha256": "58fea29db7c8a6d1c728fadf16887d6bd87a67bff74cf1a7eccc88a564d17076"
+      "size_bytes": 111251,
+      "sha256": "3586aea17842678a2e0471c1faa78b60325db38d1cc7eb6435c708b42e40f5fa"
     },
     {
       "path": "tests/test_wikidebia_translation_worklist.py",

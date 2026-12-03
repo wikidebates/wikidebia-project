@@ -294,3 +294,7 @@ Le premier contrôle public vérifie toujours le wikitexte et son empreinte SHA-
 ### Dépendances locales de la projection progressive
 
 Un équivalent lexical incomplet ou ambigu n'écarte que les pages qui utilisent ce concept. Un libellé contextuel incomplet ou divergent n'écarte que sa page mère, identifiée dans la source française. Les entrées inconnues restent signalées pour la clôture globale ; les autres pages conservent leur projection locale. Le registre complet doit toujours être cohérent lors du scellement global. Ne pas modifier artificiellement les entrées en attente pour avancer sur les pages indépendantes.
+
+### Citations différées — diagnostic préparatoire
+
+Le diagnostic local peut identifier les arguments dont la revue est complète à l'exception de citations encore `pending`. Les occurrences, les sources et les traductions en attente restent dans le brouillon. Une projection séparée dans le diagnostic existant conserve les valeurs validées sans ces citations, sans les déclarer publiables. Un défaut indépendant, une source modifiée ou des passages éditoriaux entourant les citations empêchent cette qualification. Ce premier développement ne modifie pas encore les opérations de publication : l'ajout ultérieur de la citation à une page créée par le même Work doit être raccordé au moteur de publication avant activation.

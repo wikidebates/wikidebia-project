@@ -1800,6 +1800,7 @@ def test_finalization_does_not_require_separate_unit_or_global_attestations(tmp_
 
 
 def test_pending_citation_has_local_candidate_without_changing_original_draft(tmp_path):
+    import copy
     project, workspace, work_id = make_french_locked(tmp_path)
     prepare_fixture_translation(project, "debat_test", work_id)
     complete_translation_review(workspace)

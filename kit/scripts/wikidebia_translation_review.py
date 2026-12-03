@@ -3152,7 +3152,7 @@ def _write_partial_semantic_review(workspace, review, source, metadata_lock, con
     path.unlink(missing_ok=True)
     blocked_ids = {row["page_id"] for row in blocked}
     ready = [copy.deepcopy(row) for row in final_arguments if row["id"] not in blocked_ids]
-    if not ready and final_debate is None and not deferred_candidates:
+    if not ready and not deferred_candidates:
         return
     debate = copy.deepcopy(final_debate)
     # Labels were already checked once, against the source, by the finalizer.
