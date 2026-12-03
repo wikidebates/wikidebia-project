@@ -76,10 +76,15 @@ def test_independent_validator_requires_real_french_lock_for_inherited_repetitio
     idx = {"schema":q.SCHEMA, "algorithm":q.ALGORITHM,
            "unicode_version":unicodedata.unidata_version, "language":"en", "status":q.COMPLETE,
            "started_utc":now.isoformat(), "finished_utc":now.isoformat(),
-           "template_titles":[q.ROOTS["en"]], "pages_enumerated":0, "pages":[], "issues":{}}
+           "template_titles":[q.ROOTS["en"]], "pages_enumerated":1, "issues":{},
+           "pages":[{"page_id":1,"title":args[0]["canonical_title"],"revision":21,
+                     "argument_template_present":True,"invalid_occurrences":0,
+                     "quotes":[{"ordinal":1,**q.public_fingerprints(("Repeated text.",))}]}]}
     audit = q.final_audit(args, idx, q.digest(idx), hashlib.sha256(raw).hexdigest(),
                           now=now, source_lock_raw=raw)
     assert audit["inherited_local_exact"] and audit["status"] == "clear_exact_literal_scope"
+    assert audit["same_pinned_page_matches_excluded"] == 1
+    assert audit["inherited_public_exact"][0]["citation_id"] == "A0002-C001"
     write(q.INDEX_PATH,idx)
     def validate(audit):
         write("data/en_translation_lock.json", {"citation_translation_policy":

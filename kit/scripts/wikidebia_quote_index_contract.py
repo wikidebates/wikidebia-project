@@ -299,7 +299,7 @@ def _ref(row):
 
 
 def final_audit(arguments, index, expected_sha, source_lock_sha, *, now=None, resume_pages=None,
-                require_fresh=True, source_lock_raw=None):
+                require_fresh=True, source_lock_raw=None, _legacy_pinned_only=False):
     """Audit ALL selected EN quotes, not just retrieved published passages.
 
     Exact literal collisions block new selections except repetitions already
@@ -316,6 +316,13 @@ def final_audit(arguments, index, expected_sha, source_lock_sha, *, now=None, re
     # Resume exclusions are derived ONLY by the read-only publication gate.
     # They are deliberately not part of the historic semantic audit schema.
     # An exact page/revision can only exempt its own local argument.
+    # A duplicate is a repetition on a DIFFERENT wiki page. In the normal
+    # audit, the canonical destination title identifies the page; a later
+    # revision of that page is not a second page. Ownership and revision
+    # conflicts are checked by the existing publication planner instead.
+    # The explicit resume-proof path and historical replay retain their
+    # original contract without creating a new receipt or schema.
+    same_title_identity = resume_pages is None and not _legacy_pinned_only
     resume = {}
     if resume_pages is not None:
         expected = {r["page_id"]:r["title"] for r in scope}
@@ -381,7 +388,9 @@ def final_audit(arguments, index, expected_sha, source_lock_sha, *, now=None, re
     for sibling in scope:
         pid = sibling["page_id"]
         proof = resume.get(pid) if resume_pages is not None else None
-        if proof is not None:
+        if same_title_identity:
+            key = (sibling["title"], None)
+        elif proof is not None:
             key = (_title(proof["wiki_title"]), proof["wiki_revision"])
         elif resume_pages is None and sibling["own_revision"] is not None:
             key = (sibling["title"], sibling["own_revision"])
@@ -390,6 +399,8 @@ def final_audit(arguments, index, expected_sha, source_lock_sha, *, now=None, re
         known_destinations.setdefault(key, []).append(sibling)
     for row in scope:
         def own(p):
+            if same_title_identity:
+                return row["title"] == _title(p["wiki_title"])
             if resume_pages is not None:
                 proof=resume.get(row["page_id"])
                 return proof is not None and all(
@@ -405,7 +416,8 @@ def final_audit(arguments, index, expected_sha, source_lock_sha, *, now=None, re
             if out is public_exact and row["citation_id"] in source_literals:
                 kept, inherited = [], []
                 for p in hits:
-                    siblings = known_destinations.get((_title(p["wiki_title"]), p["wiki_revision"]), [])
+                    siblings = known_destinations.get((_title(p["wiki_title"]),
+                        None if same_title_identity else p["wiki_revision"]), [])
                     candidates = [s for s in siblings
                                   if s["page_id"] != row["page_id"]
                                   and s["literal_sha256"] == row["literal_sha256"]
@@ -461,6 +473,12 @@ def verify_final_audit(audit, arguments, index, source_lock_sha, *, fresh=False,
     # An explicitly requested current audit retains the strict age limit.
     derived = final_audit(arguments,index,audit["index_sha256"],source_lock_sha,
                           now=checked,require_fresh=False,source_lock_raw=source_lock_raw)
+    if derived != audit:
+        # An archived report may have used the former revision-pinned
+        # duplicate rule. Accept only its exact independent reconstruction.
+        derived = final_audit(arguments,index,audit["index_sha256"],source_lock_sha,
+                              now=checked,require_fresh=False,source_lock_raw=source_lock_raw,
+                              _legacy_pinned_only=True)
     if derived != audit:
         raise QuoteIndexError("final_quote_audit_mismatch")
     if derived["status"] != "clear_exact_literal_scope":

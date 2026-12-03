@@ -57,22 +57,34 @@ def test_exact_local_collision_includes_ai_only_and_omission_boundaries():
     assert not run([a,b],snapshot())["local_word_variants"]
 
 
-def test_pinned_update_only_excludes_its_exact_page_revision():
+def test_same_title_is_not_another_page_and_legacy_audit_remains_readable():
     a=arg("A0001","Same passage")
     idx=snapshot([(1,a["canonical_title"],17,"Same passage")])
-    assert run([a],idx)["public_exact"]
+    audit=run([a],idx)
+    assert audit["same_pinned_page_matches_excluded"]==1
+    assert not audit["public_exact"]
+    assert q.verify_final_audit(audit,[a],idx,LOCK,now=NOW)==audit
+    idx["pages"][0]["revision"]=18
+    assert not run([a],idx)["public_exact"]
+    # A second page, even in the same debate, remains a real duplicate.
+    idx=snapshot([(1,a["canonical_title"],18,"Same passage"),
+                  (2,"Unrelated argument",19,"Same passage")])
+    assert [m["wiki_page_id"] for m in run([a],idx)["public_exact"][0]["matches"]]==[2]
+    # Historical clear audits with their original variant findings still replay.
+    old_index=snapshot([(1,a["canonical_title"],17,"SAME PASSAGE")])
+    old=q.final_audit([a],old_index,q.digest(old_index),LOCK,now=NOW,_legacy_pinned_only=True)
+    assert old["public_word_variants"] and not old["public_exact"]
+    assert q.verify_final_audit(old,[a],old_index,LOCK,now=NOW)==old
+    # The old exact pinned behavior is retained for explicit resume proofs.
+    old_index=snapshot([(1,a["canonical_title"],17,"Same passage")])
+    assert q.final_audit([a],old_index,q.digest(old_index),LOCK,now=NOW,
+                         _legacy_pinned_only=True)["public_exact"]
     a["existing_english_update"]={"page_id":a["id"],"title":a["canonical_title"],
         "owner_approved":True,"allow_proposed_change":True,"decision":"explicit_user_request",
         "language":"en","observed_revision_id":17,"observed_sha256":"b"*64,
         "authorization_receipt_sha256":"c"*64}
-    assert run([a],idx)["same_pinned_page_matches_excluded"]==1
-    assert not run([a],idx)["public_exact"]
-    idx["pages"][0]["revision"]=18
-    assert run([a],idx)["public_exact"]
-    a["existing_english_update"]["owner_approved"]=False
-    idx["pages"][0]["revision"]=17
-    assert run([a],idx)["public_exact"]
-
+    assert not q.final_audit([a],old_index,q.digest(old_index),LOCK,now=NOW,
+                             _legacy_pinned_only=True)["public_exact"]
 
 def test_stale_or_incomplete_index_and_modified_lock_rejected():
     a=arg("A0001","New quote")
@@ -266,13 +278,14 @@ def test_prior_authorization_reproduces_exact_scope_without_self_duplicate_refre
         {k:v for k,v in bad["quote_duplicate_preflight"].items() if k!="audit_sha256"})
     with pytest.raises(q.QuoteIndexError,match="audit_mismatch"):
         authorized_package_audit(no_workspace,root,bad,now=later)
-    refreshed=snapshot()
+    refreshed=snapshot([(1,args[0]["canonical_title"],21,"A quote.")])
     refreshed.update(started_utc=(later-timedelta(minutes=3)).isoformat(),
                      finished_utc=(later-timedelta(minutes=1)).isoformat())
     p=tmp_path/"fresh.json"
     p.write_text(json.dumps(refreshed))
     select_refresh(workspace,p,q.digest(refreshed),now=later)
     new=verify_current(workspace,audit,args,original,lock,now=later)
+    assert new["same_pinned_page_matches_excluded"] == 1 and not new["public_exact"]
     auth={"authorized_at":(later+timedelta(seconds=1)).isoformat(),
           "quote_duplicate_preflight":new}
     assert authorized_package_audit(workspace,root,auth,now=later+timedelta(days=1))==new
@@ -380,6 +393,10 @@ def test_historical_repetitions_only_with_bound_french_occurrences(case):
             if case == "resumed_sibling":
                 assert audit["same_pinned_page_matches_excluded"] == 1
                 assert audit["inherited_public_exact"][0]["citation_id"] == "A0002-C001"
+                ordinary = q.final_audit(args, idx, q.digest(idx), lock, now=NOW, source_lock_raw=raw)
+                assert ordinary["status"] == "clear_exact_literal_scope"
+                assert ordinary["inherited_public_exact"][0]["citation_id"] == "A0002-C001"
+                assert q.verify_final_audit(ordinary,args,idx,lock,now=NOW,source_lock_raw=raw)==ordinary
             else:
                 assert q.verify_final_audit(audit,args,idx,lock,now=NOW,source_lock_raw=raw) == audit
                 with pytest.raises(q.QuoteIndexError, match="audit_mismatch"):

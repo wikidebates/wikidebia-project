@@ -1158,13 +1158,13 @@
     },
     {
       "path": "normative_reference/01_normes/WIKIDEBIA_NORME_ACTIVE.md",
-      "size_bytes": 136124,
-      "sha256": "0e4516b45143fc327aa0971df628227fecdca9f9eabbf6b72712f5b074ed4c73"
+      "size_bytes": 136448,
+      "sha256": "c54ba74a97a81aa00fa41175de118a241d5befc893b71a9b511848788aef335d"
     },
     {
       "path": "normative_reference/01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
-      "size_bytes": 136700,
-      "sha256": "20dac9273da1dea77a60e354c71e8ea424c6bc3e3dc5f8baf7b723034abc8d39"
+      "size_bytes": 137024,
+      "sha256": "1f512bdaf678a801f686f6b5f99f3ea97e3bf61fe2c0adafe091c64b72d3fff4"
     },
     {
       "path": "normative_reference/01_normes/cahier_des_charges_consolide_wikidebia.md",
@@ -1708,8 +1708,8 @@
     },
     {
       "path": "normative_reference/01_normes/requirements_catalog_wikidebia.json",
-      "size_bytes": 334093,
-      "sha256": "7a8d77653002a2fc056b2a9572aee3f5bfbd8e9ff1c9b3608a5676d45b39451c"
+      "size_bytes": 334307,
+      "sha256": "ba56f94a0de4b5b781c154be3c6cb592d8cedc6db2cdc66475cc9145f920826f"
     },
     {
       "path": "normative_reference/01_normes/schema_graphe_registre_wikidebia.md",
