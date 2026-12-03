@@ -1938,8 +1938,8 @@
     },
     {
       "path": "src/wikidebia_validator/schemas/debate_package.schema.json",
-      "size_bytes": 24898,
-      "sha256": "b69b4649f3b9303f3e57b295bc9079620e8a305958b3f4493f3c84edf8ad9a8c"
+      "size_bytes": 24770,
+      "sha256": "fa4dd68197ed3d806b32f03542b1bd6e23b2fefbb73bbed3b339fd9b837c8946"
     },
     {
       "path": "src/wikidebia_validator/schemas/documentary_resource_registry.schema.json",
@@ -2198,8 +2198,8 @@
     },
     {
       "path": "tests/test_editorial_orchestration_schemas_1273.py",
-      "size_bytes": 7753,
-      "sha256": "71581f3e5f6aaab250657b90fb3bacbd436385b552b2f41cd9edbf8b37028696"
+      "size_bytes": 8593,
+      "sha256": "eb257ac18ddf1c0b62d5d290443eee3489aa39381d4c19346fdc49a350eb0528"
     },
     {
       "path": "tests/test_files_batches_workflow.py",
