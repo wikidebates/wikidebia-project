@@ -3,6 +3,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
@@ -404,3 +406,87 @@ def test_early_semantic_workflow_merges_localized_failures_and_original_blockers
     receipt = common.load_json(workspace / wf.SEMANTIC_RECEIPT_PATH)
     assert receipt["status"] != "converged"
     assert receipt["passes"][1]["failed_page_ids"] == [semantic_failure]
+
+
+@pytest.mark.parametrize("semantic_error", [False, True])
+def test_missing_public_index_does_not_delay_semantic_passes(tmp_path, monkeypatch, semantic_error):
+    import zipfile
+    import wikidebia_review_workflow as wf
+    import wikidebia_published_quote_contract as contract
+    from test_wikidebia_translation_review import common, stage_fixture_quote_index
+    from test_editorial_orchestration_2160 import returned_semantic_zip
+
+    project, workspace, work_id = make_french_locked(tmp_path)
+    prepare_fixture_translation(project, "debat_test", work_id)
+    complete_translation_review(workspace, stage_quote_index=False)
+    monkeypatch.setattr(contract, "ACTIVE", True)
+    path = workspace / wf.EN_REVIEW_PATH
+    draft = common.load_json(path)
+    assert any(row["translation"]["citations"] for row in draft["arguments"])
+    target = draft["arguments"][0]["id"]
+    state = {
+        "schema": wf.WORKFLOW_SCHEMA, "schema_version": "1.0",
+        "normative_revision": wf.NORM_VERSION, "validator_version": wf.VALIDATOR_VERSION,
+        "kit_version": wf.KIT_VERSION, "debate_id": "debat_test", "debate_title": "Test debate",
+        "short_code": "TEST", "phase": "en_translation_review", "status": "running",
+        "work_id": work_id, "pending_review": None,
+        "french_graph_publication": {"status": "no_changes"},
+        "french_content_publication": {"status": "no_changes"},
+        "created_at": "2026-08-11T12:00:00+02:00", "updated_at": "2026-08-11T12:00:00+02:00",
+    }
+    ensure_index = wf._ensure_active_quote_index
+    monkeypatch.setattr(wf, "_ensure_active_quote_index",
+                        lambda *args: pytest.fail("No network acquisition during semantic review"))
+    wf._finalize_english_return(project, state, workspace)
+    assert state["partial_semantic_pending"] is True
+    assert "missing_public_quote_index" in state["quote_index_blocker"]
+    assert state["phase"] == "semantic_convergence_1"
+    partial = translation.load_partial_semantic_review(project, "debat_test", work_id)
+    assert set(translation.semantic_page_hashes(partial)) == {"debate", *[row["id"] for row in draft["arguments"]]}
+    wf._save_workflow(project, state)
+    state = wf._mechanical_advance(project, state)
+    for number, family, method in ((1, "proposition_by_proposition", "Compare all propositions"),
+                                   (2, "risk_marker_review", "Independent review of risks")):
+        assert state["pending_review"]["review_type"] == f"semantic_convergence_{number}"
+        outgoing = project / state["pending_review"]["package_path"]
+        with zipfile.ZipFile(outgoing) as archive:
+            scope = json.loads(archive.read("context/" + wf.SEMANTIC_SCOPE_PATH))
+            assert set(scope["page_ids"]) == set(translation.semantic_page_hashes(partial))
+        returned = tmp_path / f"index-wait-pass-{number}.zip"
+        findings = [{"page_id": target, "field": "summary", "issue": "Local semantic finding"}] if semantic_error else []
+        returned_semantic_zip(outgoing, returned, family=family, method=method,
+                              errors=int(semantic_error), findings=findings)
+        state = wf.import_review(project, "debat_test", returned)
+        if semantic_error:
+            assert state["pending_review"]["review_type"] == "en_translation_correction"
+            assert "quote_index_blocker" not in state
+            assert "partial_semantic_pending" not in state
+            report = common.load_json(workspace / wf.PAGE_PREFLIGHT_REPORT)
+            assert {row["page_id"] for row in report["blocked"]} == {target}
+            assert common.load_json(path) == draft
+            assert not (workspace / "translated-copy").exists()
+            return
+    assert state["phase"] == "en_translation_finalize"
+    assert state["status"] == "quote_index_required"
+    assert state["pending_review"] is None
+    assert "partial_semantic_pending" not in state
+    assert common.load_json(path) == draft
+    receipt = common.load_json(workspace / wf.SEMANTIC_RECEIPT_PATH)
+    assert receipt["status"] == "in_progress"
+    assert len(receipt["passes"]) == 2
+    assert not (workspace / "translated-copy").exists()
+
+    wf._finalize_english_return(project, state, workspace)
+    assert state["phase"] == "en_translation_finalize"
+    assert common.load_json(workspace / wf.SEMANTIC_RECEIPT_PATH) == receipt
+
+    stage_fixture_quote_index(workspace)
+    monkeypatch.setattr(wf, "_ensure_active_quote_index", ensure_index)
+    wf._finalize_english_return(project, state, workspace, acquire_index=True)
+    assert state["phase"] == "apply_render_release"
+    assert "quote_index_blocker" not in state
+    final = common.load_json(path)
+    assert final["status"] == "approved"
+    final_receipt = common.load_json(workspace / wf.SEMANTIC_RECEIPT_PATH)
+    assert final_receipt["passes"] == receipt["passes"]
+    translation.verify_semantic_convergence_receipt(final_receipt, final)
