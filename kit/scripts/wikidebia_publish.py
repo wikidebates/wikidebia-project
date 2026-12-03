@@ -1202,6 +1202,10 @@ class GenericPublisher:
         return title
 
     def _summary_for_page(self, language: str, page_id: str, page_type: str) -> str:
+        completion = (self.operation.get("approved_existing_updates") or {}).get(page_id) or {}
+        if language == "en" and completion.get("decision") == "same_work_deferred_quote_completion":
+            count = len(completion["added_citation_ids"])
+            return "Addition of deferred quotation" if count == 1 else f"Addition of {count} deferred quotations"
         # A translated English page receives a page-specific cross-wiki source link.
         # The source title comes from the locked French page manifest with the same
         # logical page id; it is never inferred from the English title.
