@@ -1407,6 +1407,17 @@ def _validate_citations_against_locks(ctx: PackageContext, tmpl: Template, rel: 
         ctx.report.error('WDV-MWK-021', 'Le verrou de contenu ne couvre pas cette page Argument', path=rel, details={'page_id': page_id, 'lock': lock_path})
         return
     expected_rows = argument.get('citations') or []
+    if lang == 'en' and argument.get('deferred_citation_ids'):
+        from .editorial import verify_deferred_quote_population
+        french_lock = ctx.load_json('data/fr_content_lock.json', required=True) or {}
+        source_argument = next((row for row in french_lock.get('arguments') or []
+                                if row.get('id') == page_id), None)
+        try:
+            if source_argument is None or getattr(ctx, "_progressive_french_templates", None) is None:
+                raise ValueError("Citation différée hors projection de publication progressive")
+            verify_deferred_quote_population(argument, source_argument)
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            ctx.report.error('WDV-MWK-021', str(exc), path=rel)
     source_collections = {}
     if lang == 'en' and ctx.exists('data/source_preservation_receipt.json'):
         french = ctx.load_json('data/fr_content_lock.json') or {}

@@ -251,6 +251,8 @@ def semantic_content_payload(review: Mapping[str, Any]) -> dict[str, Any]:
         if french.get("citations") or arg.get("citations"):
             item["fr_citations"] = copy.deepcopy(french.get("citations") or [])
             item["en_citations"] = copy.deepcopy(arg.get("citations") or [])
+        if arg.get("deferred_citation_ids"):
+            item["deferred_citation_ids"] = copy.deepcopy(arg["deferred_citation_ids"])
         if arg.get("relation_labels"):
             item["relation_labels"] = copy.deepcopy(arg["relation_labels"])
         if arg.get("dedicated_debate"):
@@ -3201,6 +3203,30 @@ def load_partial_semantic_review(project_root, debate_id, work_id):
             or set(row["id"] for row in value["final_values"]["arguments"]) != set(report["locally_ready"])):
         raise TranslationReviewError("Projection sémantique de travail périmée ou divergente")
     semantic_scope_coverage(None, value, allow_partial=True)
+    return value
+
+
+def load_progressive_working_review(project_root, debate_id, work_id):
+    """Reuse the checked projection with pending quotations omitted.
+
+    This is only an in-memory page projection. It does not finalize the
+    translation or remove anything from the documentary working registers.
+    Existing English pages are excluded from this initial-publication path.
+    """
+    value = load_partial_semantic_review(project_root, debate_id, work_id)
+    candidates = [row for row in value.get("deferred_quote_candidates", [])
+                  if row.get("page_origin") == "new" and not row.get("existing_english_update")]
+    if not candidates:
+        return value
+    workspace, _ = _load_workspace(project_root, debate_id, work_id)
+    draft = load_json(workspace / "reviews/en/translation_review.json", "brouillon anglais")
+    selected = {row["id"] for row in candidates}
+    if selected & {row["id"] for row in value["final_values"]["arguments"]}:
+        raise TranslationReviewError("Projection de citations différées dupliquée")
+    value["final_values"]["arguments"].extend(copy.deepcopy(candidates))
+    value["arguments"].extend(copy.deepcopy([row for row in draft["arguments"] if row["id"] in selected]))
+    value["semantic_content_sha256"] = semantic_content_sha256(value)
+    value["review_sha256"] = translation_review_sha256(value)
     return value
 
 

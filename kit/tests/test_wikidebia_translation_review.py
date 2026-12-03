@@ -1828,6 +1828,11 @@ def test_pending_citation_has_local_candidate_without_changing_original_draft(tm
     assert cid not in [row["id"] for row in values["citations"]]
     assert target["id"] not in translation.semantic_page_hashes(partial)
     assert partial["publication_authorized"] is False
+    working = translation.load_progressive_working_review(project, "debat_test", work_id)
+    assert target["id"] in translation.semantic_page_hashes(working)
+    assert working["publication_authorized"] is False
+    payload = translation.semantic_page_payloads(working)[target["id"]]
+    assert payload["deferred_citation_ids"] == [cid]
     assert path.read_bytes() == before
     common.write_json(path, original)
     assert translation.finalize_review(project, "debat_test", work_id)["status"] == "en_translation_review_finalized"

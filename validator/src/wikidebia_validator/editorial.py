@@ -2101,6 +2101,8 @@ def _semantic_content_payload(review: dict[str, Any]) -> dict[str, Any]:
         if french.get("citations") or arg.get("citations"):
             item["fr_citations"] = copy.deepcopy(french.get("citations") or [])
             item["en_citations"] = copy.deepcopy(arg.get("citations") or [])
+        if arg.get("deferred_citation_ids"):
+            item["deferred_citation_ids"] = copy.deepcopy(arg["deferred_citation_ids"])
         if arg.get("relation_labels"):
             item["relation_labels"] = copy.deepcopy(arg["relation_labels"])
         if arg.get("dedicated_debate"):
@@ -2262,6 +2264,43 @@ def _semantic_known_failures(receipt, review, *, allow_partial=False):
     return set()
 
 
+def verify_deferred_quote_population(argument, french, draft=None):
+    """Check that the only absent occurrences are explicit pending quotations.
+
+    The same independent check can use the embedded reviewed French source
+    or the real locked source during rendering. It never approves a missing
+    or contradictory documentary proof as a quotation.
+    """
+    missing = argument.get("deferred_citation_ids")
+    if not missing:
+        return
+    if (not isinstance(missing, list) or any(not isinstance(cid, str) or not cid for cid in missing)
+            or len(missing) != len(set(missing))
+            or french.get("citation_passages") or argument.get("citation_passages")
+            or argument.get("page_origin") != "new" or argument.get("existing_english_update")):
+        raise ValueError("Périmètre des citations différées invalide")
+    source = french.get("citations") or []
+    source_ids = [row["id"] for row in source]
+    original = {row["id"]: row for row in source}
+    actual = argument.get("citations") or []
+    actual_ids = [row["id"] for row in actual]
+    omitted = set(missing)
+    if (len(source_ids) != len(original) or not omitted <= set(source_ids)
+            or missing != [cid for cid in source_ids if cid in omitted]
+            or actual_ids != [cid for cid in source_ids if cid not in omitted]
+            or any(row.get("source") != original[row["id"]] for row in actual)):
+        raise ValueError("Occurrences anglaises différées divergentes de la source française")
+    if draft is not None:
+        rows = draft.get("citations") or []
+        if (draft.get("status") != "approved"
+                or {row.get("id") for row in rows} != set(source_ids)
+                or len(rows) != len(source_ids)
+                or any(row.get("source") != original[row["id"]]
+                       or row.get("status") != ("pending" if row["id"] in omitted else "approved")
+                       for row in rows)):
+            raise ValueError("Occurrences différées non conformes au brouillon documentaire")
+
+
 def verify_partial_semantic_scope(receipt, review, page_ids):
     """Independently verify a locally reviewed batch and actual open findings.
 
@@ -2281,6 +2320,13 @@ def verify_partial_semantic_scope(receipt, review, page_ids):
     current = _semantic_page_hashes(review)
     if not set(page_ids) <= set(current) or set(page_ids) & failures:
         raise ValueError("Revue locale incomplète ou constat sémantique non corrigé pour le lot")
+    originals = {row["id"]: row["translation"] for row in review.get("arguments") or []}
+    for argument in (review.get("final_values") or {}).get("arguments") or []:
+        if argument["id"] in page_ids and argument.get("deferred_citation_ids"):
+            draft = originals.get(argument["id"])
+            if not isinstance(draft, dict):
+                raise ValueError("Brouillon de la citation différée absent")
+            verify_deferred_quote_population(argument, (draft.get("french") or {}).get("content") or {}, draft)
     return {pid: current[pid] for pid in page_ids}
 
 
