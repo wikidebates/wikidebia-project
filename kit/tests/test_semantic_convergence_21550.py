@@ -935,6 +935,53 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         writes = [event for event in adapter.events if event[0] == "write"]
         assert [event[1] for event in writes] == ["en"] * expected_count + ["fr"] * expected_count
         assert adapter.pages[("en", collision["canonical_title"])] == (99, "{{Argument|summary=Unrelated}}")
+
+        # A completed lot is not a request to check or publish its Arguments
+        # again. Keep Debate as a read-only anchor while the conflict remains.
+        deferred_again = publication.prepare_progressive_publication(project, "debat_test", work_id)
+        assert deferred_again["status"] == "no_progressive_publication_prepared"
+        assert set(deferred_again["already_published_page_ids"]) == set(narrowed["page_ids"])
+        assert [row["page_id"] for row in deferred_again["deferred_pages"]] == ["A0004"]
+        assert adapter.write_count == expected_count * 2
+
+        # Resolve the previously unrelated English collision, then publish
+        # only the newly available pair. Existing pages are neither rewritten
+        # nor remotely reread, apart from the canonical Debate anchor.
+        old_states = {lang: common.load_json(
+            project / f".state/published/debat_test/{lang}/latest.json")
+            for lang in ("fr", "en")}
+        adapter.pages.pop(("en", collision["canonical_title"]))
+        adapter.events.clear()
+        second = publication.prepare_progressive_publication(project, "debat_test", work_id)
+        assert second["status"] == "progressive_publication_prepared", second
+        assert set(second["page_ids"]) == {"debat_test", "A0004"}
+        assert set(second["already_published_page_ids"]) == set(narrowed["page_ids"])
+        second_dir = project / second["plan_directory"]
+        second_en = common.load_json(second_dir / "english-publication-plan.json")
+        assert [(row["page_id"], row["operation"]) for row in second_en["actions"]] == [
+            ("debat_test", "skip"), ("A0004", "create")]
+        second_fr = common.load_json(second_dir / "french-update-plan.json")
+        assert [row["page_id"] for row in second_fr["operations"]["update"]] == ["A0004"]
+        unchanged_titles = {row["canonical_title"] for row in manifest["pages"]
+                            if row["page_type"] == "argument" and row["page_id"] != "A0004"}
+        for event in adapter.events:
+            if event[0] == "read_pages":
+                assert not unchanged_titles.intersection(event[2])
+        second_receipt = publication.publish_progressive_publication(
+            project, "debat_test", work_id, second["publication_copy"]["tree_sha256"],
+            confirm_preflight_sha256=second["preflight_sha256"])
+        assert second_receipt["status"] == "progressive_published"
+        assert adapter.write_count == expected_count * 2 + 2
+        for lang in ("fr", "en"):
+            current = common.load_json(project / f".state/published/debat_test/{lang}/latest.json")
+            rows = {row["page_id"]: row for row in current["pages"]}
+            for row in old_states[lang]["pages"]:
+                assert rows[row["page_id"]] == row
+            assert "A0004" in rows
+        exhausted = publication.prepare_progressive_publication(project, "debat_test", work_id)
+        assert exhausted["status"] == "no_progressive_publication_prepared"
+        assert set(exhausted["already_published_page_ids"]) == logical
+        assert adapter.write_count == expected_count * 2 + 2
     assert common.full_tree_sha256(workspace) == before
     # A page may have converged semantically and still contain malformed
     # rendered wikicode. Corrupt the candidate only, not the working review.

@@ -873,6 +873,32 @@ def _pending_progressive_directory(project_root, debate_id, work_id):
     return pending[0] if pending else None
 
 
+def _completed_progressive_pairs(project_root, debate_id, work_id):
+    """Reuse completed same-Work transactions, not new remote observations.
+
+    The exact FR/EN manifest rows bind both source and reviewed render. No
+    remote reads, new receipts, or editorial decisions are produced here.
+    Different historical versions of a page are deliberately not deduplicated.
+    """
+    base = project_root / ".state/final-publication" / debate_id / work_id
+    pairs, ambiguous = {}, set()
+    for path in sorted((base / "progressive-plans").glob("*/publication-receipt.json")):
+        root = base / "progressive-copies" / path.parent.name
+        prepared, baseline, plans, preflight, authorization = _load_progressive_transaction(
+            project_root, root, path.parent)
+        if authorization is None or _progressive_completion(
+                path.parent, prepared, baseline, plans, preflight, authorization) is None:
+            raise FinalPublicationError("Lot progressif publié sans transaction complète")
+        by_id = {}
+        for row in load_json(root / "manifest.json")["pages"]:
+            by_id.setdefault(row["page_id"], {})[row["language"]] = row
+        for pid, pair in by_id.items():
+            if pid in pairs and pairs[pid] != pair:
+                ambiguous.add(pid)
+            pairs[pid] = pair
+    return {pid: pair for pid, pair in pairs.items() if pid not in ambiguous}
+
+
 def _prepare_progressive_publication_locked(project_root: Path, debate_id: str, work_id: str) -> dict[str, Any]:
     """Prepare existing bilingual plans for independently checked pages.
 
@@ -892,6 +918,26 @@ def _prepare_progressive_publication_locked(project_root: Path, debate_id: str, 
         return {**saved, "status": "progressive_publication_resume_required",
                 "remote_write_authorized": True}
     batch = prepare_progressive_english_batch(project_root, debate_id, work_id, _stage_copy=True)
+    completed = _completed_progressive_pairs(project_root, debate_id, work_id)
+    already = set()
+    if batch.get("pages"):
+        original = batch["publication_copy"]
+        original_root = project_root / original["path"]
+        candidate_pairs = {}
+        for row in load_json(original_root / "manifest.json")["pages"]:
+            candidate_pairs.setdefault(row["page_id"], {})[row["language"]] = row
+        already = {pid for pid, pair in candidate_pairs.items() if completed.get(pid) == pair}
+        # Keep the canonical Debate anchor in later plans (normally skip);
+        # omit all other exact, previously completed pairs.
+        remaining = [pid for pid in original["page_ids"] if pid not in already or pid == debate_id]
+        if not (set(remaining) - already):
+            return {"status": "no_progressive_publication_prepared", "debate_id": debate_id,
+                    "work_id": work_id, "page_ids": [], "deferred_pages": [],
+                    "already_published_page_ids": sorted(already),
+                    "remote_write_authorized": False, "remote_write_performed": False,
+                    "full_release": False}
+        if remaining != original["page_ids"]:
+            batch = restrict_progressive_publication_batch(project_root, batch, remaining)
     deferred = []
     while batch.get("pages"):
         info = batch["publication_copy"]
@@ -946,6 +992,7 @@ def _prepare_progressive_publication_locked(project_root: Path, debate_id: str, 
             prepared = {"schema": PREPARED_PUBLICATION_SCHEMA, "schema_version": "1.0",
                         "status": "progressive_publication_prepared", "debate_id": debate_id,
                         "work_id": work_id, "page_ids": ids, "deferred_pages": deferred,
+                        "already_published_page_ids": sorted(already),
                         "prepared_at": now_iso(), "baseline_sha256": baseline["baseline_sha256"],
                         "publication_copy": info, "plan_directory": _relative(state_dir, project_root),
                         "release_copy_tree_sha256": info["tree_sha256"],
@@ -959,11 +1006,12 @@ def _prepare_progressive_publication_locked(project_root: Path, debate_id: str, 
             return prepared
         deferred.extend({"page_id": pid, "reason": reason} for pid, reason in conflicts.items())
         remaining = [pid for pid in ids if pid not in conflicts]
-        if debate_id not in remaining:
+        if debate_id not in remaining or not (set(remaining) - already):
             break
         batch = restrict_progressive_publication_batch(project_root, batch, remaining)
     return {"status": "no_progressive_publication_prepared", "debate_id": debate_id,
             "work_id": work_id, "page_ids": [], "deferred_pages": deferred,
+            "already_published_page_ids": sorted(already),
             "remote_write_authorized": False, "remote_write_performed": False, "full_release": False}
 
 
