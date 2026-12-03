@@ -34,12 +34,12 @@ La publication anglaise requiert ensuite la confirmation explicite du propriéta
 La traduction est une adaptation idiomatique et documentaire, pas une substitution mot à mot. Elle est effectuée dans l'ordre suivant :
 
 1. **Lot Debate** : la page `Debate` complète constitue un lot autonome, avec son introduction, ses titres, ses sections, ses keywords, ses liens Wikipédia anglais et toute sa documentation anglaise.
-2. **Unités de revue Argument** : le kit calcule avant traduction un profil de densité depuis la source française immuable et recommande 10, 8, 6 ou 5 pages. Les facteurs observables sont consignés ; le score alloue l’effort de revue et n’évalue pas la qualité de l’argument. Une livraison Work peut agréger plusieurs unités closes ; ne pas fusionner leur revue.
+2. **Unités de travail Argument** : le kit estime le volume à partir du texte français, des citations, de la documentation et de la complexité. Un objectif indicatif de 8 000 mots pondérés sert à regrouper les pages sans plafond de nombre de pages. Les arguments simples peuvent être traités par dizaines ou centaines. Le score n’est pas une note de qualité ; les unités déjà préparées dans un Work sont conservées.
 3. Une page Argument est entièrement achevée dans le même lot : canonical title, displayed title, summary, sections, keywords, `established-name=` éventuel, citations et références.
-4. Chaque lot est relu et clos avant le suivant. Il faut notamment vérifier le sens et l'orientation de chaque argument à partir du summary français, des citations, justifications et objections disponibles, afin d'éviter une inversion pour/contre.
-5. Après le dernier lot, effectuer une passe globale inter-lots sur la terminologie, les titres, le vocabulaire bilingue, les `established-name=`, les références, les citations et la parité du graphe avant `--finalize`.
+4. Vérifier le sens et l'orientation de chaque argument pendant sa traduction, à partir du résumé français, des citations, justifications et objections disponibles. Poursuivre les autres unités sans attendre une clôture séparée.
+5. Harmoniser terminologie, titres, vocabulaire, noms consacrés, références et citations au fil du travail. La finalisation contrôle le corpus et ses dépendances ; seules les anomalies réelles demandent une correction. Aucune attestation globale générique supplémentaire n’est requise.
 
-Ces tailles sont des bornes de qualité de travail, non des quotas de contenu. Un lot peut être réduit davantage si cela améliore la fiabilité de la recherche documentaire.
+Le volume est un repère de planification non bloquant. Il ne limite ni la taille d'un lot de publication, ni celle d'une page particulièrement longue.
 
 ## 0.1 Règle source-authoritative et métadonnées FR→EN
 
@@ -145,7 +145,7 @@ Les dates historiques françaises numériques (`15/06/2011`, `24.08.2018`, `11/2
 
 ## 3. Finalisation
 
-Avant d’exécuter `--finalize`, la revue éditoriale du travail doit avoir contrôlé et consigné : la clôture de chaque lot ; l’existence d’un équivalent anglais réel pour toute référence française projetée ; la recherche indépendante de nouvelles références anglophones ; la recherche autonome de `established-name=` dans la littérature anglophone ; et la passe globale inter-lots. Ces opérations de recherche ne sont pas toutes déductibles automatiquement du wikicode final : elles restent des obligations éditoriales même lorsque le validateur ne peut en vérifier que les traces structurées disponibles.
+Avant d’exécuter `--finalize`, contrôler au cours du travail les équivalents anglais réels des références françaises projetées, la recherche de nouvelles références anglophones et la recherche autonome de `established-name=` dans la littérature anglophone. Les contrôles inter-unités sont intégrés au travail courant et à la finalisation, sans fiche de clôture distincte. Ces opérations de recherche ne sont pas toutes déductibles automatiquement du wikicode final : elles restent des obligations éditoriales même lorsque le validateur ne peut en vérifier que les traces structurées disponibles.
 
 ```bash
 ./wikidebia corpus-workspace-translation <debate_id> --work-id <work_id> --finalize
@@ -166,7 +166,7 @@ La finalisation vérifie notamment :
 - la langue et la vérification des sources anglaises ;
 - l’absence de doublon documentaire entre orientations et l’attribution des vidéos YouTube ;
 - la présence des attestations éditoriales requises ;
-- l’absence de page finale et d’accès distant.
+- les anomalies éditoriales explicitement signalées et non résolues.
 
 La revue et le registre documentaire anglais sont scellés par SHA-256.
 
