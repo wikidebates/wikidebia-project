@@ -756,10 +756,37 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
             method=method, reviewer="Synthetic reviewer",
             note="The selected pages were compared with the locked French source.",
             partial=True, scoped_page_ids=sorted(ready))
+    # The normalization fixture only seeds placeholder checkpoint receipts.
+    # Materialize the exact simulated published French pages and bind their
+    # bytes to the actual locked content, as the real checkpoint does.
+    source = workspace / "content-reviewed-copy"
+    state = project / ".state/fr-publication/debat_test" / work_id / "content"
+    checkpoint = state / "checkpoint-corpus"
+    provenance = common.load_json(source / "data/import_provenance.json")
+    for row in provenance["pages"]:
+        rel = ("debate/debate.wiki" if row["kind"] == "debate"
+               else f'arguments/{row["page_id"]}.wiki')
+        target = checkpoint / "output/fr" / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / row["import_path"], target)
+    tree_sha = common.full_tree_sha256(checkpoint)
+    for name in ("checkpoint.json", "publication-receipt.json"):
+        receipt = common.load_json(state / name)
+        receipt["checkpoint_tree_sha256"] = tree_sha
+        if name == "checkpoint.json":
+            receipt["source_content_review_sha256"] = common.load_json(
+                source / "data/fr_content_lock.json")["review_sha256"]
+        receipt.pop("receipt_sha256")
+        receipt["receipt_sha256"] = hashlib.sha256(json.dumps(
+            receipt, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode()).hexdigest()
+        common.write_json(state / name, receipt)
     # Use the actual independent validator component, not the general fixture's
     # mocked full-corpus validation.
-    shutil.copytree(Path(__file__).resolve().parents[2] / "validator/src",
-                    project / "validator/src", dirs_exist_ok=True)
+    validator = Path(__file__).resolve().parents[2] / "validator"
+    shutil.copytree(validator / "src", project / "validator/src", dirs_exist_ok=True)
+    for name in ("VERSIONS.json", "CAPABILITIES.json"):
+        shutil.copyfile(validator / name, project / "validator" / name)
     before = common.full_tree_sha256(workspace)
     preview = preview_progressive_english_pages(project, "debat_test", work_id)
     rendered = {row["page_id"]: row for row in preview["renderable_pages"]}
@@ -767,8 +794,8 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
     assert quoted and "debate" in rendered
     assert "A0004" in rendered and "A0004" not in quoted
     first = prepare_progressive_english_batch(project, "debat_test", work_id)
-    assert first["independent_semantic_check"] is True
-    assert {row["page_id"] for row in first["pages"]} == set(rendered) - quoted
+    assert first["independent_semantic_check"] is True, first["page_wikicode_validation"]
+    assert {row["page_id"] for row in first["pages"]} == set(rendered) - quoted, first["page_wikicode_validation"]
     assert {row["page_id"] for row in first["quote_preflight"]["deferred_pages"]} == quoted
     assert first["publication_authorized"] is False
     assert common.full_tree_sha256(workspace) == before
@@ -776,7 +803,7 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
     stage_fixture_quote_index(workspace)
     before = common.full_tree_sha256(workspace)
     batch = prepare_progressive_english_batch(project, "debat_test", work_id)
-    assert {row["page_id"] for row in batch["pages"]} == set(rendered)
+    assert {row["page_id"] for row in batch["pages"]} == set(rendered), batch["page_wikicode_validation"]
     assert batch["pages"][0]["page_id"] == "debate"
     assert batch["page_wikicode_validation"]["status"] == "checked"
     assert set(batch["page_wikicode_validation"]["checked_page_ids"]) == set(rendered)

@@ -1324,7 +1324,10 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
                               "quote_policy": quote_policy}, ensure_ascii=False),
             text=True, capture_output=True, check=False)
         if completed.returncode:
-            raise RenderError("Convergence ou wikicode du lot refusé par le validateur indépendant")
+            # Preserve the actionable diagnostic instead of hiding a missing
+            # dependency or inconsistent source behind a generic rejection.
+            raise RenderError("Convergence ou wikicode du lot refusé par le validateur indépendant : "
+                              + completed.stderr[-1000:].strip())
         try:
             response = json.loads(completed.stdout)
             independent = response["semantic"]
