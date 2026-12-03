@@ -976,6 +976,15 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
             current = common.load_json(project / f".state/published/debat_test/{lang}/latest.json")
             rows = {row["page_id"]: row for row in current["pages"]}
             for row in old_states[lang]["pages"]:
+                if lang == "fr" and row["page_id"] == "A0004":
+                    # This page was present in the French content checkpoint,
+                    # but its link belongs to the second publication lot.
+                    title = row["canonical_title"]
+                    revision, text = adapter.pages[("fr", title)]
+                    assert rows["A0004"]["revision_id"] == revision
+                    assert rows["A0004"]["content_sha256"] == hashlib.sha256(text.encode("utf-8")).hexdigest()
+                    assert rows["A0004"]["revision_id"] != row["revision_id"]
+                    continue
                 assert rows[row["page_id"]] == row
             assert "A0004" in rows
         exhausted = publication.prepare_progressive_publication(project, "debat_test", work_id)
