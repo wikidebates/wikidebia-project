@@ -352,3 +352,98 @@ def test_direct_batch_never_invents_approval_or_writes_invalid_rows(tmp_path, fa
         review.local_batch(tmp_path, LOCK, [src], {cid: "A0001"},
                            [entry, deepcopy(entry)] if fault == "duplicate" else [entry])
     assert not (tmp_path / "audits").exists()
+
+
+def shared_edition_batch():
+    """Synthetic explicit book review for two different chapter URLs."""
+    src1 = item("A0001-C001")
+    src2 = item("A0002-C001", title="Argument B")
+    urls = ["https://example.org/book/chapter-one", "https://example.org/book/chapter-two"]
+    candidates = [
+        review.contract.direct_candidate(LOCK, src, pid, url, passage, locator)
+        for src, pid, url, passage, locator in (
+            (src1, "A0001", urls[0], "First published passage.", "Section 1"),
+            (src2, "A0002", urls[1], "Second published passage.", "Section 2"),
+        )
+    ]
+    full = completed(candidates[0])
+    common = {"target_urls": urls, "applies_to_all_members": True,
+              "edition": {"authors": full["edition"]["authors"], "work": full["edition"]["work"],
+                          "publisher": "Reviewed publisher", "date": "1963"},
+              "edition_review": {**full["edition_review"],
+                                 "evidence_urls": ["https://example.org/book/edition"]},
+              "rights_review": full["rights_review"]}
+    rows = []
+    for number, (src, c) in enumerate(zip((src1, src2), candidates), 1):
+        rows.append({"citation_id": src["id"], "target_url": c["target_url"],
+                     "quote": c["plain_quote"], "locator": c["locator"],
+                     "shared_review": {"group": "edition-1963",
+                         "edition": {"location": f"Chapter {number}", "page": str(10 * number)},
+                         "evidence_urls": [c["target_url"]],
+                         "note": "The chapter identifies the same reviewed English edition.",
+                         "completeness_review": completed(c)["completeness_review"]}})
+    return [src1, src2], candidates, {"shared_reviews": {"edition-1963": common}, "rows": rows}
+
+
+@pytest.mark.parametrize("shared_rights", [True, False])
+def test_shared_edition_batch_produces_ordinary_per_occurrence_proofs(tmp_path, shared_rights):
+    items, candidates, batch = shared_edition_batch()
+    group = batch["shared_reviews"]["edition-1963"]
+    if not shared_rights:
+        group.pop("rights_review")
+        for row, c in zip(batch["rows"], candidates):
+            row["shared_review"]["rights_review"] = completed(c)["rights_review"]
+            row["shared_review"]["rights_review"]["basis"] = "reviewed_quotation_exception"
+    # The second row can reuse a saved candidate without restaging its text.
+    second = candidates[1]
+    review.write_private(tmp_path, second, "candidate")
+    batch["rows"][1] = {"candidate_sha256": bridge.digest(second),
+                        "shared_review": batch["rows"][1]["shared_review"]}
+    owners = {src["id"]: c["page_id"] for src, c in zip(items, candidates)}
+    result = review.local_batch(tmp_path, LOCK, items, owners, batch)
+    assert result["reviewed"] == 2 and result["publication_authorized"] is False
+    assert result["translation_mutated"] is False
+    assert review.local_batch(tmp_path, LOCK, items, owners, batch) == result
+    for number, (artifact, src, candidate) in enumerate(zip(result["artifacts"], items, candidates), 1):
+        proof = bridge.load_json(Path(artifact["evidence_path"]))
+        assert proof["candidate"] == candidate
+        assert review.contract.verify_evidence(proof, LOCK, src, candidate["page_id"]) == proof["proposal"]
+        params = {p["name"]: p["value"] for p in proof["proposal"]["parameters"]}
+        assert params["authors"] == group["edition"]["authors"]
+        assert params["work"] == group["edition"]["work"]
+        assert params["publisher"] == "Reviewed publisher" and params["date"] == "1963"
+        assert params["location"] == f"Chapter {number}" and params["page"] == str(10 * number)
+        assert params["link"] == candidate["target_url"]
+        assert params["quote"] == candidate["plain_quote"]
+        assert proof["review"]["edition_review"]["evidence_urls"] == [
+            "https://example.org/book/edition", candidate["target_url"]]
+        assert proof["review"]["rights_review"]["basis"] == (
+            "public_domain" if shared_rights else "reviewed_quotation_exception")
+
+
+@pytest.mark.parametrize("fault", ["url", "contextual_rights", "coverage", "override",
+                                    "missing_passage_evidence", "completeness", "dual_rights", "group"])
+def test_shared_edition_never_infers_missing_or_cross_edition_attestations(tmp_path, fault):
+    items, candidates, batch = shared_edition_batch()
+    group = batch["shared_reviews"]["edition-1963"]
+    specific = batch["rows"][1]["shared_review"]
+    if fault == "url":
+        group["target_urls"].pop()
+    elif fault == "contextual_rights":
+        group["rights_review"]["basis"] = "reviewed_quotation_exception"
+    elif fault == "coverage":
+        group["applies_to_all_members"] = False
+    elif fault == "override":
+        specific["edition"]["work"] = "A different edition"
+    elif fault == "missing_passage_evidence":
+        specific["evidence_urls"] = ["https://example.org/book/edition"]
+    elif fault == "completeness":
+        specific["completeness_review"]["full_meaning_and_boundaries_confirmed"] = False
+    elif fault == "dual_rights":
+        specific["rights_review"] = completed(candidates[1])["rights_review"]
+    elif fault == "group":
+        specific["group"] = "different-edition"
+    owners = {src["id"]: c["page_id"] for src, c in zip(items, candidates)}
+    with pytest.raises(bridge.QuoteBridgeError):
+        review.local_batch(tmp_path, LOCK, items, owners, batch)
+    assert not (tmp_path / "audits").exists()
