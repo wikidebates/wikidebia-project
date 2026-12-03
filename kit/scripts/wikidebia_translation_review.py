@@ -134,9 +134,11 @@ def _english_keyword_form_metadata(term: str, source_entry: Mapping[str, Any]) -
     }
 EN_SOURCES_WORKING_SCHEMA = "wikidebia-en-source-registry-working-1.0"
 SEMANTIC_CONVERGENCE_SCHEMA = "wikidebia-semantic-convergence-review-1.1"
+SCOPED_SEMANTIC_CONVERGENCE_SCHEMA = "wikidebia-semantic-convergence-review-1.2"
 SEMANTIC_CONVERGENCE_SUPPORTED = {
     ("wikidebia-semantic-convergence-review-1.0", "1.0"),
     ("wikidebia-semantic-convergence-review-1.1", "1.1"),
+    (SCOPED_SEMANTIC_CONVERGENCE_SCHEMA, "1.2"),
 }
 SEMANTIC_CONVERGENCE_METHOD_FAMILIES = {
     "proposition_by_proposition",
@@ -268,7 +270,132 @@ def semantic_convergence_receipt_sha256(receipt: Mapping[str, Any]) -> str:
     return sha256_bytes(canonical_json(data))
 
 
+def semantic_page_payloads(review):
+    """Split the existing semantic payload, without inventing a second review."""
+    payload = semantic_content_payload(review)
+    pages = {"debate": payload["debate"]}
+    for row in payload["arguments"]:
+        pid = row["id"]
+        if not isinstance(pid, str) or not pid or pid in pages:
+            raise TranslationReviewError("Identité de page sémantique invalide ou dupliquée")
+        pages[pid] = row
+    return pages
+
+
+def semantic_page_hashes(review):
+    # A change in the authoritative French base invalidates every page.
+    source = review.get("prepared_content_reviewed_copy_sha256")
+    return {
+        pid: sha256_bytes(canonical_json({"source": source, "page_id": pid, "content": value}))
+        for pid, value in semantic_page_payloads(review).items()
+    }
+
+
+def semantic_scope_coverage(receipt, review):
+    """Return the last independent clean passes for each exact current page.
+
+    The ledger may describe a previous seal in the same Work. A failed
+    occurrence or different digest resets only the affected page. Historical
+    passes remain as recorded, never rebound to a different reviewed text.
+    """
+    def digest(value):
+        return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+    if (review.get("status") != "approved"
+            or review.get("review_sha256") != translation_review_sha256(review)
+            or review.get("semantic_content_sha256") != semantic_content_sha256(review)
+            or not digest(review.get("prepared_content_reviewed_copy_sha256"))):
+        raise TranslationReviewError("Revue scellée ou base française invalide pour la convergence par page")
+    current = semantic_page_hashes(review)
+    coverage = {pid: [] for pid in current}
+    if receipt is None:
+        return coverage
+    if (receipt.get("schema") != SCOPED_SEMANTIC_CONVERGENCE_SCHEMA
+            or receipt.get("schema_version") != "1.2"
+            or any(not isinstance(review.get(key), str) or not review[key]
+                   or receipt.get(key) != review[key] for key in ("debate_id", "work_id"))
+            or not digest(receipt.get("translation_review_sha256"))
+            or not digest(receipt.get("semantic_content_sha256"))
+            or receipt.get("receipt_sha256") != semantic_convergence_receipt_sha256(receipt)
+            or not isinstance(receipt.get("passes"), list)):
+        raise TranslationReviewError("Registre de convergence par page invalide")
+    for number, row in enumerate(receipt["passes"], 1):
+        if not isinstance(row, dict):
+            raise TranslationReviewError("Passe sémantique par page invalide")
+        scope = row.get("page_sha256")
+        failed = row.get("failed_page_ids")
+        errors = row.get("new_certain_errors")
+        if (row.get("pass_id") != f"P{number:03d}"
+                or row.get("method_family") not in SEMANTIC_CONVERGENCE_METHOD_FAMILIES
+                or not isinstance(row.get("method"), str) or len(row["method"].strip()) < 8
+                or not isinstance(row.get("reviewer"), str) or len(row["reviewer"].strip()) < 3
+                or not isinstance(row.get("note"), str) or len(row["note"].strip()) < 20
+                or not isinstance(row.get("reviewed_at"), str) or len(row["reviewed_at"]) < 10
+                or not digest(row.get("translation_review_sha256"))
+                or not digest(row.get("semantic_content_sha256"))
+                or not isinstance(scope, dict) or not scope
+                or any(pid not in current or not digest(sha) for pid, sha in scope.items())
+                or not isinstance(failed, list)
+                or any(not isinstance(pid, str) or pid not in scope for pid in failed)
+                or len(failed) != len(set(failed))
+                or type(errors) is not int or errors < 0
+                or bool(errors) != bool(failed)):
+            raise TranslationReviewError("Passe sémantique par page invalide")
+        failures = set(failed)
+        for pid, sha in scope.items():
+            previous = coverage[pid]
+            if pid in failures or sha != current[pid]:
+                coverage[pid] = []
+            elif previous and (
+                    previous[-1]["method_family"] != row["method_family"]
+                    and previous[-1]["method"].strip().casefold() != row["method"].strip().casefold()):
+                coverage[pid] = [previous[-1], row]
+            else:
+                coverage[pid] = [row]
+    return coverage
+
+
+def next_semantic_scope(review, receipt=None):
+    """Group pages still needing a pass; do not make a package per page."""
+    coverage = semantic_scope_coverage(receipt, review)
+    pending = [pid for pid, passes in coverage.items() if len(passes) < 2]
+    if not pending:
+        return None
+    families = {coverage[pid][-1]["method_family"] for pid in pending if coverage[pid]}
+    if families == SEMANTIC_CONVERGENCE_METHOD_FAMILIES:
+        # Keep at least one independent family available for this batch.
+        excluded = min(families, key=lambda family: (
+            sum(bool(coverage[pid]) and coverage[pid][-1]["method_family"] == family for pid in pending), family))
+        pending = [pid for pid in pending
+                   if not coverage[pid] or coverage[pid][-1]["method_family"] != excluded]
+        families.remove(excluded)
+    hashes = semantic_page_hashes(review)
+    pages = semantic_page_payloads(review)
+    return {
+        "translation_review_sha256": review["review_sha256"],
+        "semantic_content_sha256": review["semantic_content_sha256"],
+        "page_ids": pending,
+        "page_sha256": {pid: hashes[pid] for pid in pending},
+        "pages": {pid: pages[pid] for pid in pending},
+        "forbidden_method_families": sorted(families),
+        "pass_number": 1 if any(not coverage[pid] for pid in pending) else 2,
+        "already_converged": sum(len(rows) == 2 for rows in coverage.values()),
+    }
+
+
+def verify_scoped_semantic_convergence(receipt, review):
+    coverage = semantic_scope_coverage(receipt, review)
+    if (receipt.get("status") != "converged"
+            or receipt.get("translation_review_sha256") != review.get("review_sha256")
+            or receipt.get("semantic_content_sha256") != review.get("semantic_content_sha256")
+            or any(len(rows) != 2 for rows in coverage.values())):
+        raise TranslationReviewError("Deux passes sémantiques indépendantes sont requises pour chaque page")
+
+
 def verify_semantic_convergence_receipt(receipt: Mapping[str, Any], review: Mapping[str, Any]) -> None:
+    if receipt.get("schema_version") == "1.2":
+        verify_scoped_semantic_convergence(receipt, review)
+        return
     review_sha = str(review.get("review_sha256") or "")
     semantic_sha = semantic_content_sha256(review)
     schema_pair = (str(receipt.get("schema") or ""), str(receipt.get("schema_version") or ""))
@@ -3395,7 +3522,7 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
     controls["translation_semantic_review_schema_version"] = "1.4"
     controls["semantic_marker_engine_version"] = "1.3"
     controls["semantic_convergence_review_path"] = "reviews/en/semantic_convergence_review.json"
-    controls["semantic_convergence_review_schema_version"] = "1.1"
+    controls["semantic_convergence_review_schema_version"] = convergence_receipt["schema_version"]
     controls["quote_completeness_review_schema_version"] = "1.0"
     controls["documentary_resource_registry_path"] = "data/documentary_resources.json"
     controls["documentary_resource_registry_schema_version"] = "1.0"

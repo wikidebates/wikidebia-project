@@ -5,7 +5,7 @@
   "stable_archive_name": "wikidebia-validator.zip",
   "version_source": "VERSIONS.json",
   "declared_file_count": 545,
-  "declared_test_count": 1248,
+  "declared_test_count": 1249,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -39,7 +39,7 @@
     {
       "path": "TEST_REPORT.txt",
       "size_bytes": 4231,
-      "sha256": "aa47384033eb44340384ee05ead121ee0a07464287e724ae935907ccc8bb66e3"
+      "sha256": "4bbb366bf782e96efeaafa1338d81433db39025f3a367a92db0763a3f6570670"
     },
     {
       "path": "VERSIONS.json",
@@ -789,12 +789,12 @@
     {
       "path": "docs/SELF_AUDIT_REPORT.txt",
       "size_bytes": 3202,
-      "sha256": "ac98f88ae74a4950f280a8048d10e6059fb8839215e9c8d6dee75c48b6c9b4e4"
+      "sha256": "bf6ddd1b0d451a5cfa07a0cf763f7a967338d0aa32cc16ba8d137c0b3f6fef35"
     },
     {
       "path": "docs/TEST_REPORT.txt",
       "size_bytes": 4114,
-      "sha256": "09d7a9ffe3df58d377d58ddcfa1c80b22aa18fabe4da58b947b1c8edf5ef1277"
+      "sha256": "fffd5a20103e35f8017c2c22d632e27c31452249e3e42a4ba3552fa10ee652ba"
     },
     {
       "path": "docs/history/README.md",
@@ -1168,18 +1168,18 @@
     },
     {
       "path": "normative_reference/01_normes/WIKIDEBIA_NORME_ACTIVE.md",
-      "size_bytes": 132914,
-      "sha256": "93cb81716d2863de2fc78b667b4a57cfb794b74ff296ca4091373d6840479cb4"
+      "size_bytes": 133732,
+      "sha256": "54d4d0cf57e90cea957650eda11db143510f37b831e0745ceb03b2c6c4ad605c"
     },
     {
       "path": "normative_reference/01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
-      "size_bytes": 133490,
-      "sha256": "fb0cc333fec9e7dcc68a0645dfcbdf7edbf136781fe7b56cde2b5823a5bcc679"
+      "size_bytes": 134308,
+      "sha256": "631cf4a755d765bc23ef802705c38e917d8e280fd4c634c702fbcb3310d59da6"
     },
     {
       "path": "normative_reference/01_normes/cahier_des_charges_consolide_wikidebia.md",
-      "size_bytes": 91658,
-      "sha256": "3b19d672ddbaa753399e838c0c8f308006c636d63157892411d0c4724237fc35"
+      "size_bytes": 92030,
+      "sha256": "9e17fb7aed17759d89a062fcc255dd1f648ac567422ff3ed757d7e14464772e4"
     },
     {
       "path": "normative_reference/01_normes/history/CORRECTIONS_A_APPLIQUER_2026-07-25.md",
@@ -1718,8 +1718,8 @@
     },
     {
       "path": "normative_reference/01_normes/requirements_catalog_wikidebia.json",
-      "size_bytes": 332872,
-      "sha256": "e5d3893f2555f304dd29a060e8bd5db01da56338148e6262a9336ab4b952ccec"
+      "size_bytes": 333347,
+      "sha256": "dc8934c8d4470e0189da058c64e6cd784f4daed715954758ac3005b7baa0a4ea"
     },
     {
       "path": "normative_reference/01_normes/schema_graphe_registre_wikidebia.md",
@@ -1733,8 +1733,8 @@
     },
     {
       "path": "normative_reference/01_normes/workflow_production_wikidebia.md",
-      "size_bytes": 48858,
-      "sha256": "eb3b7dd1b1c8f6314cf880a7c32f75ed37e15bde9b5148121d14dd1dcdf4d084"
+      "size_bytes": 49430,
+      "sha256": "3b4d20396158ad2bab72b482356a3695f143f6c9a3022c34e62eebcbafbb3b9b"
     },
     {
       "path": "pyproject.toml",
@@ -1823,8 +1823,8 @@
     },
     {
       "path": "src/wikidebia_validator/editorial.py",
-      "size_bytes": 192903,
-      "sha256": "8e0d990718df5aa402ce67fba7dc6ba01ecf2c4750b6dec502a7e3b30455c757"
+      "size_bytes": 198642,
+      "sha256": "fb51910c0ab7b8c50d63fdea9c57e873379fa8a49b1cfae78c3191b6e87a2028"
     },
     {
       "path": "src/wikidebia_validator/files.py",
@@ -2033,8 +2033,8 @@
     },
     {
       "path": "src/wikidebia_validator/schemas/semantic_convergence_review.schema.json",
-      "size_bytes": 4085,
-      "sha256": "301522ab1ca118ad062817a44682af79abf0ea284d2d4867e911a7feaad4e29f"
+      "size_bytes": 5638,
+      "sha256": "47cd4f84b68fd0deb4f1b2e7b19c3162ab69d0905061bb06506800102b4b78bf"
     },
     {
       "path": "src/wikidebia_validator/schemas/semantic_review_response.schema.json",
@@ -2478,8 +2478,8 @@
     },
     {
       "path": "tests/test_norm_1266_convergence_and_parser.py",
-      "size_bytes": 10682,
-      "sha256": "ba79df7b221d5476d15652447ab909503c668f9ed0cde7714cd1b0677fc5b7a0"
+      "size_bytes": 15251,
+      "sha256": "6607916925195723c74c2379788281364a6bb39025fbfade1fe4dcb63f9dc645"
     },
     {
       "path": "tests/test_norm_1266_semantic_guards.py",

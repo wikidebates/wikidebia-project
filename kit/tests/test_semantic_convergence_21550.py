@@ -154,3 +154,127 @@ def test_documentary_refinalization_reuses_exact_original_convergence(tmp_path):
     applied = translation.apply_review(project, "debat_test", work_id, current["review_sha256"])
     assert applied["status"] == "en_translation_applied"
     assert common.load_json(workspace / "translated-copy/reviews/en/semantic_convergence_review.json") == receipt
+
+
+def test_scoped_convergence_preserves_clean_pages_across_local_semantic_correction(tmp_path):
+    import copy
+    import pytest
+    import wikidebia_review_workflow as wf
+    from test_wikidebia_translation_review import common
+
+    project, workspace, work_id, sealed = _sealed(tmp_path)
+    review_path = workspace / wf.EN_REVIEW_PATH
+    receipt_path = workspace / wf.SEMANTIC_RECEIPT_PATH
+    review = common.load_json(review_path)
+    target = review["arguments"][0]["id"]
+    state = {"debate_id": "debat_test", "work_id": work_id, "phase": "semantic_convergence_1"}
+
+    def run_pass(family, method, failed=()):
+        current = common.load_json(review_path)
+        scoped, batch = wf._semantic_batch(workspace, current, 1)
+        assert scoped and batch
+        assert family not in batch["forbidden_method_families"]
+        result = convergence.record_pass(
+            project, "debat_test", work_id, method_family=family, method=method,
+            reviewer="Scoped reviewer",
+            note="Compared the exact selected French and English fields independently.",
+            new_certain_errors=len(failed), scoped_page_ids=batch["page_ids"],
+            failed_page_ids=list(failed))
+        return result, batch
+
+    first, initial = run_pass("proposition_by_proposition", "Proposition comparison")
+    assert set(initial["page_ids"]) == set(translation.semantic_page_hashes(review))
+    second, batch = run_pass("risk_marker_review", "Independent risk marker review", [target])
+    assert second["pending_pages"] == [target]
+    assert set(second["converged_pages"]) == set(initial["page_ids"]) - {target}
+    original_passes = common.load_json(receipt_path)["passes"]
+    wf._reopen_translation_after_findings(project, state, {
+        "source_review_type": "semantic_convergence_2",
+        "scoped_semantic_findings": True,
+        "failed_page_ids": [target],
+        "findings": [{"page_id": target, "field": "summary", "issue": "Review this proposition"}],
+        "new_certain_errors": 1,
+    })
+    report = common.load_json(workspace / wf.PAGE_PREFLIGHT_REPORT)
+    assert [row["page_id"] for row in report["blocked"]] == [target]
+    assert common.load_json(receipt_path)["passes"] == original_passes
+    draft = common.load_json(review_path)
+    assert wf._prepare_page_correction(workspace, draft) == wf.EN_PAGE_CORRECTION_PATH
+    partial_path = workspace / wf.EN_PAGE_CORRECTION_PATH
+    prepared = common.load_json(partial_path)
+    corrected = copy.deepcopy(prepared)
+    assert [row["id"] for row in corrected["arguments"]] == [target]
+    corrected["arguments"][0]["translation"]["note"] += " The localized semantic finding has been examined."
+    common.write_json(partial_path, corrected)
+    wf._merge_page_correction(workspace, prepared)
+    wf._finalize_english_return(project, state, workspace, review_type="en_translation_correction")
+    assert state["phase"] == "semantic_convergence_1"
+    result, batch = run_pass("proposition_by_proposition", "Recheck the corrected proposition")
+    assert batch["page_ids"] == [target]
+    assert result["pending_pages"] == [target]
+    result, batch = run_pass("risk_marker_review", "Recheck the corrected semantic risk")
+    assert batch["page_ids"] == [target]
+    assert result["status"] == "converged"
+    current = common.load_json(review_path)
+    receipt = common.load_json(receipt_path)
+    assert receipt["passes"][:2] == original_passes
+    convergence.verify_receipt(receipt, current)
+    assert translation.next_semantic_scope(current, receipt) is None
+
+    changed = copy.deepcopy(current)
+    next(row for row in changed["final_values"]["arguments"] if row["id"] == target)["summary"] += " changed"
+    changed["semantic_content_sha256"] = translation.semantic_content_sha256(changed)
+    changed["review_sha256"] = translation.translation_review_sha256(changed)
+    assert translation.next_semantic_scope(changed, receipt)["page_ids"] == [target]
+    with pytest.raises(translation.TranslationReviewError):
+        translation.verify_semantic_convergence_receipt(receipt, changed)
+
+    applied = translation.apply_review(project, "debat_test", work_id, current["review_sha256"])
+    assert applied["status"] == "en_translation_applied"
+    assert common.load_json(workspace / "translated-copy/reviews/en/semantic_convergence_review.json") == receipt
+    assert common.load_json(workspace / "translated-copy/manifest.json")["editorial_controls"]["semantic_convergence_review_schema_version"] == "1.2"
+
+
+def test_scoped_semantic_package_import_only_reopens_reported_pages(tmp_path, monkeypatch):
+    import zipfile
+    import wikidebia_review_workflow as wf
+    from test_wikidebia_translation_review import common
+    from test_editorial_orchestration_2160 import returned_semantic_zip
+
+    project, workspace, work_id, sealed = _sealed(tmp_path)
+    review = common.load_json(workspace / wf.EN_REVIEW_PATH)
+    target = review["arguments"][0]["id"]
+    state = {
+        "schema": wf.WORKFLOW_SCHEMA, "schema_version": "1.0",
+        "normative_revision": wf.NORM_VERSION, "validator_version": wf.VALIDATOR_VERSION,
+        "kit_version": wf.KIT_VERSION, "debate_id": "debat_test", "debate_title": "Test debate",
+        "short_code": "TEST", "phase": "semantic_convergence_1", "status": "running",
+        "work_id": work_id, "pending_review": None,
+        "french_graph_publication": {"status": "no_changes"},
+        "french_content_publication": {"status": "no_changes"},
+        "created_at": "2026-08-11T12:00:00+02:00", "updated_at": "2026-08-11T12:00:00+02:00",
+    }
+    wf._save_workflow(project, state)
+    state = wf._mechanical_advance(project, state)
+    first = project / state["pending_review"]["package_path"]
+    with zipfile.ZipFile(first) as z:
+        assert "context/" + wf.EN_REVIEW_PATH not in z.namelist()
+        scope = json.loads(z.read("context/" + wf.SEMANTIC_SCOPE_PATH))
+        assert set(scope["page_ids"]) == set(translation.semantic_page_hashes(review))
+    returned = tmp_path / "scoped-first.zip"
+    returned_semantic_zip(first, returned, family="proposition_by_proposition",
+                          method="Proposition by proposition", errors=0)
+    state = wf.import_review(project, "debat_test", returned)
+    assert state["pending_review"]["review_type"] == "semantic_convergence_2"
+    second = project / state["pending_review"]["package_path"]
+    returned = tmp_path / "scoped-second.zip"
+    returned_semantic_zip(second, returned, family="risk_marker_review", method="Risk marker review",
+                          errors=1, findings=[{"page_id": target, "field": "summary", "issue": "Local semantic finding"}])
+    state = wf.import_review(project, "debat_test", returned)
+    assert state["pending_review"]["review_type"] == "en_translation_correction"
+    correction = project / state["pending_review"]["package_path"]
+    with zipfile.ZipFile(correction) as z:
+        scoped = json.loads(z.read("editable/" + wf.EN_PAGE_CORRECTION_PATH))
+        assert [row["id"] for row in scoped["arguments"]] == [target]
+    receipt = common.load_json(workspace / wf.SEMANTIC_RECEIPT_PATH)
+    assert receipt["passes"][1]["failed_page_ids"] == [target]

@@ -21,13 +21,15 @@
     "schema": {
       "enum": [
         "wikidebia-semantic-convergence-review-1.0",
-        "wikidebia-semantic-convergence-review-1.1"
+        "wikidebia-semantic-convergence-review-1.1",
+        "wikidebia-semantic-convergence-review-1.2"
       ]
     },
     "schema_version": {
       "enum": [
         "1.0",
-        "1.1"
+        "1.1",
+        "1.2"
       ]
     },
     "normative_revision": {
@@ -117,6 +119,22 @@
               "field_boundary_review",
               "independent_bilingual_reread"
             ]
+          },
+          "page_sha256": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "failed_page_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
           }
         }
       }
@@ -178,6 +196,56 @@
                   ]
                 }
               ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schema_version": {
+            "const": "1.2"
+          }
+        },
+        "required": [
+          "schema_version"
+        ]
+      },
+      "then": {
+        "properties": {
+          "schema": {
+            "const": "wikidebia-semantic-convergence-review-1.2"
+          },
+          "passes": {
+            "items": {
+              "required": [
+                "method_family",
+                "page_sha256",
+                "failed_page_ids"
+              ]
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "passes": {
+            "items": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "page_sha256"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "failed_page_ids"
+                    ]
+                  }
+                ]
+              }
             }
           }
         }

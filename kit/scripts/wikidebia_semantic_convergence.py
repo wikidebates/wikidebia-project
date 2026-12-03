@@ -19,7 +19,10 @@ from wikidebia_translation_review import (
     NORM_VERSION,
     TRANSLATION_REVIEW_SCHEMA,
     SEMANTIC_CONVERGENCE_SCHEMA,
+    SCOPED_SEMANTIC_CONVERGENCE_SCHEMA,
     SEMANTIC_CONVERGENCE_SUPPORTED,
+    semantic_page_hashes,
+    semantic_scope_coverage,
     SEMANTIC_CONVERGENCE_METHOD_FAMILIES,
     TranslationReviewError,
     _load_workspace,
@@ -53,6 +56,12 @@ def _assert_review(review: Mapping[str, Any]) -> tuple[str, str]:
 
 def verify_receipt(receipt: Mapping[str, Any], review: Mapping[str, Any], *, require_converged: bool = True) -> None:
     review_sha, semantic_sha = _assert_review(review)
+    if receipt.get("schema_version") == "1.2":
+        if require_converged:
+            verify_semantic_convergence_receipt(receipt, review)
+        else:
+            semantic_scope_coverage(receipt, review)
+        return
     if require_converged:
         verify_semantic_convergence_receipt(receipt, review)
         # All recorded passes, not just the final two, retain their original
@@ -90,6 +99,7 @@ def verify_receipt(receipt: Mapping[str, Any], review: Mapping[str, Any], *, req
 def record_pass(
     project_root: Path, debate_id: str, work_id: str, *, method_family: str, method: str, reviewer: str,
     note: str, new_certain_errors: int = 0,
+    scoped_page_ids: list[str] | None = None, failed_page_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     workspace, meta = _load_workspace(project_root, debate_id, work_id)
     if meta.get("status") not in {"en_translation_review_finalized", "en_translation_applied"}:
@@ -107,6 +117,36 @@ def record_pass(
     if not isinstance(new_certain_errors, int) or new_certain_errors < 0:
         raise TranslationReviewError("new_certain_errors doit être un entier positif ou nul")
     path = workspace / RECEIPT_REL
+    if scoped_page_ids is not None:
+        hashes = semantic_page_hashes(review)
+        failed = list(failed_page_ids or [])
+        if (not scoped_page_ids or len(scoped_page_ids) != len(set(scoped_page_ids))
+                or any(pid not in hashes for pid in scoped_page_ids)
+                or len(failed) != len(set(failed))
+                or not set(failed) <= set(scoped_page_ids)
+                or bool(new_certain_errors) != bool(failed)):
+            raise TranslationReviewError("Périmètre de convergence ou constats par page invalides")
+        receipt = load_json(path, "reçu de convergence") if path.is_file() else None
+        if receipt is not None and receipt.get("schema_version") != "1.2":
+            # Never invent per-page coverage for an old global pass.
+            receipt = None
+        if receipt is not None:
+            semantic_scope_coverage(receipt, review)
+        else:
+            receipt = {
+                "schema": SCOPED_SEMANTIC_CONVERGENCE_SCHEMA, "schema_version": "1.2",
+                "normative_revision": NORM_VERSION, "kit_version": KIT_VERSION,
+                "debate_id": debate_id, "work_id": work_id, "passes": [],
+            }
+        receipt["passes"].append({
+            "pass_id": f"P{len(receipt['passes']) + 1:03d}",
+            "method_family": method_family, "method": method, "reviewer": reviewer,
+            "reviewed_at": now_iso(), "note": note, "new_certain_errors": new_certain_errors,
+            "translation_review_sha256": review_sha, "semantic_content_sha256": semantic_sha,
+            "page_sha256": {pid: hashes[pid] for pid in scoped_page_ids},
+            "failed_page_ids": failed,
+        })
+        return _refresh_scoped_receipt(workspace, meta, review, receipt)
     if path.is_file():
         receipt = load_json(path, "reçu de convergence")
         # Any previously valid receipt is only reusable for this exact immutable review.
@@ -161,9 +201,38 @@ def record_pass(
     )
     receipt["status"] = "converged" if converged else ("requires_revision" if new_certain_errors else "in_progress")
     receipt["converged_at"] = pass_row["reviewed_at"] if converged else None
-    receipt["receipt_sha256"] = None
+    return _store_receipt(workspace, meta, review, receipt)
+
+
+def _refresh_scoped_receipt(workspace, meta, review, receipt):
+    # Only the current ledger header is refreshed; original pass rows never change.
+    receipt = copy.deepcopy(receipt)
+    receipt.update(translation_review_sha256=review["review_sha256"],
+                   semantic_content_sha256=review["semantic_content_sha256"])
     receipt["receipt_sha256"] = convergence_receipt_sha256(receipt)
-    write_json(path, receipt)
+    coverage = semantic_scope_coverage(receipt, review)
+    converged = all(len(rows) == 2 for rows in coverage.values())
+    receipt["status"] = "converged" if converged else "in_progress"
+    receipt["converged_at"] = now_iso() if converged else None
+    result = _store_receipt(workspace, meta, review, receipt)
+    result["converged_pages"] = [pid for pid, rows in coverage.items() if len(rows) == 2]
+    result["pending_pages"] = [pid for pid, rows in coverage.items() if len(rows) < 2]
+    return result
+
+
+def refresh_scoped_receipt(project_root, debate_id, work_id):
+    workspace, meta = _load_workspace(project_root, debate_id, work_id)
+    review = load_json(workspace / "reviews/en/translation_review.json", "revue anglaise")
+    _assert_review(review)
+    receipt = load_json(workspace / RECEIPT_REL, "reçu de convergence")
+    semantic_scope_coverage(receipt, review)
+    return _refresh_scoped_receipt(workspace, meta, review, receipt)
+
+
+def _store_receipt(workspace, meta, review, receipt):
+    semantic_sha = review["semantic_content_sha256"]
+    receipt["receipt_sha256"] = convergence_receipt_sha256(receipt)
+    write_json(workspace / RECEIPT_REL, receipt)
     meta = copy.deepcopy(meta)
     meta["kit_version"] = KIT_VERSION
     meta["semantic_convergence"] = {
@@ -177,7 +246,7 @@ def record_pass(
     meta["workspace_sha256"] = workspace_receipt_hash(meta)
     write_json(workspace / "workspace.json", meta)
     return {
-        "status": receipt["status"], "debate_id": debate_id, "work_id": work_id,
+        "status": receipt["status"], "debate_id": receipt["debate_id"], "work_id": receipt["work_id"],
         "pass_count": len(receipt["passes"]), "receipt_sha256": receipt["receipt_sha256"],
         "semantic_content_sha256": semantic_sha,
     }
