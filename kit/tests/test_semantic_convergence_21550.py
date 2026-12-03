@@ -1277,3 +1277,44 @@ def test_actual_scoped_semantic_failure_still_defers_only_its_page(tmp_path):
     with pytest.raises(translation.TranslationReviewError, match="Constats sémantiques non corrigés"):
         translation.apply_review(project, "debat_test", work_id, sealed["review_sha256"])
     assert not (workspace / "translated-copy").exists()
+
+
+def test_resume_preserves_actual_pass_and_supersedes_unused_legacy_review(tmp_path):
+    import wikidebia_review_workflow as wf
+    from test_wikidebia_translation_review import common
+
+    project, workspace, work_id = make_french_locked(tmp_path)
+    prepare_fixture_translation(project, "debat_test", work_id)
+    complete_translation_review(workspace)
+    draft = common.load_json(workspace / wf.EN_REVIEW_PATH)
+    reserved = draft["arguments"][0]["id"]
+    translation.prepare_deferred_semantic_review(project, "debat_test", work_id, {reserved})
+    partial = translation.load_partial_semantic_review(project, "debat_test", work_id)
+    convergence.record_pass(project, "debat_test", work_id,
+        method_family="proposition_by_proposition", method="Compare independent propositions",
+        reviewer="Reviewer", note="The selected pages were compared with the locked French source.",
+        partial=True, scoped_page_ids=list(translation.semantic_page_hashes(partial)))
+    ledger_path = workspace / wf.SEMANTIC_RECEIPT_PATH
+    before = ledger_path.read_bytes()
+    state = {"schema": wf.WORKFLOW_SCHEMA, "schema_version": "1.0",
+             "normative_revision": wf.NORM_VERSION, "validator_version": wf.VALIDATOR_VERSION,
+             "kit_version": wf.KIT_VERSION, "debate_id": "debat_test", "debate_title": "Test debate",
+             "short_code": "TEST", "phase": "semantic_convergence_2", "status": "running",
+             "work_id": work_id, "pending_review": None, "partial_semantic_pending": True,
+             "quote_index_blocker": "missing_public_quote_index",
+             "french_graph_publication": {"status": "no_changes"},
+             "french_content_publication": {"status": "no_changes"},
+             "created_at": "2026-08-11T12:00:00+02:00", "updated_at": "2026-08-11T12:00:00+02:00"}
+    wf._save_workflow(project, state)
+    wf._prepare_semantic_package(project, state, 2)
+    pending = state["pending_review"]
+    package = project / pending["package_path"]
+    package_bytes = package.read_bytes()
+    result = wf._mechanical_advance(project, state)
+    assert result["phase"] == "en_translation_finalize"
+    assert result["status"] == "quote_index_required"
+    assert result["pending_review"] is None
+    assert result["superseded_reviews"][-1]["pending_review"] == pending
+    assert ledger_path.read_bytes() == before
+    assert package.read_bytes() == package_bytes
+    assert "partial_semantic_pending" not in result

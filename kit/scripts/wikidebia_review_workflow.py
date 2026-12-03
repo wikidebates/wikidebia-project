@@ -2593,10 +2593,11 @@ def _finalize_english_return(project_root: Path, state: dict[str, Any], workspac
         if convergence.is_file():
             try:
                 current = load_json(workspace / EN_REVIEW_PATH, "revue anglaise refinalisée")
-                receipt = load_json(convergence, "ancien audit sémantique")
+                from wikidebia_translation_review import read_optional_semantic_audit
+                receipt = read_optional_semantic_audit(convergence)
                 if (current.get("status") == "approved"
                         and current.get("review_sha256") == translation_review_sha256(current)
-                        and receipt.get("schema_version") == "1.2"):
+                        and receipt is not None and receipt.get("schema_version") == "1.2"):
                     # Reuse actual old passes if their full coverage is already
                     # acquired. Do not refresh incomplete ledgers to manufacture
                     # readiness or require another pass.

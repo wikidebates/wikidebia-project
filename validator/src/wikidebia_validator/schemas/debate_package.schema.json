@@ -665,7 +665,8 @@
           "description": "Version de l’attestation humaine de complétude Citation→Quote; un ratio faible exige une seconde revue explicite sans devenir une preuve automatique de troncation."
         },
         "semantic_convergence_review_path": {
-          "$ref": "common.schema.json#/$defs/relativePath"
+          "$ref": "common.schema.json#/$defs/relativePath",
+          "description": "Optional existing completed semantic audit; integrated editorial review does not require this file."
         },
         "publication_url_replacements_path": {
           "$ref": "common.schema.json#/$defs/relativePath",
