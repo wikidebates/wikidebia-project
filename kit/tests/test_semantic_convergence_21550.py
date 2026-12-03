@@ -781,6 +781,10 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
             receipt, ensure_ascii=False, sort_keys=True, separators=(",", ":")
         ).encode()).hexdigest()
         common.write_json(state / name, receipt)
+    # Preserve the initial checkpoint state, as the real writer does.
+    fr_latest = project / ".state/published/debat_test/fr/latest.json"
+    initial_fr = common.load_json(fr_latest)
+    common.write_json(fr_latest.parent / "checkpoint-anchor.json", initial_fr)
     # Use the actual independent validator component, not the general fixture's
     # mocked full-corpus validation.
     validator = Path(__file__).resolve().parents[2] / "validator"
@@ -991,6 +995,31 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         assert exhausted["status"] == "no_progressive_publication_prepared"
         assert set(exhausted["already_published_page_ids"]) == logical
         assert adapter.write_count == expected_count * 2 + 2
+
+        # The final release baseline reuses the actual two completed lots and
+        # their cumulative state archives, rather than expecting EN to be empty.
+        import wikidebia_workflow_baseline as baseline_module
+        reads_before = list(adapter.events)
+        history = baseline_module._progressive_release_history(project, "debat_test", work_id)
+        assert set(history["lot_receipt_sha256"]) == {result["receipt_sha256"], second_receipt["receipt_sha256"]}
+        assert history["french_anchor"][1] == initial_fr
+        for lang in ("fr", "en"):
+            assert {row["page_id"] for row in history[lang]["pages"]} == logical
+            latest = common.load_json(project / f".state/published/debat_test/{lang}/latest.json")
+            assert history[lang]["state_sha256"] == latest["state_sha256"]
+        assert adapter.events == reads_before
+        # Even a locally rehashed state cannot introduce an unobserved page.
+        en_latest = project / ".state/published/debat_test/en/latest.json"
+        latest = common.load_json(en_latest)
+        altered = dict(latest, pages=[*latest["pages"], dict(latest["pages"][0], page_id="unattested")])
+        altered.pop("state_sha256")
+        altered["state_sha256"] = baseline_module.sha_object(altered)
+        common.write_json(en_latest, altered)
+        try:
+            with pytest.raises(baseline_module.WorkflowBaselineError, match="non archivé"):
+                baseline_module._progressive_release_history(project, "debat_test", work_id)
+        finally:
+            common.write_json(en_latest, latest)
     assert common.full_tree_sha256(workspace) == before
     # A page may have converged semantically and still contain malformed
     # rendered wikicode. Corrupt the candidate only, not the working review.
