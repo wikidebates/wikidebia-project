@@ -386,7 +386,9 @@ def _discover_late_existing_english_reuse(
     state_dir: Path,
     french_plan: Mapping[str, Any],
     english_config: Mapping[str, Any],
+    *, already_published_page_ids: Iterable[str] = (),
 ) -> dict[str, Any] | None:
+    known = set(already_published_page_ids)
     manifest = load_json(release_copy / "manifest.json", "manifest")
     local_english_ids = {
         str(row.get("page_id") or "")
@@ -396,7 +398,7 @@ def _discover_late_existing_english_reuse(
     candidates: list[dict[str, Any]] = []
     for row in (french_plan.get("operations") or {}).get("skip") or []:
         page_id = str(row.get("page_id") or "")
-        if page_id not in local_english_ids:
+        if page_id not in local_english_ids or page_id in known:
             continue
         source = Path(str(row.get("source_path") or ""))
         if not source.is_absolute():
@@ -700,6 +702,7 @@ def _load_or_build_plans(
     preserved: bool = False,
     *,
     _progressive_batch: dict[str, Any] | None = None,
+    _completed_page_ids: Iterable[str] = (),
 ) -> dict[str, Any]:
     # FR overlays already preserve every other remote parameter. For a
     # progressive projection, compare EN with the update planner and FR
@@ -751,7 +754,8 @@ def _load_or_build_plans(
         en_config["receipts_dir"] = str(state_dir / "receipts")
         write_json(en_config_path, en_config)
     late_reuse = None if preserved or progressive else _discover_late_existing_english_reuse(
-        project_root, release_copy, state_dir, fr_plan, en_config
+        project_root, release_copy, state_dir, fr_plan, en_config,
+        **({"already_published_page_ids": _completed_page_ids} if _completed_page_ids else {}),
     )
     if late_reuse:
         excluded_english = set(late_reuse.get("excluded_english_page_ids") or [])
@@ -873,22 +877,25 @@ def _pending_progressive_directory(project_root, debate_id, work_id):
     return pending[0] if pending else None
 
 
-def _completed_progressive_pairs(project_root, debate_id, work_id):
-    """Reuse completed same-Work transactions, not new remote observations.
-
-    The exact FR/EN manifest rows bind both source and reviewed render. No
-    remote reads, new receipts, or editorial decisions are produced here.
-    Different historical versions of a page are deliberately not deduplicated.
-    """
+def _completed_progressive_transactions(project_root, debate_id, work_id):
+    """Reuse the ordinary prepared plans and their completed writing receipts."""
     base = project_root / ".state/final-publication" / debate_id / work_id
-    pairs, ambiguous = {}, set()
     for path in sorted((base / "progressive-plans").glob("*/publication-receipt.json")):
         root = base / "progressive-copies" / path.parent.name
         prepared, baseline, plans, preflight, authorization = _load_progressive_transaction(
             project_root, root, path.parent)
-        if authorization is None or _progressive_completion(
-                path.parent, prepared, baseline, plans, preflight, authorization) is None:
+        receipt = (_progressive_completion(path.parent, prepared, baseline, plans, preflight, authorization)
+                   if authorization is not None else None)
+        if receipt is None:
             raise FinalPublicationError("Lot progressif publié sans transaction complète")
+        yield root, path.parent, plans, receipt
+
+
+def _completed_progressive_pairs(project_root, debate_id, work_id):
+    """Reuse completed same-Work transactions, not new remote observations."""
+    pairs, ambiguous = {}, set()
+    for root, _directory, _plans, _receipt in _completed_progressive_transactions(
+            project_root, debate_id, work_id):
         by_id = {}
         for row in load_json(root / "manifest.json")["pages"]:
             by_id.setdefault(row["page_id"], {})[row["language"]] = row
@@ -1380,8 +1387,17 @@ def _verify_preserved_preflight(
             or row["revision_id"] != expected["revision_id"]
             or row["remote_sha256"] != expected["content_sha256"]):
             raise FinalPublicationError(f"Révision française différente de l'import préservé : {row['title']}")
+    previously_published = {row["page_id"]: row for row in
+                            (baseline.get("en") or {}).get("progressive_pages") or []}
     for row in english:
-        if row["exists"] or row["operation"] != "create":
+        previous = previously_published.get(row["page_id"])
+        if previous is not None:
+            if (not row["exists"] or row["operation"] != "skip"
+                    or row["title"] != previous["canonical_title"]
+                    or row["remote_sha256"] != previous["content_sha256"]
+                    or row["revision_id"] != previous["revision_id"]):
+                raise FinalPublicationError(f"Page anglaise progressive divergente : {row['title']}")
+        elif row["exists"] or row["operation"] != "create":
             raise FinalPublicationError(f"Titre anglais déjà occupé : {row['title']}")
 
 
@@ -1937,7 +1953,10 @@ def prepare_final_release(
     except WorkflowBaselineError as exc:
         raise FinalPublicationError(str(exc)) from exc
     preserved = baseline["fr"]["mode"] == PRESERVED_IMPORT_MODE
-    plans = _load_or_build_plans(project_root, debate_id, work_id, release_copy, state_dir, preserved=preserved)
+    completed_ids = (baseline.get("en") or {}).get("progressive_page_ids") or []
+    plans = _load_or_build_plans(project_root, debate_id, work_id, release_copy, state_dir,
+                                 preserved=preserved,
+                                 **({"_completed_page_ids": completed_ids} if completed_ids else {}))
     preflight = _preflight(project_root, state_dir, plans)
     if preserved:
         _verify_preserved_preflight(release_copy, baseline, preflight)

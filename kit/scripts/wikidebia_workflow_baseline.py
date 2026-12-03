@@ -279,6 +279,153 @@ def _preserved_french_baseline(corpus: Path, meta: Mapping[str, Any], release: M
     }
 
 
+def _progressive_release_history(project_root, debate_id, work_id):
+    """Recover the published states from completed same-Work paired lots.
+
+    Reuse existing receipts and archived state rows; do not make a new
+    observation or an authorization. The ordinary final preflight still
+    compares the actual current wiki pages against the release.
+    """
+    from wikidebia_final_publication import (
+        _completed_progressive_transactions, _pending_progressive_directory,
+        _progressive_write_receipt, FinalPublicationError,
+    )
+    try:
+        if _pending_progressive_directory(project_root, debate_id, work_id) is not None:
+            raise WorkflowBaselineError("Reprendre le lot progressif autorisé avant la clôture")
+        transactions = list(_completed_progressive_transactions(project_root, debate_id, work_id))
+    except FinalPublicationError as exc:
+        raise WorkflowBaselineError(str(exc)) from exc
+    if not transactions:
+        return None
+
+    result = {"lot_receipt_sha256": sorted(receipt["receipt_sha256"]
+                                          for _, _, _, receipt in transactions)}
+    for language in ("fr", "en"):
+        by_plan = {plans[language + "_plan"]["plan_sha256"]: (root, directory, plans)
+                   for root, directory, plans, _ in transactions}
+        if len(by_plan) != len(transactions):
+            raise WorkflowBaselineError("Plan de lot progressif dupliqué")
+        latest = _load_signed_published_state(project_root, debate_id, language)
+        if latest is None:
+            raise WorkflowBaselineError("État publié progressif absent : " + language)
+        state_path, current = latest
+        archives = {}
+        for path in state_path.parent.glob("*.json"):
+            if path.name == "latest.json" or path.is_symlink():
+                continue
+            state = load_json(path, "historique publié")
+            if isinstance(state, dict) and state.get("state_sha256"):
+                archives[state["state_sha256"]] = (path, state)
+        if current["state_sha256"] not in archives:
+            raise WorkflowBaselineError("État progressif courant non archivé : " + language)
+
+        def rows(state):
+            _verify_sha_object(state, "state_sha256", "de l'état progressif")
+            if state.get("debate_id") != debate_id or state.get("language") != language:
+                raise WorkflowBaselineError("État progressif rattaché à un autre débat ou langue")
+            return _page_map(state, "l'état progressif")
+
+        def verify_lot_state(state):
+            plan_sha = state.get("plan_sha256")
+            root, directory, plans = by_plan[plan_sha]
+            plan = plans[language + "_plan"]
+            if state.get("source_manifest_sha256") != sha256_file(root / "manifest.json"):
+                raise WorkflowBaselineError("État progressif rattaché à une autre copie")
+            path = project_root / str(state.get("receipt_path") or "")
+            if (not path.is_file() or path.is_symlink()
+                    or not path.resolve().is_relative_to((directory / "receipts" / debate_id).resolve())):
+                raise WorkflowBaselineError("Reçu d'état extérieur au lot progressif")
+            receipt = load_json(path, "reçu d'état progressif")
+            digest = _verify_sha_object(receipt, "receipt_sha256", "du reçu d'état progressif")
+            if (digest != state.get("receipt_sha256") or receipt.get("debate_id") != debate_id
+                    or receipt.get("plan_sha256") != plan_sha):
+                raise WorkflowBaselineError("Reçu et état du lot progressif divergents")
+            if language == "en":
+                if receipt.get("language") != "en" or receipt.get("pages") != state.get("pages"):
+                    raise WorkflowBaselineError("Inventaire anglais différent du reçu")
+                actions = plan["actions"]
+            else:
+                wrapper = _progressive_write_receipt(directory, plans, "fr")
+                if digest != wrapper.get("underlying_receipt_sha256"):
+                    raise WorkflowBaselineError("Reçu français différent de l'exécution terminée")
+                actions = [row for kind in ("update", "skip")
+                           for row in plan["operations"].get(kind, [])]
+            actual = rows(state)
+            selected = set()
+            for action in actions:
+                key = (action["page_type"], action["page_id"])
+                selected.add(key)
+                row = actual.get(key) or {}
+                allowed_hashes = {action.get("desired_sha256") if language == "en"
+                                  else action.get("new_sha256")}
+                if language == "en" and action.get("operation") == "skip":
+                    allowed_hashes.add(action.get("remote_sha256"))
+                if (row.get("canonical_title") != action["title"]
+                        or not row.get("content_sha256") or row["content_sha256"] not in allowed_hashes
+                        or type(row.get("revision_id")) is not int or row["revision_id"] <= 0
+                        or row.get("status") != "published"):
+                    raise WorkflowBaselineError("Page publiée différente du plan progressif : " + action["page_id"])
+            if len(selected) != len(actions):
+                raise WorkflowBaselineError("Page dupliquée dans un plan progressif")
+            return actual, selected
+
+        # FR carries the exact preceding state hash; EN has an archived
+        # cumulative inventory from each ordinary publisher execution.
+        seen, covered = set(), set()
+        if language == "fr":
+            state = current
+            visited = set()
+            while state.get("plan_sha256") in by_plan:
+                if state["state_sha256"] in visited:
+                    raise WorkflowBaselineError("Boucle dans l'historique français progressif")
+                visited.add(state["state_sha256"])
+                actual, selected = verify_lot_state(state)
+                carried = state.get("carried_forward") or {}
+                previous_sha = carried.get("source_state_sha256")
+                previous = archives.get(previous_sha) if previous_sha else None
+                if previous_sha and previous is None:
+                    raise WorkflowBaselineError("État français antérieur introuvable")
+                prior_rows = rows(previous[1]) if previous else {}
+                untouched = {key: value for key, value in prior_rows.items() if key not in selected}
+                if ({key: value for key, value in actual.items() if key not in selected} != untouched
+                        or carried.get("page_ids") != sorted(key[1] for key in untouched)):
+                    raise WorkflowBaselineError("Pages françaises hors lot modifiées dans l'inventaire")
+                seen.add(state["plan_sha256"])
+                covered.update(selected)
+                if previous is None:
+                    state = None
+                    break
+                state = previous[1]
+            result["french_anchor"] = archives.get(state["state_sha256"]) if state is not None else None
+        else:
+            prior_rows = {}
+            ordered = sorted((value for _path, value in archives.values()
+                              if value.get("plan_sha256") in by_plan),
+                             key=lambda state: state["publication_date"])
+            for state in ordered:
+                actual, selected = verify_lot_state(state)
+                if ({key: value for key, value in actual.items() if key not in selected}
+                        != {key: value for key, value in prior_rows.items() if key not in selected}):
+                    raise WorkflowBaselineError("Pages anglaises hors lot modifiées dans l'inventaire")
+                prior_rows = actual
+                seen.add(state["plan_sha256"])
+                covered.update(selected)
+            if not ordered or ordered[-1] != current:
+                raise WorkflowBaselineError("État anglais courant différent du dernier lot")
+        if seen != set(by_plan):
+            raise WorkflowBaselineError("Historique incomplet des lots publiés : " + language)
+        result[language] = {
+            "state_path": _relative(state_path, project_root),
+            "state_sha256": current["state_sha256"],
+            "plan_sha256": current["plan_sha256"],
+            "pages": [row for key, row in sorted(rows(current).items()) if key in covered],
+        }
+    if {row["page_id"] for row in result["fr"]["pages"]} != {row["page_id"] for row in result["en"]["pages"]}:
+        raise WorkflowBaselineError("Couverture bilingue des lots publiés divergente")
+    return result
+
+
 def resolve_workflow_release_baseline(
     project_root: Path,
     debate_id: str,
@@ -363,6 +510,7 @@ def resolve_workflow_release_baseline(
         # pre-publication flag.
         raise WorkflowBaselineError("Le reçu de release ne porte pas la barrière prépublication attendue")
 
+    progressive = _progressive_release_history(project_root, debate_id, work_id)
     if allow_preserved:
         if (
             workflow.get("preserved_publication_release_sha256") != release_tree_sha
@@ -371,6 +519,14 @@ def resolve_workflow_release_baseline(
         ):
             raise WorkflowBaselineError("La publication préservée exige le release-copy scellé du Work")
         french = _preserved_french_baseline(release_copy, meta, release_receipt)
+        if progressive:
+            updated = {row["page_id"]: row for row in progressive["fr"]["pages"]}
+            for row in french["pages"]:
+                previous = updated.get(row["page_id"])
+                if previous is not None:
+                    if previous["canonical_title"] != row["canonical_title"]:
+                        raise WorkflowBaselineError("Titre français progressif différent de l'import")
+                    row.update(revision_id=previous["revision_id"], content_sha256=previous["content_sha256"])
     else:
         if (meta.get("source_preservation") or {}).get("policy") == PRESERVED_IMPORT_POLICY:
             raise WorkflowBaselineError("La publication préservée exige un parcours explicitement autorisé")
@@ -400,10 +556,17 @@ def resolve_workflow_release_baseline(
             raise WorkflowBaselineError("État publié français signé absent après le checkpoint final")
         fr_state_path, fr_state = fr_state_entry
         fr_succession: dict[str, Any] | None = None
-        if str(fr_state.get("plan_sha256") or "") != str(content_receipt.get("plan_sha256") or ""):
+        anchor = progressive["french_anchor"] if progressive else fr_state_entry
+        if anchor is None:
+            raise WorkflowBaselineError("Les lots progressifs ne partent pas du checkpoint français")
+        anchor_state = anchor[1]
+        if str(anchor_state.get("plan_sha256") or "") != str(content_receipt.get("plan_sha256") or ""):
             fr_succession = _verify_french_state_succession(
-                project_root, debate_id, work_id, content_receipt, fr_state
+                project_root, debate_id, work_id, content_receipt, anchor_state
             )
+        elif (content_receipt.get("remote_receipt_sha256")
+              and content_receipt["remote_receipt_sha256"] != anchor_state.get("receipt_sha256")):
+            raise WorkflowBaselineError("État français antérieur différent du reçu du checkpoint")
 
         french = {
             "mode": (fr_succession or {}).get("mode", "published_checkpoint_state"),
@@ -414,6 +577,10 @@ def resolve_workflow_release_baseline(
             "plan_sha256": str(fr_state.get("plan_sha256") or ""),
             **({"post_checkpoint_succession": fr_succession} if fr_succession else {}),
         }
+
+    if progressive:
+        french["progressive_lot_receipt_sha256"] = progressive["lot_receipt_sha256"]
+        french["progressive_page_ids"] = sorted(row["page_id"] for row in progressive["fr"]["pages"])
 
     installed_manifest_path = project_root / "corpus" / debate_id / "manifest.json"
     if not installed_manifest_path.is_file():
@@ -429,7 +596,7 @@ def resolve_workflow_release_baseline(
         raise WorkflowBaselineError("Le corpus deferred préalable contient pourtant des pages anglaises")
 
     en_state_entry = _load_signed_published_state(project_root, debate_id, "en")
-    if en_state_entry is not None:
+    if en_state_entry is not None and not progressive:
         # This evidence is deliberately a *pre-publication* empty-English baseline.
         # After any signed English state exists, callers must use that state rather
         # than reconstructing an empty baseline from the old deferred corpus.
@@ -472,6 +639,17 @@ def resolve_workflow_release_baseline(
             "reused_without_rerun": True,
         },
     }
+    if progressive:
+        evidence["en"].update(
+            mode="progressively_published_by_this_work", empty_baseline=False,
+            proof_basis=["same_work_completed_paired_publication_receipts",
+                         "archived_published_states", "sealed_complete_release"],
+            progressive_lot_receipt_sha256=progressive["lot_receipt_sha256"],
+            progressive_page_ids=sorted(row["page_id"] for row in progressive["en"]["pages"]),
+            progressive_pages=progressive["en"]["pages"],
+            published_state_sha256=progressive["en"]["state_sha256"],
+            published_state_path=progressive["en"]["state_path"],
+        )
     evidence["baseline_sha256"] = _canonical(evidence, "baseline_sha256")
     return evidence
 
