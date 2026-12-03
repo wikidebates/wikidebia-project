@@ -3058,7 +3058,7 @@ def load_partial_semantic_review(project_root, debate_id, work_id):
 
 def _report_incomplete_pages(workspace, debate_id, work_id, arguments, blocked,
                              *, scope="individual_argument_checks_only",
-                             documentary_blockers=None, debate_error=None):
+                             documentary_blockers=None, debate_error=None, report_only=False):
     blocked_ids = {row["page_id"] for row in blocked}
     ready = [arg["id"] for arg in arguments if arg["id"] not in blocked_ids]
     report = {"schema": "wikidebia-en-translation-page-preflight-1",
@@ -3071,6 +3071,8 @@ def _report_incomplete_pages(workspace, debate_id, work_id, arguments, blocked,
     if debate_error:
         report["debate_error"] = debate_error
     write_json(workspace / PAGE_PREFLIGHT_REPORT, report)
+    if report_only:
+        return report
     raise TranslationPagesIncomplete(report)
 
 
@@ -3243,6 +3245,13 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
         error = (TranslationQuoteIndexRequired if isinstance(exc, QuoteIndexError)
                  and reason in {"missing_public_quote_index", "public_index_incomplete"}
                  else TranslationReviewError)
+        if error is TranslationQuoteIndexRequired:
+            # The public index decides documentary uniqueness, not the
+            # meaning of the already validated local translation.
+            _write_partial_semantic_review(workspace, review, source, metadata_lock, content_lock,
+                                           active_nodes, final_debate, final_arguments, [])
+            _report_incomplete_pages(workspace, debate_id, work_id, final_arguments, [],
+                                     scope="individual_checks_waiting_quote_index", report_only=True)
         raise error("Contrôle des doublons anglais : "+reason) from exc
     if quote_audit is not None:
         write_json(workspace/"reports/en_quote_duplicate_audit.json", quote_audit)

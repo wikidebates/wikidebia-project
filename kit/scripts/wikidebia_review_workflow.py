@@ -1391,6 +1391,32 @@ def _semantic_batch(workspace, review, pass_number, *, partial=False):
     return True, scope
 
 
+def _schedule_partial_semantic(project_root, state, workspace):
+    """Reuse the regular scoped ledger before a non-semantic blocker is resolved."""
+    if not (workspace / PARTIAL_SEMANTIC_PATH).is_file():
+        return False
+    try:
+        partial = load_partial_semantic_review(project_root, str(state["debate_id"]), str(state["work_id"]))
+        scoped, scope = _semantic_batch(workspace, partial, 1, partial=True)
+    except (TranslationReviewError, ValueError, OSError, TypeError, KeyError, AttributeError):
+        return False
+    if not scoped or scope is None:
+        return False
+    state["partial_semantic_pending"] = True
+    state["phase"] = f"semantic_convergence_{scope['pass_number']}"
+    state["status"] = "running"
+    return True
+
+
+def _finish_partial_semantic_success(state):
+    state.pop("partial_semantic_pending", None)
+    if state.get("quote_index_blocker"):
+        state["phase"] = "en_translation_finalize"
+        state["status"] = "quote_index_required"
+    else:
+        state["phase"] = "en_translation_correction"
+
+
 def _prepare_semantic_package(project_root: Path, state: dict[str, Any], pass_number: int) -> dict[str, Any]:
     workspace, meta = _current_workspace_meta(project_root, state)
     partial = bool(state.get("partial_semantic_pending"))
@@ -1399,8 +1425,7 @@ def _prepare_semantic_package(project_root: Path, state: dict[str, Any], pass_nu
     scoped, scope = _semantic_batch(workspace, review, pass_number, partial=partial)
     response_rel = "reviews/en/semantic_review_response.json"
     if partial and (not scoped or scope is None):
-        state.pop("partial_semantic_pending", None)
-        state["phase"] = "en_translation_correction"
+        _finish_partial_semantic_success(state)
         _save_workflow(project_root, state)
         return {}
     if scoped:
@@ -2277,6 +2302,7 @@ def _finish_partial_semantic_findings(project_root, state, workspace, findings):
     """Add localized semantic failures to the existing editorial blockers."""
     previous = load_json(workspace / PAGE_PREFLIGHT_REPORT, "diagnostic des arguments anglais")
     state.pop("partial_semantic_pending", None)
+    state.pop("quote_index_blocker", None)
     (workspace / PARTIAL_SEMANTIC_PATH).unlink(missing_ok=True)
     if not findings.get("scoped_semantic_findings"):
         # No safe localization: retain the original findings as context,
@@ -2323,6 +2349,7 @@ def _finalize_english_return(project_root: Path, state: dict[str, Any], workspac
         state["phase"] = "en_translation_finalize"
         state["status"] = "quote_index_required"
         state["quote_index_blocker"] = str(exc)
+        _schedule_partial_semantic(project_root, state, workspace)
     except TranslationPagesIncomplete as exc:
         if (previous is not None and review_type == "en_translation_correction"
                 and (previous / PAGE_PREFLIGHT_REPORT).is_file()
@@ -2345,15 +2372,7 @@ def _finalize_english_return(project_root: Path, state: dict[str, Any], workspac
         state["status"] = "running"
         # Start actual independent semantic passes on the eligible subset.
         # This is an ordinary review handoff, not a new approval or command.
-        if (workspace / PARTIAL_SEMANTIC_PATH).is_file():
-            try:
-                partial = load_partial_semantic_review(project_root, str(state["debate_id"]), str(state["work_id"]))
-                scoped, scope = _semantic_batch(workspace, partial, 1, partial=True)
-            except (TranslationReviewError, ValueError, OSError, TypeError, KeyError, AttributeError):
-                scoped, scope = False, None
-            if scoped and scope:
-                state["partial_semantic_pending"] = True
-                state["phase"] = f"semantic_convergence_{scope['pass_number']}"
+        _schedule_partial_semantic(project_root, state, workspace)
     else:
         state.pop("quote_index_blocker", None)
         state.pop("translation_page_preflight", None)
@@ -3490,8 +3509,7 @@ def import_review(
                 if result.get("pending_pages"):
                     state["phase"] = "semantic_convergence_1"
                 else:
-                    state.pop("partial_semantic_pending", None)
-                    state["phase"] = "en_translation_correction"
+                    _finish_partial_semantic_success(state)
             elif scope_args:
                 state["phase"] = "apply_render_release" if result.get("status") == "converged" else "semantic_convergence_1"
             elif review_type == "semantic_convergence_1":
