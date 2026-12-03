@@ -542,6 +542,11 @@ FR_EN_METADATA_PARAMETERS = {
 def _translated_english_source_template(ctx: PackageContext, page_manifest: dict[str, Any] | None) -> Template | None:
     if not isinstance(page_manifest, dict) or page_manifest.get('language') != 'en':
         return None
+    # A progressive check supplies exact French source templates in memory.
+    # This is a page-scoped context, not a claim that the corpus is ready.
+    scoped_sources = getattr(ctx, "_progressive_french_templates", None)
+    if scoped_sources is not None:
+        return scoped_sources.get(page_manifest.get('page_id'))
     manifest = ctx.manifest() or {}
     if str(((manifest.get('translation_status') or {}).get('en') or '')) not in {'ready', 'published'}:
         return None
@@ -1919,7 +1924,7 @@ def _historical_detailed_debate_states(ctx: PackageContext) -> dict[tuple[str, s
                     if isinstance(node_id, str) and language in {'fr', 'en'} and isinstance(state, dict):
                         result[node_id, language] = state
     status = str(((manifest.get('translation_status') or {}).get('en') or ''))
-    if status in {'ready', 'published'}:
+    if status in {'ready', 'published'} or getattr(ctx, "_progressive_french_templates", None) is not None:
         en_ids = {str(p.get('page_id')) for p in manifest.get('pages', []) if p.get('language') == 'en' and p.get('page_type') == 'argument'}
         for (node_id, language), state in list(result.items()):
             if language == 'fr' and node_id in en_ids and state.get('present') is True:
@@ -2040,6 +2045,147 @@ def validate_page(ctx: PackageContext, page_manifest: dict[str, Any], *, overrid
         _validate_debate_content(ctx, tmpl, rel, lang, registry, page_manifest)
     _validate_interlanguage(ctx, tmpl, rel, lang, page_type, page_id, registry, staging)
     return tmpl
+
+
+def verify_progressive_wikicode_scope(source_root, registry, working_values, pages,
+                                      french_texts, quote_policy):
+    """Run the ordinary per-page wikicode checks on an exact working projection.
+
+    This context is read-only and deliberately does not run release/aggregate
+    checks or claim global translation readiness. French provenance and
+    quotation proofs are read from the real locked source, not a fabricated
+    final corpus. The result is a page diagnostic, never an authorization.
+    """
+    import copy
+    from .report import Report
+    from .versioning import NORM_VERSION, VALIDATOR_VERSION
+    from .schema_validation import _valid_translation_source_preservation
+
+    class WorkingContext(PackageContext):
+        def exists(self, rel):
+            return rel in self.cache or rel in self.page_bytes or super().exists(rel)
+
+        def read_bytes(self, rel, required=False):
+            if rel in self.page_bytes:
+                return self.page_bytes[rel]
+            return super().read_bytes(rel, required=required)
+
+    report = Report(VALIDATOR_VERSION, "progressive-working-projection", ["wikicode"])
+    ctx = WorkingContext(Path(source_root).resolve(), report)
+    ctx.page_bytes = {}
+    manifest = copy.deepcopy(ctx.manifest())
+    if not isinstance(manifest, dict):
+        raise ValueError("progressive_source_manifest_missing")
+    original_registry = ctx.registry()
+    if not isinstance(original_registry, dict):
+        raise ValueError("progressive_source_registry_missing")
+    # Only English projections may differ from the frozen source graph.
+    def graph_identity(value):
+        graph = copy.deepcopy(value.get("graph") or {})
+        for node in graph.get("nodes") or []:
+            node.pop("en", None)
+        return graph
+    if graph_identity(original_registry) != graph_identity(registry):
+        raise ValueError("progressive_graph_projection_mismatch")
+    if manifest.get("translation_status", {}).get("en") != "deferred":
+        raise ValueError("progressive_source_must_remain_deferred")
+    rows = {row["id"]: row for row in working_values["arguments"]}
+    if working_values.get("debate") is not None:
+        rows["debate"] = working_values["debate"]
+    ids = [row["page_id"] for row in pages]
+    if (len(ids) != len(set(ids)) or not set(ids) <= set(rows)
+            or set(french_texts) != set(ids)):
+        raise ValueError("progressive_wikicode_scope_mismatch")
+    debate_id = registry["debate"]["id"]
+    active_nodes = {node["id"]: node for node in registry["graph"]["nodes"]
+                    if node.get("status") == "active"}
+    controls = manifest.setdefault("editorial_controls", {})
+    controls["historical_text_render_validation_mode"] = "differential_preservation_v1"
+    discovery_path = "reviews/argument_name_discovery_review.json"
+    existing_discovery = ctx.load_json(controls.get("argument_name_discovery_path") or discovery_path) or {}
+    name_entries = [row for row in existing_discovery.get("entries", [])
+                    if row.get("language") != "en"]
+    controls["argument_name_discovery_path"] = discovery_path
+    manifest.setdefault("normative_versions", {})["consolidated_norm"] = NORM_VERSION
+    manifest["pages"] = [row for row in manifest.get("pages", []) if row.get("language") == "fr"]
+    ctx.cache["manifest.json"] = manifest
+    ctx.cache[ctx.core_paths()["registry"]] = registry
+    # These are transient working values used by the same checks that normally
+    # read the locks. They are never persisted or given a locked/release status.
+    en_values = {"debate": working_values.get("debate"),
+                 "arguments": working_values["arguments"], **quote_policy}
+    ctx.cache["data/en_content_lock.json"] = en_values
+    ctx.cache["data/en_translation_lock.json"] = {"citation_translation_policy": quote_policy}
+    fr_lock = ctx.load_json("data/fr_content_lock.json", required=True) or {}
+    frozen_sources = {}
+    if fr_lock.get("source_preservation_policy"):
+        if not _valid_translation_source_preservation(ctx):
+            raise ValueError("progressive_frozen_source_invalid")
+        receipt = ctx.load_json("data/source_preservation_receipt.json")
+        frozen_sources = {("debate" if row["kind"] == "debate" else row["page_id"]):
+                          row["import_path"] for row in receipt["pages"]}
+    ctx._progressive_french_templates = {}
+    page_manifests = {}
+    source_errors = set()
+    for page in pages:
+        pid = page["page_id"]
+        row = rows[pid]
+        page_type = "debate" if pid == "debate" else "argument"
+        canonical_id = debate_id if pid == "debate" else pid
+        target_title = (registry["debate"]["pages"]["en"]["canonical_title"]
+                        if pid == "debate" else active_nodes[pid]["en"]["canonical_title"])
+        if page["title"] != row["canonical_title"] or page["title"] != target_title:
+            raise ValueError("progressive_wikicode_title_mismatch")
+        raw = page["rendered_text"].encode("utf-8")
+        if hashlib.sha256(raw).hexdigest() != page["render_sha256"]:
+            raise ValueError("progressive_wikicode_bytes_mismatch")
+        rel = ("output/en/debate/debate.wiki" if pid == "debate"
+               else f"output/en/arguments/{pid}.wiki")
+        ctx.page_bytes[rel] = raw
+        adoption = row.get("existing_english_update")
+        page_manifest = {
+            "page_id": canonical_id, "page_type": page_type, "language": "en",
+            "canonical_title": page["title"], "file_path": rel, "status": "generated",
+            "page_origin": "preexisting" if adoption else row.get("page_origin", "new"),
+            "preserved_parameters": {k: v for k, v in (row.get("preserved_parameters") or {}).items()
+                                     if k not in {"creation-date", "date-création"}},
+        }
+        page_manifests[pid] = page_manifest
+        manifest["pages"].append(page_manifest)
+        if pid != "debate" and (row.get("page_origin") == "new" or adoption):
+            name_entries.append({"language": "en", "page_id": pid,
+                                 "title": page["title"], "page_origin": "new",
+                                 **(row.get("argument_name_discovery") or {})})
+        try:
+            if frozen_sources:
+                text = ctx.read_text(frozen_sources[pid], required=True)
+            else:
+                text = french_texts[pid]
+            template = parse_template(text)
+            if template.name != ("Débat" if pid == "debate" else "Argument"):
+                raise WikiParseError("Modèle source inattendu")
+            ctx._progressive_french_templates[canonical_id] = template
+        except (WikiParseError, TypeError, AttributeError, KeyError):
+            source_errors.add(pid)
+    ctx.cache[discovery_path] = {"entries": name_entries}
+    if report.errors:
+        raise ValueError("progressive_source_context_invalid")
+    results = {}
+    for page in pages:
+        pid = page["page_id"]
+        start = len(report.findings)
+        if pid in source_errors:
+            report.error("WDV-MWK-023", "Source française du contrôle individuel indisponible",
+                         path=page_manifests[pid]["file_path"])
+        else:
+            validate_page(ctx, page_manifests[pid])
+        findings = report.findings[start:]
+        results[pid] = {
+            "render_sha256": page["render_sha256"],
+            "passed": not any(f.level in {"ERROR", "WARNING"} for f in findings),
+            "findings": [f.to_dict() for f in findings],
+        }
+    return results
 
 
 def _validate_bounded_depth_frontier_relations(
