@@ -1081,6 +1081,26 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
             latest = common.load_json(project / f".state/published/debat_test/{lang}/latest.json")
             assert history[lang]["state_sha256"] == latest["state_sha256"]
         assert adapter.events == reads_before
+        # Normalization stays bound to the exact original FR checkpoint. A
+        # subsequent preparation can check current link-only revisions without
+        # invalidating the editorial receipt or repeating the French review.
+        import wikidebia_french_normalization as normalization
+        normalization_receipt = workspace / normalization.RECEIPT_PATH
+        normalization_bytes = normalization_receipt.read_bytes()
+        workspace_meta = common.load_json(workspace / "workspace.json")
+        reviewed, current = normalization._published_page_versions(project, source, workspace_meta)
+        assert reviewed == common.load_json(normalization_receipt)["pages"]
+        assert {row["page_id"] for row in current} == {row["page_id"] for row in reviewed}
+        assert any(row["revision_id"] != old["revision_id"] for row, old in zip(current, reviewed))
+        with monkeypatch.context() as recheck:
+            observed = []
+            recheck.setattr(normalization, "verify_live_pages",
+                            lambda pages, **kwargs: observed.extend(pages))
+            assert normalization.verify_normalization(
+                project, workspace, source, workspace_meta, check_live=True
+            ) == common.load_json(normalization_receipt)
+            assert observed == current
+        assert normalization_receipt.read_bytes() == normalization_bytes
         # Even a locally rehashed state cannot introduce an unobserved page.
         en_latest = project / ".state/published/debat_test/en/latest.json"
         latest = common.load_json(en_latest)
@@ -1091,6 +1111,8 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         try:
             with pytest.raises(baseline_module.WorkflowBaselineError, match="non archivé"):
                 baseline_module._progressive_release_history(project, "debat_test", work_id)
+            with pytest.raises(normalization.FrenchNormalizationError, match="non archivé"):
+                normalization._published_pages(project, source, workspace_meta)
         finally:
             common.write_json(en_latest, latest)
     assert common.full_tree_sha256(workspace) == before
