@@ -77,3 +77,70 @@ def render_sequence(citations: Sequence[Mapping[str, Any]], passages: Sequence[M
         result.append(renderer(citation))
     result.extend(by_anchor.get(None, []))
     return "".join(result)
+
+
+def deferred_quote_additions(old_text: str, new_text: str, old_ids: Sequence[str],
+                             old_missing: Sequence[str], new_ids: Sequence[str],
+                             new_missing: Sequence[str]) -> list[str]:
+    """Recognize only insertion of previously deferred occurrences.
+
+    Reuse the ordinary wikicode parser; compare non-quote fields, and retain
+    each existing Quote block byte-for-byte, including its collection note.
+    No remote write or editorial approval is inferred here.
+    """
+    import re
+    from wikidebia_graph_extract import _template_spans, parse_template
+    from wikidebia_update import top_level_parameter_map
+
+    groups = (old_ids, old_missing, new_ids, new_missing)
+    if any(not isinstance(group, (list, tuple))
+           or any(not isinstance(cid, str) or not cid for cid in group)
+           or len(group) != len(set(group)) for group in groups):
+        raise ValueError("Identifiants de citations différées invalides")
+    before, remaining, after, pending = map(set, groups)
+    if (before & remaining or after & pending
+            or before | remaining != after | pending
+            or not pending < remaining or not before <= after
+            or list(old_ids) != [cid for cid in new_ids if cid in before]):
+        raise ValueError("L'ajout ne correspond pas exactement aux citations différées")
+    old_model, old_pos, old_fields = top_level_parameter_map(old_text, "en", "argument")
+    new_model, new_pos, new_fields = top_level_parameter_map(new_text, "en", "argument")
+    old_quotes = old_fields.pop("quotes", "")
+    new_quotes = new_fields.pop("quotes", "")
+    if (old_model != new_model or old_pos != new_pos
+            or list(old_fields.items()) != list(new_fields.items())):
+        raise ValueError("Le complément modifie des champs autres que quotes")
+
+    def blocks(value):
+        # The underlying parser returns nested spans too. Keep only the
+        # outer templates; nested markup within a quotation stays untouched.
+        spans = []
+        for start, end in _template_spans(value):
+            if spans and start < spans[-1][1]:
+                continue
+            spans.append((start, end))
+        if not spans:
+            if value.strip():
+                raise ValueError("Texte hors citation inattendu")
+            return []
+        if value[:spans[0][0]].strip():
+            raise ValueError("Texte avant citation inattendu")
+        result = []
+        for index, (start, end) in enumerate(spans):
+            raw = value[start:end]
+            call = parse_template(raw)
+            if call is None or call.name != "Quote":
+                raise ValueError("Modèle hors Quote dans le complément")
+            following = value[end:spans[index + 1][0] if index + 1 < len(spans) else len(value)].strip()
+            if following and not re.fullmatch(r"<small>Collection: [^<>]+</small>", following):
+                raise ValueError("Passage éditorial hors citation dans le complément")
+            result.append((raw, following))
+        return result
+
+    old_blocks, new_blocks = blocks(old_quotes), blocks(new_quotes)
+    if len(old_blocks) != len(old_ids) or len(new_blocks) != len(new_ids):
+        raise ValueError("Nombre de citations différent des occurrences contrôlées")
+    current = dict(zip(new_ids, new_blocks))
+    if any(current[cid] != block for cid, block in zip(old_ids, old_blocks)):
+        raise ValueError("Une citation déjà publiée a été modifiée")
+    return [cid for cid in new_ids if cid not in before]

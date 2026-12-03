@@ -1852,3 +1852,25 @@ def test_pending_quote_does_not_hide_unrelated_editorial_error(tmp_path):
     with pytest.raises(translation.TranslationPagesIncomplete) as exc:
         translation.finalize_review(project, "debat_test", work_id)
     assert target["id"] not in {row["page_id"] for row in exc.value.report.get("deferred_quote_candidates", [])}
+
+
+def test_deferred_quote_completion_preserves_all_existing_content():
+    from wikidebia_citation_passages import deferred_quote_additions
+    first = "{{Quote|quote=First quotation.|author=One}}"
+    second = "{{Quote|quote=Second quotation.|author=Two}}"
+    third = "{{Quote|quote=Third quotation.|author=Three}}"
+    def page(quotes):
+        return "{{Argument\n|summary=Reviewed summary.\n" + (
+            "|quotes=" + quotes + "\n" if quotes else "") + "|keywords=test\n}}\n"
+    old = page(first + third)
+    new = page(first + second + third)
+    assert deferred_quote_additions(old, new, ["C1", "C3"], ["C2"], ["C1", "C2", "C3"], []) == ["C2"]
+    assert deferred_quote_additions(page(""), page(first), [], ["C1", "C2"], ["C1"], ["C2"]) == ["C1"]
+    for changed in (new.replace("Reviewed summary", "Altered summary"),
+                    new.replace("author=One", "author=Someone else"),
+                    page(third + second + first),
+                    page(first + second + "Unreviewed prose" + third)):
+        with pytest.raises(ValueError):
+            deferred_quote_additions(old, changed, ["C1", "C3"], ["C2"], ["C1", "C2", "C3"], [])
+    with pytest.raises(ValueError):
+        deferred_quote_additions(old, new, ["C1", "C3"], ["C4"], ["C1", "C2", "C3"], [])
