@@ -983,6 +983,25 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         for name in ("publication-preparation.json", "baseline.json", "preflight.json",
                      "safety-update-plan.json", "safety-update-config.json"):
             (directory / name).rename(directory / (name + ".archived"))
+        # Explicit replay is a no-op even without historical preparation.
+        events_before = list(adapter.events)
+        with monkeypatch.context() as replay:
+            def unexpected_transaction(*args, **kwargs):
+                pytest.fail("A completed lot must not reopen its transaction")
+            replay.setattr(publication, "_load_progressive_transaction", unexpected_transaction)
+            assert publication.publish_progressive_publication(
+                project, "debat_test", work_id, digest) == result
+            assert orchestration.publish_prepared_workflow(
+                project, "debat_test", confirmation, verify_only=True
+            )["progressive_publication"] == result
+            with pytest.raises(publication.FinalPublicationError, match="Confirmation différente"):
+                publication.publish_progressive_publication(
+                    project, "debat_test", work_id, digest, confirm_preflight_sha256="0" * 64)
+            with pytest.raises(publication.FinalPublicationError, match="première confirmation explicite"):
+                publication.publish_progressive_publication(
+                    project, "debat_test", work_id, digest,
+                    confirm_preflight_sha256=confirmation, authorize_remaining_lots=True)
+        assert adapter.events == events_before
         origin_auth = common.load_json(directory / "authorization.json")
         reference = {"lot_tree_sha256": digest,
                      "authorization_sha256": origin_auth["authorization_sha256"]}
