@@ -348,8 +348,8 @@
     },
     {
       "path": "GUIDE_PUBLICATION.md",
-      "size_bytes": 14201,
-      "sha256": "2434becbe843895e5c4641f6b7d6acab49d4dd71d2b60d11081d8b4f96d62509"
+      "size_bytes": 15438,
+      "sha256": "4ce33fe76376109c9e37d54221eb6e369dd0ec0272163e09d5f860e2a8414d8a"
     },
     {
       "path": "GUIDE_QUOTE_RESOLVER_BRIDGE.md",
@@ -1078,8 +1078,8 @@
     },
     {
       "path": "README.md",
-      "size_bytes": 36104,
-      "sha256": "fe000bb19ee36499ba751c0bbcfd538e852a88f33ab4695be6fd6f8755765955"
+      "size_bytes": 36652,
+      "sha256": "593124d0cd0961b0e6c01b33830dee4f266f5cce1133222f035fcfe092fdeb36"
     },
     {
       "path": "REGRESSION_AUDIT_2.15.38.md",
@@ -1848,8 +1848,8 @@
     },
     {
       "path": "scripts/wikidebia_final_publication.py",
-      "size_bytes": 133656,
-      "sha256": "e1f75161aff88aef0897dde9a9a2019bc5772c789ab462c7eace476430e44309"
+      "size_bytes": 139341,
+      "sha256": "33cf2098e99340076293480f1a65305ad3fa2ba17d22001228e8654a57f27182"
     },
     {
       "path": "scripts/wikidebia_fr_alias_pageids.py",
@@ -1868,8 +1868,8 @@
     },
     {
       "path": "scripts/wikidebia_french_normalization.py",
-      "size_bytes": 22503,
-      "sha256": "27360f60f4a9645daf68ad7cf08c52cdfdb7e6dc847fb3a7ce9c761300728a75"
+      "size_bytes": 24975,
+      "sha256": "8e14977ca5d62af037235189c424ac64284cc55636a5726ea45b6a797232bd90"
     },
     {
       "path": "scripts/wikidebia_global_resume.py",
@@ -1908,8 +1908,8 @@
     },
     {
       "path": "scripts/wikidebia_manage.py",
-      "size_bytes": 178055,
-      "sha256": "de45406ecf4e0def7cdafced0e8ffe21ea60f7b9a6f189dcd2058c796206911b"
+      "size_bytes": 178373,
+      "sha256": "2f5a06c963a389e8f87004e2a3853f856f61c48683f998652402066d149284b1"
     },
     {
       "path": "scripts/wikidebia_offline_bilingual.py",
@@ -2043,8 +2043,8 @@
     },
     {
       "path": "scripts/wikidebia_review_workflow.py",
-      "size_bytes": 240476,
-      "sha256": "f1ce9351b454ecaf14a270fa017e510e16dea59501b92070cfbeab9e03af7c64"
+      "size_bytes": 241760,
+      "sha256": "46506e4b9090aaf3d5933c6696119000e016d06b37c1f460fd1d71a3ea9d59a4"
     },
     {
       "path": "scripts/wikidebia_semantic_convergence.py",
@@ -2118,8 +2118,8 @@
     },
     {
       "path": "scripts/wikidebia_translation_review.py",
-      "size_bytes": 243610,
-      "sha256": "a03e0e757f2e5bbd0c71672d75f2ae4a40933e8026b4be11be5484ce8ad7ea71"
+      "size_bytes": 243483,
+      "sha256": "39c53b84ddb1fdd46fb8d7c44b11e913617c9a17e9ed2cd7780e539582bcd3f7"
     },
     {
       "path": "scripts/wikidebia_translation_source.py",
@@ -2468,8 +2468,8 @@
     },
     {
       "path": "tests/test_semantic_convergence_21550.py",
-      "size_bytes": 71985,
-      "sha256": "cbd5447399ef66c223032e6821158d54c6a5c9548fcfcccff9307c3f0116743c"
+      "size_bytes": 81200,
+      "sha256": "e9af3c83328f0caa5a1b3845ac0d464e90fac646e784e5219814c877ca0b39f5"
     },
     {
       "path": "tests/test_semantic_regression_corpus_21551.py",

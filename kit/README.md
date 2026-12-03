@@ -25,6 +25,10 @@ Déligaturage contrôlé des titres français et des libellés relationnels au p
 Récupération des citations anglaises publiées en modes anticipé et intégré, preuves d'occurrence, protection de la mémoire et contrôle des doublons pour toute nouvelle traduction avec citations. Voir [le guide du résolveur](GUIDE_QUOTE_RESOLVER_BRIDGE.md). Compatible avec le validateur 0.4.106 et la norme 1.2.89 ; les anciens Works scellés restent lisibles.
 
 
+## Publication bilingue progressive
+
+Les pages convergées peuvent être publiées par lots indépendants du même Work avant la clôture globale. `workflow-publish` reprend un lot autorisé ou prépare le prochain ; l'option explicite `--authorize-remaining-lots` sur la première confirmation couvre les créations EN et les liens FR successifs, après achèvement du lot d'origine. Une mise à niveau compatible ne révoque pas les plans inchangés. Voir [le guide de publication](GUIDE_PUBLICATION.md). La confirmation finale reste distincte.
+
 ## Publication finale préparée, sans écriture automatique
 
 Le workflow termine la convergence, le rendu et la release, construit en lecture seule les plans EN/FR signés et s'arrête à `publication_prepared`. L'utilisateur examine les rapports sous `.state/final-publication/<debate_id>/<work_id>/` et confirme explicitement le préflight :

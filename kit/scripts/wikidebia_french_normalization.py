@@ -16,7 +16,7 @@ from wikidebia_editorial_workspace import (
 from wikidebia_keyword_policy import COMPOSITIONAL_KEYWORD_FR, keyword_identity_fr
 from wikidebia_public_visibility import AnonymousMediaWiki, PublicVisibilityError
 from wikidebia_publish import sha_text
-from wikidebia_workflow_baseline import sha_object
+from wikidebia_workflow_baseline import sha_object, WorkflowBaselineError
 
 
 REVIEW_PATH = "reviews/fr/translation_normalization.json"
@@ -57,8 +57,12 @@ def _load_sealed(path: Path, field: str, label: str) -> dict[str, Any]:
     return value
 
 
-def _published_pages(project_root: Path, source: Path, meta: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _published_page_versions(
+    project_root: Path, source: Path, meta: Mapping[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Keep the original reviewed source separate from current FR link revisions."""
     debate_id, work_id = meta["debate_id"], meta["work_id"]
+    current_imports = None
     registry = load_json(source / "data/registre_debat.json", "registre du débat")
     nodes, _, _ = active_graph(registry)
     expected = {"debate": registry["debate"]["pages"]["fr"]["canonical_title"]}
@@ -98,30 +102,61 @@ def _published_pages(project_root: Path, source: Path, meta: Mapping[str, Any]) 
             or publication.get("checkpoint_tree_sha256") != checkpoint.get("checkpoint_tree_sha256")
             or checkpoint.get("source_tree_sha256") != meta["content_reviewed_copy"]["tree_sha256"]
             or state.get("debate_id") != debate_id or state.get("language") != "fr"
-            or (publication.get("published_state") or {}).get("state_sha256") != state["state_sha256"]
         ):
             raise FrenchNormalizationError("L’état publié français ne correspond plus au checkpoint de ce Work")
+        checkpoint_state_sha = (publication.get("published_state") or {}).get("state_sha256")
+        if checkpoint_state_sha != state["state_sha256"]:
+            # The normal checkpoint remains the editorial source. A completed
+            # same-Work progressive publication changes only FR interlanguage
+            # links, not that source. Reuse its existing verified history rather
+            # than requiring a new normalization receipt or rewriting the anchor.
+            from wikidebia_workflow_baseline import _progressive_release_history
+            try:
+                history = _progressive_release_history(project_root, debate_id, work_id)
+            except (WorkflowBaselineError, RuntimeError, ValueError, OSError, KeyError, TypeError) as exc:
+                raise FrenchNormalizationError(
+                    "L’état publié français ne correspond plus au checkpoint de ce Work : " + str(exc)
+                ) from exc
+            anchor = history.get("french_anchor") if history else None
+            if (not anchor or not checkpoint_state_sha
+                    or anchor[1].get("state_sha256") != checkpoint_state_sha
+                    or history["fr"]["state_sha256"] != state["state_sha256"]
+                    or anchor[1].get("debate_id") != debate_id
+                    or anchor[1].get("language") != "fr"):
+                raise FrenchNormalizationError("L’état publié français ne correspond plus au checkpoint de ce Work")
+            current_imports = state["pages"]
+            state = _load_sealed(anchor[0], "state_sha256", "état français du checkpoint")
+            if state["state_sha256"] != checkpoint_state_sha:
+                raise FrenchNormalizationError("L’état publié français ne correspond plus au checkpoint de ce Work")
         imports = state["pages"]
 
-    pages = {}
-    for row in imports:
-        if row.get("status") != "published":
-            continue
-        key = "debate" if row["page_type"] == "debate" else row["page_id"]
-        revision = row.get("revision_id")
-        title = row.get("canonical_title")
-        if (key in pages or key not in expected or title != expected[key]
-                or type(revision) is not int or revision <= 0 or not row.get("content_sha256")):
-            raise FrenchNormalizationError(f"Révision française invalide ou cible divergente pour {key}")
-        pages[key] = {
-            "page_id": key, "title": title, "revision_id": revision,
-            "content_sha256": row["content_sha256"],
-            "url": "https://fr.wikidebates.org/wiki/" + quote(title.replace(" ", "_"), safe=""),
-            "revision_url": f"https://fr.wikidebates.org/w/rest.php/v1/revision/{revision}/html",
-        }
-    if set(pages) != set(expected) or len({row["title"] for row in pages.values()}) != len(pages):
-        raise FrenchNormalizationError("L’état publié ne couvre pas exactement le débat et les arguments actifs")
-    return [pages[key] for key in sorted(pages, key=lambda key: (key != "debate", key))]
+    def select(rows):
+        pages = {}
+        for row in rows:
+            if row.get("status") != "published":
+                continue
+            key = "debate" if row["page_type"] == "debate" else row["page_id"]
+            revision = row.get("revision_id")
+            title = row.get("canonical_title")
+            if (key in pages or key not in expected or title != expected[key]
+                    or type(revision) is not int or revision <= 0 or not row.get("content_sha256")):
+                raise FrenchNormalizationError(f"Révision française invalide ou cible divergente pour {key}")
+            pages[key] = {
+                "page_id": key, "title": title, "revision_id": revision,
+                "content_sha256": row["content_sha256"],
+                "url": "https://fr.wikidebates.org/wiki/" + quote(title.replace(" ", "_"), safe=""),
+                "revision_url": f"https://fr.wikidebates.org/w/rest.php/v1/revision/{revision}/html",
+            }
+        if set(pages) != set(expected) or len({row["title"] for row in pages.values()}) != len(pages):
+            raise FrenchNormalizationError("L’état publié ne couvre pas exactement le débat et les arguments actifs")
+        return [pages[key] for key in sorted(pages, key=lambda key: (key != "debate", key))]
+
+    reviewed = select(imports)
+    return reviewed, select(current_imports) if current_imports is not None else reviewed
+
+
+def _published_pages(project_root: Path, source: Path, meta: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return _published_page_versions(project_root, source, meta)[0]
 
 
 def _prior_review_evidence(source: Path, meta: Mapping[str, Any], pages: list[dict[str, Any]]) -> dict[str, Any]:
@@ -321,9 +356,10 @@ def _same_normalization_binding(report: Mapping[str, Any], binding: Mapping[str,
 def prepare_normalization(
     project_root: Path, workspace: Path, source: Path, meta: Mapping[str, Any], *, overwrite: bool,
 ) -> dict[str, Any]:
-    binding = _binding(source, meta, _published_pages(project_root, source, meta))
+    reviewed, current = _published_page_versions(project_root, source, meta)
+    binding = _binding(source, meta, reviewed)
     path = workspace / REVIEW_PATH
-    verify_live_pages(binding["pages"], receipt_path=workspace / LIVE_PAGES_RECEIPT_PATH)
+    verify_live_pages(current, receipt_path=workspace / LIVE_PAGES_RECEIPT_PATH)
     if path.exists() and not overwrite:
         existing = load_json(path, "revue de normalisation française")
         if not _same_normalization_binding(existing, binding):
@@ -350,6 +386,7 @@ def prepare_normalization(
 
 def verify_normalization(
     project_root: Path, workspace: Path, source: Path, meta: Mapping[str, Any],
+    *, check_live: bool = False,
 ) -> dict[str, Any]:
     path = workspace / REVIEW_PATH
     command = (
@@ -359,8 +396,11 @@ def verify_normalization(
     if not path.is_file() or path.is_symlink():
         raise FrenchNormalizationMissing(f"Revue de normalisation française obligatoire. Préparer la revue avec {command}")
     report = load_json(path, "revue de normalisation française")
-    binding = _binding(source, meta, _published_pages(project_root, source, meta))
+    reviewed, current = _published_page_versions(project_root, source, meta)
+    binding = _binding(source, meta, reviewed)
     _validate_report(report, binding, command)
+    if check_live:
+        verify_live_pages(current, receipt_path=workspace / LIVE_PAGES_RECEIPT_PATH)
     return {**report, "receipt_sha256": sha_object(report)}
 
 

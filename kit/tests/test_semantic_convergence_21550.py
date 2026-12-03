@@ -741,7 +741,50 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
     import wikidebia_quote_index_contract as q
 
     project, workspace, work_id = make_french_locked(tmp_path, fourth_without_quote=True)
-    prepare_fixture_translation(project, "debat_test", work_id)
+    # Use the actual graph and content checkpoint renderers. Imported source
+    # bytes are not the published checkpoint: the graph pass removes empty
+    # relation parameters and the content pass applies the reviewed fields.
+    from french_normalization_fixture import (
+        fixture_french_wiki, fake_wiki, complete_fixture_french_normalization,
+    )
+    from wikidebia_french_checkpoint import build_checkpoint
+    from wikidebia_french_normalization import sha_text
+    from wikidebia_workflow_baseline import sha_object
+    source = workspace / "content-reviewed-copy"
+    _, revisions = fixture_french_wiki(project, "debat_test", work_id)
+    build_checkpoint(project, "debat_test", work_id, stage="graph")
+    checkpoint = build_checkpoint(project, "debat_test", work_id, stage="content")
+    state = checkpoint.parent
+    checkpoint_manifest = common.load_json(checkpoint / "manifest.json")
+    fr_latest = project / ".state/published/debat_test/fr/latest.json"
+    initial_fr = common.load_json(fr_latest)
+    checkpoint_rows = {row["page_id"]: row for row in checkpoint_manifest["pages"]}
+    assert set(checkpoint_rows) == {row["page_id"] for row in initial_fr["pages"]}
+    for row in initial_fr["pages"]:
+        rendered_fr = checkpoint_rows[row["page_id"]]
+        assert row["canonical_title"] == rendered_fr["canonical_title"]
+        text = (checkpoint / rendered_fr["file_path"]).read_text(encoding="utf-8")
+        row["content_sha256"] = sha_text(text)
+        revisions[row["canonical_title"]]["text"] = text
+        if row["page_type"] == "argument":
+            assert "|justifications=\n" not in text
+            assert "|objections=\n" not in text
+    # Simulate the already completed French checkpoint publication with exact
+    # rendered bytes, using the same state and receipt shapes as the fixture.
+    initial_fr.pop("state_sha256")
+    initial_fr["state_sha256"] = sha_object(initial_fr)
+    common.write_json(fr_latest, initial_fr)
+    common.write_json(fr_latest.parent / "checkpoint-anchor.json", initial_fr)
+    receipt = common.load_json(state / "publication-receipt.json")
+    receipt.update(checkpoint_tree_sha256=common.full_tree_sha256(checkpoint),
+                   published_state={"state_sha256": initial_fr["state_sha256"]})
+    receipt.pop("receipt_sha256")
+    receipt["receipt_sha256"] = sha_object(receipt)
+    common.write_json(state / "publication-receipt.json", receipt)
+    with fake_wiki(revisions):
+        translation.prepare_french_normalization(project, "debat_test", work_id)
+        complete_fixture_french_normalization(workspace)
+        translation.prepare_review(project, "debat_test", work_id)
     complete_translation_review(workspace, stage_quote_index=False)
     draft = common.load_json(workspace / "reviews/en/translation_review.json")
     assert not next(row["translation"]["citations"] for row in draft["arguments"]
@@ -756,35 +799,6 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
             method=method, reviewer="Synthetic reviewer",
             note="The selected pages were compared with the locked French source.",
             partial=True, scoped_page_ids=sorted(ready))
-    # The normalization fixture only seeds placeholder checkpoint receipts.
-    # Materialize the exact simulated published French pages and bind their
-    # bytes to the actual locked content, as the real checkpoint does.
-    source = workspace / "content-reviewed-copy"
-    state = project / ".state/fr-publication/debat_test" / work_id / "content"
-    checkpoint = state / "checkpoint-corpus"
-    provenance = common.load_json(source / "data/import_provenance.json")
-    for row in provenance["pages"]:
-        rel = ("debate/debate.wiki" if row["kind"] == "debate"
-               else f'arguments/{row["page_id"]}.wiki')
-        target = checkpoint / "output/fr" / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source / row["import_path"], target)
-    tree_sha = common.full_tree_sha256(checkpoint)
-    for name in ("checkpoint.json", "publication-receipt.json"):
-        receipt = common.load_json(state / name)
-        receipt["checkpoint_tree_sha256"] = tree_sha
-        if name == "checkpoint.json":
-            receipt["source_content_review_sha256"] = common.load_json(
-                source / "data/fr_content_lock.json")["review_sha256"]
-        receipt.pop("receipt_sha256")
-        receipt["receipt_sha256"] = hashlib.sha256(json.dumps(
-            receipt, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-        ).encode()).hexdigest()
-        common.write_json(state / name, receipt)
-    # Preserve the initial checkpoint state, as the real writer does.
-    fr_latest = project / ".state/published/debat_test/fr/latest.json"
-    initial_fr = common.load_json(fr_latest)
-    common.write_json(fr_latest.parent / "checkpoint-anchor.json", initial_fr)
     # Use the actual independent validator component, not the general fixture's
     # mocked full-corpus validation.
     validator = Path(__file__).resolve().parents[2] / "validator"
@@ -856,8 +870,8 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         "pending_review": {"review_type": "semantic_convergence_2", "work_id": work_id},
     }
     orchestration._save_workflow(project, workflow_state)
-    remote = {("fr", row["canonical_title"]): (i + 10, (staged / row["file_path"]).read_text(encoding="utf-8"))
-              for i, row in enumerate(manifest["pages"]) if row["language"] == "fr"}
+    remote = {("fr", row["canonical_title"]): (row["revision_id"], revisions[row["canonical_title"]]["text"])
+              for row in initial_fr["pages"]}
     adapter = FakeAdapter(remote)
     adapter.available_change_tags = lambda: {"chatgpt", "translated-fr"}
     with monkeypatch.context() as planning:
@@ -928,9 +942,14 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         adapter.fail_after_writes = 1
         planning.setattr(publication, "check_or_record", lambda *a, **k: {
             "status": publication.PUBLIC_VERIFIED, "report_sha256": "f" * 64})
+        with pytest.raises(orchestration.WorkflowError, match="confirmation explicite"):
+            orchestration.publish_prepared_workflow(project, "debat_test", authorize_remaining_lots=True)
+        assert adapter.write_count == 0
         with pytest.raises(RuntimeError, match="interruption"):
-            orchestration.publish_prepared_workflow(project, "debat_test", confirmation)
+            orchestration.publish_prepared_workflow(project, "debat_test", confirmation,
+                                                    authorize_remaining_lots=True)
         assert adapter.write_count == 1
+        assert common.load_json(directory / "authorization.json")["authorize_remaining_progressive_lots"] is True
         original_proofs = {name: (directory / name).read_bytes() for name in (
             "authorization.json", "preflight.json", "english-publication-plan.json",
             "french-update-plan.json", "baseline.json")}
@@ -1027,9 +1046,19 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         for event in adapter.events:
             if event[0] == "read_pages":
                 assert not unchanged_titles.intersection(event[2])
+        # No second preflight confirmation is needed after the explicit
+        # Work opt-in; the new lot is still individually planned and checked.
         second_receipt = orchestration.publish_prepared_workflow(
-            project, "debat_test", second["preflight_sha256"])["progressive_publication"]
+            project, "debat_test")["progressive_publication"]
         assert second_receipt["status"] == "progressive_published"
+        grant = common.load_json(second_dir / "authorization.json")
+        assert "authorize_remaining_progressive_lots" not in grant
+        assert grant["inherited_progressive_authorization"] == {
+            "lot_tree_sha256": digest,
+            "authorization_sha256": common.load_json(directory / "authorization.json")["authorization_sha256"],
+        }
+        assert not publication._covered_by_progressive_work_grant({
+            "en_plan": {"actions": [{"operation": "update"}]}})
         assert orchestration._load_workflow(project, "debat_test") == workflow_state
         assert adapter.write_count == expected_count * 2 + 2
         for lang in ("fr", "en"):
@@ -1042,7 +1071,7 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
                     title = row["canonical_title"]
                     revision, text = adapter.pages[("fr", title)]
                     assert rows["A0004"]["revision_id"] == revision
-                    assert rows["A0004"]["content_sha256"] == hashlib.sha256(text.encode("utf-8")).hexdigest()
+                    assert rows["A0004"]["content_sha256"] == sha_text(text)
                     assert rows["A0004"]["revision_id"] != row["revision_id"]
                     continue
                 assert rows[row["page_id"]] == row
@@ -1066,6 +1095,26 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
             latest = common.load_json(project / f".state/published/debat_test/{lang}/latest.json")
             assert history[lang]["state_sha256"] == latest["state_sha256"]
         assert adapter.events == reads_before
+        # Normalization stays bound to the exact original FR checkpoint. A
+        # subsequent preparation can check current link-only revisions without
+        # invalidating the editorial receipt or repeating the French review.
+        import wikidebia_french_normalization as normalization
+        normalization_receipt = workspace / normalization.RECEIPT_PATH
+        normalization_bytes = normalization_receipt.read_bytes()
+        workspace_meta = common.load_json(workspace / "workspace.json")
+        reviewed, current = normalization._published_page_versions(project, source, workspace_meta)
+        assert reviewed == common.load_json(normalization_receipt)["pages"]
+        assert {row["page_id"] for row in current} == {row["page_id"] for row in reviewed}
+        assert any(row["revision_id"] != old["revision_id"] for row, old in zip(current, reviewed))
+        with monkeypatch.context() as recheck:
+            observed = []
+            recheck.setattr(normalization, "verify_live_pages",
+                            lambda pages, **kwargs: observed.extend(pages))
+            assert normalization.verify_normalization(
+                project, workspace, source, workspace_meta, check_live=True
+            ) == common.load_json(normalization_receipt)
+            assert observed == current
+        assert normalization_receipt.read_bytes() == normalization_bytes
         # Even a locally rehashed state cannot introduce an unobserved page.
         en_latest = project / ".state/published/debat_test/en/latest.json"
         latest = common.load_json(en_latest)
@@ -1076,6 +1125,8 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         try:
             with pytest.raises(baseline_module.WorkflowBaselineError, match="non archivé"):
                 baseline_module._progressive_release_history(project, "debat_test", work_id)
+            with pytest.raises(normalization.FrenchNormalizationError, match="non archivé"):
+                normalization._published_pages(project, source, workspace_meta)
         finally:
             common.write_json(en_latest, latest)
     assert common.full_tree_sha256(workspace) == before
@@ -1160,3 +1211,91 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
     assert common.full_tree_sha256(workspace) == before
     assert not (workspace / "translated-copy").exists()
     assert not (workspace / "release-copy").exists()
+
+    # Close the same Work using the real renderer, release builder, final
+    # planners and paired writers. Only the external wiki, its anonymous
+    # observer, and full-validator reports for this synthetic fixture are
+    # simulated. The earlier progressive validation uses the real validator.
+    monkeypatch.undo()
+    sealed = translation.finalize_review(project, "debat_test", work_id)
+    pending = convergence.refresh_scoped_receipt(project, "debat_test", work_id)
+    assert pending["pending_pages"] == [reserved]
+    for family, method in (("proposition_by_proposition", "Compare remaining propositions"),
+                           ("risk_marker_review", "Independent remaining risk review")):
+        converged = convergence.record_pass(
+            project, "debat_test", work_id, method_family=family, method=method,
+            reviewer="Synthetic reviewer",
+            note="The remaining page was compared with the locked French source.",
+            scoped_page_ids=[reserved])
+    assert converged["status"] == "converged"
+    translation.apply_review(project, "debat_test", work_id, sealed["review_sha256"])
+    from test_wikidebia_render import approve_fixture_placements
+    from test_wikidebia_release import writing_validator, release
+    import wikidebia_render as full_render
+    approve_fixture_placements(workspace)
+    monkeypatch.setattr(full_render, "_run_validator", writing_validator)
+    monkeypatch.setattr(release, "_run_validator", writing_validator)
+    rendered_full = full_render.render_workspace(
+        project, "debat_test", work_id, sealed["review_sha256"])
+    released = release.release_workspace(
+        project, "debat_test", work_id, rendered_full["rendered_copy_tree_sha256"])
+    assert released["status"] == "release_ready"
+    release_copy = workspace / "release-copy"
+
+    # The deferred argument was present in the original French checkpoint
+    # and has not been edited by either progressive lot.
+    remaining_fr = next(row for row in initial_fr["pages"] if row["page_id"] == reserved)
+    assert adapter.pages[("fr", remaining_fr["canonical_title"])] == (
+        remaining_fr["revision_id"], revisions[remaining_fr["canonical_title"]]["text"])
+    final_manifest = common.load_json(release_copy / "manifest.json")
+    assert {row["page_id"] for row in final_manifest["pages"] if row["language"] == "en"} == logical | {reserved}
+    published_before = {
+        (row["language"], row["canonical_title"]): adapter.pages[(row["language"], row["canonical_title"])]
+        for row in final_manifest["pages"] if row["page_id"] in logical
+    }
+    checkpoint_receipt = common.load_json(state / "publication-receipt.json")
+    final_state = {**workflow_state, "phase": "release_ready", "status": "release_ready",
+                   "french_content_publication": checkpoint_receipt}
+    final_state.pop("pending_review", None)
+    orchestration._save_workflow(project, final_state)
+    monkeypatch.setattr(publication, "build_adapter", lambda *args: adapter)
+    validator_report = {"validator_version": publication.VALIDATOR_VERSION,
+                        "result": "passed", "summary": {"errors": 0, "warnings": 0}}
+    monkeypatch.setattr(publication.RemoteUpdatePlanner, "_validate_new_corpus", lambda self: validator_report)
+    monkeypatch.setattr(publication.GenericPublisher, "_validate_structural_scopes", lambda self: validator_report)
+
+    def simulated_public_report(directory, debate_id, work_id, en_plan, fr_plan, **kwargs):
+        n = len(en_plan["actions"])
+        report = {"status": publication.PUBLIC_VERIFIED, "public_debate_url": "https://example.invalid/debate",
+                  "english_pages_checked": n, "english_pages_verified": n,
+                  "french_links_checked": n, "french_links_verified": n}
+        report["report_sha256"] = publication._canonical(report, "report_sha256")
+        common.write_json(directory / "public-visibility-report.json", report)
+        return report
+
+    monkeypatch.setattr(publication, "check_or_record", simulated_public_report)
+    writes_before = adapter.write_count
+    final = publication.prepare_final_release(project, "debat_test", work_id, release_copy)
+    assert final["status"] == "publication_prepared"
+    final_dir = directory.parent.parent
+    assert not (final_dir / "authorization.json").exists()
+    final_baseline = common.load_json(final_dir / "baseline.json")
+    assert final_baseline["en"]["mode"] == "progressively_published_by_this_work"
+    assert set(final_baseline["en"]["progressive_page_ids"]) == logical
+    final_en = common.load_json(final_dir / "english-publication-plan.json")
+    final_fr = common.load_json(final_dir / "french-update-plan.json")
+    assert {row["page_id"] for row in final_en["actions"] if row["operation"] == "skip"} == logical
+    assert [row["page_id"] for row in final_en["actions"] if row["operation"] == "create"] == [reserved]
+    assert [row["page_id"] for row in final_fr["operations"]["update"]] == [reserved]
+    with pytest.raises(publication.FinalPublicationError):
+        publication.publish_final_release(project, "debat_test", work_id, release_copy)
+    assert adapter.write_count == writes_before
+    closed = publication.publish_final_release(
+        project, "debat_test", work_id, release_copy,
+        confirm_preflight_sha256=final["preflight_sha256"])
+    assert closed["status"] == "published"
+    assert adapter.write_count == writes_before + 2
+    assert all(adapter.pages[key] == row for key, row in published_before.items())
+    assert common.full_tree_sha256(project / "corpus/debat_test") == released["release_copy_tree_sha256"]
+    assert publication.publish_final_release(project, "debat_test", work_id, release_copy) == closed
+    assert adapter.write_count == writes_before + 2
