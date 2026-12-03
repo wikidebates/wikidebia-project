@@ -23,6 +23,7 @@ from wikidebia_translation_review import (
     SEMANTIC_CONVERGENCE_SUPPORTED,
     semantic_page_hashes,
     semantic_scope_coverage,
+    load_partial_semantic_review,
     SEMANTIC_CONVERGENCE_METHOD_FAMILIES,
     TranslationReviewError,
     _load_workspace,
@@ -100,12 +101,19 @@ def record_pass(
     project_root: Path, debate_id: str, work_id: str, *, method_family: str, method: str, reviewer: str,
     note: str, new_certain_errors: int = 0,
     scoped_page_ids: list[str] | None = None, failed_page_ids: list[str] | None = None,
+    partial: bool = False,
 ) -> dict[str, Any]:
     workspace, meta = _load_workspace(project_root, debate_id, work_id)
-    if meta.get("status") not in {"en_translation_review_finalized", "en_translation_applied"}:
-        raise TranslationReviewError(f"Statut incompatible avec la convergence sémantique : {meta.get('status')}")
-    review = load_json(workspace / "reviews/en/translation_review.json", "revue anglaise")
-    review_sha, semantic_sha = _assert_review(review)
+    if partial:
+        if scoped_page_ids is None:
+            raise TranslationReviewError("Une passe anticipée doit porter sur des pages explicites")
+        review = load_partial_semantic_review(project_root, debate_id, work_id)
+        review_sha, semantic_sha = review["review_sha256"], review["semantic_content_sha256"]
+    else:
+        if meta.get("status") not in {"en_translation_review_finalized", "en_translation_applied"}:
+            raise TranslationReviewError(f"Statut incompatible avec la convergence sémantique : {meta.get('status')}")
+        review = load_json(workspace / "reviews/en/translation_review.json", "revue anglaise")
+        review_sha, semantic_sha = _assert_review(review)
     method_family = str(method_family or "").strip()
     method = str(method or "").strip()
     reviewer = str(reviewer or "").strip()
@@ -128,10 +136,13 @@ def record_pass(
             raise TranslationReviewError("Périmètre de convergence ou constats par page invalides")
         receipt = load_json(path, "reçu de convergence") if path.is_file() else None
         if receipt is not None and receipt.get("schema_version") != "1.2":
-            # Never invent per-page coverage for an old global pass.
+            # Never invent per-page coverage for an old global pass. Do not
+            # replace an existing global receipt during partial review.
+            if partial:
+                raise TranslationReviewError("Convergence globale existante : attendre la refinalisation")
             receipt = None
         if receipt is not None:
-            semantic_scope_coverage(receipt, review)
+            semantic_scope_coverage(receipt, review, allow_partial=partial)
         else:
             receipt = {
                 "schema": SCOPED_SEMANTIC_CONVERGENCE_SCHEMA, "schema_version": "1.2",
@@ -146,7 +157,7 @@ def record_pass(
             "page_sha256": {pid: hashes[pid] for pid in scoped_page_ids},
             "failed_page_ids": failed,
         })
-        return _refresh_scoped_receipt(workspace, meta, review, receipt)
+        return _refresh_scoped_receipt(workspace, meta, review, receipt, partial=partial)
     if path.is_file():
         receipt = load_json(path, "reçu de convergence")
         # Any previously valid receipt is only reusable for this exact immutable review.
@@ -204,14 +215,14 @@ def record_pass(
     return _store_receipt(workspace, meta, review, receipt)
 
 
-def _refresh_scoped_receipt(workspace, meta, review, receipt):
+def _refresh_scoped_receipt(workspace, meta, review, receipt, *, partial=False):
     # Only the current ledger header is refreshed; original pass rows never change.
     receipt = copy.deepcopy(receipt)
     receipt.update(translation_review_sha256=review["review_sha256"],
                    semantic_content_sha256=review["semantic_content_sha256"])
     receipt["receipt_sha256"] = convergence_receipt_sha256(receipt)
-    coverage = semantic_scope_coverage(receipt, review)
-    converged = all(len(rows) == 2 for rows in coverage.values())
+    coverage = semantic_scope_coverage(receipt, review, allow_partial=partial)
+    converged = not partial and all(len(rows) == 2 for rows in coverage.values())
     receipt["status"] = "converged" if converged else "in_progress"
     receipt["converged_at"] = now_iso() if converged else None
     result = _store_receipt(workspace, meta, review, receipt)

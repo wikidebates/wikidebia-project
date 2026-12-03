@@ -278,3 +278,129 @@ def test_scoped_semantic_package_import_only_reopens_reported_pages(tmp_path, mo
         assert [row["id"] for row in scoped["arguments"]] == [target]
     receipt = common.load_json(workspace / wf.SEMANTIC_RECEIPT_PATH)
     assert receipt["passes"][1]["failed_page_ids"] == [target]
+
+
+def test_early_semantic_passes_survive_full_finalization(tmp_path):
+    import copy
+    import pytest
+    from test_wikidebia_translation_review import common
+
+    project, workspace, work_id = make_french_locked(tmp_path)
+    prepare_fixture_translation(project, "debat_test", work_id)
+    complete_translation_review(workspace)
+    path = workspace / "reviews/en/translation_review.json"
+    original = common.load_json(path)
+    draft = copy.deepcopy(original)
+    target = draft["arguments"][0]["id"]
+    draft["arguments"][0]["translation"]["status"] = "pending"
+    common.write_json(path, draft)
+    with pytest.raises(translation.TranslationPagesIncomplete):
+        translation.finalize_review(project, "debat_test", work_id)
+    working = translation.load_partial_semantic_review(project, "debat_test", work_id)
+    assert working["status"] == "partial_semantic_ready"
+    assert working["publication_authorized"] is False
+    assert target not in translation.semantic_page_hashes(working)
+    assert common.load_json(path) == draft
+    receipt_path = workspace / "reviews/en/semantic_convergence_review.json"
+    for family, method in (("proposition_by_proposition", "Compare all ready propositions"),
+                           ("risk_marker_review", "Independent review of ready risks")):
+        result = convergence.record_pass(
+            project, "debat_test", work_id, method_family=family, method=method,
+            reviewer="Semantic reviewer", note="All selected pages have been checked against the exact French fields.",
+            partial=True, scoped_page_ids=list(translation.semantic_page_hashes(working)))
+    assert result["status"] == "in_progress"
+    assert result["pending_pages"] == []
+    receipt = common.load_json(receipt_path)
+    assert target not in result["converged_pages"]
+    with pytest.raises(translation.TranslationReviewError):
+        translation.verify_semantic_convergence_receipt(receipt, working)
+    with pytest.raises(translation.TranslationReviewError):
+        translation.apply_review(project, "debat_test", work_id, working["review_sha256"])
+    assert not (workspace / "translated-copy").exists()
+
+    # An edit of the draft invalidates its local working projection.
+    common.write_json(path, original)
+    with pytest.raises(translation.TranslationReviewError, match="périmée|divergente"):
+        translation.load_partial_semantic_review(project, "debat_test", work_id)
+    sealed = translation.finalize_review(project, "debat_test", work_id)
+    current = common.load_json(path)
+    assert not (workspace / translation.PARTIAL_SEMANTIC_PATH).exists()
+    assert all(translation.semantic_page_hashes(current)[pid] == sha
+               for pid, sha in translation.semantic_page_hashes(working).items())
+    result = convergence.refresh_scoped_receipt(project, "debat_test", work_id)
+    assert result["pending_pages"] == [target]
+    assert common.load_json(receipt_path)["passes"] == receipt["passes"]
+    for family, method in (("proposition_by_proposition", "Compare remaining propositions"),
+                           ("risk_marker_review", "Independent remaining risk review")):
+        result = convergence.record_pass(
+            project, "debat_test", work_id, method_family=family, method=method,
+            reviewer="Semantic reviewer", note="The remaining page has been independently reviewed against the locked source.",
+            scoped_page_ids=[target])
+    assert result["status"] == "converged"
+    final_receipt = common.load_json(receipt_path)
+    assert final_receipt["passes"][:2] == receipt["passes"]
+    translation.verify_semantic_convergence_receipt(final_receipt, current)
+    applied = translation.apply_review(project, "debat_test", work_id, sealed["review_sha256"])
+    assert applied["status"] == "en_translation_applied"
+
+
+def test_early_semantic_workflow_merges_localized_failures_and_original_blockers(tmp_path):
+    import zipfile
+    import wikidebia_review_workflow as wf
+    from test_wikidebia_translation_review import common
+    from test_editorial_orchestration_2160 import returned_semantic_zip
+
+    project, workspace, work_id = make_french_locked(tmp_path)
+    prepare_fixture_translation(project, "debat_test", work_id)
+    complete_translation_review(workspace)
+    path = workspace / wf.EN_REVIEW_PATH
+    draft = common.load_json(path)
+    blocked = draft["arguments"][0]["id"]
+    semantic_failure = draft["arguments"][1]["id"]
+    draft["arguments"][0]["translation"]["status"] = "pending"
+    common.write_json(path, draft)
+    state = {
+        "schema": wf.WORKFLOW_SCHEMA, "schema_version": "1.0",
+        "normative_revision": wf.NORM_VERSION, "validator_version": wf.VALIDATOR_VERSION,
+        "kit_version": wf.KIT_VERSION, "debate_id": "debat_test", "debate_title": "Test debate",
+        "short_code": "TEST", "phase": "en_translation_review", "status": "running",
+        "work_id": work_id, "pending_review": None,
+        "french_graph_publication": {"status": "no_changes"},
+        "french_content_publication": {"status": "no_changes"},
+        "created_at": "2026-08-11T12:00:00+02:00", "updated_at": "2026-08-11T12:00:00+02:00",
+    }
+    wf._finalize_english_return(project, state, workspace, review_type="en_translation_review")
+    assert state["partial_semantic_pending"] is True
+    assert state["phase"] == "semantic_convergence_1"
+    wf._save_workflow(project, state)
+    state = wf._mechanical_advance(project, state)
+    first = project / state["pending_review"]["package_path"]
+    with zipfile.ZipFile(first) as z:
+        scope = json.loads(z.read("context/" + wf.SEMANTIC_SCOPE_PATH))
+        assert blocked not in scope["page_ids"]
+        assert semantic_failure in scope["page_ids"]
+    returned = tmp_path / "early-first.zip"
+    returned_semantic_zip(first, returned, family="proposition_by_proposition",
+                          method="Proposition by proposition", errors=0)
+    state = wf.import_review(project, "debat_test", returned)
+    assert state["pending_review"]["review_type"] == "semantic_convergence_2"
+    assert state["partial_semantic_pending"] is True
+    second = project / state["pending_review"]["package_path"]
+    returned = tmp_path / "early-second.zip"
+    returned_semantic_zip(second, returned, family="risk_marker_review",
+                          method="Independent risk review", errors=1,
+                          findings=[{"page_id": semantic_failure, "field": "summary", "issue": "Local semantic finding"}])
+    state = wf.import_review(project, "debat_test", returned)
+    assert state["pending_review"]["review_type"] == "en_translation_correction"
+    assert "partial_semantic_pending" not in state
+    assert common.load_json(path) == draft
+    assert not (workspace / "translated-copy").exists()
+    correction = project / state["pending_review"]["package_path"]
+    with zipfile.ZipFile(correction) as z:
+        scoped = json.loads(z.read("editable/" + wf.EN_PAGE_CORRECTION_PATH))
+        assert {row["id"] for row in scoped["arguments"]} == {blocked, semantic_failure}
+    report = common.load_json(workspace / wf.PAGE_PREFLIGHT_REPORT)
+    assert {row["page_id"] for row in report["blocked"]} == {blocked, semantic_failure}
+    receipt = common.load_json(workspace / wf.SEMANTIC_RECEIPT_PATH)
+    assert receipt["status"] != "converged"
+    assert receipt["passes"][1]["failed_page_ids"] == [semantic_failure]

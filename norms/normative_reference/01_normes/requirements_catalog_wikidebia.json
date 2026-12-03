@@ -7043,7 +7043,7 @@
     {
       "id": "TRN-024",
       "domain": "translation",
-      "statement": "Before applying a finalized English translation, each page must have two independent clean semantic passes using distinct methods and method families on its exact semantic payload and unchanged locked French base. Version 1.2 records batches and page-local failures; version 1.0/1.1 global receipts remain supported.",
+      "statement": "Before applying a finalized English translation, each page must have two independent clean semantic passes using distinct methods and method families on its exact semantic payload and unchanged locked French base. Version 1.2 records batches and page-local failures; version 1.0/1.1 global receipts remain supported. The actual scoped passes may start on canonical locally validated working values before the complete review is approved, provided they are reused only on exact final page payloads with the same locked French base. A partial working projection cannot itself establish global convergence or publication eligibility.",
       "disposition": "active",
       "enforcement": "kit+validator+tests+human-review",
       "sources": [
