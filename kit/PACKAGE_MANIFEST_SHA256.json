@@ -1928,8 +1928,8 @@
     },
     {
       "path": "scripts/wikidebia_public_visibility.py",
-      "size_bytes": 45431,
-      "sha256": "fd1b8f232a38e7e9215816978930ac05b0e1f98c1dad502467bce0e48dd031c6"
+      "size_bytes": 46007,
+      "sha256": "08af4e4aecb7b76964ad78689a98666ba7a87d42f230dbe4380a57f149cdc17c"
     },
     {
       "path": "scripts/wikidebia_publish.py",
@@ -2043,8 +2043,8 @@
     },
     {
       "path": "scripts/wikidebia_review_workflow.py",
-      "size_bytes": 251053,
-      "sha256": "5dc6b3f9b632698d028513ee861565298e1cbaf319d9773b39b05e0db0edf99c"
+      "size_bytes": 251310,
+      "sha256": "2022a7fb42308c0b1f6a1df518bfbd955b0acf6e106085f2656579c98bad6999"
     },
     {
       "path": "scripts/wikidebia_semantic_convergence.py",
@@ -2408,8 +2408,8 @@
     },
     {
       "path": "tests/test_public_visibility_gate.py",
-      "size_bytes": 27361,
-      "sha256": "bd97856926ca34b818bc573e90350fe86ef0eb14b06f2a370ab4e2419df5769f"
+      "size_bytes": 27778,
+      "sha256": "689128939fadf675733f7c3e57f9635e10fe5160e160dc38eca5bf264bb9022f"
     },
     {
       "path": "tests/test_publication_recovery_integration.py",

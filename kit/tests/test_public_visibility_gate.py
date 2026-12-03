@@ -569,13 +569,22 @@ def test_final_publisher_refuses_concrete_public_error_or_unattested_writes(tmp_
     assert not (state_dir / "publication-receipt.json").exists()
 
 
-def test_api_only_visibility_checks_pairs_without_individual_html_requests():
+def test_api_only_visibility_checks_pairs_without_individual_html_requests(tmp_path, monkeypatch):
     client = AnonymousFake(hide_html={("en", "An actual argument")})
     en, fr = _plans()
+    checkpoint = tmp_path / "checkpoint.json"
+    writes = []
+    original = visibility.write_json
+    def track(path, value):
+        if path == checkpoint:
+            writes.append(len(value["observations"]["en"]) + len(value["observations"]["fr"]))
+        original(path, value)
+    monkeypatch.setattr(visibility, "write_json", track)
     result = visibility.verify_public_visibility(
         "demo", "EDIT-20261121-001", en, fr, client=client,
-        verify_html=False,
+        verify_html=False, checkpoint_path=checkpoint,
     )
+    assert writes == [2, 4]
     assert result["status"] == visibility.VERIFIED
     assert result["verification_mode"] == "api_only"
     assert result["english_pages_verified"] == result["french_links_verified"] == 2

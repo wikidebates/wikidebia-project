@@ -4232,12 +4232,16 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
         release = state.get("release") or {}
         final = state.get("final_publication") or {}
         if final.get("public_visibility_status") == "publié et vérifié":
-            print("Workflow Wikidéb’IA terminé : corpus bilingue publié et vérifié publiquement.")
+            if final.get("public_visibility_mode") == "api_only":
+                print("Workflow Wikidéb’IA terminé : corpus bilingue publié et vérifié par API publique.")
+            else:
+                print("Workflow Wikidéb’IA terminé : corpus bilingue publié et vérifié publiquement.")
             print(f"URL publique contrôlée : {final.get('public_debate_url')}")
-        elif final.get("public_visibility_status") == "visibilité publique non confirmée":
-            print("Workflow Wikidéb’IA terminé : écritures attestées ; visibilité publique non confirmée.")
-        elif final.get("public_visibility_status") == "publication partielle":
-            print("Workflow clôturé sur les publications acquises ; des écarts de visibilité publique restent signalés.")
+        elif final.get("public_visibility_status") in {"visibilité publique non confirmée", "publication partielle"}:
+            if final.get("public_visibility_status") == "publication partielle":
+                print("Workflow clôturé sur les publications acquises ; des écarts de visibilité publique restent signalés.")
+            else:
+                print("Workflow Wikidéb’IA terminé : écritures attestées ; visibilité publique non confirmée.")
             print(f"URL prévue : {final.get('public_debate_url')}")
             print("Le contrôle public restant est facultatif pour la clôture et ne réédite aucune page.")
             print(f"./.venv/bin/python kit/scripts/wikidebia_public_visibility.py {state.get('debate_id')} --work-id {state.get('work_id')} --project-root .")
