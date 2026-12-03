@@ -77,3 +77,18 @@ def test_immediate_preparation_and_publication_share_one_lock(monkeypatch, tmp_p
     assert final.prepare_and_publish_progressive_publication(
         tmp_path, "demo", "EDIT-20261203-001")["status"] == "progressive_published"
     assert events == ["lock", "prepare", "publish", "unlock"]
+
+
+def test_two_plan_scope_requires_exact_skip_and_no_unapproved_update():
+    en = {"language": "en", "page_id": "A0001", "operation": "create",
+          "desired_sha256": "a" * 64, "remote_sha256": None}
+    fr = {"language": "fr", "page_id": "A0001", "edit_summary_policy": "french_interlanguage_addition"}
+    plans = {"en_plan": {"actions": [en], "blockers": []},
+             "fr_plan": {"operations": {"update": [fr]}}}
+    assert final._progressive_plan_conflicts(plans, ["A0001"], {}) == {}
+    en.update(operation="skip", remote_sha256="b" * 64)
+    assert "A0001" in final._progressive_plan_conflicts(plans, ["A0001"], {})
+    en["remote_sha256"] = en["desired_sha256"]
+    assert final._progressive_plan_conflicts(plans, ["A0001"], {}) == {}
+    en["operation"] = "update"
+    assert "A0001" in final._progressive_plan_conflicts(plans, ["A0001"], {})

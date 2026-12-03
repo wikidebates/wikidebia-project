@@ -3990,6 +3990,7 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
     published = set()
     last_completed = None
     stop_status = None
+    public_warnings = []
     while result is not None:
         lot = result["progressive_publication"]
         stop_status = lot.get("status")
@@ -4003,6 +4004,9 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
         seen.add(identity)
         published.update(page_ids)
         last_completed = result
+        if lot.get("public_visibility_status") not in {None, "publié et vérifié"}:
+            public_warnings.append({"page_ids": sorted(page_ids),
+                                    "status": lot["public_visibility_status"]})
         following = _progressive_workflow_once(project_root, state)
         if following is None:
             stop_status = "no_more_work"
@@ -4018,6 +4022,7 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
             "completed_lots": len(seen), "page_ids": sorted(published),
             "stop_status": stop_status,
             "deferred_pages": terminal.get("deferred_pages", []),
+            "public_visibility_warnings": public_warnings,
         }}
     return result
 
@@ -4081,6 +4086,12 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
               f"{len(run['page_ids'])} couples FR/EN distincts traités.")
         if run.get("deferred_pages"):
             print(f"{len(run['deferred_pages'])} pages différées ; les écritures acquises sont conservées.")
+    warnings = run.get("public_visibility_warnings") or []
+    if warnings:
+        print(f"Contrôle public incomplet ou divergent sur {len(warnings)} lot(s) ; "
+              "écritures attestées conservées, voir les rapports publics.")
+    elif progressive.get("public_visibility_status") not in {None, "publié et vérifié"}:
+        print(f"Écritures attestées ; contrôle public : {progressive['public_visibility_status']}.")
     if progressive.get("status") == "progressive_publication_prepared":
         print(f"Lot progressif préparé : {len(progressive['page_ids'])} couples FR/EN, "
               f"{len(progressive.get('deferred_pages', []))} différés.")
