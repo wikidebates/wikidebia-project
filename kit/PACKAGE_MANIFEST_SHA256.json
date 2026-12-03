@@ -2488,8 +2488,8 @@
     },
     {
       "path": "tests/test_translation_publication_contract.py",
-      "size_bytes": 8941,
-      "sha256": "8e18aa82e807b9a794802c9171dde190fe3305dfefc76f359396024a0565fb71"
+      "size_bytes": 8981,
+      "sha256": "cba20c6eeddbbc9e0606e83468ad3f17073fa07e97cdc91ae6552b91f77b171f"
     },
     {
       "path": "tests/test_translation_source_preservation.py",

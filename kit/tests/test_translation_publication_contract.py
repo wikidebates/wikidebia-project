@@ -58,6 +58,7 @@ def executor_fixture(tmp_path: Path):
     executor.config_path = tmp_path / "config.json"
     executor.manifest = manifest()
     executor.debate_id = "demo"
+    executor.interlanguage_scope = None
     (executor.corpus_root / "manifest.json").write_text(
         json.dumps(executor.manifest), encoding="utf-8"
     )
