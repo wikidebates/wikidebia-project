@@ -441,8 +441,11 @@ def checkpoint_progress(state_dir: Path, expected_identity: Mapping[str, Any]) -
 
 
 class _VisibilityCheckpoint:
-    def __init__(self, path: Path | None, identity: Mapping[str, Any], expected: Mapping[str, Mapping[str, str]]):
+    def __init__(self, path: Path | None, identity: Mapping[str, Any], expected: Mapping[str, Mapping[str, str]],
+                 *, write_on_record: bool = True):
         self.path = path
+        self.write_on_record = write_on_record
+        self.dirty = False
         self.identity = dict(identity)
         self.observations: dict[str, dict[str, Any]] = {language: {} for language in expected}
         saved = _read_checkpoint(path) if path is not None else {}
@@ -466,12 +469,19 @@ class _VisibilityCheckpoint:
             "checked_at": datetime.now(timezone.utc).isoformat(),
         }
         self.observations[language][row["page_id"]] = entry
-        if self.path is None:
+        self.dirty = True
+        if self.write_on_record:
+            self.flush()
+
+    def flush(self) -> None:
+        """Save the same checkpoint once per completed API batch."""
+        if self.path is None or not self.dirty:
             return
         checkpoint = {"schema": CHECKPOINT_SCHEMA, "identity": self.identity,
                       "observations": self.observations}
         checkpoint["checkpoint_sha256"] = _sha_object(checkpoint)
         write_json(self.path, checkpoint)
+        self.dirty = False
 
 
 def _expected_pages(
@@ -570,7 +580,8 @@ def verify_public_visibility(
         "expected_pages_sha256": _sha_object({"english": english, "french": french}),
         **({"verification_mode": "api_only"} if not verify_html else {}),
     }, {"en": {row["page_id"]: row["title"] for row in english},
-        "fr": {key: row["title"] for key, row in french.items()}})
+        "fr": {key: row["title"] for key, row in french.items()}},
+        write_on_record=verify_html)
     debate = next(row for row in english if row["page_type"] == "debate")
     report: dict[str, Any] = {
         "schema": REPORT_SCHEMA,
@@ -623,6 +634,9 @@ def verify_public_visibility(
             for row in batch:
                 value = observed[row["title"]]
                 yield row, value if isinstance(value, dict) else {"unavailable": "Observation publique invalide"}
+            # API-only checks already retrieve 50 pages in a single request.
+            # Persist the same observations once per batch, not once per page.
+            checkpoint.flush()
 
     for row, visible in public_pages("en", english):
         title = row["title"]

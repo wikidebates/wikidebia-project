@@ -5,7 +5,7 @@
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
   "declared_file_count": 585,
-  "declared_test_count": 2489,
+  "declared_test_count": 2491,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -1184,7 +1184,7 @@
     {
       "path": "TEST_REPORT.txt",
       "size_bytes": 18136,
-      "sha256": "6dd13c18db1eb2b827da172ee57d7beec9162d555d1ffc3f7b1be8046f752925"
+      "sha256": "5f2c43b477c67534c6ed5ec84f91f337aceabe7d1eecea40976741bc5d5fcba7"
     },
     {
       "path": "VERSIONS.json",
@@ -1848,8 +1848,8 @@
     },
     {
       "path": "scripts/wikidebia_final_publication.py",
-      "size_bytes": 159237,
-      "sha256": "1121448d0c4db30694ba2ca35efc057a1403fda3173ab017270919b39f1a41aa"
+      "size_bytes": 166217,
+      "sha256": "f49b2f23987ad537493c04a9f1e215dbd8f1b840bc10f695e76e022eb811447e"
     },
     {
       "path": "scripts/wikidebia_fr_alias_pageids.py",
@@ -1928,8 +1928,8 @@
     },
     {
       "path": "scripts/wikidebia_public_visibility.py",
-      "size_bytes": 45431,
-      "sha256": "fd1b8f232a38e7e9215816978930ac05b0e1f98c1dad502467bce0e48dd031c6"
+      "size_bytes": 46007,
+      "sha256": "08af4e4aecb7b76964ad78689a98666ba7a87d42f230dbe4380a57f149cdc17c"
     },
     {
       "path": "scripts/wikidebia_publish.py",
@@ -2043,8 +2043,8 @@
     },
     {
       "path": "scripts/wikidebia_review_workflow.py",
-      "size_bytes": 249840,
-      "sha256": "559da59c972c55bbb5f08382163544ff96aeeb92924a3684aca3d3a1df7b8fd5"
+      "size_bytes": 251310,
+      "sha256": "2022a7fb42308c0b1f6a1df518bfbd955b0acf6e106085f2656579c98bad6999"
     },
     {
       "path": "scripts/wikidebia_semantic_convergence.py",
@@ -2258,8 +2258,8 @@
     },
     {
       "path": "tests/test_final_publication_explicit_preparation.py",
-      "size_bytes": 20810,
-      "sha256": "d23be39f577dc6af2400f666b36445d9ef1dff142996c655469918963c765f94"
+      "size_bytes": 26369,
+      "sha256": "d152bbaae8937ada07233bc60e3f84680869b45a28c13ab5af6594c772303601"
     },
     {
       "path": "tests/test_final_publication_late_reuse.py",
@@ -2408,8 +2408,8 @@
     },
     {
       "path": "tests/test_public_visibility_gate.py",
-      "size_bytes": 27361,
-      "sha256": "bd97856926ca34b818bc573e90350fe86ef0eb14b06f2a370ab4e2419df5769f"
+      "size_bytes": 27778,
+      "sha256": "689128939fadf675733f7c3e57f9635e10fe5160e160dc38eca5bf264bb9022f"
     },
     {
       "path": "tests/test_publication_recovery_integration.py",

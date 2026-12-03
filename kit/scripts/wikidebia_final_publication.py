@@ -2069,6 +2069,10 @@ def _migrate_english_publication_order(
                          "quote_authorized_at": authorization.get("quote_duplicate_authorized_at",
                                                                    authorization["authorized_at"])}
                         if "quote_duplicate_preflight" in authorization else {})
+        if authorization.get("inherited_progressive_authorization"):
+            if not _same_work_noop_plans(release_copy, baseline, new_plans):
+                raise FinalPublicationError("La migration de clôture ne peut introduire aucune écriture")
+            quote_kwargs["inherited_progressive_authorization"] = authorization["inherited_progressive_authorization"]
         new_authorization = _authorization(state_dir, baseline, new_preflight, **quote_kwargs)
         audit = {
             "schema": "wikidebia-final-publication-order-migration-1.0", "schema_version": "1.0",
@@ -2167,6 +2171,10 @@ def _migrate_english_plan_after_kit_change(
                          "quote_authorized_at": authorization.get("quote_duplicate_authorized_at",
                                                                    authorization["authorized_at"])}
                         if "quote_duplicate_preflight" in authorization else {})
+        if authorization.get("inherited_progressive_authorization"):
+            if not _same_work_noop_plans(release_copy, baseline, new_plans):
+                raise FinalPublicationError("La migration de clôture ne peut introduire aucune écriture")
+            quote_kwargs["inherited_progressive_authorization"] = authorization["inherited_progressive_authorization"]
         new_authorization = _authorization(state_dir, baseline, new_preflight, **quote_kwargs)
         audit = {
             "schema": "wikidebia-final-publication-kit-change-migration-1.0",
@@ -2307,6 +2315,77 @@ def _authorization(
     return value
 
 
+def _same_work_noop_plans(release_copy, baseline, plans):
+    """The complete release is already covered by exact published pairs.
+
+    This is deliberately narrower than the progressive Work consent: any
+    remaining creation, change, reused frontier or uncertain equivalence
+    goes through the ordinary final authorization path.
+    """
+    en = baseline.get("en") or {}
+    fr = baseline.get("fr") or {}
+    if en.get("mode") != "progressively_published_by_this_work":
+        return False
+    ids = set(en.get("progressive_page_ids") or [])
+    if not ids or ids != set(fr.get("progressive_page_ids") or []):
+        return False
+    manifest = load_json(release_copy / "manifest.json", "manifest de clôture")
+    titles = {}
+    for row in manifest.get("pages") or []:
+        key = (row["language"], row["page_id"])
+        if key in titles:
+            return False
+        titles[key] = row["canonical_title"]
+    if set(titles) != {(language, pid) for language in ("fr", "en") for pid in ids}:
+        return False
+    previous = {row["page_id"]: row for row in en.get("progressive_pages") or []}
+    if set(previous) != ids:
+        return False
+    actions = plans["en_plan"].get("actions") or []
+    if plans["en_plan"].get("blockers") or len(actions) != len(ids):
+        return False
+    if {row["page_id"] for row in actions} != ids:
+        return False
+    for row in actions:
+        pid = row["page_id"]
+        old = previous[pid]
+        if (row.get("operation") != "skip" or row.get("language") != "en"
+                or row.get("title") != titles["en", pid]
+                or old.get("canonical_title") != row.get("title")
+                or not old.get("content_sha256")
+                or row.get("desired_sha256") != old["content_sha256"]
+                or row.get("remote_sha256") != old["content_sha256"]):
+            return False
+    operations = plans["fr_plan"].get("operations") or {}
+    skips = operations.get("skip") or []
+    if (any(rows for kind, rows in operations.items() if kind != "skip")
+            or len(skips) != len(ids) or {row["page_id"] for row in skips} != ids):
+        return False
+    for row in skips:
+        if (row.get("language") != "fr" or row.get("title") != titles["fr", row["page_id"]]
+                or not row.get("new_sha256")
+                or row.get("new_sha256") != row.get("remote_sha256")):
+            return False
+    safety = (plans.get("safety_plan") or {}).get("operations") or {}
+    return bool(safety.get("skip")) and not any(rows for kind, rows in safety.items() if kind != "skip")
+
+
+def progressive_noop_confirmation(project_root, debate_id, work_id, release_copy):
+    """Return the existing preparation identity, never authorize new edits."""
+    if not _progressive_work_grant(project_root, debate_id, work_id):
+        return None
+    directory = project_root / ".state/final-publication" / debate_id / work_id
+    path = directory / "publication-preparation.json"
+    if not path.is_file():
+        return None
+    prepared = load_json(path, "préparation finale")
+    baseline = load_json(directory / "baseline.json", "baseline finale")
+    plans = _load_saved_plans(project_root, directory)
+    if _same_work_noop_plans(release_copy, baseline, plans):
+        return prepared["preflight_sha256"]
+    return None
+
+
 def prepare_final_release(
     project_root: Path, debate_id: str, work_id: str, release_copy: Path,
     *, allow_preserved: bool = False,
@@ -2320,8 +2399,13 @@ def prepare_final_release(
         raise FinalPublicationError("Une migration est à reprendre avec le préflight approuvé", remote_execution_started=True)
     if (state_dir / "authorization.json").exists():
         raise FinalPublicationError("Publication déjà autorisée : reprendre avec le plan autorisé")
-    _check_current_portable_package(project_root, release_copy)
-    _quote_preflight(project_root,debate_id,work_id,release_copy)
+    # For a Work already published progressively, decide from the real
+    # final plans whether any write remains. A skip-only closure cannot
+    # introduce a quotation or change a portable source.
+    grant = _progressive_work_grant(project_root, debate_id, work_id)
+    if not grant:
+        _check_current_portable_package(project_root, release_copy)
+        _quote_preflight(project_root,debate_id,work_id,release_copy)
     preparation_path = state_dir / "publication-preparation.json"
     if preparation_path.is_file():
         existing = load_json(preparation_path, "préparation de publication")
@@ -2338,6 +2422,9 @@ def prepare_final_release(
                        for key in ("en", "fr", "safety"))
                 or full_tree_sha256(release_copy) != existing.get("release_copy_tree_sha256")):
             raise FinalPublicationError("Préparation de publication devenue incohérente")
+        if grant and not _same_work_noop_plans(release_copy, baseline, plans):
+            _check_current_portable_package(project_root, release_copy)
+            _quote_preflight(project_root,debate_id,work_id,release_copy)
         if preflight["preflight_sha256"] == existing["preflight_sha256"]:
             return existing
         # Older kits could overwrite the approved preflight and stop before
@@ -2369,6 +2456,9 @@ def prepare_final_release(
                                  preserved=preserved,
                                  **({"_completed_page_ids": completed_ids} if completed_ids else {}),
                                  **({"_same_work_updates": same_work_updates} if same_work_updates else {}))
+    if grant and not _same_work_noop_plans(release_copy, baseline, plans):
+        _check_current_portable_package(project_root, release_copy)
+        _quote_preflight(project_root,debate_id,work_id,release_copy)
     preflight = _preflight(project_root, state_dir, plans)
     if preserved:
         _verify_preserved_preflight(release_copy, baseline, preflight,
@@ -2531,6 +2621,7 @@ def publish_final_release(
     allow_preserved: bool = False,
     confirm_preflight_sha256: str | None = None,
     verify_only: bool = False,
+    _reuse_progressive_consent: bool = False,
 ) -> dict[str, Any]:
     project_root = project_root.resolve()
     release_copy = release_copy.resolve()
@@ -2572,7 +2663,10 @@ def publish_final_release(
             original = load_json(state_dir / "public-visibility-report.json", "rapport public initial")
             if (original.get("report_sha256") != _canonical(original, "report_sha256")
                     or original.get("report_sha256") != existing["public_visibility_report_sha256"]
-                    or original.get("status") not in {PUBLIC_VERIFIED, PUBLIC_UNCONFIRMED}
+                    or original.get("status") not in (
+                        {PUBLIC_VERIFIED, PUBLIC_UNCONFIRMED, PUBLIC_PARTIAL}
+                        if existing.get("closure_mode") == "progressive_no_changes"
+                        else {PUBLIC_VERIFIED, PUBLIC_UNCONFIRMED})
                     or original.get("status") != existing.get("public_visibility_status")
                     or original.get("public_debate_url") != existing.get("public_debate_url")):
                 raise FinalPublicationError("Rapport public initial incompatible avec le reçu final", remote_execution_started=True)
@@ -2583,6 +2677,7 @@ def publish_final_release(
     resuming = remote_started
     verified_receipts = None
     portable_check = None
+    progressive_noop = False
     try:
         if remote_started:
             saved_preflight = load_json(state_dir / "preflight.json", "préflight de reprise")
@@ -2607,7 +2702,15 @@ def publish_final_release(
                 if completed_write_receipts(state_dir, preflight["english_plan_sha256"],
                                             preflight["french_plan_sha256"]) is not None:
                     verify_only = True
-            _verify_quote_authorization(project_root,debate_id,work_id,release_copy,baseline,authorization)
+            inherited = authorization.get("inherited_progressive_authorization")
+            if inherited:
+                _progressive_work_grant(project_root, debate_id, work_id, reference=inherited)
+                if not _same_work_noop_plans(release_copy, baseline, plans):
+                    raise FinalPublicationError("La clôture sans écriture ne couvre plus exactement les pages publiées",
+                                                remote_execution_started=True)
+                progressive_noop = True
+            else:
+                _verify_quote_authorization(project_root,debate_id,work_id,release_copy,baseline,authorization)
         else:
             if verify_only:
                 raise FinalPublicationError("La reprise en lecture seule exige une publication déjà autorisée")
@@ -2618,10 +2721,19 @@ def publish_final_release(
             if baseline["fr"]["mode"] == PRESERVED_IMPORT_MODE:
                 _verify_preserved_preflight(release_copy, baseline, preflight,
                 approved_updates=(plans['en_config'].get('operation') or {}).get('approved_existing_updates'))
-            portable_check = _check_current_portable_package(project_root, release_copy, synchronize=True)
-            quote_check = _quote_preflight(project_root,debate_id,work_id,release_copy)
-            authorization = _authorization(state_dir, baseline, preflight, revalidation=revalidation,
-                                           quote_check=quote_check)
+            if _reuse_progressive_consent:
+                inherited = _progressive_work_grant(project_root, debate_id, work_id)
+                if (not inherited or not _same_work_noop_plans(release_copy, baseline, plans)
+                        or revalidation.get("deferred_english_page_ids")):
+                    raise FinalPublicationError("La clôture automatique exige uniquement des pages déjà publiées sans changement")
+                progressive_noop = True
+                authorization = _authorization(state_dir, baseline, preflight, revalidation=revalidation,
+                                               inherited_progressive_authorization=inherited)
+            else:
+                portable_check = _check_current_portable_package(project_root, release_copy, synchronize=True)
+                quote_check = _quote_preflight(project_root,debate_id,work_id,release_copy)
+                authorization = _authorization(state_dir, baseline, preflight, revalidation=revalidation,
+                                               quote_check=quote_check)
             remote_started = True
 
         if verify_only:
@@ -2644,7 +2756,10 @@ def publish_final_release(
             plans, preflight, authorization = _migrate_english_plan_after_kit_change(
                 project_root, debate_id, release_copy, state_dir, baseline, plans, preflight, authorization
             )
-            if resuming:
+            if progressive_noop and not _same_work_noop_plans(release_copy, baseline, plans):
+                raise FinalPublicationError("La reprise de clôture ne peut introduire aucune écriture",
+                                            remote_execution_started=True)
+            if resuming and not progressive_noop:
                 portable_check = _check_current_portable_package(
                     project_root, release_copy, remote_execution_started=True, synchronize=True)
                 _fresh_quote_resume(project_root,debate_id,work_id,release_copy,authorization,plans)
@@ -2710,8 +2825,10 @@ def publish_final_release(
             state_dir, debate_id, work_id,
             plans["en_plan"], plans["fr_plan"], late_reuse=late_reuse,
             release_copy=release_copy, manifest_sha256=sha256_file(release_copy / "manifest.json"),
+            **({"verify_html": False} if progressive_noop else {}),
         )
-        if public_report["status"] == PUBLIC_UNCONFIRMED:
+        if public_report["status"] == PUBLIC_UNCONFIRMED or (
+                progressive_noop and public_report["status"] == PUBLIC_PARTIAL):
             # A network or anonymous-reader failure cannot undo two completed
             # writes. Require their actual matching receipts before closing.
             if completed_write_receipts(state_dir, plans["en_plan"]["plan_sha256"],
@@ -2765,8 +2882,11 @@ def publish_final_release(
             "remote_content_replacements_receipt_sha256": (
                 remote_replacements.get("receipt_sha256") if remote_replacements else None
             ),
-            "remote_write_performed": True,
+            "remote_write_performed": not progressive_noop,
         }
+        if progressive_noop:
+            receipt.update(closure_mode="progressive_no_changes",
+                           public_visibility_mode=public_report.get("verification_mode", "api_only"))
         if en_receipt.get("portable_registry_check") is not None:
             receipt["portable_registry_check"] = copy.deepcopy(en_receipt["portable_registry_check"])
         receipt["receipt_sha256"] = _canonical(receipt, "receipt_sha256")
