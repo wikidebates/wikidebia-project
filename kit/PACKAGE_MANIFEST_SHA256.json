@@ -2468,8 +2468,8 @@
     },
     {
       "path": "tests/test_semantic_convergence_21550.py",
-      "size_bytes": 71860,
-      "sha256": "439a27095953adf21be447ae84c2f19db2927f0c534688e8bcfbc3cb4d722260"
+      "size_bytes": 71985,
+      "sha256": "cbd5447399ef66c223032e6821158d54c6a5c9548fcfcccff9307c3f0116743c"
     },
     {
       "path": "tests/test_semantic_regression_corpus_21551.py",

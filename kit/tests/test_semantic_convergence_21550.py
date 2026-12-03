@@ -934,7 +934,10 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         original_proofs = {name: (directory / name).read_bytes() for name in (
             "authorization.json", "preflight.json", "english-publication-plan.json",
             "french-update-plan.json", "baseline.json")}
-        original_fingerprints = publisher.GenericPublisher._package_fingerprints
+        # Other tests may reload wikidebia_publish. Patch the class actually
+        # retained by the orchestrator, not a second module instance.
+        active_publisher = publication.GenericPublisher
+        original_fingerprints = active_publisher._package_fingerprints
 
         def upgraded_fingerprints(self):
             value = original_fingerprints(self)
@@ -942,20 +945,20 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
                 value[key] = "e" * 64
             return value
 
-        planning.setattr(publisher.GenericPublisher, "_package_fingerprints", upgraded_fingerprints)
+        planning.setattr(active_publisher, "_package_fingerprints", upgraded_fingerprints)
         adapter.fail_after_writes = expected_count + 1
         # A real change in the planned inputs or rendered output remains
         # blocking before any additional remote write.
         with monkeypatch.context() as incompatible:
-            incompatible.setattr(publisher.GenericPublisher, "_package_fingerprints",
+            incompatible.setattr(active_publisher, "_package_fingerprints",
                                  lambda self: {**upgraded_fingerprints(self), "config_sha256": "d" * 64})
-            with pytest.raises(publisher.PublicationError, match="configuration du lot progressif"):
+            with pytest.raises(RuntimeError, match="configuration du lot progressif"):
                 orchestration.publish_prepared_workflow(project, "debat_test")
         with monkeypatch.context() as incompatible:
-            original_remote_text = publisher.GenericPublisher._remote_content_text
-            incompatible.setattr(publisher.GenericPublisher, "_remote_content_text",
+            original_remote_text = active_publisher._remote_content_text
+            incompatible.setattr(active_publisher, "_remote_content_text",
                                  lambda self, lang, text: original_remote_text(self, lang, text) + "\\nchanged")
-            with pytest.raises(publisher.PublicationError, match="Contenu progressif différent"):
+            with pytest.raises(RuntimeError, match="Contenu progressif différent"):
                 orchestration.publish_prepared_workflow(project, "debat_test")
         assert adapter.write_count == 1
         with pytest.raises(RuntimeError, match="interruption"):
