@@ -790,16 +790,39 @@ def _load_or_build_plans(
 
 
 def _progressive_plan_conflicts(plans, page_ids, approved):
-    """Use the ordinary safety gates per exact bilingual pair."""
-    result = {}
+    """Use the ordinary safety gates per pair, indexing each plan only once."""
     all_ids = set(page_ids)
+    if len(all_ids) != len(page_ids):
+        raise FinalPublicationError("Identifiants progressifs dupliqués")
+
+    def index_operations(plan, language):
+        indexed = {pid: {} for pid in page_ids}
+        for kind, rows in plan["operations"].items():
+            for row in rows:
+                pid = row.get("page_id")
+                if pid not in all_ids or row.get("language") != language:
+                    raise FinalPublicationError("Opération distante hors du lot progressif")
+                indexed[pid].setdefault(kind, []).append(row)
+        return indexed
+
+    def index_english(rows):
+        indexed = {pid: [] for pid in page_ids}
+        for row in rows:
+            pid = row.get("page_id")
+            if pid not in all_ids or row.get("language") != "en":
+                raise FinalPublicationError("Action anglaise hors du lot progressif")
+            indexed[pid].append(row)
+        return indexed
+
+    safety_by_id = index_operations(plans["safety_plan"], "en")
+    french_by_id = index_operations(plans["fr_plan"], "fr")
+    actions = index_english(plans["en_plan"]["actions"])
+    blockers = index_english(plans["en_plan"]["blockers"])
+    result = {}
     for pid in page_ids:
-        excluded = all_ids - {pid}
-        safety = _filter_remote_update_plan(plans["safety_plan"], {"en": excluded})
-        french = _filter_remote_update_plan(plans["fr_plan"], {"fr": excluded})
-        english = dict(plans["en_plan"])
-        english["actions"] = [row for row in english["actions"] if row["page_id"] == pid]
-        english["blockers"] = [row for row in english["blockers"] if row["page_id"] == pid]
+        safety = {"operations": safety_by_id[pid]}
+        french = {"operations": french_by_id[pid]}
+        english = {"actions": actions[pid], "blockers": blockers[pid]}
         try:
             _assert_safe_update_plan(safety, full=True, approved_updates=approved)
             _assert_safe_update_plan(french, full=False)
@@ -811,7 +834,9 @@ def _progressive_plan_conflicts(plans, page_ids, approved):
             action = english["actions"][0]
             kind, row = s[0]
             if (kind != action["operation"] or row["title"] != action["title"]
-                    or row["new_sha256"] != action["desired_sha256"]):
+                    or row["new_sha256"] != action["desired_sha256"]
+                    or row.get("observed_revision_id") != action.get("remote_revision_id")
+                    or row.get("remote_sha256") != action.get("remote_sha256")):
                 raise FinalPublicationError("Les deux plans anglais divergent")
         except FinalPublicationError as exc:
             result[pid] = str(exc)
