@@ -70,6 +70,10 @@ class PageRevisionConflict(RevisionConflict):
 class PartialPublicationError(RevisionConflict):
     """Some authorized pages remain pending; no complete state may be attested."""
 
+    def __init__(self, message, *, deferred_page_ids=()):
+        super().__init__(message)
+        self.deferred_page_ids = tuple(deferred_page_ids)
+
 
 def normalize_wikicode(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
@@ -2690,7 +2694,8 @@ class GenericPublisher:
                         raise PartialPublicationError(
                             f"Publication anglaise partielle : {len(deferred)} argument(s) à reprendre "
                             f"({ids}). {len(progress)}/{total_count} pages traitées ; "
-                            "les autres arguments autorisés ont été traités sans écraser les pages en conflit."
+                            "les autres arguments autorisés ont été traités sans écraser les pages en conflit.",
+                            deferred_page_ids=[row["page_id"] for row in deferred],
                         )
                     self._save_published_state(current_language, language_actions, plan)
                 finally:

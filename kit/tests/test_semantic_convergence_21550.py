@@ -1053,6 +1053,28 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         for event in adapter.events:
             if event[0] == "read_pages":
                 assert not unchanged_titles.intersection(event[2])
+        # A definitive EN argument conflict arising *after* preparation
+        # must release the attempt without losing the Work's existing consent.
+        original_execute = active_publisher._execute_action
+        def late_collision(self, action, user, summary):
+            if action["page_id"] == "A0004":
+                adapter.pages[("en", action["title"])] = (99, "{{Argument|summary=Unrelated}}")
+            return original_execute(self, action, user, summary)
+        with monkeypatch.context() as late:
+            late.setattr(active_publisher, "_execute_action", late_collision)
+            deferred_write = orchestration.publish_prepared_workflow(
+                project, "debat_test")["progressive_publication"]
+        assert deferred_write["status"] == "no_progressive_publication_prepared"
+        assert deferred_write["deferred_pages"] == [
+            {"page_id": "A0004", "reason": "english_revision_conflict_during_write"}]
+        assert not second_dir.exists()
+        assert publication._pending_progressive_directory(project, "debat_test", work_id) is None
+        attempts = second_dir.parent.parent / "progressive-attempts" / second_dir.name
+        assert len(list(attempts.glob("*/authorization.json"))) == 1
+        assert adapter.write_count == expected_count * 2
+        assert adapter.pages.pop(("en", collision["canonical_title"])) == (
+            99, "{{Argument|summary=Unrelated}}")
+
         # No second preflight confirmation is needed after the explicit
         # Work opt-in; the new lot is still individually planned and checked.
         import subprocess

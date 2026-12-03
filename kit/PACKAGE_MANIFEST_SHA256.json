@@ -5,7 +5,7 @@
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
   "declared_file_count": 585,
-  "declared_test_count": 2491,
+  "declared_test_count": 2492,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -1184,7 +1184,7 @@
     {
       "path": "TEST_REPORT.txt",
       "size_bytes": 18136,
-      "sha256": "5f2c43b477c67534c6ed5ec84f91f337aceabe7d1eecea40976741bc5d5fcba7"
+      "sha256": "e908453202d778de7c1c931d2e39fccb44f4820c027a7b6d66f3ccfe23ef5832"
     },
     {
       "path": "VERSIONS.json",
@@ -1848,8 +1848,8 @@
     },
     {
       "path": "scripts/wikidebia_final_publication.py",
-      "size_bytes": 166217,
-      "sha256": "f49b2f23987ad537493c04a9f1e215dbd8f1b840bc10f695e76e022eb811447e"
+      "size_bytes": 172340,
+      "sha256": "e243efdb93014284c40448b136151196d54ca922d27d263889d162c4d77d8e22"
     },
     {
       "path": "scripts/wikidebia_fr_alias_pageids.py",
@@ -1933,8 +1933,8 @@
     },
     {
       "path": "scripts/wikidebia_publish.py",
-      "size_bytes": 141691,
-      "sha256": "716f0e2b6761237ec3de6d5a26d0efbf19b5c9f9bfa9f14774957b2d2a6e25f0"
+      "size_bytes": 141927,
+      "sha256": "9166eecb3eb97d4fc7855f593eef436a1930db0570161b739aac206917187660"
     },
     {
       "path": "scripts/wikidebia_published_quote_contract.py",
@@ -2403,8 +2403,8 @@
     },
     {
       "path": "tests/test_progressive_autonomous_publication.py",
-      "size_bytes": 4844,
-      "sha256": "506f99e6909568020013971334f5f4b8d9004ccff8872110867a684e81c9cbd0"
+      "size_bytes": 6874,
+      "sha256": "48fa3f38d06e182721b853431434cc8acdbf56a2bf996f61eb158c4405cf0ddf"
     },
     {
       "path": "tests/test_public_visibility_gate.py",
@@ -2473,8 +2473,8 @@
     },
     {
       "path": "tests/test_semantic_convergence_21550.py",
-      "size_bytes": 90050,
-      "sha256": "dd06df302d215d0c6924323870d98c7d759735225407fdb35567a41ca73a6893"
+      "size_bytes": 91479,
+      "sha256": "9b9bde2b0012a058a208514a7a8a71b82acb33dbac53f4c9a7f67ef2d0bfd2a2"
     },
     {
       "path": "tests/test_semantic_regression_corpus_21551.py",
