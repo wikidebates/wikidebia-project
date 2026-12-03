@@ -3592,9 +3592,12 @@ def import_review(
     else:
         shutil.rmtree(backup, ignore_errors=True)
         _cleanup_import_transaction_snapshot(transaction)
-        if advanced["phase"] == "en_translation_finalize":
+        if (advanced["phase"] == "en_translation_finalize"
+                and review_type not in {"semantic_convergence_1", "semantic_convergence_2"}):
             # A network interruption or a failed later check can no longer
-            # roll back the completed editorial import.
+            # roll back the completed editorial import. Finishing an early
+            # semantic pass returns to the parked boundary without retrying
+            # the already unavailable index on the same import.
             return _mechanical_advance(project_root, advanced)
         return advanced
 
