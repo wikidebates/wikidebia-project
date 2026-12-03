@@ -15,7 +15,9 @@ is reopened.  Before the first write this module:
 The default plan permits EN create/skip and FR interlanguage-only update/skip.
 Explicit owner-approved English replacements also require a pre-existing page
 in the sealed review and exact old/new hashes and base revisions. Unexpected
-collisions, divergences, moves, redirects and deletions block before any write.
+collisions, divergences, moves, redirects and deletions block initial plan
+preparation. After explicit approval, a definitive conflict limited to an
+English Argument may be deferred by the existing independent writer.
 """
 from __future__ import annotations
 
@@ -595,7 +597,15 @@ def _remote_snapshot_for_update(adapter: Any, plan: Mapping[str, Any], languages
     return rows
 
 
-def _remote_snapshot_for_english(adapter: Any, plan: Mapping[str, Any], expected_user: str) -> list[dict[str, Any]]:
+def _definitive_remote_observation(exists, revision, digest):
+    if exists is False:
+        return revision is None and digest is None
+    return (exists is True and type(revision) is int and revision > 0
+            and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest) is not None)
+
+
+def _remote_snapshot_for_english(adapter: Any, plan: Mapping[str, Any], expected_user: str,
+                                 *, defer_argument_conflicts: bool = False) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     adapter.open_language("en", expected_user)
     try:
@@ -616,12 +626,17 @@ def _remote_snapshot_for_english(adapter: Any, plan: Mapping[str, Any], expected
             exists, revision_id, text = observed[str(action.get("title") or "")]
             digest = sha_text(text) if exists else None
             operation = str(action.get("operation") or "")
+            conflict = None
             if operation == "create" and exists:
-                raise FinalPublicationError(f"Une page anglaise est apparue depuis le plan : {action.get('title')}")
-            if operation == "skip" and (not exists or digest != action.get("desired_sha256")):
-                raise FinalPublicationError(f"Une page anglaise équivalente a changé depuis le plan : {action.get('title')}")
-            if operation == "update" and (not exists or revision_id != action.get("remote_revision_id") or digest != action.get("remote_sha256")):
-                raise FinalPublicationError(f"Une page anglaise autorisée a changé depuis le plan : {action.get('title')}")
+                conflict = f"Une page anglaise est apparue depuis le plan : {action.get('title')}"
+            elif operation == "skip" and (not exists or digest != action.get("desired_sha256")):
+                conflict = f"Une page anglaise équivalente a changé depuis le plan : {action.get('title')}"
+            elif operation == "update" and (not exists or revision_id != action.get("remote_revision_id") or digest != action.get("remote_sha256")):
+                conflict = f"Une page anglaise autorisée a changé depuis le plan : {action.get('title')}"
+            if conflict and not (defer_argument_conflicts and action.get("language") == "en"
+                                 and action.get("page_type") == "argument"
+                                 and _definitive_remote_observation(exists, revision_id, digest)):
+                raise FinalPublicationError(conflict)
             rows.append({
                 "language": "en", "page_id": action.get("page_id"), "title": action.get("title"),
                 "operation": operation, "exists": bool(exists), "revision_id": revision_id, "remote_sha256": digest,
@@ -785,13 +800,16 @@ def _load_saved_plans(project_root: Path, state_dir: Path) -> dict[str, Any]:
     return result
 
 
-def _observe_preflight(project_root: Path, plans: Mapping[str, Any]) -> dict[str, Any]:
+def _observe_preflight(project_root: Path, plans: Mapping[str, Any], *,
+                       defer_english_argument_conflicts: bool = False) -> dict[str, Any]:
     fr_adapter = build_adapter(dict(plans["fr_config"]), project_root)
     en_adapter = build_adapter(dict(plans["en_config"]), project_root)
     settings = _settings(project_root)
     users = settings.get("expected_users") or {"fr": "ChatGPT", "en": "ChatGPT"}
     snapshots = []
-    snapshots.extend(_remote_snapshot_for_english(en_adapter, plans["en_plan"], str(users.get("en") or "ChatGPT")))
+    snapshots.extend(_remote_snapshot_for_english(
+        en_adapter, plans["en_plan"], str(users.get("en") or "ChatGPT"),
+        defer_argument_conflicts=defer_english_argument_conflicts))
     snapshots.extend(_remote_snapshot_for_french(fr_adapter, plans["fr_plan"], str(users.get("fr") or "ChatGPT")))
     preflight = {
         "schema": PREFLIGHT_SCHEMA,
@@ -1325,6 +1343,8 @@ def _authorization(
     if revalidation is not None:
         value["preflight_revalidated_at"] = revalidation["checked_at"]
         value["revalidated_preflight_sha256"] = revalidation["preflight_sha256"]
+        if revalidation.get("deferred_english_page_ids"):
+            value["preflight_deferred_english_page_ids"] = revalidation["deferred_english_page_ids"]
     if quote_check is not None:
         # The documentary check has microsecond precision. Truncating the
         # authorization time to seconds would sometimes make it predate
@@ -1411,6 +1431,49 @@ def prepare_final_release(
     return value
 
 
+def _revalidation_argument_conflicts(old, fresh, plans):
+    """Allow only exact, localized differences on already approved EN Arguments.
+
+    The initial preflight remains authoritative for the action, never for a
+    replacement revision. The writer still checks every page at execution.
+    An incomplete observation or a change to any other scope is not a
+    deferrable page conflict.
+    """
+    previous, current = old.get("remote_snapshots"), fresh.get("remote_snapshots")
+    if previous == current:
+        return []
+    error = "État distant changé depuis le préflight signé : nouvelle préparation nécessaire"
+    if (not isinstance(previous, list) or not isinstance(current, list)
+            or len(previous) != len(current)):
+        raise FinalPublicationError(error)
+    eligible = {
+        (a.get("language"), a.get("page_id"), a.get("title"), a.get("operation"))
+        for a in plans["en_plan"].get("actions") or []
+        if a.get("language") == "en" and a.get("page_type") == "argument"
+        and a.get("operation") in {"create", "update", "skip"}
+        and a.get("page_id") and a.get("title")
+    }
+    observed_fields = {"exists", "revision_id", "remote_sha256"}
+    changed = []
+    for before, after in zip(previous, current):
+        if before == after:
+            continue
+        if not isinstance(before, dict) or not isinstance(after, dict):
+            raise FinalPublicationError(error)
+        identity = tuple(before.get(k) for k in ("language", "page_id", "title", "operation"))
+        if (identity not in eligible or identity[1] in changed
+                or {k: v for k, v in before.items() if k not in observed_fields}
+                != {k: v for k, v in after.items() if k not in observed_fields}
+                or not observed_fields <= before.keys() or not observed_fields <= after.keys()
+                or not _definitive_remote_observation(before["exists"], before["revision_id"],
+                                                     before["remote_sha256"])
+                or not _definitive_remote_observation(after["exists"], after["revision_id"],
+                                                     after["remote_sha256"])):
+            raise FinalPublicationError(error)
+        changed.append(identity[1])
+    return sorted(changed)
+
+
 def _verify_prepared_publication(
     project_root: Path, debate_id: str, work_id: str,
     release_copy: Path, state_dir: Path, confirmation: str,
@@ -1438,9 +1501,11 @@ def _verify_prepared_publication(
         raise FinalPublicationError("Préflight initial modifié depuis la préparation")
     # Keep the approved preflight immutable. Only the authorization commits the
     # successful revalidation, so an interruption here leaves a retryable approval.
-    fresh = _observe_preflight(project_root, plans)
-    if fresh.get("remote_snapshots") != old.get("remote_snapshots"):
-        raise FinalPublicationError("État distant changé depuis le préflight signé : nouvelle préparation nécessaire")
+    fresh = _observe_preflight(project_root, plans, defer_english_argument_conflicts=True)
+    conflicts = _revalidation_argument_conflicts(old, fresh, plans)
+    if conflicts:
+        fresh["deferred_english_page_ids"] = conflicts
+        fresh["preflight_sha256"] = _canonical(fresh, "preflight_sha256")
     return baseline, plans, old, fresh
 
 

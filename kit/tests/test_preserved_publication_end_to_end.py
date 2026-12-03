@@ -166,7 +166,7 @@ def test_preserved_translation_to_final_receipt_reuses_english_argument(tmp_path
     # authorization, receipt chaining, public verification and corpus installation.
     monkeypatch.setattr(final, "_load_or_build_plans", build_plans)
     monkeypatch.setattr(final, "build_adapter", lambda *args: object())
-    monkeypatch.setattr(final, "_remote_snapshot_for_english", lambda *args: [
+    monkeypatch.setattr(final, "_remote_snapshot_for_english", lambda *args, **kwargs: [
         {**row, "exists": False} for row in english["actions"]
     ])
     monkeypatch.setattr(final, "_remote_snapshot_for_french", lambda *args: [

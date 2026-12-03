@@ -87,7 +87,7 @@ def test_workflow_publish_requires_64_character_confirmation(tmp_path):
         workflow.publish_prepared_workflow(tmp_path, "demo", "wrong")
 
 
-def _prepared_publication(project, monkeypatch):
+def _prepared_publication(project, monkeypatch, *, snapshots=None, en_actions=None):
     release = project / "release"
     release.mkdir()
     (release / "manifest.json").write_text("{}", encoding="utf-8")
@@ -99,10 +99,12 @@ def _prepared_publication(project, monkeypatch):
         ("en", "e"), ("fr", "f"), ("safety", "5"),
     )}
     times = iter(("2026-11-26T14:00:00Z", "2026-11-26T14:01:00Z", "2026-11-26T14:02:00Z"))
-    observed = {"status": "ready", "remote_snapshots": [{"revision_id": 42}],
+    if en_actions is not None:
+        plans["en_plan"]["actions"] = en_actions
+    observed = {"status": "ready", "remote_snapshots": [{"revision_id": 42}] if snapshots is None else snapshots,
                 "english_plan_sha256": "e" * 64, "french_plan_sha256": "f" * 64, "safety_plan_sha256": "5" * 64}
 
-    def observe(*args):
+    def observe(*args, **kwargs):
         preflight = {**observed, "checked_at": next(times)}
         preflight["preflight_sha256"] = final._canonical(preflight, "preflight_sha256")
         return preflight
@@ -304,3 +306,94 @@ def test_workflow_publish_without_hash_is_resume_only(tmp_path):
     })
     with pytest.raises(workflow.WorkflowError, match="première autorisation"):
         workflow.publish_prepared_workflow(tmp_path, "demo")
+
+
+@pytest.mark.parametrize("operation", ["create", "skip", "update"])
+def test_approved_argument_conflict_reaches_existing_writer_without_new_approval(tmp_path, monkeypatch, operation):
+    action = {"language": "en", "page_id": "A0001", "page_type": "argument",
+              "title": "Argument one", "operation": operation}
+    before = {"language": "en", "page_id": "A0001", "title": action["title"],
+              "operation": operation, "exists": operation != "create",
+              "revision_id": None if operation == "create" else 42,
+              "remote_sha256": None if operation == "create" else "a"*64}
+    other = {"language": "en", "page_id": "A0002", "title": "Argument two",
+             "operation": "create", "exists": False, "revision_id": None, "remote_sha256": None}
+    second = {**action, "page_id": other["page_id"], "title": other["title"], "operation": "create"}
+    release, directory, prepared, observed = _prepared_publication(
+        tmp_path, monkeypatch, snapshots=[before, other], en_actions=[action, second])
+    original = (directory / "preflight.json").read_bytes()
+    observed["remote_snapshots"] = [
+        {**before, "exists": True, "revision_id": 43, "remote_sha256": "b"*64}, other]
+    def enter_writer(*args, **kwargs):
+        # The approved plan was not rewritten to target the conflicting
+        # revision, and the next independent page is still in the plan.
+        plans = args[5]
+        authorization = args[7]
+        assert plans["en_plan"]["actions"] == [action, second]
+        assert authorization["preflight_deferred_english_page_ids"] == ["A0001"]
+        assert authorization["preflight_sha256"] == prepared["preflight_sha256"]
+        raise KeyboardInterrupt
+    monkeypatch.setattr(final, "_migrate_english_publication_order", enter_writer)
+    with pytest.raises(KeyboardInterrupt):
+        final.publish_final_release(tmp_path, "demo", "EDIT-20261121-001", release,
+                                    confirm_preflight_sha256=prepared["preflight_sha256"])
+    assert (directory / "preflight.json").read_bytes() == original
+    assert (directory / "authorization.json").is_file()
+    assert not (directory / "english-publication-receipt.json").exists()
+
+
+@pytest.mark.parametrize("fault", ["debate", "french", "missing", "unknown", "incomplete", "identity"])
+def test_preflight_deferral_does_not_accept_global_or_uncertain_changes(tmp_path, monkeypatch, fault):
+    action = {"language": "en", "page_id": "A0001", "page_type": "argument",
+              "title": "Argument one", "operation": "create"}
+    before = {"language": "en", "page_id": "A0001", "title": action["title"],
+              "operation": "create", "exists": False, "revision_id": None, "remote_sha256": None}
+    if fault == "debate":
+        action["page_type"] = "debate"
+    if fault == "french":
+        before["language"] = "fr"
+    if fault == "unknown":
+        before["page_id"] = "A9999"
+    release, directory, prepared, observed = _prepared_publication(
+        tmp_path, monkeypatch, snapshots=[before], en_actions=[action])
+    after = {**before, "exists": True, "revision_id": 43, "remote_sha256": "b"*64}
+    if fault == "incomplete":
+        after["revision_id"] = None
+    if fault == "identity":
+        after["title"] = "Different title"
+    observed["remote_snapshots"] = [] if fault == "missing" else [after]
+    with pytest.raises(final.FinalPublicationError, match="État distant changé"):
+        final.publish_final_release(tmp_path, "demo", "EDIT-20261121-001", release,
+                                    confirm_preflight_sha256=prepared["preflight_sha256"])
+    assert not (directory / "authorization.json").exists()
+
+
+@pytest.mark.parametrize("page_type,revision,allowed", [
+    ("argument", 43, True), ("debate", 43, False), ("argument", None, False),
+])
+def test_actual_english_snapshot_is_strict_except_for_definitive_argument_conflict(page_type, revision, allowed):
+    class Adapter:
+        def open_language(self, language, user):
+            assert language == "en"
+        def close_language(self):
+            pass
+        def assert_identity(self, user):
+            assert user == "ChatGPT"
+        def available_change_tags(self):
+            return {"chatgpt", "translated-fr"}
+        def user_rights(self):
+            return {"edit", "createpage"}
+        def read_pages(self, titles):
+            return {title: (True, revision, "Other user's content") for title in titles}
+    plan = {"actions": [{"language": "en", "page_id": "A0001", "page_type": page_type,
+                         "operation": "create", "title": "Argument one"}]}
+    adapter = Adapter()
+    with pytest.raises(final.FinalPublicationError, match="apparue"):
+        final._remote_snapshot_for_english(adapter, plan, "ChatGPT")
+    if allowed:
+        rows = final._remote_snapshot_for_english(adapter, plan, "ChatGPT", defer_argument_conflicts=True)
+        assert rows[0]["exists"] and rows[0]["revision_id"] == revision
+        assert rows[0]["remote_sha256"] == final.sha_text("Other user's content")
+    else:
+        with pytest.raises(final.FinalPublicationError, match="apparue"):
+            final._remote_snapshot_for_english(adapter, plan, "ChatGPT", defer_argument_conflicts=True)
