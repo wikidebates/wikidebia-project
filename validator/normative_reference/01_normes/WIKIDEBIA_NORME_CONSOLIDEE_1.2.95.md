@@ -736,7 +736,7 @@ Avant toute publication, W11 doit :
 
 Les fichiers d’authentification, cookies, secrets et identifiants privés ne sont jamais inclus dans une archive publique.
 
-#### Publication bilingue progressive du Work
+**Publication bilingue progressive du Work**
 
 Après les deux checkpoints français, une page anglaise dont le rendu canonique, les preuves documentaires applicables et les deux passes sémantiques indépendantes sont validés sur le contenu exact peut être publiée avant la clôture globale. Le périmètre est validé indépendamment ; il ne constitue pas un corpus `release_ready`. Le débat anglais doit être disponible avant ses arguments ; le lot anglais est vérifié avant les liens interlangues français correspondants. Une anomalie propre à une autre page ne doit pas bloquer les pages indépendantes admissibles. Les erreurs générales, les conflits et les écritures incertaines conservent leurs protections. Ne pas modifier le contenu d'une page existante hors autorisation exacte, ni anticiper la clôture du Work.
 
@@ -744,7 +744,7 @@ La première confirmation explicite du préflight progressif peut inclure `--aut
 
 Une mise à niveau compatible du kit ne remet pas en cause le plan progressif signé ni son autorisation lorsque seules les empreintes des composants d'implémentation changent et que les contrôles du contenu, de la configuration, des identités, des cibles et des révisions restent satisfaits. Les preuves déjà acquises sont conservées. La clôture globale exige toujours la validation complète et reprend les pages déjà publiées et attestées sans les réécrire.
 
-## 12.1 Résumés individualisés des reprises de corpus validés
+### 12.1 Résumés individualisés des reprises de corpus validés
 
 **Principe général, applicable à toute modification sur les wikis français et anglais.** Le résumé de modification MediaWiki s’adresse aux autres contributeurs : il doit leur permettre de comprendre ce qui a réellement changé et, lorsque cela est pertinent, pourquoi, sans avoir à consulter le différentiel entre les versions. Il décrit la nature de l’opération et son objet précis, ainsi que son motif éditorial lorsque celui-ci est utile et attesté. Il est concis, intelligible et fidèle aux changements effectifs. Les formulations génériques telles que `Corrections` ou `Mise à jour des métadonnées` sont à éviter dès qu’une description plus informative est possible. Les modifications significatives simultanées restent identifiables dans les limites de longueur de MediaWiki. Aucun motif ne doit être inventé : s’appuyer sur le différentiel et les décisions éditoriales disponibles, sans transformer une hypothèse en justification. Ce principe ne prescrit pas un catalogue exhaustif de formulations et ne dispense d’aucun contrôle ni d’aucune autorisation de publication.
 
