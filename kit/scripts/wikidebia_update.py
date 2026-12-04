@@ -3977,8 +3977,11 @@ class PlanExecutor:
                             # unrelated human edit must not block other links.
                             # Execution still rechecks scopes if it can write.
                             continue
-                        self._assert_summary_scope(row, text, desired)
-                        self._assert_citation_scope(row, text, desired)
+                        if row.get("edit_summary_policy") == "french_interlanguage_addition":
+                            self._assert_french_interlanguage_scope(row, text, desired)
+                        else:
+                            self._assert_summary_scope(row, text, desired)
+                            self._assert_citation_scope(row, text, desired)
             finally:
                 self.adapter.close_language()
 
@@ -4587,6 +4590,15 @@ class PlanExecutor:
             raise PlanConflict(f"Contenu local divergent du plan : {row['title']}")
         return text
 
+    def _assert_french_interlanguage_scope(self, row: dict[str, Any], old_text: str, new_text: str) -> None:
+        """One exact overlay check, also for historical redirects without summaries."""
+        expected_title = self._english_title_for(str(row.get("page_id") or ""), str(row.get("page_type") or ""))
+        if row.get("language") != "fr" or not only_french_interlanguage_overlay(
+                old_text, new_text, str(row.get("page_type") or ""), expected_title,
+                row.get("previous_interlanguage_title"),
+        ):
+            raise PlanConflict(f"La modification n'est plus un ajout interlangue pur : {row.get('page_id')}")
+
     def _assert_summary_scope(self, row: dict[str, Any], old_text: str, new_text: str) -> None:
         try:
             assert_summary_change_authorized(old_text, new_text, row["language"], row["page_type"])
@@ -4669,12 +4681,7 @@ class PlanExecutor:
             if revision_id != row.get("expected_revision_id") or sha_text(remote_text) != row.get("old_sha256"):
                 raise LocalUpdateConflict(f"Modification distante intervenue depuis le plan : {title}")
             if row.get("edit_summary_policy") == "french_interlanguage_addition":
-                expected_title = self._english_title_for(str(row.get("page_id") or ""), str(row.get("page_type") or ""))
-                if row.get("language") != "fr" or not only_french_interlanguage_overlay(
-                    remote_text, desired, str(row.get("page_type") or ""), expected_title,
-                    row.get("previous_interlanguage_title"),
-                ):
-                    raise PlanConflict(f"La modification n'est plus un ajout interlangue pur : {row.get('page_id')}")
+                self._assert_french_interlanguage_scope(row, remote_text, desired)
                 # The exact overlay already proves that every other byte is
                 # preserved. Requiring current structural norms here would
                 # block historical empty relations, ligatures or redirects
