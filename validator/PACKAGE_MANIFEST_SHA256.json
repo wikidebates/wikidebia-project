@@ -969,12 +969,12 @@
     {
       "path": "examples/graph_placement_review.example.json",
       "size_bytes": 1336,
-      "sha256": "5b7208d6e0d784a0bd4ae91b74497dc0c872c8da1696218bd132f62d1a912839"
+      "sha256": "26a56b2942d0e8a8adb5e149f470cb1c148825b6915c103de52eac9f4b807858"
     },
     {
       "path": "examples/introduction_review.example.json",
       "size_bytes": 8277,
-      "sha256": "8aa3cb3f563259cdfc25aefb8d41d3103687c0090af6609fdb049863227a6464"
+      "sha256": "fe4df94fb3a2e0741182e0b9efe1e01f41e52d2300146f0d819de764d6c14d98"
     },
     {
       "path": "examples/published_state.example.json",
@@ -994,7 +994,7 @@
     {
       "path": "examples/summary_style_review.example.json",
       "size_bytes": 2520,
-      "sha256": "0e15606d01e6ae5bb79bd2d0fc21b5bf0499e9faa1ac8e611aeb231cbee1de4c"
+      "sha256": "88d1efc01566e48e445b77e19fe87974c0a93965364088898c20629634227746"
     },
     {
       "path": "examples/valid_fr_package/data/lots_fr.json",
