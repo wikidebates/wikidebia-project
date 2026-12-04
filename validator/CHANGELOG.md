@@ -1,3 +1,7 @@
+## 0.4.114 — 4 décembre 2026 — concordance normative
+
+- Miroir de la norme 1.2.96, kit 2.16.56 ; aucune nouvelle couche de validation.
+
 ## 0.4.113 — 2 décembre 2026 — continuité opérationnelle
 
 - Contrôle indépendant des preuves historiques durables d'unicité et des entrées réellement pertinentes. Réutilisation facultative des contrôles locaux des pages inchangées ; dépendances et constats restent contrôlés.

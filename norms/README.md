@@ -1,3 +1,7 @@
+# Wikidéb’IA Normes 1.2.96
+
+Reprises progressives et corrections ciblées sous le consentement ordinaire. Norme 1.2.96 / validateur 0.4.114 / kit 2.16.56.
+
 # Wikidéb’IA Normes 1.2.95
 
 Continuité opérationnelle : preuves durables, reprises, diagnostics facultatifs, contrôle différentiel et progression indépendante des publications autorisées. Norme 1.2.95 / validateur 0.4.113 / kit 2.16.55.

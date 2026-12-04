@@ -1,3 +1,7 @@
+# Wikidéb’IA Kit 2.16.56
+
+Reprises progressives autonomes, contrôles et lectures distantes mutualisés, réparations ciblées et registre documentaire local. Norme 1.2.96 / validateur 0.4.114. Les corrections sémantiques de titres et les adoptions sous un autre titre ne sont pas encore intégralement automatisées.
+
 # Wikidéb’IA Kit 2.16.55
 
 Livraison de continuité opérationnelle : autorisations durables, reprises automatiques, contrôles facultatifs et différentiels, publications partielles indépendantes, repli normatif et installation légère. Norme 1.2.95 / validateur 0.4.113. Aucun changement de périmètre de traduction sélective.

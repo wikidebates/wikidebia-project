@@ -1,6 +1,6 @@
 [project]
 name = "wikidebia-generic-publisher"
-version = "2.16.55"
+version = "2.16.56"
 requires-python = ">=3.10"
 
 [tool.pytest.ini_options]
