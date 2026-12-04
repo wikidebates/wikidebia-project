@@ -289,23 +289,27 @@ def _verify_content_inventory(package_root: Path) -> dict[str, Any]:
     return inventory
 
 
+def _extract_release_archive(archive: Path, extracted: Path) -> None:
+    extracted.mkdir()
+    with zipfile.ZipFile(archive, "r") as bundle:
+        for info in bundle.infolist():
+            name = info.filename
+            pure = Path(name)
+            if pure.is_absolute() or ".." in pure.parts:
+                raise ReleaseError(f"Chemin dangereux dans l’archive finale : {name}")
+        bundle.extractall(extracted)
+        bad = bundle.testzip()
+        if bad is not None:
+            raise ReleaseError(f"CRC invalide dans l’archive finale : {bad}")
+
+
 def _validate_fresh_archive(project_root: Path, archive: Path, workspace: Path,
                             report_json: Path, report_txt: Path, *,
                             expected_tree_sha256: str) -> dict[str, Any]:
     """Validate the fresh extraction of the exact final local package."""
     with tempfile.TemporaryDirectory(prefix=".fresh-archive-validation-", dir=workspace) as tmp:
         extracted = Path(tmp) / "extracted"
-        extracted.mkdir()
-        with zipfile.ZipFile(archive, "r") as bundle:
-            for info in bundle.infolist():
-                name = info.filename
-                pure = Path(name)
-                if pure.is_absolute() or ".." in pure.parts:
-                    raise ReleaseError(f"Chemin dangereux dans l’archive finale : {name}")
-            bundle.extractall(extracted)
-            bad = bundle.testzip()
-            if bad is not None:
-                raise ReleaseError(f"CRC invalide dans l’archive finale : {bad}")
+        _extract_release_archive(archive, extracted)
         # The external full validation is performed once, on the extracted
         # archive. Check that it represents the exact local release tree.
         if full_tree_sha256(extracted) != expected_tree_sha256:
@@ -446,6 +450,122 @@ def _build_release_copy(project_root: Path, source: Path, target: Path, *, debat
     }
 
 
+def _record_local_release(project_root: Path, workspace: Path, meta: Mapping[str, Any],
+                          debate_id: str, work_id: str, confirm_render_sha256: str,
+                          target: Path, artifact_target: Path, receipt: Mapping[str, Any]) -> dict[str, Any]:
+    tree_hash = receipt["release_copy_tree_sha256"]
+    archive_sha = receipt["archive_sha256"]
+    meta = copy.deepcopy(meta)
+    meta.update({
+        "normative_revision": receipt["normative_revision"],
+        "validator_version": receipt["validator_version"],
+        "kit_version": receipt["kit_version"],
+        "status": "release_ready",
+    })
+    meta.setdefault("artifacts", {})["release_copy"] = "release-copy"
+    meta["release_copy"] = {
+        "path": "release-copy",
+        "tree_sha256": tree_hash,
+        "status": "release_ready",
+        "rendered_copy_sha256": confirm_render_sha256,
+        "released_at": receipt["created_at"],
+    }
+    final_archive = artifact_target / f"{debate_id}.zip"
+    meta["local_release"] = {
+        "path": relative_to_project(artifact_target, project_root),
+        "archive": relative_to_project(final_archive, project_root),
+        "archive_sha256": archive_sha,
+        "receipt": relative_to_project(artifact_target / "release-receipt.json", project_root),
+        "remote_comparison_prepared": True,
+    }
+    meta.setdefault("boundaries", {}).update({
+        "final_pages_generated": True,
+        "corpus_release_packaged": True,
+        "remote_comparison_prepared": True,
+        "remote_access": False,
+        "publication_started": False,
+    })
+    meta["workspace_sha256"] = None
+    meta["workspace_sha256"] = workspace_receipt_hash(meta)
+    write_json(workspace / "workspace.json", meta)
+    return {
+        "status": "release_ready",
+        "debate_id": debate_id,
+        "work_id": work_id,
+        "release_copy": relative_to_project(target, project_root),
+        "release_copy_tree_sha256": tree_hash,
+        "archive": relative_to_project(final_archive, project_root),
+        "archive_sha256": archive_sha,
+        "release_manifest_sha256": receipt["release_manifest_sha256"],
+        "remote_comparison_prepared": True,
+        "remote_access": False,
+        "publication_started": False,
+    }
+
+
+
+def _recover_local_release(project_root: Path, workspace: Path, meta: Mapping[str, Any],
+                           source: Path, debate_id: str, work_id: str, confirm_render_sha256: str,
+                           target: Path, artifact_target: Path) -> dict[str, Any]:
+    """Finish an interrupted local install using the existing validated ZIP."""
+    if artifact_target.is_symlink() or not artifact_target.is_dir():
+        raise ReleaseError("État partiel de release sans archive validée")
+    assert_no_symlinks(artifact_target)
+    receipt = load_json(artifact_target / "release-receipt.json", "reçu de release interrompue")
+    archive = artifact_target / f"{debate_id}.zip"
+    report = artifact_target / "fresh-archive-validation.json"
+    if (receipt.get("schema") != RELEASE_RECEIPT_SCHEMA
+            or receipt.get("receipt_sha256") != _canonical_sha(receipt, "receipt_sha256")
+            or receipt.get("debate_id") != debate_id or receipt.get("work_id") != work_id
+            or receipt.get("status") != "release_ready" or receipt.get("publication_started") is not False
+            or receipt.get("archive_name") != archive.name
+            or receipt.get("fresh_archive_validation_result") not in {"passed", "passed_with_warnings"}
+            or not archive.is_file() or sha256_file(archive) != receipt.get("archive_sha256")
+            or receipt.get("fresh_archive_audited_sha256") != receipt.get("archive_sha256")
+            or not report.is_file() or sha256_file(report) != receipt.get("fresh_archive_validation_sha256")):
+        raise ReleaseError("Archive ou reçu de release interrompue divergent")
+
+    # Only the mechanically regenerated files may differ from the checked
+    # rendered source. Reuse its exact pages and prior editorial decisions.
+    regenerated = {"manifest.json", "data/documentary_resources.json",
+                   "logs/publication/not_started.json", "release/remote_comparison_input.json",
+                   "release/content_inventory.json", "release/release_manifest.json",
+                   "reports/release_validation.json", "reports/release_validation.txt",
+                   "reports/release_report.json"}
+
+    def check(candidate: Path) -> None:
+        assert_no_symlinks(candidate)
+        if full_tree_sha256(candidate) != receipt.get("release_copy_tree_sha256"):
+            raise ReleaseError("Copie de release interrompue divergente")
+        if sha256_file(candidate / "release/release_manifest.json") != receipt.get("release_manifest_sha256"):
+            raise ReleaseError("Manifest de release interrompue divergent")
+        for row in _inventory(source, regenerated):
+            path = candidate / row["path"]
+            if not path.is_file() or sha256_file(path) != row["sha256"]:
+                raise ReleaseError("La release interrompue ne correspond plus au rendu : " + row["path"])
+        before = load_json(source / "manifest.json", "manifest de rendu")
+        after = load_json(candidate / "manifest.json", "manifest de release")
+        if (after.get("global_status") != "release_ready"
+                or before.get("pages") != after.get("pages")
+                or before.get("debate_id") != after.get("debate_id")):
+            raise ReleaseError("Les pages de la release interrompue diffèrent du rendu")
+
+    if target.is_dir() and not target.is_symlink():
+        check(target)
+    elif not target.exists() and not target.is_symlink():
+        with tempfile.TemporaryDirectory(prefix=".recover-release-", dir=workspace) as tmp:
+            extracted = Path(tmp) / "release-copy"
+            _extract_release_archive(archive, extracted)
+            check(extracted)
+            os.replace(extracted, target)
+            fsync_directory(workspace)
+    else:
+        raise ReleaseError("Chemin de release interrompue déjà occupé")
+    result = _record_local_release(project_root, workspace, meta, debate_id, work_id,
+                                   confirm_render_sha256, target, artifact_target, receipt)
+    return {**result, "idempotent": True}
+
+
 def release_workspace(project_root: Path, debate_id: str, work_id: str, confirm_render_sha256: str) -> dict[str, Any]:
     workspace, meta = _load_workspace(project_root, debate_id, work_id)
     _assert_source_unchanged(project_root, debate_id, meta)
@@ -453,6 +573,9 @@ def release_workspace(project_root: Path, debate_id: str, work_id: str, confirm_
     target = workspace / "release-copy"
     release_parent = _release_state_parent(project_root, debate_id)
     artifact_target = release_parent / work_id
+    if meta.get("status") == "bilingual_rendered" and artifact_target.is_dir():
+        return _recover_local_release(project_root, workspace, meta, source, debate_id, work_id,
+                                      confirm_render_sha256, target, artifact_target)
     if target.is_dir() or artifact_target.is_dir():
         if meta.get("status") != "release_ready" or not target.is_dir() or not artifact_target.is_dir():
             raise ReleaseError("État partiel ou incohérent d’une libération précédente")
@@ -555,52 +678,8 @@ def release_workspace(project_root: Path, debate_id: str, work_id: str, confirm_
             shutil.rmtree(artifact_target, ignore_errors=True)
         raise
 
-    meta = copy.deepcopy(meta)
-    meta.update({
-        "normative_revision": NORM_VERSION,
-        "validator_version": VALIDATOR_VERSION,
-        "kit_version": KIT_VERSION,
-        "status": "release_ready",
-    })
-    meta.setdefault("artifacts", {})["release_copy"] = "release-copy"
-    meta["release_copy"] = {
-        "path": "release-copy",
-        "tree_sha256": tree_hash,
-        "status": "release_ready",
-        "rendered_copy_sha256": confirm_render_sha256,
-        "released_at": built["timestamp"],
-    }
-    final_archive = artifact_target / f"{debate_id}.zip"
-    meta["local_release"] = {
-        "path": relative_to_project(artifact_target, project_root),
-        "archive": relative_to_project(final_archive, project_root),
-        "archive_sha256": archive_sha,
-        "receipt": relative_to_project(artifact_target / "release-receipt.json", project_root),
-        "remote_comparison_prepared": True,
-    }
-    meta.setdefault("boundaries", {}).update({
-        "final_pages_generated": True,
-        "corpus_release_packaged": True,
-        "remote_comparison_prepared": True,
-        "remote_access": False,
-        "publication_started": False,
-    })
-    meta["workspace_sha256"] = None
-    meta["workspace_sha256"] = workspace_receipt_hash(meta)
-    write_json(workspace / "workspace.json", meta)
-    return {
-        "status": "release_ready",
-        "debate_id": debate_id,
-        "work_id": work_id,
-        "release_copy": relative_to_project(target, project_root),
-        "release_copy_tree_sha256": tree_hash,
-        "archive": relative_to_project(final_archive, project_root),
-        "archive_sha256": archive_sha,
-        "release_manifest_sha256": built["release_manifest_sha256"],
-        "remote_comparison_prepared": True,
-        "remote_access": False,
-        "publication_started": False,
-    }
+    return _record_local_release(project_root, workspace, meta, debate_id, work_id,
+                                 confirm_render_sha256, target, artifact_target, receipt)
 
 
 def build_parser() -> argparse.ArgumentParser:

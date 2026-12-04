@@ -143,8 +143,10 @@ def test_release_requires_exact_render_hash(tmp_path: Path):
     assert not (workspace / "release-copy").exists()
 
 
-def test_release_is_idempotent_and_receipt_is_bound_to_archive(tmp_path: Path):
+def test_release_is_idempotent_and_receipt_is_bound_to_archive(tmp_path: Path, monkeypatch):
     project, workspace, work_id, render_sha = make_rendered(tmp_path)
+    metadata_path = workspace / "workspace.json"
+    before = metadata_path.read_bytes()
     first = release.release_workspace(project, "debat_test", work_id, render_sha)
     second = release.release_workspace(project, "debat_test", work_id, render_sha)
     assert second["idempotent"] is True
@@ -163,6 +165,29 @@ def test_release_is_idempotent_and_receipt_is_bound_to_archive(tmp_path: Path):
     assert len(receipt["content_inventory_sha256"]) == 64
     assert receipt["content_inventory_counts"]["pages"] > 0
     assert (receipt_path.parent / receipt["validation_layers_path"]).is_file()
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Une release déjà validée ne doit pas être reconstruite")
+
+    monkeypatch.setattr(release, "_run_validator", unexpected)
+    monkeypatch.setattr(release, "_build_release_copy", unexpected)
+    # Simulate both interruption windows after the validated archive has
+    # been installed but before workspace.json records the final checkpoint.
+    target = workspace / "release-copy"
+    original_receipt = receipt_path.read_bytes()
+    metadata_path.write_bytes(before)
+    recovered = release.release_workspace(project, "debat_test", work_id, render_sha)
+    assert recovered["idempotent"] is True
+    assert recovered["release_copy_tree_sha256"] == first["release_copy_tree_sha256"]
+    assert recovered["archive_sha256"] == first["archive_sha256"]
+    target.rename(tmp_path / "previous-release-copy")
+    metadata_path.write_bytes(before)
+    restored = release.release_workspace(project, "debat_test", work_id, render_sha)
+    assert restored["idempotent"] is True
+    assert common.full_tree_sha256(target) == first["release_copy_tree_sha256"]
+    assert restored["archive_sha256"] == first["archive_sha256"]
+    assert receipt_path.read_bytes() == original_receipt
+    assert common.load_json(metadata_path)["status"] == "release_ready"
 
 
 def test_release_refuses_partial_existing_state(tmp_path: Path):
