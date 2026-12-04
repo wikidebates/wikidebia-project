@@ -1155,6 +1155,32 @@ def french_redirect_interlanguage_target(text: str) -> str | None:
     return next(iter(distinct))
 
 
+def _retarget_redirect_interlanguage(text: str, old: str, new: str) -> str:
+    """Retarget an explicitly identified direct link, preserving the redirect."""
+    if (not isinstance(new, str) or not new.strip() or new != new.strip()
+            or any(char in new for char in "{}[]|<>\r\n#")):
+        raise UpdateError("Cible de lien non admissible")
+    masked = _link_edit_mask(text)
+    templates = list(_direct_link_templates(masked))
+    edits = []
+    for match in re.finditer(r"(?im)^[ \t]*\[\[en:([^\]|\r\n]+)(?:\|[^\]\r\n]*)?\]\][ \t]*\r?$", masked):
+        a, b = match.span(1)
+        if any(start <= a < stop for start, stop in templates):
+            continue
+        value = masked[a:b]
+        if value.strip() != old:
+            raise UpdateError("Lien interlangue anglais divergent sur la redirection")
+        first, last = a + len(value) - len(value.lstrip()), a + len(value.rstrip())
+        if text[first:last] != old:
+            raise UpdateError("Balisage interne ambigu dans la cible de lien")
+        edits.append((first, last))
+    if not edits:
+        raise UpdateError("Cible interlangue précédente non retrouvée")
+    for first, last in reversed(edits):
+        text = text[:first] + new + text[last:]
+    return text
+
+
 def add_french_interlanguage_to_remote(
     remote_text: str,
     page_type: str,
@@ -1184,7 +1210,10 @@ def add_french_interlanguage_to_remote(
                 raise UpdateError("Paramètre interlangue distant divergent de la cible anglaise attendue")
             if current_title != expected_english_title:
                 if not previous_english_title or current_title != previous_english_title:
-                    raise UpdateError("Paramètre interlangue distant divergent de la cible anglaise attendue")
+                    raise UpdateError(
+                        f"Paramètre interlangue distant divergent : cible actuelle {current_title!r}, "
+                        f"cible attendue {expected_english_title!r}"
+                    )
                 return _retarget_french_interlanguage(
                     remote_text, page_type, current_title, expected_english_title,
                 ), "template_retargeted"
@@ -1208,7 +1237,14 @@ def add_french_interlanguage_to_remote(
         existing = french_redirect_interlanguage_target(remote_text)
         if existing is not None:
             if existing != expected_english_title:
-                raise UpdateError("Lien interlangue anglais divergent sur la redirection")
+                if not previous_english_title or existing != previous_english_title:
+                    raise UpdateError(
+                        f"Lien interlangue anglais divergent sur la redirection : cible actuelle {existing!r}, "
+                        f"cible attendue {expected_english_title!r}"
+                    )
+                return _retarget_redirect_interlanguage(
+                    remote_text, existing, expected_english_title,
+                ), "redirect_retargeted"
             return remote_text, "redirect_existing"
         separator = "" if remote_text.endswith("\n") else "\n"
         return remote_text + separator + f"[[en:{expected_english_title}]]\n", "redirect_added"
@@ -2778,7 +2814,7 @@ class RemoteUpdatePlanner:
             "original_local_file_sha256": effective["original_file_sha256"],
             "original_new_sha256": effective["original_content_sha256"],
         })
-        if representation == "template_retargeted":
+        if representation in {"template_retargeted", "redirect_retargeted"}:
             op["previous_interlanguage_title"] = previous_title
         if sha_text(remote_text) == effective["content_sha256"]:
             op["justification"] = "Lien interlangue distant déjà conforme; contenu distant conservé tel quel"

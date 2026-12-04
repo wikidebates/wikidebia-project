@@ -554,7 +554,9 @@ def _assert_safe_english_plan(plan: Mapping[str, Any], approved_updates: Mapping
     if blockers:
         raise FinalPublicationError(
             "Collision anglaise avant publication finale : " + "; ".join(
-                str(row.get("title") or row.get("page_id") or "page") for row in blockers[:8]
+                f"{row.get('title') or row.get('page_id') or 'page'}"
+                + (f" — {row['note']}" if row.get("note") else "")
+                for row in blockers[:8]
             )
         )
     for action in plan.get("actions") or []:
@@ -883,7 +885,9 @@ def _load_or_build_plans(
                 en_plan["blockers"].append({
                     "language": "en", "page_id": pid, "title": action["title"],
                     "classification": "published_title_changed",
-                    "note": "Le titre anglais déjà publié est différent ; aucun renommage automatique.",
+                    "previous_canonical_title": prior_titles[pid],
+                    "note": f"Titre anglais déjà publié : {prior_titles[pid]!r} ; "
+                            "réutiliser ce titre ou résoudre explicitement la divergence.",
                 })
         en_plan = _reorder_english_plan(en_plan)
         # Stale, unapproved diagnostic plans need not survive a fresh preparation.
