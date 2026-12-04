@@ -223,3 +223,67 @@ def test_same_work_quote_completion_needs_no_third_plan():
     action.update(operation="create", remote_revision_id=None, remote_sha256=None)
     assert "A0001" in final._progressive_plan_conflicts(plans, ["A0001"], approved)
     assert final._needs_progressive_comparison({"A0001": {"decision": "explicit_user_request"}})
+
+
+def test_saved_two_plan_quote_completion_reopens(tmp_path):
+    import pytest
+    decision = {"decision": "same_work_deferred_quote_completion",
+                "title": "Argument", "observed_revision_id": 7,
+                "observed_sha256": "a" * 64, "proposed_sha256": "b" * 64,
+                "added_citation_ids": ["A0001-C001"],
+                "previous_lot_receipt_sha256": "c" * 64}
+    action = {"operation": "update", "language": "en", "page_type": "argument",
+              "page_id": "A0001", "title": "Argument", "remote_revision_id": 7,
+              "remote_sha256": "a" * 64, "desired_sha256": "b" * 64}
+    fr = {"language": "fr", "page_id": "A0001"}
+    config = {"operation": {"approved_existing_updates": {"A0001": decision}}}
+    for name, value in (
+        ("english-publication-config", config),
+        ("english-publication-plan", {"actions": [action], "blockers": []}),
+        ("french-update-config", {}),
+        ("french-update-plan", {"operations": {"skip": [fr]}}),
+    ):
+        final.write_json(tmp_path / (name + ".json"), value)
+    plans = final._load_saved_plans(tmp_path, tmp_path, require_safety=False)
+    assert final._progressive_plan_conflicts(plans, ["A0001"], {"A0001": decision}) == {}
+    decision["decision"] = "explicit_user_request"
+    final.write_json(tmp_path / "english-publication-config.json", config)
+    with pytest.raises(final.FinalPublicationError, match="plan de comparaison"):
+        final._load_saved_plans(tmp_path, tmp_path, require_safety=False)
+
+
+def test_fresh_progressive_preflight_reuses_plan_observations(monkeypatch, tmp_path):
+    import pytest
+    from types import SimpleNamespace
+    scope = {"kind": "progressive_local_projection"}
+    digest = "a" * 64
+    action = {"language": "en", "operation": "create", "page_id": "A0001",
+              "title": "English argument", "remote_revision_id": None, "remote_sha256": None}
+    update = {"language": "fr", "page_id": "A0001", "title": "Argument français",
+              "observed_revision_id": 9, "expected_revision_id": 9,
+              "remote_sha256": digest, "old_sha256": digest, "new_sha256": "b" * 64}
+    plans = {"en_config": {}, "fr_config": {},
+             "en_plan": {"publication_scope": scope, "actions": [action]},
+             "fr_plan": {"publication_scope": scope, "operations": {"update": [update]}}}
+    events = []
+    adapter = SimpleNamespace(
+        open_language=lambda lang, user: events.append(lang),
+        close_language=lambda: None,
+        assert_identity=lambda user: None,
+        available_change_tags=lambda: {"chatgpt", "translated-fr"},
+        user_rights=lambda: {"edit", "createpage"},
+        read_pages=lambda titles: pytest.fail("Redundant remote page reads"),
+    )
+    monkeypatch.setattr(final, "build_adapter", lambda *args: adapter)
+    observed = final._observe_preflight(tmp_path, plans, reuse_plan_observations=True)
+    assert events == ["en", "fr"]
+    assert [(row["language"], row["exists"], row["revision_id"], row["remote_sha256"])
+            for row in observed["remote_snapshots"]] == [
+                ("en", False, None, None), ("fr", True, 9, digest)]
+    update["expected_revision_id"] = 8
+    with pytest.raises(final.FinalPublicationError, match="divergente"):
+        final._observe_preflight(tmp_path, plans, reuse_plan_observations=True)
+    update["expected_revision_id"] = 9
+    adapter.user_rights = lambda: {"edit"}
+    with pytest.raises(final.FinalPublicationError, match="Droits anglais absents"):
+        final._observe_preflight(tmp_path, plans, reuse_plan_observations=True)

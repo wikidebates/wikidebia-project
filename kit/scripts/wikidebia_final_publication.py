@@ -629,8 +629,44 @@ def _definitive_remote_observation(exists, revision, digest):
             and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest) is not None)
 
 
+def _planned_progressive_snapshots(plan: Mapping[str, Any], language: str) -> list[dict[str, Any]]:
+    """Reuse exact observations from a freshly built, checked progressive plan.
+
+    The caller still checks effective rights and identity; execution still
+    compares each target before writing. Never use this for saved-plan
+    revalidation or to infer an observation from desired content alone.
+    """
+    if language == "en":
+        actions = [(row["operation"], row) for row in plan["actions"]]
+    else:
+        actions = [(kind, row) for kind in ("update", "skip")
+                   for row in plan["operations"].get(kind, [])]
+    snapshots = []
+    for operation, row in actions:
+        revision = row.get("remote_revision_id" if language == "en" else "observed_revision_id")
+        digest = row.get("remote_sha256")
+        exists = operation != "create"
+        desired = row.get("desired_sha256" if language == "en" else "new_sha256")
+        old = row.get("remote_sha256" if language == "en" else "old_sha256")
+        if (row.get("language") != language
+                or operation not in ({"create", "skip", "update"} if language == "en" else {"skip", "update"})
+                or not _definitive_remote_observation(exists, revision, digest)
+                or (operation == "skip" and digest != desired)
+                or (operation == "update" and (digest != old
+                    or (language == "fr" and revision != row.get("expected_revision_id"))))):
+            raise FinalPublicationError("Observation du plan progressif incomplète ou divergente : "
+                                        + str(row.get("title")))
+        snapshots.append({"language": language, "page_id": row["page_id"],
+                          "title": row["title"], "operation": operation,
+                          "exists": exists, "revision_id": revision, "remote_sha256": digest})
+    if len({row["title"] for row in snapshots}) != len(snapshots):
+        raise FinalPublicationError("Titres dupliqués dans les observations progressives")
+    return snapshots
+
+
 def _remote_snapshot_for_english(adapter: Any, plan: Mapping[str, Any], expected_user: str,
-                                 *, defer_argument_conflicts: bool = False) -> list[dict[str, Any]]:
+                                 *, defer_argument_conflicts: bool = False,
+                                 reuse_plan_observations: bool = False) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     adapter.open_language("en", expected_user)
     try:
@@ -643,6 +679,8 @@ def _remote_snapshot_for_english(adapter: Any, plan: Mapping[str, Any], expected
         missing = sorted({"edit", "createpage"} - rights)
         if missing:
             raise FinalPublicationError("Droits anglais absents avant publication : " + ", ".join(missing))
+        if reuse_plan_observations:
+            return _planned_progressive_snapshots(plan, "en")
         actions = list(plan.get("actions") or [])
         observed = _read_preflight_pages(
             adapter, [str(action.get("title") or "") for action in actions]
@@ -671,13 +709,16 @@ def _remote_snapshot_for_english(adapter: Any, plan: Mapping[str, Any], expected
     return rows
 
 
-def _remote_snapshot_for_french(adapter: Any, plan: Mapping[str, Any], expected_user: str) -> list[dict[str, Any]]:
+def _remote_snapshot_for_french(adapter: Any, plan: Mapping[str, Any], expected_user: str,
+                                *, reuse_plan_observations: bool = False) -> list[dict[str, Any]]:
     adapter.open_language("fr", expected_user)
     try:
         adapter.assert_identity(expected_user)
         rights = set(adapter.user_rights())
         if (plan.get("operations") or {}).get("update") and "edit" not in rights:
             raise FinalPublicationError("Droit edit français absent avant publication")
+        if reuse_plan_observations:
+            return _planned_progressive_snapshots(plan, "fr")
         return _remote_snapshot_for_update(adapter, plan, ["fr"])
     finally:
         adapter.close_language()
@@ -1285,7 +1326,9 @@ def _prepare_progressive_batch_locked(project_root, debate_id, work_id, batch, t
         conflicts = _progressive_plan_conflicts(plans, ids,
             {**same_work_updates, **_approved_english_updates(root)})
         if not conflicts:
-            preflight = _observe_preflight(project_root, plans)
+            # Both fresh plans already contain the observed remote revisions.
+            # Only recheck access now; the actual writers recheck targets.
+            preflight = _observe_preflight(project_root, plans, reuse_plan_observations=True)
             scope = {"kind": "progressive_local_projection", "work_id": work_id, "page_ids": ids}
             preflight["publication_scope"] = scope
             preflight["preflight_sha256"] = _canonical(preflight, "preflight_sha256")
@@ -1920,15 +1963,22 @@ def _load_saved_plans(project_root: Path, state_dir: Path, *, require_safety: bo
     approved_updates = (result["en_config"].get("operation") or {}).get("approved_existing_updates") or {}
     if require_safety:
         _assert_safe_update_plan(result["safety_plan"], full=True, approved_updates=approved_updates)
-    elif approved_updates:
-        raise FinalPublicationError("Une modification anglaise autorisée exige le plan de comparaison")
+    elif _needs_progressive_comparison(approved_updates):
+        raise FinalPublicationError("Une adoption anglaise explicite exige le plan de comparaison")
     _assert_safe_update_plan(result["fr_plan"], full=False)
     _assert_safe_english_plan(result["en_plan"], approved_updates)
     return result
 
 
 def _observe_preflight(project_root: Path, plans: Mapping[str, Any], *,
-                       defer_english_argument_conflicts: bool = False) -> dict[str, Any]:
+                       defer_english_argument_conflicts: bool = False,
+                       reuse_plan_observations: bool = False) -> dict[str, Any]:
+    if reuse_plan_observations:
+        if (defer_english_argument_conflicts
+                or any((plans[key].get("publication_scope") or {}).get("kind") != "progressive_local_projection"
+                       for key in ("en_plan", "fr_plan"))):
+            raise FinalPublicationError("Réutilisation des observations réservée aux nouveaux lots progressifs")
+    reuse = {"reuse_plan_observations": True} if reuse_plan_observations else {}
     fr_adapter = build_adapter(dict(plans["fr_config"]), project_root)
     en_adapter = build_adapter(dict(plans["en_config"]), project_root)
     settings = _settings(project_root)
@@ -1936,8 +1986,9 @@ def _observe_preflight(project_root: Path, plans: Mapping[str, Any], *,
     snapshots = []
     snapshots.extend(_remote_snapshot_for_english(
         en_adapter, plans["en_plan"], str(users.get("en") or "ChatGPT"),
-        defer_argument_conflicts=defer_english_argument_conflicts))
-    snapshots.extend(_remote_snapshot_for_french(fr_adapter, plans["fr_plan"], str(users.get("fr") or "ChatGPT")))
+        defer_argument_conflicts=defer_english_argument_conflicts, **reuse))
+    snapshots.extend(_remote_snapshot_for_french(
+        fr_adapter, plans["fr_plan"], str(users.get("fr") or "ChatGPT"), **reuse))
     preflight = {
         "schema": PREFLIGHT_SCHEMA,
         "schema_version": "1.0",
