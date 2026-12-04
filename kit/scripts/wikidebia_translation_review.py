@@ -1151,6 +1151,48 @@ def _reuses_existing_english_page(node: Mapping[str, Any]) -> bool:
     )
 
 
+def english_title_collision_findings(review, active_nodes):
+    """Report ambiguous title claims by stable identity, before global sealing.
+
+    A unique already reused title is authoritative: only competing editable
+    claims require correction. Never infer equivalence from similar wording.
+    Use the same normalization for the partial render and the finalizer.
+    """
+    claims = collections.defaultdict(dict)
+    reused = set()
+
+    def claim(pid, title):
+        if isinstance(title, str) and title.strip():
+            key = " ".join(title.replace("_", " ").split()).casefold()
+            claims[key][pid] = title.strip()
+
+    for node in active_nodes:
+        if _reuses_existing_english_page(node):
+            pid = str(node["id"])
+            reused.add(pid)
+            claim(pid, node["en"].get("canonical_title"))
+    for item in review.get("arguments") or []:
+        row = item.get("translation")
+        if isinstance(row, dict):
+            claim(str(item["id"]), row.get("canonical_title"))
+    claim("debate", (review.get("debate") or {}).get("canonical_title"))
+
+    findings = {}
+    for owners in claims.values():
+        if len(owners) < 2:
+            continue
+        fixed = set(owners) & reused
+        affected = set(owners) - fixed if len(fixed) == 1 else set(owners)
+        for pid in sorted(affected):
+            others = ", ".join(sorted(set(owners) - {pid}))
+            findings[pid] = (
+                f"Collision de titres canoniques anglais : {owners[pid]!r} "
+                f"(autres identifiants : {others}). "
+                "Corriger le titre sans modifier le sens ni les autres champs."
+            )
+    return findings
+
+
 def translation_review_sha256(review: Mapping[str, Any]) -> str:
     body = copy.deepcopy(dict(review))
     body.pop("review_sha256", None)
@@ -3409,6 +3451,22 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str, *,
             blocked.append({"page_id": owner, "error": "; ".join(errors), "citations": []})
         else:
             blocked_by_id[owner]["error"] += "; " + "; ".join(errors)
+    # A canonical-title collision is an ordinary localized correction, not
+    # a late global failure after the documentary audit.
+    collisions = english_title_collision_findings(review, active_nodes)
+    if collisions:
+        blocked_by_id = {row["page_id"]: row for row in blocked}
+        for pid, error in collisions.items():
+            if pid == "debate":
+                debate_error = "; ".join(value for value in (debate_error, error) if value)
+                final_debate = None
+            elif pid not in translation_ids:
+                dependency_blockers.append(f"{pid}: {error}")
+            elif pid in blocked_by_id:
+                blocked_by_id[pid]["error"] += "; " + error
+            else:
+                blocked.append({"page_id": pid, "error": error, "citations": []})
+        deferred_candidates = [row for row in deferred_candidates if row["id"] not in collisions]
     preflight_path = workspace / PAGE_PREFLIGHT_REPORT
     if _documentary_pending_pages is not None:
         if not _documentary_pending_pages <= translation_ids:
@@ -3497,15 +3555,6 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str, *,
                 _report_incomplete_pages(workspace, debate_id, work_id, final_arguments, findings,
                                          scope="individual_and_quote_duplicate_checks")
             raise TranslationReviewError("Doublons exacts de citations anglaises : voir reports/en_quote_duplicate_audit.json")
-    canonical_titles = [row["canonical_title"].casefold() for row in final_arguments]
-    reused_titles = [
-        str((node.get("en") or {}).get("canonical_title") or "").casefold()
-        for node in active_nodes
-        if _reuses_existing_english_page(node)
-    ]
-    all_argument_titles = [*canonical_titles, *reused_titles]
-    if len(set(all_argument_titles)) != len(all_argument_titles) or final_debate["canonical_title"].casefold() in all_argument_titles:
-        raise TranslationReviewError("Collision de titres canoniques anglais")
     exact = sum(row["canonical_title"].casefold() == row["displayed_title"].casefold() for row in final_arguments)
     generated_arguments = [row for row in final_arguments if row.get("source_page_origin") == "new"]
     keyword_sets = collections.Counter(tuple(row["keywords"]) for row in generated_arguments)

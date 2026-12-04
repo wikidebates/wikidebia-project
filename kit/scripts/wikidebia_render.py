@@ -1060,6 +1060,7 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
         _merge_translated_sources_with_existing, _remap_final_source_ids,
         _reuses_existing_english_page, load_progressive_working_review,
         semantic_known_failures, read_optional_semantic_audit, TranslationReviewError, PLACE_POLICY,
+        english_title_collision_findings,
     )
 
     workspace, _ = _load_workspace(project_root, debate_id, work_id)
@@ -1087,16 +1088,10 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
     if final.get("debate") is not None:
         ready["debate"] = final["debate"]
     titles = {}
-    claimed = defaultdict(set)
     title_errors = {}
-    def title_key(title):
-        return " ".join(title.replace("_", " ").split()).casefold()
 
     for pid, node in nodes.items():
         row = node["en"] if pid in reused else drafts[pid]
-        proposed = row.get("canonical_title")
-        if isinstance(proposed, str) and proposed.strip():
-            claimed[title_key(proposed)].add(pid)
         try:
             if pid in reused:
                 canonical, displayed = row.get("canonical_title"), row.get("displayed_title")
@@ -1119,17 +1114,12 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
                 node["en"].update(sections=ready[pid]["sections"], keywords=ready[pid]["keywords"])
         except TranslationReviewError as exc:
             title_errors[pid] = str(exc)
-    proposed_debate = (draft.get("debate") or {}).get("canonical_title")
-    if isinstance(proposed_debate, str) and proposed_debate.strip():
-        claimed[title_key(proposed_debate)].add("debate")
     if "debate" in ready:
         titles["debate"] = (ready["debate"]["canonical_title"], None)
         registry["debate"]["pages"]["en"]["canonical_title"] = titles["debate"][0]
-    for ids in claimed.values():
-        if len(ids) > 1:
-            for pid in ids:
-                title_errors[pid] = "Collision de titres canoniques"
-                titles.pop(pid, None)
+    for pid, error in english_title_collision_findings(draft, nodes.values()).items():
+        title_errors[pid] = error
+        titles.pop(pid, None)
 
     dependencies = defaultdict(set)
     for occurrence in graph.get("occurrences") or []:
