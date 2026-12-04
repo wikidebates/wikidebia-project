@@ -1882,6 +1882,24 @@ class GenericPublisher:
                 remote_target = remote_text
                 desired_text = local_text
                 if self._is_new_english_translation_page(row):
+                    # An exact existing translation at the expected canonical
+                    # title is reusable in a progressive Work even if it was
+                    # created by another contributor. Never claim its creation
+                    # or overwrite it on that basis.
+                    if (getattr(self, "_progressive_report", None) is not None
+                            and page_type == "argument"
+                            and title == row.get("canonical_title")
+                            and remote_text == self._remote_content_text(language, desired_text)):
+                        return PageAction(
+                            **common,
+                            remote_revision_id=revision_id,
+                            remote_sha256=sha_text(remote_text),
+                            remote_target_sha256=sha_text(remote_text),
+                            desired_sha256=sha_text(remote_text),
+                            classification="equivalent_existing",
+                            operation="skip",
+                            note="Traduction identique déjà présente au titre canonique attendu.",
+                        )
                     if not self._verified_existing_translation_creation(
                         row=row,
                         title=title,
