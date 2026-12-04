@@ -2286,9 +2286,9 @@ def _migrate_english_plan_after_kit_change(
     preflight: Mapping[str, Any],
     authorization: Mapping[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
-    """Re-sign a partially executed English plan after a verified kit change.
+    """Keep an unchanged ordinary plan, or migrate a genuinely changed plan.
 
-    The transition is intentionally as strict as the Debate-first recovery:
+    The fallback transition is as strict as the Debate-first recovery:
     every page and immutable action field must remain identical, while an old
     ``create`` may only become a cryptographically equivalent ``skip`` or stay
     ``create``.  This permits verifier-only fixes without weakening the signed
@@ -2312,11 +2312,19 @@ def _migrate_english_plan_after_kit_change(
             "remote_content_replacements_receipt_sha256"
         )
     )
-    if (
-        old_plan.get("package_fingerprints") == current_publisher._package_fingerprints()
-        and saved_replacement_receipt == expected_replacement_receipt
-    ):
-        return dict(plans), dict(preflight), dict(authorization)
+    current_fingerprints = current_publisher._package_fingerprints()
+    if saved_replacement_receipt == expected_replacement_receipt:
+        if old_plan.get("package_fingerprints") == current_fingerprints:
+            return dict(plans), dict(preflight), dict(authorization)
+        # Ordinary create/skip plans can survive a producer-only upgrade
+        # without another plan, preflight, authorization or migration journal.
+        # The writer checks exactly the same predicate before execution.
+        if (old_plan.get("operation_id") == "workflow_final_publish_en"
+                and old_plan.get("schema") == "wikidebia-publication-plan-1.0"
+                and expected_replacement_receipt is None
+                and not (state_dir / "late-existing-english-reuse.json").exists()
+                and current_publisher._can_reuse_final_plan_after_upgrade(old_plan, current_fingerprints)):
+            return dict(plans), dict(preflight), dict(authorization)
 
     with _plan_migration(state_dir, "kit-change-plan-migrations") as history:
         same_work_updates = {pid: decision for pid, decision in

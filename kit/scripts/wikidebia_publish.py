@@ -1997,6 +1997,54 @@ class GenericPublisher:
             if sha_text(desired) != action.get("desired_sha256"):
                 raise PublicationError("Contenu progressif différent depuis la mise à jour : " + action["title"])
 
+    def _can_reuse_final_plan_after_upgrade(self, plan, current_fingerprints):
+        """Keep an ordinary paired final plan if only producer code changed.
+
+        No new edits, selected pages, summaries or tags are inferred. The
+        caller still verifies the signed bilingual authorization; publish()
+        also runs the current local validator and ordinary revision guards.
+        Complex replacements and old incompatible plans keep their migration.
+        """
+        operation = self.operation
+        if (self.languages != ("en",)
+                or operation.get("id") != "workflow_final_publish_en"
+                or operation.get("kind") != "full_page"
+                or operation.get("approved_existing_updates")
+                or operation.get("update_existing")
+                or operation.get("exclude_page_ids")
+                or operation.get("late_existing_english_reuse_receipt_sha256")
+                or operation.get("remote_content_replacements")
+                or operation.get("remote_content_replacements_receipt_sha256")
+                or self.publication_url_replacements
+                or plan.get("publication_scope")
+                or not publication_plan_is_compatible(plan)
+                or plan.get("publication_profile") != self.publication_profile
+                or plan.get("debate_id") != self.config.get("debate_id")
+                or plan.get("operation_id") != operation.get("id")
+                or plan.get("operation_kind") != "full_page"
+                or plan.get("blockers")
+                or plan.get("change_tags") != self.tags
+                or plan.get("translation_change_tag") != self.translation_tag
+                or plan.get("edit_summaries") != operation.get("edit_summaries")):
+            return False
+        actions = plan.get("actions") or []
+        if not actions or any(
+                row.get("operation") not in {"create", "skip"}
+                or row.get("publication_creation_date")
+                for row in actions):
+            return False
+        if plan.get("plan_sha256") != sha_object(
+                {key: value for key, value in plan.items() if key != "plan_sha256"}):
+            return False
+        try:
+            self._verify_progressive_plan_inputs(plan, current_fingerprints)
+            for row in actions:
+                self._summary_for_action(row)
+                self._tags_for_action(row)
+        except (PublicationError, OSError, ValueError, KeyError, TypeError):
+            return False
+        return True
+
     def _verify_plan(self, plan: dict[str, Any], confirmation: str) -> None:
         self._progressive_execution_actions = {}
         if ((plan.get("publication_scope") or {}).get("kind") == "progressive_local_projection"
@@ -2016,9 +2064,10 @@ class GenericPublisher:
             raise PublicationError("Plan rattaché à une autre opération")
         current_fingerprints = self._package_fingerprints()
         if plan.get("package_fingerprints") != current_fingerprints:
-            if getattr(self, "_progressive_report", None) is None:
+            if getattr(self, "_progressive_report", None) is not None:
+                self._verify_progressive_plan_inputs(plan, current_fingerprints)
+            elif not self._can_reuse_final_plan_after_upgrade(plan, current_fingerprints):
                 raise PublicationError("Corpus, configuration, validateur ou kit modifié depuis le plan")
-            self._verify_progressive_plan_inputs(plan, current_fingerprints)
         if plan.get("change_tags") != self.tags:
             raise PublicationError("Balises divergentes du plan")
         if plan.get("translation_change_tag") != self.translation_tag:
