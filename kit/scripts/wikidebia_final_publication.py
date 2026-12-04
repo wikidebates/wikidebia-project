@@ -2895,9 +2895,30 @@ def publish_final_release(
                     if preflight.get(field) != plans[key + "_plan"].get("plan_sha256"):
                         raise FinalPublicationError("Plan de reprise différent du plan autorisé",
                                                     remote_execution_started=True)
-                if completed_write_receipts(state_dir, preflight["english_plan_sha256"],
-                                            preflight["french_plan_sha256"]) is not None:
-                    verify_only = True
+            # Both completed, plan-bound writes make the remainder read-only,
+            # regardless of whether the operator supplied a confirmation or
+            # explicitly requested verification. Validate the pair once before
+            # deciding whether any documentary authorization must be replayed.
+            if verify_only or (
+                (state_dir / "english-publication-receipt.json").is_file()
+                and (state_dir / "french-publication-receipt.json").is_file()
+            ):
+                if (preflight.get("preflight_sha256") != _canonical(preflight, "preflight_sha256")
+                        or preflight.get("english_plan_sha256") != plans["en_plan"]["plan_sha256"]
+                        or preflight.get("french_plan_sha256") != plans["fr_plan"]["plan_sha256"]):
+                    raise FinalPublicationError("Préflight de reprise en lecture seule divergent", remote_execution_started=True)
+                verified_receipts = completed_write_receipts(
+                    state_dir, plans["en_plan"]["plan_sha256"], plans["fr_plan"]["plan_sha256"],
+                )
+                if verified_receipts is None:
+                    raise FinalPublicationError("La reprise en lecture seule exige les deux reçus d’écriture finale",
+                                                remote_execution_started=True)
+                verify_only = True
+                if not automatic_resume:
+                    expected_tree = (baseline.get("release") or {}).get("release_copy_tree_sha256")
+                    if not expected_tree or full_tree_sha256(release_copy) != expected_tree:
+                        raise FinalPublicationError("Release modifiée depuis l’autorisation",
+                                                    remote_execution_started=True)
             inherited = authorization.get("inherited_progressive_authorization")
             if inherited:
                 _progressive_work_grant(project_root, debate_id, work_id, reference=inherited)
@@ -2905,7 +2926,7 @@ def publish_final_release(
                     raise FinalPublicationError("La clôture sans écriture ne couvre plus exactement les pages publiées",
                                                 remote_execution_started=True)
                 progressive_noop = True
-            else:
+            elif verified_receipts is None:
                 _verify_quote_authorization(project_root,debate_id,work_id,release_copy,baseline,authorization)
         else:
             if verify_only:
@@ -2933,17 +2954,6 @@ def publish_final_release(
                                                quote_check=quote_check)
             remote_started = True
 
-        if verify_only:
-            if (preflight.get("preflight_sha256") != _canonical(preflight, "preflight_sha256")
-                    or preflight.get("english_plan_sha256") != plans["en_plan"]["plan_sha256"]
-                    or preflight.get("french_plan_sha256") != plans["fr_plan"]["plan_sha256"]):
-                raise FinalPublicationError("Préflight de reprise en lecture seule divergent", remote_execution_started=True)
-            verified_receipts = completed_write_receipts(
-                state_dir, plans["en_plan"]["plan_sha256"], plans["fr_plan"]["plan_sha256"],
-            )
-            if verified_receipts is None:
-                raise FinalPublicationError("La reprise en lecture seule exige les deux reçus d’écriture finale",
-                                            remote_execution_started=True)
         en_receipt_path = state_dir / "english-publication-receipt.json"
         if verified_receipts is None and not en_receipt_path.is_file():
             _assert_no_historical_dated_plan(plans["en_plan"])

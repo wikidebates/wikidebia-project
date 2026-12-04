@@ -276,6 +276,42 @@ def test_resume_recovers_only_the_existing_authorized_plan(tmp_path, monkeypatch
             final.publish_final_release(tmp_path, debate, work, release)
     assert not (state_dir / "english-publication-receipt.json").exists()
 
+    if case == "valid":
+        # After both writes, all three ordinary ways of resuming must reach
+        # only the independent public observation, not the quote gate.
+        for language, plan in (("english", plans["en_plan"]), ("french", plans["fr_plan"])):
+            receipt = {"status": "published", "plan_sha256": plan["plan_sha256"]}
+            receipt["receipt_sha256"] = final._canonical(receipt, "receipt_sha256")
+            _write(state_dir / f"{language}-publication-receipt.json", receipt)
+        calls = []
+
+        def no_documentary_or_remote_write(*args, **kwargs):
+            pytest.fail("A completed write pair must not reopen the documentary gate or writer")
+
+        def reach_public_observation(*args, **kwargs):
+            calls.append("public")
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(final, "_verify_quote_authorization", no_documentary_or_remote_write)
+        monkeypatch.setattr(final, "_fresh_quote_resume", no_documentary_or_remote_write)
+        monkeypatch.setattr(final, "_check_current_portable_package", no_documentary_or_remote_write)
+        monkeypatch.setattr(final, "build_adapter", no_documentary_or_remote_write)
+        monkeypatch.setattr(final, "check_or_record", reach_public_observation)
+        for kwargs in ({}, {"confirm_preflight_sha256": preflight["preflight_sha256"]},
+                       {"confirm_preflight_sha256": preflight["preflight_sha256"], "verify_only": True}):
+            with pytest.raises(KeyboardInterrupt):
+                final.publish_final_release(tmp_path, debate, work, release, **kwargs)
+        assert calls == ["public"] * 3
+
+        # A corrupt receipt cannot use the read-only continuation.
+        path = state_dir / "english-publication-receipt.json"
+        invalid = json.loads(path.read_text(encoding="utf-8"))
+        invalid["plan_sha256"] = "0" * 64
+        _write(path, invalid)
+        with pytest.raises(final.FinalPublicationError, match="Reçu d’écriture finale invalide"):
+            final.publish_final_release(tmp_path, debate, work, release)
+        assert calls == ["public"] * 3
+
 
 @pytest.mark.parametrize("authorized", [True, False])
 def test_plain_workflow_resumes_only_existing_authorization(tmp_path, monkeypatch, authorized):
