@@ -45,6 +45,18 @@ sans accès ni écriture sur les wikis. Une révision française divergente ou u
 titre anglais occupé doivent bloquer la publication, pas être corrigés
 silencieusement.
 
+## Reprendre une publication progressive
+
+Si le workflow courant concerne exactement ce Work et qu'un lot progressif
+autorisé reste ouvert, le statut propose directement `workflow-publish`,
+sans nouvelle empreinte ni retour préalable à la revue éditoriale. Le
+moteur contrôle lui-même l'autorisation et le plan à reprendre.
+
+Pour une préparation finale ne contenant que les couples déjà publiés
+par le même Work sous consentement progressif, le statut indique la même
+commande sans confirmation supplémentaire. S'il reste une modification
+à autoriser, la confirmation ordinaire reste proposée.
+
 ## Sortie concise pour Codex Cloud
 
 `corpus-workspace-status` affiche par défaut uniquement le statut et la

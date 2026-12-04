@@ -19,6 +19,12 @@ une capsule de traduction valide et rattachée à la revue courante est plus
 précise que le statut général : elle peut ainsi pointer directement vers le
 correctif à éditer ou la commande d’application exacte.
 
+Une tentative de publication progressive encore ouverte dans le workflow
+du Work sélectionné est prioritaire sur la capsule de traduction. La commande
+proposée est `workflow-publish`, qui réutilise l'autorisation existante et
+ses contrôles. Une clôture finale admissible sans modification utilise
+également cette commande sans nouvelle confirmation.
+
 Le workspace reste autoritatif après sa création, mais une revue française déjà
 empaquetée demeure un handoff du workflow. Si son type correspond encore au
 statut du workspace et si le ZIP porte exactement le SHA-256 enregistré,
