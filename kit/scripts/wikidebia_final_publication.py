@@ -997,6 +997,8 @@ def _historical_progressive_lot(root, directory, receipt):
         "en_plan": read(directory / "english-publication-plan.json"),
         "fr_plan": read(directory / "french-update-plan.json"),
         "en_config": read(directory / "english-publication-config.json"),
+        # Both history consumers use these already loaded, checked rows.
+        "_manifest": manifest,
     }
     en_plan, fr_plan = plans["en_plan"], plans["fr_plan"]
     if (en_plan.get("package_fingerprints", {}).get("manifest_sha256") != manifest_sha
@@ -1101,7 +1103,9 @@ def _same_work_quote_updates(project_root, debate_id, work_id, root, transaction
     candidates, created = {}, set()
     for previous_root, _directory, plans, receipt in sorted(
             transactions, key=lambda row: row[3]["completed_at"]):
-        manifest = load_json(previous_root / "manifest.json", "lot précédemment publié")
+        manifest = plans.get("_manifest")
+        if manifest is None:
+            manifest = load_json(previous_root / "manifest.json", "lot précédemment publié")
         actions = {row["page_id"]: row for row in plans["en_plan"]["actions"]}
         approvals = plans["en_config"]["operation"].get("approved_existing_updates") or {}
         for row in manifest["pages"]:
@@ -1177,7 +1181,10 @@ def _completed_progressive_pairs(project_root, debate_id, work_id, transactions=
                     if transactions is None else transactions)
     for root, _directory, plans, _receipt in sorted(transactions, key=lambda row: row[3]["completed_at"]):
         by_id = {}
-        for row in load_json(root / "manifest.json")["pages"]:
+        manifest = plans.get("_manifest")
+        if manifest is None:
+            manifest = load_json(root / "manifest.json")
+        for row in manifest["pages"]:
             by_id.setdefault(row["page_id"], {})[row["language"]] = row
         for pid, pair in by_id.items():
             if pid in pairs and not _same_rendered_pair(pairs[pid], pair):
@@ -2444,7 +2451,9 @@ def _authorization(
     value = {
         "schema": AUTHORIZATION_SCHEMA,
         "schema_version": "1.0",
-        "authorized_at": now_iso(),
+        # Distinct rapid retries of the same projection must not share an
+        # archive identity merely because they occur during the same second.
+        "authorized_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="microseconds"),
         "status": "authorized",
         "baseline_sha256": baseline.get("baseline_sha256"),
         "preflight_sha256": preflight.get("preflight_sha256"),

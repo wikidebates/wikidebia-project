@@ -336,7 +336,11 @@ def _progressive_release_history(project_root, debate_id, work_id):
             plan_sha = state.get("plan_sha256")
             root, directory, plans = by_plan[plan_sha]
             plan = plans[language + "_plan"]
-            if state.get("source_manifest_sha256") != sha256_file(root / "manifest.json"):
+            # The historical readers already checked the manifest bytes
+            # against these exact plan fingerprints. Reuse that result.
+            manifest_sha = (plan["package_fingerprints"]["manifest_sha256"] if language == "en"
+                            else plan["new_manifest_sha256"])
+            if state.get("source_manifest_sha256") != manifest_sha:
                 raise WorkflowBaselineError("État progressif rattaché à une autre copie")
             path = project_root / str(state.get("receipt_path") or "")
             if language == "en" and directory.parent.parent.name == "progressive-attempts":
