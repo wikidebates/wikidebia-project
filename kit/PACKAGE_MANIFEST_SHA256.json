@@ -2748,8 +2748,8 @@
     },
     {
       "path": "tests/test_wikidebia_quote_index_contract.py",
-      "size_bytes": 21643,
-      "sha256": "5eef9e04efbbf1591c191c9a1cf5916cfebf34e5cbe7941a6673a369516ab4c3"
+      "size_bytes": 21720,
+      "sha256": "86235b012d5482d09bc46b649c931c8cd40e1e7ea46f66804f9d63df529a94a1"
     },
     {
       "path": "tests/test_wikidebia_quote_prepare.py",

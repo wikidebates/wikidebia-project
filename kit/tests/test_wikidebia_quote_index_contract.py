@@ -198,7 +198,8 @@ def test_publication_preflight_failure_precedes_authorization(tmp_path,monkeypat
     assert not (state/"authorization.json").exists()
     assert not (state/"publication-preparation.json").exists()
     monkeypatch.setattr(publication,"_verify_prepared_publication",lambda *args:
-        ({"fr":{"mode":"ordinary"}},{},{},{}))
+        ({"fr":{"mode":"ordinary"}},{"en_plan":{"actions":[
+            {"page_id":"A0001","operation":"create"}]}},{},{}))
     with pytest.raises(publication.FinalPublicationError,match="exact_duplicates"):
         publication.publish_final_release(tmp_path,"test_debate","test_work",tmp_path/"release",
                                           confirm_preflight_sha256="a"*64)
