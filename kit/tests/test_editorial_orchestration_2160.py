@@ -2282,6 +2282,9 @@ def test_documentary_resume_queries_only_saved_candidates_and_preserves_draft(tm
 
 
 def test_documentary_resume_integrates_ready_candidate_even_if_reserved_one_is_pending(tmp_path, monkeypatch):
+    # The fixture prevents advancing during import of the incomplete draft.
+    # Restore the actual orchestrator only when testing its later continuation.
+    mechanical_advance = wf._mechanical_advance
     from copy import deepcopy
     import wikidebia_quote_bridge as bridge
     import wikidebia_quote_auto as auto
@@ -2365,7 +2368,9 @@ def test_documentary_resume_integrates_ready_candidate_even_if_reserved_one_is_p
         resumed["status"] = "quote_index_required"
     monkeypatch.setattr(wf, "_finalize_english_return", finalize)
     monkeypatch.setattr(wf, "_schedule_deferred_documentary_semantic", lambda *a: False)
+    monkeypatch.setattr(wf, "_mechanical_advance", mechanical_advance)
     finished = wf._mechanical_advance(project, progress)
+    assert wf._load_workflow(project, "debat_test") == finished
     assert queries == [[cid], [other_id]]
     assert finalization_calls == ["en_translation_finalize"]
     assert finished["phase"] == "en_translation_finalize"

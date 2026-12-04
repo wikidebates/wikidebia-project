@@ -2233,8 +2233,8 @@
     },
     {
       "path": "tests/test_editorial_orchestration_2160.py",
-      "size_bytes": 140563,
-      "sha256": "38aed60b70e38cad5e973909cb2445b1a34aed867f82994871e2887a07cd11f0"
+      "size_bytes": 140902,
+      "sha256": "f5a76bce64b5a47215b4196233001de877fdaf8465665940dadaec89d5a980e0"
     },
     {
       "path": "tests/test_english_render_documentary_early_findings.py",
