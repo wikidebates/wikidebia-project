@@ -2203,7 +2203,9 @@ def test_documentary_resume_queries_only_saved_candidates_and_preserves_draft(tm
     state = wf.import_review(project, "debat_test", _return_deferred_documentary(tmp_path, project, pending))
     before = (base / wf.EN_REVIEW_PATH).read_bytes()
     sources = (base / wf.EN_SOURCES_PATH).read_bytes()
-    if case == "ready":
+    if case in {"ready", "package_failure"}:
+        # A real remaining editorial decision still requires a ZIP;
+        # exercise its existing rollback on package creation failure.
         findings_path = "reviews/en/semantic_convergence_findings.json"
         common.write_json(base / findings_path, {"findings": [{"page_id": "A0002", "issue": "Local semantic finding"}]})
         state["quote_documentary_semantic_findings"] = True
@@ -2352,9 +2354,24 @@ def test_documentary_resume_integrates_ready_candidate_even_if_reserved_one_is_p
     assert result["arguments"][0]["translation"]["citations"][0]["status"] == "approved"
     assert result["arguments"][0]["translation"]["citations"][1]["status"] == "pending"
 
-    finished = wf._resume_documentary_translation(project, progress)
+    # When all recovered proofs are complete, the ordinary workflow
+    # immediately reaches the existing finalization checks, without a ZIP.
+    finalization_calls = []
+    def finalize(root, resumed, workspace, *, acquire_index=False):
+        assert root == project and workspace == base and acquire_index
+        assert resumed["pending_review"] is None
+        assert resumed["quote_documentary_completed"]["selected"] == sorted([cid, other_id])
+        finalization_calls.append(resumed["phase"])
+        resumed["status"] = "quote_index_required"
+    monkeypatch.setattr(wf, "_finalize_english_return", finalize)
+    monkeypatch.setattr(wf, "_schedule_deferred_documentary_semantic", lambda *a: False)
+    finished = wf._mechanical_advance(project, progress)
     assert queries == [[cid], [other_id]]
-    assert finished["status"] == "awaiting_review"
+    assert finalization_calls == ["en_translation_finalize"]
+    assert finished["phase"] == "en_translation_finalize"
+    assert finished["status"] == "quote_index_required"
+    assert finished["pending_review"] is None
+    assert outgoing.read_bytes() == old_archive
     assert finished["quote_documentary_completed"]["selected"] == sorted([cid, other_id])
     assert "quote_documentary_deferred" not in finished
     assert (base / wf.EN_SOURCES_PATH).read_bytes() == old_sources
@@ -2423,7 +2440,9 @@ def test_direct_review_of_reserved_occurrence_resumes_without_producer(tmp_path,
         assert wf._load_workflow(project, "debat_test") == state
         return
     result = wf._resume_documentary_translation(project, state, direct_evidence_paths=[path])
-    assert result["status"] == "awaiting_review"
+    assert result["status"] == "running"
+    assert result["phase"] == "en_translation_finalize"
+    assert result["pending_review"] is None
     assert result["quote_documentary_completed"]["selected"] == [src["id"]]
     row = common.load_json(base / wf.EN_REVIEW_PATH)["arguments"][0]["translation"]["citations"][0]
     assert row["published_quote_evidence"] == evidence

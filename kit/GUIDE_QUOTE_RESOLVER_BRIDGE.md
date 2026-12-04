@@ -587,9 +587,14 @@ d'un candidat déjà revalidé. Utiliser les fiches de revue existantes :
 déduits de la présence d'un reçu ou d'un URL. Si le passage lui-même manque,
 la réservation reste distincte d'une preuve de citation.
 
-Lorsque le périmètre résiduel est vide, le nouveau ZIP contient
-`reports/en_quote_documentary_resume.json` et la liste cumulée des
-occurrences sélectionnées et des éventuelles secondes revues à compléter.
+Lorsque le périmètre résiduel est vide, le rapport existant
+`reports/en_quote_documentary_resume.json` conserve la liste cumulée des
+occurrences sélectionnées. Le workflow enchaîne directement les contrôles
+ordinaires de finalisation sur le brouillon conservé, sans nouveau ZIP.
+Un paquet de continuation n'est préparé que si des secondes revues de
+complétude ou des constats sémantiques nécessitent encore une décision.
+Les autres corrections éventuellement détectées suivent leur parcours
+ciblé habituel. Aucun contrôle de finalisation n'est supprimé.
 Un résultat sans progrès ne déclenche pas une nouvelle campagne de
 recherche ni une réédition du paquet. Ne pas recommencer la traduction,
 ni convertir un refus documentaire en traduction IA implicite.
