@@ -3407,12 +3407,13 @@ def start_workflow(
             if (state.get("pending_review")
                     or state.get("phase") not in {QUOTE_DOCUMENTARY_PHASE, "en_translation_finalize"}
                     or resumed["progressive_publication"].get("status") not in {
-                        "progressive_published", "progressive_publication_already_published"}
+                        "progressive_published", "progressive_publication_already_published",
+                        "no_progressive_publication_prepared"}
                     or run.get("stop_status") not in {
                         None, "no_progressive_publication_prepared", "no_more_work", "no_progress"}):
                 return resumed
-            # The completed writes are already durable. Continue the ordinary
-            # editorial resume instead of making the agent call us again.
+            # Completed writes are durable; a local refusal or an exhausted
+            # publication scope must not prevent ordinary editorial resume.
             # Do not persist the transient publication summary in the workflow.
             completed_progressive = {key: resumed[key] for key in
                 ("progressive_publication", "progressive_publication_run") if key in resumed}
@@ -4064,8 +4065,13 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
     # between lots, without reopening the user's editorial review.
     if result is None:
         result = _progressive_workflow_once(project_root, state)
-        if result is None or result["progressive_publication"].get("status") == "no_progressive_publication_prepared":
+        if result is None:
             return None
+        if result["progressive_publication"].get("status") == "no_progressive_publication_prepared":
+            # Keep actionable diagnostics and documentary completion even
+            # when no new lot was written in this invocation.
+            lot = result["progressive_publication"]
+            return result if (lot.get("deferred_pages") or lot.get("editorial_publication_completion")) else None
 
     seen = set()
     published = set()
@@ -4208,6 +4214,14 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
               f"{len(progressive.get('deferred_pages', []))} différés.")
     elif progressive.get("status") == "progressive_publication_resume_required":
         print(f"Reprendre le lot déjà autorisé : ./wikidebia workflow-publish {state.get('debate_id')}")
+    deferred = run.get("deferred_pages", progressive.get("deferred_pages", []))
+    title_refusals = [row for row in deferred if row.get("correction") == "canonical_title"]
+    if title_refusals:
+        print("Titres anglais refusés : corriger uniquement les titres canoniques concernés, "
+              "préserver leur sens, les citations et les autres revues. "
+              "Ne pas répéter une tentative avec le même titre inchangé.")
+        for row in title_refusals:
+            print(f"  {row['page_id']} : {row['title']} ({row['reason']})")
     preview = state.get("progressive_publication_preview") or {}
     completion = (progressive.get("editorial_publication_completion")
                   or preview.get("editorial_publication_completion") or {})

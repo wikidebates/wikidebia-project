@@ -2870,14 +2870,27 @@ class GenericPublisher:
             if exists:
                 if revision_id is None:
                     raise PageRevisionConflict(f"Révision distante absente : {action['title']}")
-                if self._is_new_english_translation_page(row) and not self._verified_existing_translation_creation(
-                    row=row,
-                    title=action["title"],
-                    revision_id=revision_id,
-                    remote_text=remote_text,
-                    summary=summary,
-                    tags=action_tags,
-                ):
+                exact_argument_reuse = (
+                    self._is_new_english_translation_page(row)
+                    and (getattr(self, "_progressive_report", None) is not None
+                         or self.operation.get("id") == "workflow_final_publish_en")
+                    and row.get("page_type") == "argument"
+                    and action["title"] == row.get("canonical_title")
+                    and remote_text == desired_text
+                )
+                # The same exact reuse accepted at planning must remain
+                # available if the page appears between planning and writing.
+                # This is a skip, not an attribution or an update.
+                if (self._is_new_english_translation_page(row)
+                        and not exact_argument_reuse
+                        and not self._verified_existing_translation_creation(
+                            row=row,
+                            title=action["title"],
+                            revision_id=revision_id,
+                            remote_text=remote_text,
+                            summary=summary,
+                            tags=action_tags,
+                        )):
                     raise PageRevisionConflict(f"Collision anglaise non vérifiée depuis le plan : {action['title']}")
                 if sha_text(remote_text) == action["desired_sha256"]:
                     self._log({"event": "resume_skip_equivalent", **self._identity(action), "revision_id": revision_id})

@@ -1910,9 +1910,14 @@ def test_final_english_isolates_two_collisions_and_resumes_without_rewriting(tmp
     # An external resolution of the two collisions makes the original plan
     # executable again. Previously completed pages are not rewritten.
     del adapter.pages[("en", "Title EN")]
-    del adapter.pages[("en", "Argument EN 3")]
+    # Another editor creates the exact intended A3 after planning. No
+    # bot-creation provenance is needed for an exact, non-writing reuse.
+    a3 = next(row for row in plan["actions"] if row["page_id"] == "A3")
+    equivalent = (13, (publisher.root / a3["source_path"]).read_text(encoding="utf-8"))
+    adapter.pages[("en", "Argument EN 3")] = equivalent
     counts = publisher.publish(plan=plan, confirmation=plan["plan_sha256"])
-    assert counts == {"created": 2, "updated": 0, "skipped": 2}
+    assert counts == {"created": 1, "updated": 0, "skipped": 3}
+    assert adapter.pages[("en", "Argument EN 3")] == equivalent
     assert all(adapter.pages[("en", title)] == value for title, value in written.items())
     assert len(json.loads(latest.read_text(encoding="utf-8"))["pages"]) == 4
     completed = json.loads(publisher._progress_path().read_text(encoding="utf-8"))

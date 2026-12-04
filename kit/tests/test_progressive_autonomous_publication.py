@@ -37,6 +37,20 @@ def test_drain_progressive_lots_until_no_more_ready(monkeypatch, tmp_path):
     assert result["progressive_publication_run"]["completed_lots"] == 2
     assert result["progressive_publication_run"]["page_ids"] == ["A0001", "A0002", "demo"]
 
+    # A resumed Work with only a title refusal must retain the diagnostic
+    # without preventing the remaining editorial operation.
+    state = {**state, "phase": "en_translation_finalize"}
+    workflow._save_workflow(tmp_path, state)
+    diagnostic = {"status": "no_progressive_publication_prepared", "page_ids": [],
+                  "deferred_pages": [{"page_id": "A0003", "reason": "mediawiki_invalidtitle",
+                                     "title": "Rejected title", "correction": "canonical_title", "language": "en"}]}
+    outcomes = iter([None, {**state, "progressive_publication": diagnostic}])
+    monkeypatch.setattr(workflow, "_progressive_workflow_once", lambda *a, **k: next(outcomes))
+    result = workflow.start_workflow(tmp_path, "Demo", debate_id="demo")
+    assert result["phase"] == "release_ready"
+    assert result["progressive_publication"] == diagnostic
+    assert "progressive_publication" not in workflow._load_workflow(tmp_path, "demo")
+
 
 def test_drain_stops_if_same_receipt_returns(monkeypatch, tmp_path):
     calls = []
@@ -399,7 +413,7 @@ def test_mixed_ordinary_update_lot_is_narrowed_after_local_conflict(tmp_path, mo
     prepared = {"page_ids": [debate, "A0001", "A0002"], "deferred_pages": []}
     batch = {"pages": list(prepared["page_ids"])}
     actions = [{"page_id": debate, "page_type": "debate", "operation": "update"},
-               {"page_id": "A0001", "page_type": "argument", "operation": "create"},
+               {"page_id": "A0001", "page_type": "argument", "operation": "create", "title": "Rejected title"},
                {"page_id": "A0002", "page_type": "argument", "operation": "create"}]
     plans = {"en_plan": {"plan_sha256": "b" * 64, "actions": actions},
              "en_config": {"operation": {"approved_existing_updates": {
@@ -415,13 +429,15 @@ def test_mixed_ordinary_update_lot_is_narrowed_after_local_conflict(tmp_path, mo
         calls.append((value, deferred))
         return {"status": "no_progressive_publication_prepared"}
     monkeypatch.setattr(final, "_prepare_progressive_batch_locked", narrowed)
-    error = PartialPublicationError("Conflict", deferred_page_ids=["A0001"])
+    error = PartialPublicationError("Conflict", deferred_page_ids=["A0001"],
+                                    deferred_reasons={"A0001": "mediawiki_titleblacklist-forbidden"})
     result = final._recover_progressive_conflicts(
         tmp_path, debate, work, state_dir, prepared, {"progressive_batch": batch},
         plans, consent, error, language="en")
     assert result["status"] == "no_progressive_publication_prepared"
     assert calls == [({"pages": [debate, "A0002"]},
-                      [{"page_id": "A0001", "reason": "english_revision_conflict_during_write"}])]
+                      [{"page_id": "A0001", "reason": "mediawiki_titleblacklist-forbidden",
+                        "title": "Rejected title", "language": "en", "correction": "canonical_title"}])]
     assert not state_dir.exists()
     assert (state_dir.parent.parent / "progressive-attempts" / state_dir.name /
             consent["authorization_sha256"] / "authorization.json").exists()

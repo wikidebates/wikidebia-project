@@ -1816,7 +1816,15 @@ def _recover_progressive_conflicts(project_root, debate_id, work_id, state_dir,
     deferred = list(prepared.get("deferred_pages") or [])
     reason = "english_revision_conflict_during_write" if language == "en" else "french_revision_conflict_during_write"
     reasons = getattr(error, "deferred_reasons", {})
-    deferred.extend({"page_id": pid, "reason": reasons.get(pid, reason)} for pid in sorted(failed))
+    for pid in sorted(failed):
+        item = {"page_id": pid, "reason": reasons.get(pid, reason)}
+        if language == "en" and item["reason"] in {
+            "mediawiki_invalidtitle", "mediawiki_titleblacklist-forbidden",
+            "mediawiki_titleblacklist-forbidden-edit",
+        }:
+            item.update(title=actions[pid]["title"], language="en",
+                        correction="canonical_title")
+        deferred.append(item)
     if debate_id in remaining and set(remaining) - already:
         batch = restrict_progressive_publication_batch(project_root, batch, remaining)
     else:
