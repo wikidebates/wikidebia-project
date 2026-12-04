@@ -801,6 +801,7 @@ def _load_or_build_plans(
     _progressive_batch: dict[str, Any] | None = None,
     _completed_page_ids: Iterable[str] = (),
     _same_work_updates=None,
+    _interlanguage_retargets=None,
 ) -> dict[str, Any]:
     # Ordinary progressive creation/skip requires only the actual EN writer
     # and FR link-overlay plans. Keep the historical comparison for replacements
@@ -839,6 +840,8 @@ def _load_or_build_plans(
     # live French page remains authoritative: human summaries, citations and
     # graph relations added after the editorial snapshot must be preserved.
     fr_config["interlanguage_only"] = True
+    if _interlanguage_retargets:
+        fr_config["interlanguage_retargets"] = dict(_interlanguage_retargets)
     if progressive:
         # Keep recovery receipts local to this exact lot, but merge the
         # published page inventory into the ordinary debate-wide state.
@@ -1329,6 +1332,66 @@ def _reviewed_relation_retargets(previous_root, root, published):
     return replacements
 
 
+def _same_work_interlanguage_retargets(project_root, debate_id, root, transactions):
+    """Reuse the previous paired title for an already attested replacement.
+
+    No remote lookup or new receipt: the previous completed pair supplies the
+    former target, and the current EN inventory identifies the new target.
+    The ordinary French overlay still checks the exact live old link and the
+    English plan must succeed before the French writer runs.
+    """
+    if not transactions:
+        return {}
+    from wikidebia_workflow_baseline import _load_signed_published_state, _page_map
+    try:
+        latest = _load_signed_published_state(project_root, debate_id, "en")
+        if latest is None:
+            return {}
+        published = {pid: row for (typ, pid), row in _page_map(latest[1], "état publié").items()
+                     if typ == "argument"}
+    except (RuntimeError, ValueError, OSError, TypeError, KeyError, AttributeError):
+        return {}
+    manifest = load_json(root / "manifest.json", "manifest proposé")
+    current = {(row["language"], row["page_id"]): row for row in manifest["pages"]
+               if row["page_type"] == "argument"}
+    candidates = {}
+    seen = set()
+    for previous_root, _directory, plans, receipt in sorted(
+            transactions, key=lambda row: row[3]["completed_at"], reverse=True):
+        historical = plans.get("_manifest")
+        if historical is None:
+            historical = load_json(previous_root / "manifest.json", "lot précédemment publié")
+        old = {(row["language"], row["page_id"]): row for row in historical["pages"]
+               if row["page_type"] == "argument"}
+        french = {row["page_id"]: row for kind in ("skip", "update")
+                  for row in (plans.get("fr_plan") or {}).get("operations", {}).get(kind, [])
+                  if row.get("language") == "fr"}
+        english = {row["page_id"]: row for row in plans["en_plan"]["actions"]
+                   if row.get("language") == "en" and row.get("operation") in {"skip", "create", "update"}}
+        replacements = None
+        for pid in (set(french) & set(english)) - seen:
+            seen.add(pid)
+            old_fr, old_en = old.get(("fr", pid)), old.get(("en", pid))
+            new_fr, new_en = current.get(("fr", pid)), current.get(("en", pid))
+            state = published.get(pid) or {}
+            if not all((old_fr, old_en, new_fr, new_en)):
+                continue
+            before, after = old_en["canonical_title"], new_en["canonical_title"]
+            if (not before or not after or before == after
+                    or french[pid].get("title") != old_fr["canonical_title"]
+                    or old_fr["canonical_title"] != new_fr["canonical_title"]
+                    or english[pid].get("title") != before
+                    or state.get("status") != "published"
+                    or state.get("canonical_title") != after
+                    or type(state.get("revision_id")) is not int or state["revision_id"] <= 0):
+                continue
+            if replacements is None:
+                replacements = _reviewed_relation_retargets(previous_root, root, published)
+            if replacements.get(before) == after:
+                candidates[pid] = before
+    return candidates
+
+
 def _same_work_quote_updates(project_root, debate_id, work_id, root, transactions):
     """Derive exact quotation additions or link repairs on same-Work creations.
 
@@ -1581,9 +1644,11 @@ def _prepare_progressive_batch_locked(project_root, debate_id, work_id, batch, t
             # leave a stale preparation pointing to overwritten files.
             preparation_path.unlink()
         same_work_updates = _same_work_quote_updates(project_root, debate_id, work_id, root, transactions)
+        retargets = _same_work_interlanguage_retargets(project_root, debate_id, root, transactions)
         plans = _load_or_build_plans(project_root, debate_id, work_id, root, state_dir,
                                      _progressive_batch=batch,
-                                     **({"_same_work_updates": same_work_updates} if same_work_updates else {}))
+                                     **({"_same_work_updates": same_work_updates} if same_work_updates else {}),
+                                     **({"_interlanguage_retargets": retargets} if retargets else {}))
         ids = info["page_ids"]
         conflicts = _progressive_plan_conflicts(plans, ids,
             plans["en_config"]["operation"].get("approved_existing_updates") or {})
@@ -3012,13 +3077,15 @@ def prepare_final_release(
         raise FinalPublicationError(str(exc)) from exc
     preserved = baseline["fr"]["mode"] == PRESERVED_IMPORT_MODE
     completed_ids = (baseline.get("en") or {}).get("progressive_page_ids") or []
-    same_work_updates = (_same_work_quote_updates(project_root, debate_id, work_id, release_copy,
-                         list(_completed_progressive_transactions(project_root, debate_id, work_id)))
-                         if completed_ids else {})
+    transactions = (list(_completed_progressive_transactions(project_root, debate_id, work_id))
+                    if completed_ids else [])
+    same_work_updates = _same_work_quote_updates(project_root, debate_id, work_id, release_copy, transactions)
+    retargets = _same_work_interlanguage_retargets(project_root, debate_id, release_copy, transactions)
     plans = _load_or_build_plans(project_root, debate_id, work_id, release_copy, state_dir,
                                  preserved=preserved,
                                  **({"_completed_page_ids": completed_ids} if completed_ids else {}),
-                                 **({"_same_work_updates": same_work_updates} if same_work_updates else {}))
+                                 **({"_same_work_updates": same_work_updates} if same_work_updates else {}),
+                                 **({"_interlanguage_retargets": retargets} if retargets else {}))
     preflight = _preflight(project_root, state_dir, plans)
     if preserved:
         _verify_preserved_preflight(release_copy, baseline, preflight,

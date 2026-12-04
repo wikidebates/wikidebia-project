@@ -1381,7 +1381,7 @@ def test_59_interlanguage_only_executor_rechecks_pure_overlay(tmp_path):
 
 
 @pytest.mark.parametrize("redirect", [False, True])
-def test_59b_interlanguage_only_explicitly_retargets_superseded_title(tmp_path, redirect):
+def test_59b_interlanguage_only_explicitly_retargets_superseded_title(tmp_path, redirect, monkeypatch):
     if redirect:
         remote = "#REDIRECTION [[Cible humaine]]\n\n<!-- keep -->\n[[en:Old English title  ]]\n"
     else:
@@ -1395,7 +1395,29 @@ def test_59b_interlanguage_only_explicitly_retargets_superseded_title(tmp_path, 
     en_file = en_dir / "A1.wiki"; en_file.write_text("{{Argument\n|summary=x\n}}\n", encoding="utf-8")
     manifest = json.loads((corpus / "manifest.json").read_text()); manifest["translation_status"] = {"en": "ready"}; manifest["pages"].append({"language":"en","page_id":"A1","page_type":"argument","canonical_title":"Final English title","file_path":"output/en/A1.wiki","sha256":module.sha_file(en_file)}); (corpus / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     config["interlanguage_only"] = True
-    config["interlanguage_retargets"] = {"A1": "Old English title"}
+    import wikidebia_final_publication as publication
+    import wikidebia_workflow_baseline as baseline
+    old = tmp_path / "old-pair"
+    old.mkdir()
+    previous = json.loads(json.dumps(manifest))
+    previous["pages"][-1]["canonical_title"] = "Old English title"
+    for directory, title in ((old, "Old English title"), (corpus, "Final English title")):
+        publication.write_json(directory / "data/registre_debat.json", {"graph": {"nodes": [
+            {"id": "A1", "status": "active", "en": {"canonical_title": title}}]}})
+    published = {"pages": [{"page_id": "A1", "page_type": "argument", "status": "published",
+                            "canonical_title": "Final English title", "revision_id": 12}]}
+    monkeypatch.setattr(baseline, "_load_signed_published_state", lambda *args: (None, published))
+    plans = {"_manifest": previous,
+             "en_plan": {"actions": [{"language": "en", "page_id": "A1", "title": "Old English title",
+                                      "operation": "create"}]},
+             "fr_plan": {"operations": {"update": [{"language": "fr", "page_id": "A1", "title": "Titre"}]}}}
+    history = [(old, tmp_path, plans, {"completed_at": "2026-12-04"})]
+    retargets = publication._same_work_interlanguage_retargets(tmp_path, "demo", corpus, history)
+    assert retargets == {"A1": "Old English title"}
+    published["pages"][0]["canonical_title"] = "Unrelated English title"
+    assert publication._same_work_interlanguage_retargets(tmp_path, "demo", corpus, history) == {}
+    published["pages"][0]["canonical_title"] = "Final English title"
+    config["interlanguage_retargets"] = retargets
     path.write_text(json.dumps(config), encoding="utf-8")
     adapter = FakeAdapter({("fr", "Titre"): (11, remote)})
     plan = module.RemoteUpdatePlanner(config, adapter, path).build_plan()
