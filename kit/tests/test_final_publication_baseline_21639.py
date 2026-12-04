@@ -134,6 +134,17 @@ def test_preserved_baseline_accounts_for_an_existing_english_argument(tmp_path: 
     release = {"fresh_archive_validation_result": "passed", "semantic_convergence_passes": 2}
     result = baseline._preserved_french_baseline(tmp_path, meta, release)
     assert {row["page_id"] for row in result["pages"]} == {debate_id, "A0001"}
+    # A validated integrated review needs no separate convergence claim.
+    # The same release result policy applies to both publication routes.
+    for validated in (
+        {"fresh_archive_validation_result": "passed"},
+        {"fresh_archive_validation_result": "passed", "semantic_convergence_passes": None},
+        {"fresh_archive_validation_result": "passed_with_warnings", "semantic_convergence_passes": None},
+    ):
+        assert baseline._preserved_french_baseline(tmp_path, meta, validated) == result
+    for invalid in ({}, {"fresh_archive_validation_result": "failed", "semantic_convergence_passes": 2}):
+        with pytest.raises(baseline.WorkflowBaselineError, match="validation de release"):
+            baseline._preserved_french_baseline(tmp_path, meta, invalid)
     _write_json(registry, {"graph": {"nodes": []}})
     with pytest.raises(baseline.WorkflowBaselineError, match="couverture"):
         baseline._preserved_french_baseline(tmp_path, meta, release)

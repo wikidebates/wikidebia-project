@@ -220,8 +220,10 @@ def _preserved_french_baseline(corpus: Path, meta: Mapping[str, Any], release: M
         or receipt.get("french_pages_changed") is not False
         or receipt.get("debate_id") != meta.get("debate_id")
         or receipt.get("work_id") != meta.get("work_id")
-        or release.get("fresh_archive_validation_result") != "passed"
-        or release.get("semantic_convergence_passes") != 2
+        # The independent validator already checks the integrated review
+        # and any declared optional convergence audit. Do not require a
+        # separate audit or reject a release accepted with warnings.
+        or release.get("fresh_archive_validation_result") not in {"passed", "passed_with_warnings"}
     ):
         raise WorkflowBaselineError("Reçu de préservation ou validation de release divergents")
     provenance = load_json(corpus / "data/import_provenance.json", "provenance d'import")
