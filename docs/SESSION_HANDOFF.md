@@ -8,8 +8,10 @@ ne peut jamais autoriser une mutation ou remplacer une preuve signée.
 ## Une seule note de passation courte, dans la conversation de développement
 
 Au début de chaque session, consulter d'abord `AGENTS.md`, puis
-`./wikidebia resume` lorsqu'un Work local est en cause, et une éventuelle
-note de passation liée à l'issue/PR. Ne relire que les fichiers dont la
+`./wikidebia resume` lorsqu'un Work local est en cause (avec ses identifiants
+s'ils sont connus), et une éventuelle note de passation liée à l'issue/PR.
+La reprise ordinaire ne reconstruit pas le registre historique ; réserver
+`--machine-readable` aux intégrations qui ont besoin de cet export. Ne relire que les fichiers dont la
 conclusion n'est plus valide ou dont le contenu est nécessaire à la tâche.
 
 Pour une enquête technique interrompue, la session sortante peut ajouter

@@ -42,12 +42,14 @@ sortie fournit pour chacun une commande de reprise explicite :
 ./wikidebia resume --debate-id <debate_id> --work-id <work_id>
 ```
 
-Le registre signé `.state/resume/registry.json` est reconstruit à chaque appel à
-partir des workflows pré-workspace et des workspaces.
-Les états distincts sont conservés sous forme d’événements signés et immuables
-dans `.state/resume/events/`. Un registre absent ou altéré n’empêche donc pas
-la reprise ; les événements valides et les workspaces sont relus. Un même état
-n’est enregistré qu’une fois.
+La reprise ordinaire est en lecture seule : avec les identifiants connus,
+elle ne contrôle que les Works correspondants. Elle ne relit pas le journal
+historique ni ne reconstruit `.state/resume/registry.json`. Un registre absent,
+altéré ou inaccessible n'empêche pas la reprise.
+
+Le registre signé et les événements de `.state/resume/events/` restent
+disponibles pour l'export complet avec `--machine-readable`. Les anciens
+événements ne sont ni supprimés ni modifiés.
 
 Cette commande n’accède pas aux wikis, ne publie rien et ne copie aucun secret.
 
@@ -74,7 +76,8 @@ inchangés. Pour une intégration qui a besoin du résultat structuré complet :
 ./wikidebia resume --machine-readable
 ```
 
-Le mode d’affichage ne change pas la vérification des preuves, la
-reconstruction du registre, la conservation des événements, les
-empreintes ni les autorisations d’écriture distante. Aucun gain de
-crédits Codex n’est inféré sans observation réelle du fournisseur.
+Le mode structuré conserve le contrat historique : reconstruction du registre
+global, même avec un filtre, et journalisation des nouveaux états. Pour une
+reprise ordinaire, préférer la sortie concise. Les preuves du Work sélectionné
+et les autorisations d'écriture distante sont contrôlées de la même façon.
+Aucun gain de crédits Codex n’est inféré sans observation réelle du fournisseur.
