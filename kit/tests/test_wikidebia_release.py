@@ -65,10 +65,24 @@ def test_release_cli_acquires_the_debate_lock_and_creates_the_archive(tmp_path, 
     assert result['publication_started'] is False
 
 
-def test_release_creates_installable_archive_and_exact_manifest(tmp_path: Path):
+def test_release_creates_installable_archive_and_exact_manifest(tmp_path: Path, monkeypatch):
     project, workspace, work_id, render_sha = make_rendered(tmp_path)
     rendered_before = common.full_tree_sha256(workspace / "rendered-copy")
+    calls = []
+    original = release._run_validator
+
+    def validate(project_root, package_root, **kwargs):
+        calls.append((package_root, kwargs["scopes"], kwargs["json_output"].name))
+        return original(project_root, package_root, **kwargs)
+
+    monkeypatch.setattr(release, "_run_validator", validate)
     result = release.release_workspace(project, "debat_test", work_id, render_sha)
+    assert [(scopes, name) for _, scopes, name in calls] == [
+        (("all",), "release_validation.json"),
+        (("all",), "fresh-archive-validation.json"),
+    ]
+    assert calls[-1][0].name == "extracted"
+    assert calls[-1][0].parent.name.startswith(".fresh-archive-validation-")
     target = workspace / "release-copy"
     archive = project / result["archive"]
     assert result["status"] == "release_ready"
@@ -76,6 +90,13 @@ def test_release_creates_installable_archive_and_exact_manifest(tmp_path: Path):
     assert result["publication_started"] is False
     assert common.full_tree_sha256(workspace / "rendered-copy") == rendered_before
     assert target.is_dir() and archive.is_file()
+    assert not (archive.parent / "postrelease-validation.json").exists()
+    assert not (archive.parent / "postrelease-validation.txt").exists()
+    fresh_report = archive.parent / "fresh-archive-validation.json"
+    assert fresh_report.is_file()
+    receipt = json.loads((archive.parent / "release-receipt.json").read_text(encoding="utf-8"))
+    assert receipt["postrelease_validation_sha256"] == receipt["fresh_archive_validation_sha256"] == common.sha256_file(fresh_report)
+    assert receipt["postrelease_validation_result"] == receipt["fresh_archive_validation_result"]
 
     manifest = json.loads((target / "manifest.json").read_text(encoding="utf-8"))
     release_manifest = json.loads((target / "release/release_manifest.json").read_text(encoding="utf-8"))
