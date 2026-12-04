@@ -1229,9 +1229,11 @@ def _same_work_quote_updates(project_root, debate_id, work_id, root, transaction
                 created.discard(pid)
             if pid in created:
                 candidates[pid] = (previous_root, row, receipt)
-                if row.get("deferred_citation_ids") or decision == "same_work_deferred_quote_completion":
+                if row.get("deferred_citation_ids") or decision in {
+                    "same_work_deferred_quote_completion", "same_work_deferred_quote_reuse",
+                }:
                     quote_candidates.add(pid)
-                if decision == "same_work_relation_retarget":
+                if decision in {"same_work_relation_retarget", "same_work_relation_reuse"}:
                     repaired.add(pid)
             else:
                 candidates.pop(pid, None)
@@ -1325,7 +1327,10 @@ def _completed_progressive_pairs(project_root, debate_id, work_id, transactions=
         for pid, pair in by_id.items():
             if pid in pairs and not _same_rendered_pair(pairs[pid], pair):
                 approval = (plans["en_config"]["operation"].get("approved_existing_updates") or {}).get(pid) or {}
-                if approval.get("decision") in {"same_work_deferred_quote_completion", "same_work_relation_retarget"}:
+                if approval.get("decision") in {
+                    "same_work_deferred_quote_completion", "same_work_deferred_quote_reuse",
+                    "same_work_relation_retarget", "same_work_relation_reuse",
+                }:
                     ambiguous.discard(pid)
                 else:
                     ambiguous.add(pid)
@@ -1827,9 +1832,9 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
     """Execute one prepared lot through the existing paired writers.
 
     This internal entry point does not install the projection or close the
-    Work. Future validated creations and exact deferred-quotation additions
-    on pages created by this Work may reuse its explicit opt-in. The opt-in
-    never extends to unrelated existing EN edits.
+    Work. Future validated creations, exact deferred-quotation additions
+    and exact relation-target repairs on pages created by this Work may
+    reuse its explicit opt-in, never unrelated existing EN edits.
     """
     from wikidebia_review_workflow import _final_publication_lock
     from wikidebia_corpus_build import validate_debate_id

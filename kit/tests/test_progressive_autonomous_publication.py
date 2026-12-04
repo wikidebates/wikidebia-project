@@ -367,3 +367,61 @@ def test_exact_repaired_debate_reuses_existing_write_before_attestation(tmp_path
     assert GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text + "x")).operation == "block"
     publisher.operation["approved_existing_updates"] = {}
     assert GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text)).operation == "block"
+
+
+def test_recovered_exact_relation_pair_is_reusable_at_next_resume(tmp_path):
+    fr = {"language": "fr", "page_id": "demo", "page_type": "debate",
+          "canonical_title": "Débat", "sha256": "a" * 64}
+    before = {"language": "en", "page_id": "demo", "page_type": "debate",
+              "canonical_title": "Debate", "sha256": "b" * 64}
+    after = {**before, "sha256": "c" * 64}
+    old_plans = {"_manifest": {"pages": [fr, before]}, "en_config": {"operation": {}}}
+    new_plans = {"_manifest": {"pages": [fr, after]},
+                 "en_config": {"operation": {"approved_existing_updates": {
+                     "demo": {"decision": "same_work_relation_reuse"}}}}}
+    history = [(tmp_path, tmp_path, old_plans, {"completed_at": "2026-12-03"}),
+               (tmp_path, tmp_path, new_plans, {"completed_at": "2026-12-04"})]
+    assert final._completed_progressive_pairs(tmp_path, "demo", "work", history) == {
+        "demo": {"fr": fr, "en": after}}
+    new_plans["en_config"]["operation"]["approved_existing_updates"] = {}
+    assert final._completed_progressive_pairs(tmp_path, "demo", "work", history) == {}
+
+
+def test_mixed_ordinary_update_lot_is_narrowed_after_local_conflict(tmp_path, monkeypatch):
+    from wikidebia_publish import PartialPublicationError
+    import wikidebia_workflow_baseline as baseline_module
+    import wikidebia_render as render
+
+    debate, work = STATE["debate_id"], STATE["work_id"]
+    state_dir = tmp_path / ".state/final-publication" / debate / work / "progressive-plans" / ("a" * 64)
+    state_dir.mkdir(parents=True)
+    (state_dir / "authorization.json").write_text("{}", encoding="utf-8")
+    prepared = {"page_ids": [debate, "A0001", "A0002"], "deferred_pages": []}
+    batch = {"pages": list(prepared["page_ids"])}
+    actions = [{"page_id": debate, "page_type": "debate", "operation": "update"},
+               {"page_id": "A0001", "page_type": "argument", "operation": "create"},
+               {"page_id": "A0002", "page_type": "argument", "operation": "create"}]
+    plans = {"en_plan": {"plan_sha256": "b" * 64, "actions": actions},
+             "en_config": {"operation": {"approved_existing_updates": {
+                 debate: {"decision": "same_work_relation_retarget"}}}}}
+    consent = {"authorize_remaining_progressive_lots": True,
+               "authorization_sha256": "c" * 64}
+    monkeypatch.setattr(baseline_module, "_load_signed_published_state", lambda *a: None)
+    monkeypatch.setattr(render, "restrict_progressive_publication_batch",
+                        lambda root, value, ids: {"pages": ids})
+    monkeypatch.setattr(final, "_completed_progressive_transactions", lambda *a, **k: [])
+    calls = []
+    def narrowed(root, debate_id, work_id, value, transactions, deferred):
+        calls.append((value, deferred))
+        return {"status": "no_progressive_publication_prepared"}
+    monkeypatch.setattr(final, "_prepare_progressive_batch_locked", narrowed)
+    error = PartialPublicationError("Conflict", deferred_page_ids=["A0001"])
+    result = final._recover_progressive_conflicts(
+        tmp_path, debate, work, state_dir, prepared, {"progressive_batch": batch},
+        plans, consent, error, language="en")
+    assert result["status"] == "no_progressive_publication_prepared"
+    assert calls == [({"pages": [debate, "A0002"]},
+                      [{"page_id": "A0001", "reason": "english_revision_conflict_during_write"}])]
+    assert not state_dir.exists()
+    assert (state_dir.parent.parent / "progressive-attempts" / state_dir.name /
+            consent["authorization_sha256"] / "authorization.json").exists()
