@@ -680,13 +680,16 @@ def check_portable_registry(project, arguments, lock_sha, *, environ=None, synch
     return result
 
 
-def check_portable_package(project, root, *, synchronize=False):
-    """Check portable quotations in an existing sealed release, if any."""
+def check_portable_package(project, root, *, synchronize=False, page_ids=None):
+    """Check portable quotations only for the selected pages of a sealed release."""
     root = Path(root)
     path = root / "data/en_content_lock.json"
     if not path.is_file():
         return None
     arguments = bridge.load_json(path).get("arguments") or []
+    if page_ids is not None:
+        selected = set(page_ids)
+        arguments = [argument for argument in arguments if argument["id"] in selected]
     if not any(isinstance(q.get("published_quote_evidence"), dict)
                and "documentary_proof" in q["published_quote_evidence"]
                for a in arguments for q in a.get("citations") or []):
