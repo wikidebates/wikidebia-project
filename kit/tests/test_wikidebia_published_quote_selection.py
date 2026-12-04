@@ -240,6 +240,9 @@ def test_mixed_origin_work_from_import_to_canonical_render_fixture(tmp_path,monk
     assert final_review["quote_duplicate_audit"]["published_occurrences"]==1
     assert final_review["quote_duplicate_audit"]["ai_occurrences"]==2
     complete_semantic_convergence(project,work_id)
+    def unexpected_registry(*args, **kwargs):
+        pytest.fail("A matching finalized review must not repeat the documentary registry consultation")
+    monkeypatch.setattr(translation, "_check_current_portable_reviews", unexpected_registry)
     translation.apply_review(project,"debat_test",work_id,sealed["review_sha256"])
     # As in make_translated(), this is the local rendering fixture: the
     # normalization fixture supplies synthetic receipts, not a remote build.

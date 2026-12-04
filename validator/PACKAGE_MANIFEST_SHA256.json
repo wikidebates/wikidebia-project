@@ -1168,13 +1168,13 @@
     },
     {
       "path": "normative_reference/01_normes/WIKIDEBIA_NORME_ACTIVE.md",
-      "size_bytes": 136448,
-      "sha256": "c54ba74a97a81aa00fa41175de118a241d5befc893b71a9b511848788aef335d"
+      "size_bytes": 136626,
+      "sha256": "dd67e17b242ea79a659f038c24f7e9d7352380ce07d62674d96cd77addfb0a81"
     },
     {
       "path": "normative_reference/01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.95.md",
-      "size_bytes": 137024,
-      "sha256": "1f512bdaf678a801f686f6b5f99f3ea97e3bf61fe2c0adafe091c64b72d3fff4"
+      "size_bytes": 137202,
+      "sha256": "2cb86d753d231af25849f8d804ece406f58d27c9f70202a95bd6b2d0d2e22549"
     },
     {
       "path": "normative_reference/01_normes/cahier_des_charges_consolide_wikidebia.md",
@@ -1718,8 +1718,8 @@
     },
     {
       "path": "normative_reference/01_normes/requirements_catalog_wikidebia.json",
-      "size_bytes": 334307,
-      "sha256": "ba56f94a0de4b5b781c154be3c6cb592d8cedc6db2cdc66475cc9145f920826f"
+      "size_bytes": 334441,
+      "sha256": "e9c016bbb0bff29f3ac6d887a2b70f522da5f15e0de938cb49b06d89962f4f14"
     },
     {
       "path": "normative_reference/01_normes/schema_graphe_registre_wikidebia.md",
@@ -1733,8 +1733,8 @@
     },
     {
       "path": "normative_reference/01_normes/workflow_production_wikidebia.md",
-      "size_bytes": 50261,
-      "sha256": "dfd91bc7db93b96f2d7e8b481e8376a83f6fb93dd92e0c04dafd023ff75e2416"
+      "size_bytes": 50453,
+      "sha256": "40324f3874769254ff8e74f47a55f88b08b3f914c40b808edf4f280d0aa2fb5d"
     },
     {
       "path": "pyproject.toml",
