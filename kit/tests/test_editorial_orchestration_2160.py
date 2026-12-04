@@ -1743,6 +1743,36 @@ def test_release_ready_resume_enters_final_publication_without_rerunning_semanti
     assert result["status"] == result["phase"] == "published"
     assert calls == ["prepare", "final", "reconcile"]
 
+    # A process interrupted after committing the render or release can still
+    # have its old workflow phase. The committed workspace is authoritative.
+    initial_state = {**state, "phase": "apply_render_release", "status": "running"}
+    for key in ("publication_preparation", "final_publication", "release"):
+        initial_state.pop(key, None)
+    def unexpected(*args, **kwargs):
+        pytest.fail("A completed local checkpoint must not reopen translation or documentary review")
+    monkeypatch.setattr(wf, "apply_translation_review", unexpected)
+    monkeypatch.setattr(wf, "_ensure_active_quote_index", unexpected)
+    monkeypatch.setattr(wf, "collect_english_title_format_findings", unexpected)
+
+    def resume_release(root, debate, work, render_sha):
+        assert (root, debate, work, render_sha) == (project, "debat_test", work_id, "6" * 64)
+        calls.append("release")
+        return {"status": "release_ready", "archive": "outgoing/debat_test.zip"}
+
+    monkeypatch.setattr(wf, "release_workspace", resume_release)
+    for checkpoint in ("bilingual_rendered", "release_ready"):
+        meta = common.load_json(workspace / "workspace.json")
+        meta.update(status=checkpoint, rendered_copy={"tree_sha256": "6" * 64})
+        meta["workspace_sha256"] = wf.workspace_receipt_hash(meta)
+        common.write_json(workspace / "workspace.json", meta)
+        resumed = dict(initial_state)
+        wf._save_workflow(project, resumed)
+        calls.clear()
+        result = wf._mechanical_advance(project, resumed)
+        assert result["status"] == result["phase"] == "publication_prepared"
+        assert result["release"]["archive"] == "outgoing/debat_test.zip"
+        assert calls == ["release", "prepare"]
+
 
 def test_final_publication_conflict_is_persisted_without_reopening_reviews(tmp_path: Path, monkeypatch):
     project = tmp_path / "project"
