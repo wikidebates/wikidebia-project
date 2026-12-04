@@ -2008,8 +2008,8 @@
     },
     {
       "path": "scripts/wikidebia_release.py",
-      "size_bytes": 31894,
-      "sha256": "be4169ae0d6877690aeb32441388270858037f9e7fc0dceec93f6d1217530753"
+      "size_bytes": 36890,
+      "sha256": "95d2c6b1c2c218c2865b0c1b991211b2f6e697f2107dec7ec234f05831cedd95"
     },
     {
       "path": "scripts/wikidebia_release_info.py",
@@ -2783,8 +2783,8 @@
     },
     {
       "path": "tests/test_wikidebia_release.py",
-      "size_bytes": 8700,
-      "sha256": "cedef6f9868771f695e481a08629a864cb8977b2668a37be3819c83f36372000"
+      "size_bytes": 10114,
+      "sha256": "a95bb8bfe6d66a282383c2d4bbe2ee9ef98206caa08c303782ceb4bc09398bb5"
     },
     {
       "path": "tests/test_wikidebia_remote_compare.py",
