@@ -92,3 +92,37 @@ def test_two_plan_scope_requires_exact_skip_and_no_unapproved_update():
     assert final._progressive_plan_conflicts(plans, ["A0001"], {}) == {}
     en["operation"] = "update"
     assert "A0001" in final._progressive_plan_conflicts(plans, ["A0001"], {})
+
+
+def test_first_opt_in_survives_archived_english_conflict(monkeypatch, tmp_path):
+    import pytest
+    tree = "a" * 64
+    debate, work = STATE["debate_id"], STATE["work_id"]
+    base = tmp_path / ".state/final-publication" / debate / work
+    directory = base / "progressive-plans" / tree
+    directory.mkdir(parents=True)
+    baseline = {"debate_id": debate, "work_id": work}
+    baseline["baseline_sha256"] = final._canonical(baseline, "baseline_sha256")
+    preflight = {"status": "ready"}
+    preflight["preflight_sha256"] = final._canonical(preflight, "preflight_sha256")
+    prepared = {"debate_id": debate, "work_id": work, "release_copy_tree_sha256": tree,
+                "baseline_sha256": baseline["baseline_sha256"],
+                "preflight_sha256": preflight["preflight_sha256"]}
+    prepared["preparation_sha256"] = final._canonical(prepared, "preparation_sha256")
+    authorization = final._authorization(directory, baseline, preflight,
+                                         authorize_remaining_progressive_lots=True)
+    for name, value in (("baseline", baseline), ("preflight", preflight),
+                        ("publication-preparation", prepared)):
+        final.write_json(directory / (name + ".json"), value)
+    archive = base / "progressive-attempts" / tree / authorization["authorization_sha256"]
+    archive.parent.mkdir(parents=True)
+    directory.rename(archive)
+    expected = {"lot_tree_sha256": tree,
+                "authorization_sha256": authorization["authorization_sha256"]}
+    assert final._progressive_work_grant(tmp_path, debate, work) == expected
+    assert final._progressive_work_grant(tmp_path, debate, work, reference=expected) == expected
+    assert final._pending_progressive_directory(tmp_path, debate, work) is None
+    prepared["work_id"] = "EDIT-20261203-002"
+    final.write_json(archive / "publication-preparation.json", prepared)
+    with pytest.raises(final.FinalPublicationError):
+        final._progressive_work_grant(tmp_path, debate, work, reference=expected)

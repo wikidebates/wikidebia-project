@@ -40,7 +40,7 @@ from wikidebia_corpus_build import (
 from wikidebia_corpus_init import write_json_atomic
 from wikidebia_corpus_promote import fsync_directory
 from wikidebia_publish import (
-    GenericPublisher,
+    GenericPublisher, PartialPublicationError,
     extract_parameter,
     sha_object as publish_sha_object,
     sha_text,
@@ -1155,7 +1155,7 @@ def _prepare_progressive_publication_locked(project_root: Path, debate_id: str, 
     unrelated pages. Reuse the checked bytes, and never write remotely or
     declare the Work release_ready. A first lot still requires Debate.
     """
-    from wikidebia_render import prepare_progressive_english_batch, restrict_progressive_publication_batch
+    from wikidebia_render import prepare_progressive_english_batch
     project_root = project_root.resolve()
     pending = _pending_progressive_directory(project_root, debate_id, work_id)
     if pending is not None:
@@ -1171,8 +1171,14 @@ def _prepare_progressive_publication_locked(project_root: Path, debate_id: str, 
     completed = _completed_progressive_pairs(project_root, debate_id, work_id, transactions)
     batch = prepare_progressive_english_batch(project_root, debate_id, work_id,
                                               _stage_copy=True, _completed_pairs=completed)
+    return _prepare_progressive_batch_locked(project_root, debate_id, work_id, batch, transactions)
+
+
+def _prepare_progressive_batch_locked(project_root, debate_id, work_id, batch, transactions, deferred=()):
+    """Plan a checked projection; narrowing need not replay editorial validation."""
+    from wikidebia_render import restrict_progressive_publication_batch
     already = set(batch.get("already_published_page_ids") or [])
-    deferred = []
+    deferred = list(deferred)
     while batch.get("pages"):
         info = batch["publication_copy"]
         root = (project_root / info["path"]).resolve()
@@ -1371,45 +1377,70 @@ def _load_progressive_transaction(project_root, root, state_dir):
 
 
 def _progressive_work_grant(project_root, debate_id, work_id, reference=None):
-    """Reuse an explicit consent stored in an ordinary completed lot.
+    """Reuse the explicit Work opt-in, even after a locally conflicting attempt.
 
-    A derived authorization is never itself a grant. Only an explicit
-    opt-in to future creations and link-only changes in this same Work
-    can authorize another checked lot. No extra authorization file.
+    No new consent is inferred from a failed write. An archived first attempt
+    can be the origin only when its existing explicit authorization is bound
+    to its original preparation, baseline and preflight.
     """
     base = project_root / ".state/final-publication" / debate_id / work_id
     plan_root = base / "progressive-plans"
+    attempts = base / "progressive-attempts"
     if reference is not None:
         if (not isinstance(reference, dict)
                 or set(reference) != {"lot_tree_sha256", "authorization_sha256"}
                 or not re.fullmatch(r"[a-f0-9]{64}", str(reference.get("lot_tree_sha256") or ""))
                 or not re.fullmatch(r"[a-f0-9]{64}", str(reference.get("authorization_sha256") or ""))):
             raise FinalPublicationError("Référence du consentement progressif invalide")
-        directories = [plan_root / reference["lot_tree_sha256"]]
+        directories = [(plan_root / reference["lot_tree_sha256"], False),
+                       (attempts / reference["lot_tree_sha256"] / reference["authorization_sha256"], True)]
     else:
-        directories = sorted(path.parent for path in plan_root.glob("*/publication-receipt.json"))
-    for directory in directories:
+        directories = [(path.parent, False) for path in sorted(plan_root.glob("*/publication-receipt.json"))]
+        directories += [(path.parent, True) for path in sorted(attempts.glob("*/*/authorization.json"))]
+    for directory, archived in directories:
         auth_path = directory / "authorization.json"
-        if not auth_path.is_file() or auth_path.is_symlink():
+        if not auth_path.is_file() or auth_path.is_symlink() or directory.is_symlink():
             continue
+        tree = directory.parent.name if archived else directory.name
         try:
             candidate = load_json(auth_path, "autorisation progressive")
             if candidate.get("authorize_remaining_progressive_lots") is not True:
                 continue
-            receipt = _historical_progressive_receipt(directory, debate_id, work_id)
+            grant = {"lot_tree_sha256": tree,
+                     "authorization_sha256": candidate.get("authorization_sha256")}
+            if reference is not None and reference != grant:
+                continue
             if (candidate.get("schema") != AUTHORIZATION_SCHEMA
                     or candidate.get("status") != "authorized"
                     or candidate.get("remote_write_authorized") is not True
                     or candidate.get("execution_started") is not True
                     or "inherited_progressive_authorization" in candidate
-                    or candidate.get("authorization_sha256") != _canonical(candidate, "authorization_sha256")
-                    or any(candidate.get(key) != receipt.get(key) for key in
-                           ("authorization_sha256", "baseline_sha256", "preflight_sha256"))):
+                    or candidate.get("authorization_sha256") != _canonical(candidate, "authorization_sha256")):
                 raise FinalPublicationError("Consentement progressif historique divergent")
-            grant = {"lot_tree_sha256": directory.name,
-                     "authorization_sha256": candidate["authorization_sha256"]}
-            if reference is not None and reference != grant:
-                raise FinalPublicationError("Consentement progressif différent de l'autorisation d'origine")
+            if archived:
+                if directory.name != grant["authorization_sha256"]:
+                    raise FinalPublicationError("Identité de la tentative archivée divergente")
+                prepared = load_json(directory / "publication-preparation.json", "préparation archivée")
+                baseline = load_json(directory / "baseline.json", "baseline archivée")
+                preflight = load_json(directory / "preflight.json", "préflight archivé")
+                for value, key in ((prepared, "preparation_sha256"), (baseline, "baseline_sha256"),
+                                   (preflight, "preflight_sha256")):
+                    if value.get(key) != _canonical(value, key):
+                        raise FinalPublicationError("Consentement archivé divergent")
+                if (prepared.get("debate_id") != debate_id or prepared.get("work_id") != work_id
+                        or baseline.get("debate_id") != debate_id or baseline.get("work_id") != work_id
+                        or prepared.get("release_copy_tree_sha256") != tree
+                        or preflight.get("status") != "ready"
+                        or any(candidate.get(key) != prepared.get(key)
+                               for key in ("baseline_sha256", "preflight_sha256"))
+                        or baseline["baseline_sha256"] != candidate["baseline_sha256"]
+                        or preflight["preflight_sha256"] != candidate["preflight_sha256"]):
+                    raise FinalPublicationError("Consentement archivé rattaché à un autre lot")
+            else:
+                receipt = _historical_progressive_receipt(directory, debate_id, work_id)
+                if any(candidate.get(key) != receipt.get(key) for key in
+                       ("authorization_sha256", "baseline_sha256", "preflight_sha256")):
+                    raise FinalPublicationError("Consentement progressif historique divergent")
             return grant
         except (FinalPublicationError, CorpusBuildError, OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
             if reference is not None:
@@ -1513,6 +1544,64 @@ def _assert_progressive_authorized_plan(project_root, root, config_path, plan, l
         finally:
             adapter.close_language()
     return baseline["progressive_batch"]
+
+
+def _recover_progressive_english_conflicts(project_root, debate_id, work_id, state_dir,
+                                             prepared, baseline, plans, authorization, error):
+    """Release an unfinished create/skip attempt after definitive local conflicts.
+
+    The EN writer has not saved an inventory for this attempt. Replan only
+    the non-conflicting checked bytes; successful creations are verified
+    and reused by the ordinary planner. Preserve the old plan and consent
+    together in the archive, not in a second kind of receipt.
+    """
+    from wikidebia_render import restrict_progressive_publication_batch
+    from wikidebia_workflow_baseline import _load_signed_published_state
+    failed = set(error.deferred_page_ids)
+    actions = {row["page_id"]: row for row in plans["en_plan"]["actions"]}
+    if (not failed or not failed <= set(actions)
+            or any(actions[pid].get("page_type") != "argument" for pid in failed)
+            or any(row["operation"] not in {"create", "skip"} for row in actions.values())
+            or (not authorization.get("authorize_remaining_progressive_lots")
+                and not _progressive_work_grant(project_root, debate_id, work_id))):
+        raise error
+    latest = _load_signed_published_state(project_root, debate_id, "en")
+    if (latest and latest[1].get("plan_sha256") == plans["en_plan"]["plan_sha256"]
+            or any((state_dir / name).exists() for name in
+                   ("english-publication-receipt.json", "french-publication-receipt.json",
+                    "publication-receipt.json"))):
+        # A recorded inventory belongs to the existing completed-state
+        # reconciliation, not to this pre-inventory recovery.
+        raise error
+    batch = baseline["progressive_batch"]
+    already = set(batch.get("already_published_page_ids") or [])
+    remaining = [pid for pid in prepared["page_ids"] if pid not in failed]
+    deferred = list(prepared.get("deferred_pages") or [])
+    deferred.extend({"page_id": pid, "reason": "english_revision_conflict_during_write"}
+                    for pid in sorted(failed))
+    if debate_id in remaining and set(remaining) - already:
+        batch = restrict_progressive_publication_batch(project_root, batch, remaining)
+    else:
+        batch = {**batch, "pages": []}
+    archive = assert_control_directory(
+        state_dir.parent.parent / "progressive-attempts" / state_dir.name,
+        project_root, create=True)
+    target = archive / authorization["authorization_sha256"]
+    if target.exists() or target.is_symlink():
+        raise FinalPublicationError("Tentative progressive déjà archivée")
+    os.rename(state_dir, target)
+    logging.getLogger(__name__).warning(
+        "Arguments anglais différés pendant l'écriture : %s ; tentative conservée dans %s",
+        ", ".join(sorted(failed)), target)
+    transactions = list(_completed_progressive_transactions(
+        project_root, debate_id, work_id, best_effort=True))
+    narrowed = _prepare_progressive_batch_locked(
+        project_root, debate_id, work_id, batch, transactions, deferred)
+    if narrowed.get("status") != "progressive_publication_prepared":
+        return narrowed
+    return publish_progressive_publication(
+        project_root, debate_id, work_id, narrowed["publication_copy"]["tree_sha256"],
+        _reuse_work_consent=True, _prepared_under_lock=narrowed)
 
 
 def publish_progressive_publication(project_root: Path, debate_id: str, work_id: str,
@@ -1632,7 +1721,12 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
             adapter = build_adapter(plans["en_config"], project_root)
             publisher = GenericPublisher(plans["en_config"], adapter, plans["en_config_path"],
                                          _progressive_batch=batch)
-            counts = publisher.publish(plan=plans["en_plan"], confirmation=plans["en_plan"]["plan_sha256"])
+            try:
+                counts = publisher.publish(plan=plans["en_plan"], confirmation=plans["en_plan"]["plan_sha256"])
+            except PartialPublicationError as error:
+                return _recover_progressive_english_conflicts(
+                    project_root, debate_id, work_id, state_dir,
+                    prepared, baseline, plans, authorization, error)
             value = {"status": "published", "completed_at": now_iso(), "counts": counts,
                      "plan_sha256": plans["en_plan"]["plan_sha256"]}
             value["receipt_sha256"] = _canonical(value, "receipt_sha256")
@@ -1689,6 +1783,8 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
                        or en_receipt["counts"].get("updated", 0) or fr_receipt["counts"].get("updated", 0)
                        or fr_receipt["counts"].get("already_done", 0)),
                    "semantic_convergence_reused_without_rerun": True}
+        if prepared.get("deferred_pages"):
+            receipt["deferred_pages"] = prepared["deferred_pages"]
         receipt["receipt_sha256"] = _canonical(receipt, "receipt_sha256")
         write_json(completion_path, receipt)
         return receipt
