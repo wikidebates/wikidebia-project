@@ -1998,7 +1998,7 @@ def _resume_documentary_translation(project_root, state, *, direct_evidence_path
             if known:
                 settings = _configured_registry(project_root, os.environ, require_enriched_remote=True)
                 if settings is None:
-                    raise WorkflowError("Registre privé requis pour la reprise documentaire")
+                    raise bridge.QuoteBridgeError("documentary_registry_unconfigured")
                 if set(known) & set(hashes) or not set(known) <= set(indexed):
                     raise WorkflowError("Réservation documentaire divergente")
                 # Only the previously reserved occurrences are reconsulted, and
@@ -2031,7 +2031,7 @@ def _resume_documentary_translation(project_root, state, *, direct_evidence_path
             if settings is None:
                 settings = _configured_registry(project_root, os.environ, require_enriched_remote=True)
             if settings is None:
-                raise WorkflowError("Registre privé requis pour la reprise documentaire")
+                raise bridge.QuoteBridgeError("documentary_registry_unconfigured")
             resolver, registry_state, _, _, _ = settings
             outcome = published.query_portable_reviews(project_root, resolver, registry_state, candidates,
                 target_policy_sha256=contract.documentary_policy_sha256(), as_of=contract.documentary_today())
@@ -2697,7 +2697,31 @@ def _mechanical_advance(
             if _schedule_deferred_documentary_semantic(project_root, state, workspace):
                 _save_workflow(project_root, state)
                 continue
-            resumed = _resume_documentary_translation(project_root, state)
+            # Missing configuration is a documentary deferral, not an
+            # editorial or publication failure. Keep the parked draft and
+            # the already prepared independent pages; integrity errors still
+            # propagate. A direct-evidence continuation remains available.
+            from wikidebia_quote_bridge import QuoteBridgeError
+            try:
+                resumed = _resume_documentary_translation(project_root, state)
+            except QuoteBridgeError as exc:
+                reason = str(exc)
+                if reason not in {
+                    "documentary_registry_unconfigured",
+                    "incomplete_private_quote_configuration",
+                    "incomplete_private_quote_relay_configuration",
+                    "portable_registry_requires_enriched_snapshot",
+                }:
+                    raise
+                if state.get("quote_documentary_registry_warning") != reason:
+                    state["quote_documentary_registry_warning"] = reason
+                    _save_workflow(project_root, state)
+                    logging.getLogger(__name__).warning(
+                        "Registre documentaire indisponible (%s) ; brouillon et publication progressive conservés.",
+                        reason)
+                return state
+            if resumed.pop("quote_documentary_registry_warning", None) is not None:
+                _save_workflow(project_root, resumed)
             if resumed["phase"] == "en_translation_finalize":
                 state = resumed
                 continue
@@ -4190,6 +4214,9 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
         candidates = len(receipt["plan"]["candidate_hashes"])
         reserved = len(receipt["plan"].get("known_correspondence_hashes", {}))
         print("Brouillon anglais conservé ; reprise documentaire incrémentale.")
+        if state.get("quote_documentary_registry_warning"):
+            print("Registre documentaire indisponible ; poursuivre les publications indépendantes "
+                  "et les preuves directes admissibles, sans nouvelle synchronisation en boucle.")
         print(f"{len(receipt.get('selected', []))} citations intégrées depuis le checkpoint ; "
               f"{candidates + reserved} restantes ({candidates} candidats, {reserved} correspondances réservées).")
         if candidates:
