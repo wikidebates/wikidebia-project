@@ -82,6 +82,7 @@ def test_drain_progressive_lots_until_no_more_ready(monkeypatch, tmp_path, capsy
     assert "editorial_publication_completion" not in result["progressive_publication"]
 
     # Recognition of historical completion does not require the Work grant.
+    real_status_summary = workflow.status_summary
     monkeypatch.setattr(workflow, "_progressive_workflow_request", lambda *a, **k: None)
     monkeypatch.setattr(workflow, "status_summary", lambda *a: {
         **state, "progressive_publication_preview": {"editorial_publication_completion": complete}})
@@ -120,6 +121,22 @@ def test_drain_progressive_lots_until_no_more_ready(monkeypatch, tmp_path, capsy
     result = workflow.start_workflow(tmp_path, "Demo", debate_id="demo")
     assert len(attempts) == 1
     assert result["progressive_publication"]["status"] == "progressive_publication_resume_required"
+
+    # The independent status command must not advertise terminal completion
+    # while that same transaction is still open.
+    import wikidebia_render as render
+    workspace = tmp_path / "workspace"
+    partial = workspace / workflow.PARTIAL_SEMANTIC_PATH
+    partial.parent.mkdir(parents=True)
+    partial.write_text("{}")
+    monkeypatch.setattr(workflow, "_workspace_path", lambda *a: workspace)
+    monkeypatch.setattr(render, "progressive_status_preview",
+                        lambda *a: {"editorial_publication_completion": complete})
+    result = real_status_summary(tmp_path, "demo")
+    assert "editorial_publication_completion" not in result["progressive_publication_preview"]
+    (pending / "authorization.json").unlink()
+    result = real_status_summary(tmp_path, "demo")
+    assert result["progressive_publication_preview"]["editorial_publication_completion"] == complete
 
 
 def test_drain_stops_if_same_receipt_returns(monkeypatch, tmp_path):

@@ -4297,8 +4297,19 @@ def status_summary(project_root: Path, debate_id: str) -> dict[str, Any]:
         if (workspace / PARTIAL_SEMANTIC_PATH).is_file():
             from wikidebia_render import progressive_status_preview
             try:
-                state["progressive_publication_preview"] = progressive_status_preview(
-                    project_root, debate_id, str(state["work_id"]))
+                preview = progressive_status_preview(project_root, debate_id, str(state["work_id"]))
+                if preview.get("editorial_publication_completion"):
+                    # A published projection can coexist with an unfinished
+                    # transaction. Status must not tell the agent to stop then.
+                    from wikidebia_final_publication import _pending_progressive_directory
+                    base = project_root / ".state/final-publication" / debate_id / str(state["work_id"])
+                    if (any((base / name).exists() or (base / name).is_symlink()
+                            for name in ("authorization.json", PENDING_PLAN_MIGRATION,
+                                         "publication-receipt.json"))
+                            or _pending_progressive_directory(
+                                project_root, debate_id, str(state["work_id"])) is not None):
+                        preview.pop("editorial_publication_completion", None)
+                state["progressive_publication_preview"] = preview
             except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
                 # Read-only diagnostics must never prevent ordinary status/resume.
                 state["progressive_publication_preview"] = {
@@ -4309,9 +4320,12 @@ def status_summary(project_root: Path, debate_id: str) -> dict[str, Any]:
 
 def _documentary_only_completion(state: Mapping[str, Any]) -> Mapping[str, Any] | None:
     """A terminal editorial result, derived without changing the saved Work."""
-    completion = ((state.get("progressive_publication") or {}).get("editorial_publication_completion")
+    progressive = state.get("progressive_publication") or {}
+    completion = (progressive.get("editorial_publication_completion")
                   or (state.get("progressive_publication_preview") or {}).get("editorial_publication_completion"))
-    if (state.get("phase") == QUOTE_DOCUMENTARY_PHASE
+    if (progressive.get("status") not in {"progressive_publication_prepared",
+                                         "progressive_publication_resume_required"}
+            and state.get("phase") == QUOTE_DOCUMENTARY_PHASE
             and state.get("status") == QUOTE_DOCUMENTARY_STATUS
             and not state.get("pending_review")
             and not state.get("quote_documentary_semantic_findings")
