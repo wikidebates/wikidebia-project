@@ -536,9 +536,12 @@ faible ratio restent intacts.
 Le validateur recalcule la projection depuis les attestations conservées,
 leur portée et la politique épinglée ; la validité temporelle est
 contrôlée à la date UTC courante. Une consultation groupée du registre local compare les preuves retenues
-à son état courant avant la finalisation, l'application et la préparation
-de la publication. Avant les premières écritures anglaises ou leur reprise,
-une synchronisation du registre est en outre tentée par le transport privé
+à son état courant avant la finalisation. L'application locale réutilise cette
+finalisation si la revue et la base française correspondent exactement à
+l'état déjà enregistré ; à défaut, le contrôle du registre demeure. La
+préparation ordinaire du plan final ne répète pas cette consultation.
+Avant les écritures anglaises finales ou leur reprise, le contrôle porte
+sur les pages à créer ou à modifier et une synchronisation est tentée par le transport privé
 configuré (si distant, registre enrichi exigé). Un instantané authentifié ancien
 ou le dernier cache authentifié après une panne suffit si les décisions utilisées
 restent admissibles et identiques. Le reçu anglais puis le reçu final conservent

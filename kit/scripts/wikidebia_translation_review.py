@@ -3878,17 +3878,25 @@ def apply_review(project_root: Path, debate_id: str, work_id: str, confirm_revie
     # Do not rewrite an English seal created before the introduction of the
     # normalization receipt. It can be applied only with its existing matching
     # workspace seal and the ordinary convergence and publication safeguards.
+    previous = meta.get("english_translation_review") or {}
+    same_finalization = (
+        previous.get("status") == "finalized"
+        and previous.get("review_sha256") == review["review_sha256"]
+        and previous.get("prepared_content_reviewed_copy_sha256") == review["prepared_content_reviewed_copy_sha256"]
+    )
     has_normalization = "french_normalization_receipt_sha256" in review
     if has_normalization:
         verify_bound_normalization(project_root, workspace, source, meta, review)
-    else:
-        previous = meta.get("english_translation_review") or {}
-        if (previous.get("status") != "finalized"
-                or previous.get("review_sha256") != review["review_sha256"]
-                or previous.get("prepared_content_reviewed_copy_sha256") != review["prepared_content_reviewed_copy_sha256"]
-                or (workspace / FRENCH_NORMALIZATION_RECEIPT).exists()):
-            raise TranslationReviewError("Reçu français absent et aucune revue anglaise historique scellée correspondante")
-    _check_current_portable_reviews(project_root, source, review["final_values"]["arguments"])
+    elif not same_finalization or (workspace / FRENCH_NORMALIZATION_RECEIPT).exists():
+        raise TranslationReviewError("Reçu français absent et aucune revue anglaise historique scellée correspondante")
+    # Finalization already consulted the portable registry for these exact
+    # decisions. Application is local and the independent validator still
+    # verifies the embedded evidence. Reuse the existing finalization marker;
+    # do not require a separate documentary receipt or re-query on every
+    # resume. A missing/mismatched marker retains the former registry check.
+    # Publication checks are independent of this local reuse.
+    if not same_finalization:
+        _check_current_portable_reviews(project_root, source, review["final_values"]["arguments"])
     temp = Path(tempfile.mkdtemp(prefix=".translated-copy.tmp-", dir=workspace))
     try:
         shutil.rmtree(temp)

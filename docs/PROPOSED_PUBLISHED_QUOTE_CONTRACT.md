@@ -312,9 +312,12 @@ courant est obligatoire pour une présélection portable ; les preuves
 contraires, concurrentes ou expirées bloquent cette récupération.
 Les fiches de revue redondantes sont évitées pour les preuves complètes.
 Le contrôle des décisions apparues après la consultation initiale est
-raccordé à la finalisation, à l'application et à la préparation locale
-de la publication ; le transport privé configuré est rafraîchi avant les
-écritures anglaises initiales ou reprises. Aucune nouvelle recherche ni
+raccordé à la finalisation. L'application locale réutilise la finalisation
+exactement correspondante, sans nouvelle consultation ; à défaut de
+correspondance le contrôle ordinaire demeure. La préparation du plan final
+ne répète pas ce contrôle. La synchronisation du transport privé configuré
+est tentée avant les écritures anglaises finales initiales ou reprises pour
+les pages à créer ou à modifier. Aucune nouvelle recherche ni
 réécriture des preuves scellées. Le traitement séparé des dossiers
 incomplets est préparé sous profil inactif : le premier ZIP réserve leurs
 lignes vierges, le réimport conserve le reste du brouillon sans finaliser,
