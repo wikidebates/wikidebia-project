@@ -803,6 +803,14 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         (lang, pid) for lang in ("fr", "en") for pid in logical}
     assert common.full_tree_sha256(staged) == copy_info["tree_sha256"]
     assert copy_info["full_release"] is copy_info["publication_authorized"] is False
+    import importlib
+    active_render = importlib.import_module("wikidebia_render")
+    with monkeypatch.context() as hashing:
+        def redundant_hash(*args, **kwargs):
+            pytest.fail("The checked tree inventory already contains the page digest")
+        hashing.setattr(active_render, "sha256_file", redundant_hash)
+        report = active_render.progressive_planner_report(project.resolve(), staged.resolve(), manifest, batch)
+        assert report["tree_sha256"] == copy_info["tree_sha256"]
     for row in manifest["pages"]:
         raw = (staged / row["file_path"]).read_bytes()
         assert hashlib.sha256(raw).hexdigest() == row["sha256"]

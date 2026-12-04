@@ -1310,7 +1310,7 @@ def _prepare_progressive_batch_locked(project_root, debate_id, work_id, batch, t
 
 def _load_progressive_transaction(project_root, root, state_dir):
     """Read the exact existing paired transaction, without granting authority."""
-    from wikidebia_corpus_build import validate_debate_id, assert_no_symlinks
+    from wikidebia_corpus_build import validate_debate_id
     from wikidebia_editorial_workspace import validate_work_id
     from wikidebia_render import progressive_planner_report
     project_root, root, state_dir = project_root.resolve(), root.resolve(), state_dir.resolve()
@@ -1325,7 +1325,8 @@ def _load_progressive_transaction(project_root, root, state_dir):
             or state_dir != base / "progressive-plans" / digest
             or root.is_symlink() or state_dir.is_symlink()):
         raise FinalPublicationError("Identité de la transaction progressive divergente")
-    assert_no_symlinks(root)
+    # progressive_planner_report below checks the entire tree for special
+    # files and exact bytes before returning an executable transaction.
     def signed(name, field):
         path = state_dir / name
         if not path.is_file() or path.is_symlink():

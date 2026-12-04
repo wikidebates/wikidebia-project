@@ -38,6 +38,8 @@ from wikidebia_corpus_build import (
     assert_no_symlinks,
     exclusive_lock,
     full_tree_sha256,
+    inventory,
+    inventory_sha256,
     load_json,
     now_iso,
     relative_to_project,
@@ -1612,8 +1614,12 @@ def progressive_planner_report(project_root, root, manifest, batch):
             or info.get("full_release") is not False or info.get("publication_authorized") is not False):
         raise RenderError("Identité ou statut du lot progressif divergent")
     assert_no_symlinks(root)
-    if full_tree_sha256(root) != info.get("tree_sha256"):
+    # The tree fingerprint already reads every page file. Reuse those
+    # exact digests for the manifest comparison rather than opening them again.
+    files = inventory(root)
+    if inventory_sha256(files) != info.get("tree_sha256"):
         raise RenderError("Copie progressive modifiée depuis sa préparation")
+    file_hashes = {item["path"]: item["sha256"] for item in files}
     candidates = {debate if row["page_id"] == "debate" else row["page_id"]: row
                   for row in batch["pages"]}
     ids = list(candidates)
@@ -1627,7 +1633,8 @@ def progressive_planner_report(project_root, root, manifest, batch):
     checked = set((batch.get("page_wikicode_validation") or {}).get("checked_page_ids") or [])
     for row in rows:
         path = (root / row["file_path"]).resolve()
-        if not path.is_relative_to(root) or not path.is_file() or sha256_file(path) != row["sha256"]:
+        if (not path.is_relative_to(root)
+                or file_hashes.get(path.relative_to(root).as_posix()) != row["sha256"]):
             raise RenderError("Fichier du lot progressif divergent")
         if row["language"] == "en":
             candidate = candidates[row["page_id"]]
