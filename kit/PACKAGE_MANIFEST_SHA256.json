@@ -1768,8 +1768,8 @@
     },
     {
       "path": "scripts/wikidebia_corpus_build.py",
-      "size_bytes": 36121,
-      "sha256": "62dbcb6b7f0fab772498d352d4d74fb3bcc2ab1e60c07c437bab6b10586a1eb1"
+      "size_bytes": 38729,
+      "sha256": "d2fa308f567cb1becafebbf8a896638387d2048e9edd1dfada94ce5132e34ac5"
     },
     {
       "path": "scripts/wikidebia_corpus_init.py",
@@ -2588,8 +2588,8 @@
     },
     {
       "path": "tests/test_wikidebia_corpus_review.py",
-      "size_bytes": 18271,
-      "sha256": "a8d72e458b2ce9db57149b15de08531146c8c20c8219f3ed3deb9057353d123a"
+      "size_bytes": 20011,
+      "sha256": "bed3d1bccc10c92b47c04f27460ea7f6211452a603e2bd4da93a91c658aeac52"
     },
     {
       "path": "tests/test_wikidebia_creation_context.py",

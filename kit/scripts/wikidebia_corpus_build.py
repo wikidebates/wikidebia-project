@@ -7,6 +7,7 @@ from wikidebia_release_info import KIT_VERSION, NORM_VERSION, VALIDATOR_VERSION
 
 import contextlib
 import datetime as dt
+import fcntl
 import hashlib
 import json
 import os
@@ -727,19 +728,78 @@ def exclusive_lock(project_root: Path, debate_id: str, operation: str) -> Iterat
     lock_dir = project_root / ".state" / "locks"
     assert_control_directory(lock_dir, project_root, create=True)
     lock = lock_dir / f"corpus-{debate_id}.lock"
-    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    flags = os.O_RDWR | os.O_NOFOLLOW
+    busy = f"Une opération corpus est déjà en cours pour {debate_id} : {lock.relative_to(project_root)}"
+    # Preserve the historical exclusive-create filename. An older client
+    # cannot start while a newer client holds it. Serialize recovery on the
+    # actual inode, not by unlinking a stale file before taking ownership.
+    while True:
+        try:
+            fd = os.open(lock, flags | os.O_CREAT | os.O_EXCL, 0o600)
+            created = True
+            break
+        except FileExistsError:
+            try:
+                fd = os.open(lock, flags)
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                raise CorpusBuildError(busy) from exc
+            created = False
+            break
+    owned = False
+    info = os.fstat(fd)
+
+    def same_inode() -> bool:
+        try:
+            current = lock.lstat()
+        except FileNotFoundError:
+            return False
+        return (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino)
+
     try:
-        fd = os.open(lock, flags, 0o600)
-    except FileExistsError as exc:
-        raise CorpusBuildError(f"Une opération corpus est déjà en cours pour {debate_id} : {lock.relative_to(project_root)}") from exc
-    try:
-        payload = {"debate_id": debate_id, "operation": operation, "pid": os.getpid(), "created_at": now_iso()}
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise CorpusBuildError("Fichier de verrou corpus non sûr")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | (0 if created else fcntl.LOCK_NB))
+        except BlockingIOError as exc:
+            raise CorpusBuildError(busy) from exc
+        if not same_inode():
+            raise CorpusBuildError("Verrou corpus remplacé pendant l'acquisition ; reprendre l'opération")
+        if not created:
+            try:
+                previous = json.loads(os.read(fd, 65536))
+                pid = previous["pid"]
+                if (previous.get("debate_id") != debate_id or type(pid) is not int or pid <= 0):
+                    raise ValueError("invalid owner")
+            except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                raise CorpusBuildError("Verrou corpus illisible ; propriétaire non établi") from exc
+            if previous.get("protocol") != "flock":
+                # Legacy lock owners did not hold an advisory lock. In a
+                # local workspace, recover only if that process is gone.
+                # Never use the age of a running operation as its expiry.
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    pass
+                except (PermissionError, OverflowError) as exc:
+                    raise CorpusBuildError(busy) from exc
+                else:
+                    raise CorpusBuildError(busy)
+        owned = True
+        payload = {"debate_id": debate_id, "operation": operation, "pid": os.getpid(),
+                   "created_at": now_iso(), "protocol": "flock"}
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.ftruncate(fd, 0)
         os.write(fd, canonical_json(payload) + b"\n")
         os.fsync(fd)
-        os.close(fd)
+        # Keep the descriptor open throughout the operation. The kernel
+        # releases it automatically on process exit, including SIGKILL.
         yield lock
     finally:
-        with contextlib.suppress(OSError):
+        try:
+            if owned and same_inode():
+                with contextlib.suppress(FileNotFoundError):
+                    lock.unlink()
+        finally:
             os.close(fd)
-        with contextlib.suppress(FileNotFoundError):
-            lock.unlink()

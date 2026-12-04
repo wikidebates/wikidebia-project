@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 import pytest
@@ -391,11 +393,47 @@ def test_promotion_rejects_post_approval_tampering(tmp_path: Path):
 
 def test_exclusive_lock_blocks_concurrent_corpus_operation(tmp_path: Path):
     project, _ = make_project(tmp_path)
-    with common.exclusive_lock(project, "debat_test", "first"):
-        try:
+    with common.exclusive_lock(project, "debat_test", "first") as path:
+        with pytest.raises(common.CorpusBuildError, match="déjà en cours"):
             with common.exclusive_lock(project, "debat_test", "second"):
                 pass
-        except common.CorpusBuildError as exc:
-            assert "déjà en cours" in str(exc)
-        else:
-            raise AssertionError("deux opérations concurrentes acceptées")
+    assert not path.exists()
+
+    # Real abrupt process exit: no Python finally block runs, but the
+    # operating system releases the advisory lock.
+    program = (
+        "import os, sys; from pathlib import Path; "
+        "from wikidebia_corpus_build import exclusive_lock; "
+        "lock = exclusive_lock(Path(sys.argv[1]), 'debat_test', 'interrupted'); "
+        "lock.__enter__(); os._exit(0)"
+    )
+    child = subprocess.run(
+        [sys.executable, "-c", program, str(project)], cwd=SCRIPTS,
+        check=True, timeout=30,
+    )
+    assert child.returncode == 0 and path.is_file()
+    abandoned = json.loads(path.read_text(encoding="utf-8"))
+    assert abandoned["protocol"] == "flock"
+    with common.exclusive_lock(project, "debat_test", "resume"):
+        assert json.loads(path.read_text(encoding="utf-8"))["pid"] == os.getpid()
+    assert not path.exists()
+
+    # Old kits used exclusive creation without flock. A live legacy owner
+    # must still block, whereas a terminated local owner can be recovered.
+    legacy = {key: value for key, value in abandoned.items() if key != "protocol"}
+    common.write_json(path, {**legacy, "pid": os.getpid()})
+    with pytest.raises(common.CorpusBuildError, match="déjà en cours"):
+        with common.exclusive_lock(project, "debat_test", "resume"):
+            pass
+    common.write_json(path, legacy)
+    with common.exclusive_lock(project, "debat_test", "resume"):
+        assert path.is_file()
+    assert not path.exists()
+
+    # The absence of a readable owner is not evidence that a legacy
+    # operation has stopped.
+    path.write_text("", encoding="utf-8")
+    with pytest.raises(common.CorpusBuildError, match="propriétaire non établi"):
+        with common.exclusive_lock(project, "debat_test", "resume"):
+            pass
+    assert path.is_file()
