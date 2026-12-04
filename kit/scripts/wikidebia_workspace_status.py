@@ -203,9 +203,56 @@ def _phase(status: str) -> str:
     return "french_metadata"
 
 
+def _matching_workflow(project_root: Path, debate_id: str, work_id: str) -> dict[str, Any] | None:
+    """A debate-only workflow command must target the selected Work."""
+    from wikidebia_global_resume import WORKFLOW_SCHEMA
+
+    path = project_root / ".state/workflows" / debate_id / "workflow.json"
+    if not path.is_file() or path.is_symlink() or path.parent.is_symlink():
+        return None
+    try:
+        workflow = load_json(path, "workflow courant")
+    except (CorpusBuildError, OSError, ValueError, KeyError):
+        return None
+    if (workflow.get("schema") != WORKFLOW_SCHEMA
+            or workflow.get("debate_id") != debate_id or workflow.get("work_id") != work_id
+            or workflow.get("phase") in {"published", "already_translated"}):
+        return None
+    return workflow
+
+
+def _progressive_resume_step(project_root: Path, debate_id: str, work_id: str) -> dict[str, Any] | None:
+    """Point to the existing writer before proposing a new editorial step."""
+    from wikidebia_final_publication import FinalPublicationError, _pending_progressive_directory
+
+    base = project_root / ".state/final-publication" / debate_id / work_id
+    if not (base / "progressive-plans").is_dir():
+        return None
+    if not _matching_workflow(project_root, debate_id, work_id):
+        return None
+    try:
+        pending = _pending_progressive_directory(project_root, debate_id, work_id)
+    except FinalPublicationError as exc:
+        # The writer already rejects simultaneous open lots. Report the
+        # actual condition rather than sending the agent back to the review.
+        return {"status": "progressive_publication_conflict",
+                "action": "resolve_open_progressive_lots", "command": None,
+                "remote_read_possible": False, "remote_write_possible": False, "note": str(exc)}
+    if pending is None:
+        return None
+    # The authorization and plan will be checked by the writer; this local
+    # diagnostic neither grants consent nor duplicates the preflight.
+    return {"status": "progressive_publication_resume", "action": "resume_progressive_publication",
+            "command": f"./wikidebia workflow-publish {debate_id}",
+            "remote_read_possible": True, "remote_write_possible": True,
+            "note": "Reprendre le lot ouvert avec ses preuves et son autorisation existantes."}
+
+
 def _workflow_final_step(project_root: Path, debate_id: str, work_id: str, release_sha256: str,
-                         *, preserved: bool) -> dict[str, Any] | None:
-    from wikidebia_final_publication import FinalPublicationError, completed_write_receipts
+                         *, preserved: bool, release_copy: Path | None = None) -> dict[str, Any] | None:
+    from wikidebia_final_publication import (
+        FinalPublicationError, completed_write_receipts, progressive_noop_confirmation,
+    )
     from wikidebia_public_visibility import checkpoint_progress
 
     state = project_root / ".state/final-publication" / debate_id / work_id
@@ -265,6 +312,20 @@ def _workflow_final_step(project_root: Path, debate_id: str, work_id: str, relea
             status, action = "publication_confirmation_required", "prepare_preserved_publication_again"
             command = _command("publish-preserved", debate_id, work_id)
             remote_write = False
+        elif release_copy is not None and any(
+                (state / name).is_dir() for name in ("progressive-plans", "progressive-attempts")):
+            current = _matching_workflow(project_root, debate_id, work_id)
+            if current and current.get("phase") in {"release_ready", "publication_prepared"}:
+                try:
+                    automatic = progressive_noop_confirmation(project_root, debate_id, work_id, release_copy)
+                except (CorpusBuildError, FinalPublicationError, OSError, KeyError, TypeError, ValueError, AttributeError):
+                    # An optional diagnostic cannot invalidate an otherwise
+                    # usable prepared plan. The writer remains authoritative.
+                    automatic = None
+                if automatic == digest:
+                    action = "close_already_published_work"
+                    command = f"./wikidebia workflow-publish {debate_id}"
+                    remote_write = False
     except (CorpusBuildError, FinalPublicationError, WorkspaceStatusError, KeyError):
         return {"status": "final_publication_evidence_invalid", "action": "repair_final_publication_evidence",
                 "command": None, "remote_read_possible": False, "remote_write_possible": False,
@@ -302,7 +363,7 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
     project_root = project_root.expanduser().resolve()
     debate_id = validate_debate_id(debate_id)
     work_id = validate_work_id(work_id)
-    _, meta = _load_workspace(project_root, debate_id, work_id)
+    workspace, meta = _load_workspace(project_root, debate_id, work_id)
     status = str(meta.get("status") or "")
     if not status:
         raise WorkspaceStatusError("Statut du workspace absent")
@@ -346,6 +407,13 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
     next_step = _next_step(meta, debate_id, work_id)
     phase = _phase(status)
     preserved = (meta.get("source_preservation") or {}).get("policy") == PRESERVED_IMPORT_POLICY
+    progressive_step = (_progressive_resume_step(project_root, debate_id, work_id)
+                        if status not in {"published", "work_closed"} else None)
+    if progressive_step is not None:
+        # Keep the editorial state intact. The global resume command should
+        # not let a translation capsule override an unfinished publication.
+        next_step = progressive_step
+        status, phase = progressive_step["status"], "progressive_publication"
     migration_step = _interrupted_migration_step(project_root, debate_id, work_id) if status == "release_ready" else None
     if migration_step is not None:
         next_step = migration_step
@@ -364,7 +432,8 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
             }
         else:
             publication_step = _workflow_final_step(project_root, debate_id, work_id,
-                                                    artifact_hashes.get("release_copy", ""), preserved=preserved)
+                                                    artifact_hashes.get("release_copy", ""), preserved=preserved,
+                                                    release_copy=workspace / "release-copy")
             if publication_step is not None:
                 next_step = publication_step
                 status, phase = publication_step["status"], "final_publication"
@@ -376,7 +445,7 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
                     "note": "Préparer le préflight de publication préservée en lecture seule.",
                 }
 
-    if no_change_plan_sha256 and comparison_id:
+    if no_change_plan_sha256 and comparison_id and progressive_step is None:
         next_step = {
             "action": "close_workspace_from_signed_no_change_plan",
             "command": _command(

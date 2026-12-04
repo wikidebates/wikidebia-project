@@ -146,7 +146,7 @@ def test_status_maps_completed_execution_to_exact_closure_command():
     assert result["remote_write_possible"] is False
 
 
-def test_status_routes_local_finalization_without_copying_hashes():
+def test_status_routes_local_finalization_without_copying_hashes(tmp_path, monkeypatch):
     result = status._next_step(
         _meta("en_translation_applied"), "debat_test", "EDIT-TEST-001"
     )
@@ -156,6 +156,37 @@ def test_status_routes_local_finalization_without_copying_hashes():
     )
     assert "sha256" not in result["command"]
     assert result["remote_write_possible"] is False
+
+    from wikidebia_corpus_build import write_json
+    from wikidebia_global_resume import WORKFLOW_SCHEMA
+
+    debate, work = "debat_test", "EDIT-TEST-001"
+    meta = _meta("en_translation_review_ready")
+    monkeypatch.setattr(status, "_load_workspace", lambda *args: (tmp_path, meta))
+    workflow_path = tmp_path / ".state/workflows" / debate / "workflow.json"
+    workflow = {"schema": WORKFLOW_SCHEMA, "debate_id": debate, "work_id": work,
+                "phase": "en_translation_finalize"}
+    write_json(workflow_path, workflow)
+    directory = (tmp_path / ".state/final-publication" / debate / work
+                 / "progressive-plans" / ("a" * 64))
+    # Status recognizes an unfinished attempt; the writer, not this
+    # diagnostic, verifies its authorization before any remote mutation.
+    write_json(directory / "authorization.json", {})
+    pending = status.summarize_workspace(tmp_path, debate, work)
+    assert pending["phase"] == "progressive_publication"
+    assert pending["next_action"] == "resume_progressive_publication"
+    assert pending["next_command"] == f"./wikidebia workflow-publish {debate}"
+    assert pending["next_remote_write_possible"] is True
+    assert pending["status_check_remote_access"] is False
+
+    write_json(workflow_path, {**workflow, "work_id": "EDIT-TEST-002"})
+    stale = status.summarize_workspace(tmp_path, debate, work)
+    assert stale["next_action"] == "finalize_english_translation_review"
+
+    write_json(workflow_path, workflow)
+    write_json(directory / "publication-receipt.json", {})
+    completed = status.summarize_workspace(tmp_path, debate, work)
+    assert completed["next_action"] == "finalize_english_translation_review"
 
 
 def test_status_does_not_invent_semantic_review_inputs():
@@ -246,6 +277,27 @@ def test_preserved_resume_tracks_current_signed_preflight_and_completed_writes(t
     assert prepared["status"] == "publication_prepared"
     assert prepared["publication_preflight_sha256"] == first
     assert prepared["next_remote_write_possible"] is True
+
+    # A same-Work no-op closure has already been implemented by the writer.
+    # The status command must not request a second explicit confirmation.
+    import importlib
+    final = importlib.import_module("wikidebia_final_publication")
+    from wikidebia_global_resume import WORKFLOW_SCHEMA
+    write_json(tmp_path / ".state/workflows" / debate / "workflow.json", {
+        "schema": WORKFLOW_SCHEMA, "debate_id": debate, "work_id": work,
+        "phase": "publication_prepared",
+    })
+    (state / "progressive-plans").mkdir()
+    with monkeypatch.context() as scoped:
+        scoped.setattr(final, "progressive_noop_confirmation", lambda *args: first)
+        automatic = status.summarize_workspace(tmp_path, debate, work)
+        assert automatic["next_action"] == "close_already_published_work"
+        assert automatic["next_command"] == f"./wikidebia workflow-publish {debate}"
+        assert automatic["next_remote_write_possible"] is False
+        scoped.setattr(final, "progressive_noop_confirmation", lambda *args: None)
+        remaining = status.summarize_workspace(tmp_path, debate, work)
+        assert remaining["next_action"] == "confirm_final_publication"
+        assert remaining["next_remote_write_possible"] is True
 
     current = save("preflight.json", "preflight_sha256", {**preflight, "checked_at": "refreshed"})
     legacy = status.summarize_workspace(tmp_path, debate, work)

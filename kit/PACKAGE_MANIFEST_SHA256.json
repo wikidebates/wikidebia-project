@@ -328,8 +328,8 @@
     },
     {
       "path": "GUIDE_GLOBAL_RESUME.md",
-      "size_bytes": 4297,
-      "sha256": "834b7eb0c3cac63cf5f2fc3ad6ad9b5ccfef6c5902f9f62ae9a27fbfa811fc81"
+      "size_bytes": 4655,
+      "sha256": "56c5cbccda8234d69e56fd191caab030d311f987d2431f4fe3e7a202e5110293"
     },
     {
       "path": "GUIDE_GRAPH_EXTRACT.md",
@@ -453,8 +453,8 @@
     },
     {
       "path": "GUIDE_WORKSPACE_STATUS.md",
-      "size_bytes": 2441,
-      "sha256": "e685b2d684bb8509fc7ea5bbccb264d3ab76edcd8c54ba95264c530be45502b0"
+      "size_bytes": 3052,
+      "sha256": "7b21851ffb80436924dce39a237d82dd2d5cff58c9fa904fe0fabd1566d17da2"
     },
     {
       "path": "GUIDE_WORK_CLOSURE.md",
@@ -2158,8 +2158,8 @@
     },
     {
       "path": "scripts/wikidebia_workspace_status.py",
-      "size_bytes": 22713,
-      "sha256": "7e1f0ee79452d1047212e1be001cfb1cbce2b4aa438a450eb9f8b0844f700359"
+      "size_bytes": 26734,
+      "sha256": "1a748849d46a3e9951c4e4591282325b6920b37600fd9525a2e6c08e26e68e94"
     },
     {
       "path": "tests/conftest.py",
@@ -2898,8 +2898,8 @@
     },
     {
       "path": "tests/test_wikidebia_workspace_status.py",
-      "size_bytes": 12308,
-      "sha256": "9ccae4da42dc93dddb71fe0f422a4042d9033db3bb2e900e4edf63cd24d1db8e"
+      "size_bytes": 15265,
+      "sha256": "19edd6f5dc4534b7840b8f7e88ccbc1164f43beabd0693c9faafd6e9ccbec12d"
     },
     {
       "path": "tests/test_work_close_execution_identity.py",
