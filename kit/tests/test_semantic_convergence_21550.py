@@ -1353,6 +1353,9 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
                            "_progressive_quote_preflight",
                            lambda *args: pytest.fail("No quote audit for completed pairs"))
             completed = publication.prepare_progressive_publication(project, "debat_test", work_id)
+            status = orchestration.status_summary(project, "debat_test")["progressive_publication_preview"]
+        assert status["quote_preflight"]["status"] == "not_run_status_only"
+        assert status["editorial_publication_completion"] == completed["editorial_publication_completion"]
         assert completed["status"] == "no_progressive_publication_prepared"
         completion = completed["editorial_publication_completion"]
         assert completion["editorial_status"] == completion["publication_status"] == "complete"

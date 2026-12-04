@@ -4166,9 +4166,9 @@ def status_summary(project_root: Path, debate_id: str) -> dict[str, Any]:
     if state.get("work_id"):
         workspace = _workspace_path(project_root, debate_id, str(state["work_id"]))
         if (workspace / PARTIAL_SEMANTIC_PATH).is_file():
-            from wikidebia_render import preview_progressive_english_pages
+            from wikidebia_render import progressive_status_preview
             try:
-                state["progressive_publication_preview"] = preview_progressive_english_pages(
+                state["progressive_publication_preview"] = progressive_status_preview(
                     project_root, debate_id, str(state["work_id"]))
             except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
                 # Read-only diagnostics must never prevent ordinary status/resume.
@@ -4208,14 +4208,15 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
               f"{len(progressive.get('deferred_pages', []))} différés.")
     elif progressive.get("status") == "progressive_publication_resume_required":
         print(f"Reprendre le lot déjà autorisé : ./wikidebia workflow-publish {state.get('debate_id')}")
-    completion = progressive.get("editorial_publication_completion") or {}
+    preview = state.get("progressive_publication_preview") or {}
+    completion = (progressive.get("editorial_publication_completion")
+                  or preview.get("editorial_publication_completion") or {})
     if completion.get("publication_status") == "complete":
         print(f"Travail éditorial et publication des {len(completion['published_page_ids'])} "
               "couples du Work achevés d’après les lots existants.")
         if completion.get("documentary_status") == "pending":
             missing = sum(len(row["citation_ids"]) for row in completion["deferred_citations"])
             print(f"Complément documentaire indépendant : {missing} citations encore à intégrer.")
-    preview = state.get("progressive_publication_preview") or {}
     if preview.get("status") == "local_preview":
         print(f"Aperçu local : {len(preview['renderable_pages'])} pages anglaises convergées et rendables, "
               f"{len(preview['deferred_pages'])} différées. Aucune publication autorisée.")
