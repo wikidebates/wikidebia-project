@@ -317,9 +317,11 @@ complet. Seul un nouvel instantané complet, intègre et postérieur au
 début de cette tentative efface ce marqueur. La sélection, la finalisation
 et les contrôles de publication utilisent le plus récent index complet
 disponible et signalent son ancienneté (plus de 24 h) ou une actualisation
-inachevée. Un doublon effectivement connu reste bloquant. Aucun appel
-réseau n'est ajouté aux étapes hors ligne. Une actualisation explicite
-reste possible avant publication.
+inachevée. La préparation du plan final ne répète pas ce contrôle :
+il est exécuté lors de la première autorisation avant les écritures.
+Un doublon effectivement connu reste bloquant avant ces écritures.
+Aucun appel réseau n'est ajouté aux étapes hors ligne. Une actualisation
+explicite reste possible avant publication.
 
 
 ## Reprendre une publication anglaise partielle
