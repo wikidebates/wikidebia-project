@@ -1417,9 +1417,13 @@ def test_59b_interlanguage_only_explicitly_retargets_superseded_title(tmp_path, 
     published["pages"][0]["canonical_title"] = "Unrelated English title"
     assert publication._same_work_interlanguage_retargets(tmp_path, "demo", corpus, history) == {}
     published["pages"][0]["canonical_title"] = "Final English title"
-    config["interlanguage_retargets"] = retargets
     path.write_text(json.dumps(config), encoding="utf-8")
     adapter = FakeAdapter({("fr", "Titre"): (11, remote)})
+    conflict = module.RemoteUpdatePlanner(config, adapter, path).build_plan()["operations"]["blocked"][0]
+    assert conflict["observed_english_title"] == "Old English title"
+    assert conflict["expected_english_title"] == "Final English title"
+    config["interlanguage_retargets"] = retargets
+    path.write_text(json.dumps(config), encoding="utf-8")
     plan = module.RemoteUpdatePlanner(config, adapter, path).build_plan()
     assert plan["counts"]["update"] == 1 and plan["counts"]["blocked"] == 0
     row = plan["operations"]["update"][0]

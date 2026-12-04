@@ -1228,9 +1228,9 @@ def add_french_interlanguage_to_remote(
                 raise UpdateError("Paramètre interlangue distant divergent de la cible anglaise attendue")
             if current_title != expected_english_title:
                 if not previous_english_title or current_title != previous_english_title:
-                    raise UpdateError(
+                    raise InterlanguageTargetConflict(
                         f"Paramètre interlangue distant divergent : cible actuelle {current_title!r}, "
-                        f"cible attendue {expected_english_title!r}"
+                        f"cible attendue {expected_english_title!r}", current_title, expected_english_title,
                     )
                 return _retarget_french_interlanguage(
                     remote_text, page_type, current_title, expected_english_title,
@@ -1256,9 +1256,9 @@ def add_french_interlanguage_to_remote(
         if existing is not None:
             if existing != expected_english_title:
                 if not previous_english_title or existing != previous_english_title:
-                    raise UpdateError(
+                    raise InterlanguageTargetConflict(
                         f"Lien interlangue anglais divergent sur la redirection : cible actuelle {existing!r}, "
-                        f"cible attendue {expected_english_title!r}"
+                        f"cible attendue {expected_english_title!r}", existing, expected_english_title,
                     )
                 return _retarget_redirect_interlanguage(
                     remote_text, existing, expected_english_title,
@@ -1451,6 +1451,15 @@ def preserve_remote_lifecycle_parameters(
 
 class UpdateError(RuntimeError):
     pass
+
+
+class InterlanguageTargetConflict(UpdateError):
+    """The live French page already has a different direct English link."""
+
+    def __init__(self, message, current_title, expected_title):
+        super().__init__(message)
+        self.current_title = current_title
+        self.expected_title = expected_title
 
 
 class PlanConflict(UpdateError):
@@ -2818,6 +2827,9 @@ class RemoteUpdatePlanner:
                 "remote_excerpt": remote_text[:1000],
                 "phase": 0,
             })
+            if isinstance(exc, InterlanguageTargetConflict):
+                op["observed_english_title"] = exc.current_title
+                op["expected_english_title"] = exc.expected_title
             buckets["blocked"].append(op)
             return
         effective = self._materialize_remote_overlay(proposed, desired_text)

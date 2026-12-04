@@ -3466,7 +3466,7 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str, *,
     collisions = english_title_collision_findings(review, active_nodes)
     for pid, row in english_remote_title_refusals(project_root, debate_id, work_id, review).items():
         if row.get("suggested_title"):
-            error = (f"Titre anglais déjà publié pour le même argument : {row['suggested_title']!r} ; "
+            error = (f"Titre anglais existant à réutiliser : {row['suggested_title']!r} ; "
                      f"titre du brouillon : {row['title']!r}. "
                      "Réutiliser le titre publié après vérification de son sens ; ne pas créer un doublon.")
         else:

@@ -289,6 +289,44 @@ def test_drain_does_not_repeat_conflicts_or_lose_their_diagnostics(monkeypatch, 
     review["arguments"][0]["translation"]["canonical_title"] = "Corrected title"
     assert english_remote_title_refusals(tmp_path, debate, work, review) == {}
 
+    # The current French page points to a different English title which
+    # contains exactly the intended translation. Store the suggestion in
+    # the ordinary blocked plan; do not authorize a write to either page.
+    from types import SimpleNamespace
+    root = tmp_path / "projection"
+    final.write_json(root / "data/registre_debat.json", {"graph": {"nodes": [
+        {"id": "A0003", "status": "active", "en": {"canonical_title": "Corrected title"}},
+        {"id": "A0004", "status": "active", "en": {"canonical_title": "Other title"}}]}})
+    fr_row = {"language": "fr", "page_type": "argument", "page_id": "A0003",
+              "expected_english_title": "Corrected title", "observed_english_title": "Existing title"}
+    fr_plan = {"debate_id": debate, "publication_scope": plan["publication_scope"],
+               "operations": {"blocked": [fr_row]}}
+    en_plan = {"actions": [{"language": "en", "page_type": "argument", "page_id": "A0003",
+                            "operation": "create", "title": "Corrected title",
+                            "desired_sha256": final.sha_text("{{Argument|summary=Text}}")}], "blockers": []}
+    observations = {"Existing title": (True, 20, "{{Argument|summary=Text}}")}
+    adapter = SimpleNamespace(open_language_read_only=lambda lang: None, close_language=lambda: None,
+                              read_pages=lambda titles: {title: observations[title] for title in titles})
+    final._record_equivalent_alternate_titles(root, fr_plan, en_plan, adapter)
+    diagnostic = fr_row["equivalent_english_title"]
+    assert diagnostic["suggested_title"] == "Existing title"
+    assert diagnostic["reason"] == "existing_equivalent_english_title"
+    path = (tmp_path / ".state/final-publication" / debate / work / "progressive-plans"
+            / ("d" * 64) / "french-update-plan.json")
+    final.write_json(path, fr_plan)
+    assert english_remote_title_refusals(tmp_path, debate, work, review) == {"A0003": diagnostic}
+    review["arguments"][0]["translation"]["canonical_title"] = "Existing title"
+    assert english_remote_title_refusals(tmp_path, debate, work, review) == {}
+    review["arguments"][0]["translation"]["canonical_title"] = "Corrected title"
+    review["arguments"][1]["translation"]["canonical_title"] = "Existing_title"
+    assert english_remote_title_refusals(tmp_path, debate, work, review) == {}
+    review["arguments"][1]["translation"]["canonical_title"] = "Other title"
+    path.unlink()
+    fr_row.pop("equivalent_english_title")
+    observations["Existing title"] = (True, 21, "{{Argument|summary=Different text}}")
+    final._record_equivalent_alternate_titles(root, fr_plan, en_plan, adapter)
+    assert "equivalent_english_title" not in fr_row
+
     # Recover the identity of an already published argument even without a
     # refusal log. A different draft title must not cause another creation.
     published = {"debate_id": debate, "language": "en", "pages": [

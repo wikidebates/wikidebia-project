@@ -604,6 +604,77 @@ def _read_preflight_pages(adapter: Any, titles: list[str]) -> dict[str, tuple[bo
     return pages
 
 
+def _title_identity_key(title):
+    return " ".join(title.replace("_", " ").split()).casefold()
+
+
+def _record_equivalent_alternate_titles(root, french_plan, english_plan, adapter):
+    """Resolve the ordinary FR-link conflict using exact EN content, not title similarity.
+
+    Keep the existing blocked operation (no write is approved); only supply
+    an actionable title correction in that plan. A corrected draft will use
+    the normal canonical renderer and the ordinary exact-reuse writer.
+    """
+    conflicts = [row for row in french_plan["operations"].get("blocked", [])
+                 if row.get("page_type") == "argument" and row.get("language") == "fr"
+                 and isinstance(row.get("observed_english_title"), str)]
+    if not conflicts:
+        return
+    actions = {row["page_id"]: row for row in english_plan["actions"]
+               if row.get("language") == "en" and row.get("page_type") == "argument"
+               and row.get("operation") == "create" and row.get("desired_sha256")}
+    blocked = {row.get("page_id") for row in english_plan.get("blockers", [])}
+    registry = load_json(root / "data/registre_debat.json", "registre du lot")
+    owners = {}
+    for node in registry["graph"]["nodes"]:
+        title = (node.get("en") or {}).get("canonical_title")
+        if node.get("status") == "active" and isinstance(title, str) and title.strip():
+            owners.setdefault(_title_identity_key(title), set()).add(node["id"])
+    debate_title = (((registry.get("debate") or {}).get("pages") or {}).get("en") or {}).get("canonical_title")
+    if isinstance(debate_title, str) and debate_title.strip():
+        owners.setdefault(_title_identity_key(debate_title), set()).add("debate")
+    candidates = []
+    claims = {}
+    for row in conflicts:
+        pid = row["page_id"]
+        target = row["observed_english_title"]
+        action = actions.get(pid) or {}
+        if (pid in blocked or action.get("title") != row.get("expected_english_title")
+                or not target.strip() or target.strip() != target
+                or any(char in target for char in "{}[]|<>\r\n#")
+                or owners.get(_title_identity_key(target), set()) - {pid}):
+            continue
+        key = _title_identity_key(target)
+        claims.setdefault(key, set()).add(pid)
+        candidates.append((row, action, target, key))
+    candidates = [entry for entry in candidates if len(claims[entry[3]]) == 1]
+    if not candidates:
+        return
+    try:
+        adapter.open_language_read_only("en")
+        try:
+            observed = _read_preflight_pages(adapter, list(dict.fromkeys(entry[2] for entry in candidates)))
+        finally:
+            adapter.close_language()
+    except (RuntimeError, ValueError, OSError, TypeError, KeyError, AttributeError) as exc:
+        # Discovery is optional. Leave the existing local conflict unchanged.
+        logging.getLogger(__name__).warning("Titre alternatif non vérifié : %s", exc)
+        return
+    changed = False
+    for row, action, target, _key in candidates:
+        exists, revision, text = observed[target]
+        if (exists is True and type(revision) is int and revision > 0
+                and isinstance(text, str) and sha_text(text) == action["desired_sha256"]):
+            row["equivalent_english_title"] = {
+                "page_id": row["page_id"], "title": action["title"], "language": "en",
+                "reason": "existing_equivalent_english_title", "correction": "canonical_title",
+                "suggested_title": target,
+            }
+            changed = True
+    if changed:
+        french_plan["plan_sha256"] = _canonical(french_plan, "plan_sha256")
+
+
 def _remote_snapshot_for_update(adapter: Any, plan: Mapping[str, Any], languages: Iterable[str]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     ops = plan.get("operations") or {}
@@ -918,6 +989,10 @@ def _load_or_build_plans(
             (state_dir / name).unlink(missing_ok=True)
     if not progressive:
         _assert_safe_english_plan(en_plan, approved_updates)
+    else:
+        _record_equivalent_alternate_titles(release_copy, fr_plan, en_plan, en_adapter)
+        if any(row.get("equivalent_english_title") for row in fr_plan["operations"].get("blocked", [])):
+            write_json(state_dir / "french-update-plan.json", fr_plan)
     write_json(state_dir / "english-publication-plan.json", en_plan)
 
     return {
@@ -1167,6 +1242,38 @@ def historical_progressive_title_refusals(project_root, debate_id, work_id, titl
     if os.environ.get("WIKIDEBIA_RETRY_REFUSED_TITLES") == "1":
         return result
     base = project_root / ".state/final-publication" / debate_id / work_id
+    # Reuse the diagnostic in the ordinary non-executed plan. It is not a
+    # publication permission and may be discarded by explicit retry.
+    alternatives = {}
+    for path in sorted((base / "progressive-plans").glob("*/french-update-plan.json")):
+        try:
+            if path.is_symlink() or (path.parent / "publication-receipt.json").is_file():
+                continue
+            plan = load_json(path, "plan français")
+            scope = plan.get("publication_scope") or {}
+            if (plan.get("debate_id") != debate_id or scope.get("work_id") != work_id
+                    or scope.get("kind") != "progressive_local_projection"
+                    or plan.get("plan_sha256") != _canonical(plan, "plan_sha256")):
+                continue
+            for row in plan["operations"].get("blocked", []):
+                item = row.get("equivalent_english_title") or {}
+                pid, target = item.get("page_id"), item.get("suggested_title")
+                if (pid not in titles or pid in published or pid != row.get("page_id")
+                        or item.get("reason") != "existing_equivalent_english_title"
+                        or item.get("correction") != "canonical_title" or item.get("language") != "en"
+                        or item.get("title") != titles[pid] or item.get("title") != row.get("expected_english_title")
+                        or not isinstance(target, str) or not target.strip()
+                        or target != row.get("observed_english_title")
+                        or any(other != pid and isinstance(title, str)
+                               and _title_identity_key(title) == _title_identity_key(target)
+                               for other, title in titles.items())):
+                    continue
+                alternatives.setdefault(pid, {})[target] = item
+        except (RuntimeError, ValueError, OSError, TypeError, KeyError, AttributeError):
+            continue
+    for pid, candidates in alternatives.items():
+        if len(candidates) == 1:
+            result.setdefault(pid, next(iter(candidates.values())))
     archives = base / "progressive-attempts"
     if not archives.is_dir():
         return result
@@ -1688,7 +1795,11 @@ def _prepare_progressive_batch_locked(project_root, debate_id, work_id, batch, t
             prepared["preparation_sha256"] = _canonical(prepared, "preparation_sha256")
             write_json(preparation_path, prepared)
             return prepared
-        deferred.extend({"page_id": pid, "reason": reason} for pid, reason in conflicts.items())
+        alternatives = {row["page_id"]: row["equivalent_english_title"]
+                        for row in plans["fr_plan"]["operations"].get("blocked", [])
+                        if row.get("equivalent_english_title")}
+        deferred.extend(alternatives.get(pid, {"page_id": pid, "reason": reason})
+                        for pid, reason in conflicts.items())
         remaining = [pid for pid in ids if pid not in conflicts]
         if debate_id not in remaining or not (set(remaining) - already):
             break
