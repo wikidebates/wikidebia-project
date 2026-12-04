@@ -17,7 +17,13 @@ un Work pour le rendre visible. Lorsqu’un `workspace.json` canonique existe, s
 pré-workspace n’est pas compté une seconde fois. Pendant une traduction en cours,
 une capsule de traduction valide et rattachée à la revue courante est plus
 précise que le statut général : elle peut ainsi pointer directement vers le
-correctif à éditer ou la commande d’application exacte.
+correctif à éditer ou la commande d’application exacte. Dès que la revue est
+finalisée ou appliquée, une ancienne capsule ne peut plus réouvrir le brouillon.
+Pour un Work orchestré, reprendre le workflow courant à partir des checkpoints
+de traduction, de rendu et de release déjà enregistrés, plutôt que d'engager
+le parcours autonome de comparaison. L'absence d'une revue de convergence
+distincte n'empêche pas l'application d'une revue anglaise finalisée : les
+constats sémantiques connus restent contrôlés lors de l'application.
 
 Une tentative de publication progressive encore ouverte dans le workflow
 du Work sélectionné est prioritaire sur la capsule de traduction. La commande

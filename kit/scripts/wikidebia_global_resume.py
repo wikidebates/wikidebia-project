@@ -56,7 +56,10 @@ def _sha256_file(path: Path) -> str:
 def _translation_resume(
     workspace: Path, summary: Mapping[str, Any],
 ) -> tuple[dict[str, Any] | None, str | None]:
-    if summary.get("phase") != "english_translation":
+    if (summary.get("phase") != "english_translation"
+            or summary.get("status") in {"en_translation_review_finalized", "en_translation_applied"}):
+        # A capsule describes an editorial draft, not the next step after
+        # the finalized or applied checkpoint has already been committed.
         return None, None
     capsule_path = workspace / "audits/translation-resume.json"
     review_path = workspace / "reviews/en/translation_review.json"

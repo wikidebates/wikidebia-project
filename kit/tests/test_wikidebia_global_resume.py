@@ -355,6 +355,23 @@ def test_matching_translation_capsule_overrides_generic_workspace_step(tmp_path:
     assert result["selected"]["active_unit_id"] == "U001"
     assert result["selected"]["edit_path"] == ".state/patch.json"
 
+    # A formerly valid capsule must not take precedence over a later
+    # committed translation checkpoint, even if its digest still matches.
+    for checkpoint in ("en_translation_review_finalized", "en_translation_applied"):
+        monkeypatch.setattr(
+            resume, "summarize_workspace",
+            lambda _root, debate_id, work_id: {
+                **_summary(debate_id, work_id, checkpoint),
+                "phase": "english_translation",
+                "next_action": "continue_editorial_workflow",
+                "next_command": "./wikidebia workflow 'Débat test ?' --debate-id debat_test",
+            },
+        )
+        result = resume.discover_resume(project)
+        assert result["selected"]["next_action"] == "continue_editorial_workflow"
+        assert "active_unit_id" not in result["selected"]
+        assert "edit_path" not in result["selected"]
+
 
 def test_corrupt_registry_and_event_do_not_block_reconstruction(tmp_path: Path, monkeypatch):
     project = tmp_path / "project"
