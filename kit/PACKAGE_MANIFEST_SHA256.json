@@ -1933,8 +1933,8 @@
     },
     {
       "path": "scripts/wikidebia_publish.py",
-      "size_bytes": 148670,
-      "sha256": "ad6a6d0983aa41f7336db9e817ff1590821059583898a012f4611f1bde69ce91"
+      "size_bytes": 150102,
+      "sha256": "bff1b5271fe3fa3808ca1fdeea36feffd15ec1ad075e51910a31977853f35500"
     },
     {
       "path": "scripts/wikidebia_published_quote_contract.py",
@@ -2713,8 +2713,8 @@
     },
     {
       "path": "tests/test_wikidebia_publish.py",
-      "size_bytes": 91734,
-      "sha256": "538113f96267288a682e53aac2f3a446649307dab1158a9dcaa4583adeb711f0"
+      "size_bytes": 92759,
+      "sha256": "c6fd0b395448741a1a37e0432e7168a99cca9e0c7b8c23449ba6564438ea4b3a"
     },
     {
       "path": "tests/test_wikidebia_published_quote_review.py",

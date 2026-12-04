@@ -1709,29 +1709,39 @@ class GenericPublisher:
             "counts": counts,
         }
 
-    def _spam_blacklist_gate(self, rows: list[dict[str, Any]]) -> None:
+    def _spam_blacklist_gate(self, rows: list[dict[str, Any]], *,
+                             defer_conflicts: bool = False) -> dict[str, str]:
         checker = getattr(self.adapter, "spam_blacklist_matches", None)
         if not callable(checker):
-            return
+            return {}
         by_url: dict[str, set[str]] = {}
         for row in rows:
             text = self._publication_text(row, self._source_path(row).read_text(encoding="utf-8"))
+            text = self._remote_content_text(str(row["language"]), text)
             for url in re.findall(r"https?://[^\s<>\[\]{}|\"']+", text):
                 by_url.setdefault(url, set()).add(str(row.get("page_id") or "?"))
         if not by_url:
-            return
+            return {}
         matches = checker(sorted(by_url))
-        if matches:
-            affected = sorted({
-                page_id for url, page_ids in by_url.items()
-                if any(match in url for match in matches)
-                for page_id in page_ids
-            })
-            raise PublicationError(
-                "URL refusée par la liste anti-spam MediaWiki avant publication : "
-                + ", ".join(sorted(matches))
-                + (" (pages : " + ", ".join(affected) + ")" if affected else "")
-            )
+        if not matches:
+            return {}
+        by_page: dict[str, set[str]] = {}
+        matched = set()
+        for url, page_ids in by_url.items():
+            refused = {match for match in matches if match in url}
+            matched.update(refused)
+            for page_id in page_ids:
+                if refused:
+                    by_page.setdefault(page_id, set()).update(refused)
+        prefix = "URL refusée par la liste anti-spam MediaWiki avant publication : "
+        if defer_conflicts and matched == set(matches):
+            return {pid: prefix + ", ".join(sorted(values))
+                    for pid, values in by_page.items()}
+        affected = sorted(by_page)
+        raise PublicationError(
+            prefix + ", ".join(sorted(matches))
+            + (" (pages : " + ", ".join(affected) + ")" if affected else "")
+        )
 
     def _publication_text(self, row: Mapping[str, Any], text: str) -> str:
         if self.operation["kind"] == "full_page" and any(
@@ -1765,7 +1775,9 @@ class GenericPublisher:
             try:
                 self.adapter.assert_identity(user)
                 self._change_tag_gate(language)
-                self._spam_blacklist_gate(rows)
+                progressive = getattr(self, "_progressive_report", None) is not None
+                if not progressive:
+                    self._spam_blacklist_gate(rows)
                 # The adapter already supports 50-page MediaWiki batches.
                 # A planning pass can safely reuse this read-only snapshot:
                 # write-time checks still re-read each page individually.
@@ -1778,10 +1790,22 @@ class GenericPublisher:
                     not isinstance(snapshots, dict) or set(snapshots) != set(titles)
                 ):
                     raise PublicationError("Réponse MediaWiki incomplète pendant la préparation du plan")
-                for row, title in zip(rows, titles):
-                    action = self._plan_row(
-                        row, remote_snapshot=snapshots[title] if snapshots is not None else None
-                    )
+                language_actions = [
+                    self._plan_row(row, remote_snapshot=snapshots[title] if snapshots is not None else None)
+                    for row, title in zip(rows, titles)
+                ]
+                if progressive:
+                    # An equivalent existing page needs no edit and no URL
+                    # recheck. Isolate definitive refusals in the same plan.
+                    write_rows = [row for row, action in zip(rows, language_actions)
+                                  if action.operation in {"create", "update"}]
+                    refused = self._spam_blacklist_gate(write_rows, defer_conflicts=True)
+                    for action in language_actions:
+                        if action.page_id in refused:
+                            action.operation = "block"
+                            action.classification = "spam_blacklist"
+                            action.note = refused[action.page_id]
+                for action in language_actions:
                     action_dict = asdict(action)
                     actions.append(action_dict)
                     if action.operation == "block":

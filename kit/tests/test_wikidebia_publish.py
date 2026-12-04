@@ -718,6 +718,24 @@ def test_plan_blocks_spam_blacklist_before_any_remote_write(tmp_path):
         raise AssertionError("URL anti-spam acceptée dans le plan")
     assert adapter.pages == {}
 
+    # The progressive planner represents a definitive URL refusal as a
+    # local blocker, while retaining independent planned writes.
+    publisher = module.GenericPublisher(config, adapter, path)
+    publisher._validate_local = lambda: {"result": "passed"}
+    publisher._progressive_report = {}
+    publisher.manifest["publication_scope"] = {"kind": "progressive_local_projection"}
+    plan = publisher.build_plan()
+    assert [(row["language"], row["operation"]) for row in plan["actions"]] == [
+        ("fr", "create"), ("en", "block")]
+    assert len(plan["blockers"]) == 1
+    assert plan["blockers"][0]["classification"] == "spam_blacklist"
+    assert "archive.is" in plan["blockers"][0]["note"]
+    # Reusing exact existing bytes is not a write subject to the filter.
+    adapter.pages[("en", "Title EN")] = (11, source.read_text(encoding="utf-8"))
+    plan = publisher.build_plan()
+    assert not plan["blockers"]
+    assert next(row for row in plan["actions"] if row["language"] == "en")["operation"] == "skip"
+
 
 def test_signed_publication_url_replacement_runs_before_spam_gate(tmp_path):
     config, path, _fr, _en = write_fixture(tmp_path, "full_page")
