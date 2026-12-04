@@ -27,7 +27,7 @@ Récupération des citations anglaises publiées en modes anticipé et intégré
 
 ## Publication bilingue progressive
 
-Les pages convergées peuvent être publiées par lots indépendants du même Work avant la clôture globale. `workflow-publish` reprend un lot autorisé ou prépare le prochain ; l'option explicite `--authorize-remaining-lots` sur la première confirmation couvre les créations EN et les liens FR successifs, après achèvement du lot d'origine. Une mise à niveau compatible ne révoque pas les plans inchangés. Voir [le guide de publication](GUIDE_PUBLICATION.md). La confirmation finale reste distincte.
+Les pages convergées peuvent être publiées par lots indépendants du même Work avant la clôture globale. `workflow-publish` reprend un lot autorisé ou prépare le prochain ; l'option explicite `--authorize-remaining-lots` sur la première confirmation couvre les créations EN et les liens FR successifs, après achèvement du lot d'origine. Une mise à niveau compatible ne révoque pas les plans inchangés. Voir [le guide de publication](GUIDE_PUBLICATION.md). Les compléments documentaires et les corrections exactes des cibles de liens sur les pages créées par le même Work peuvent réutiliser ce consentement ; une clôture sans nouvelle écriture également. Les autres modifications conservent leur confirmation propre.
 
 ## Publication finale préparée, sans écriture automatique
 
