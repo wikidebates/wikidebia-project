@@ -3345,8 +3345,21 @@ def start_workflow(
             _save_workflow(project_root, state)
         state = _resume_after_access_preflight(project_root, state)
         resumed = _progressive_workflow_request(project_root, state, resume_only=True)
+        completed_progressive = {}
         if resumed is not None:
-            return resumed
+            run = resumed.get("progressive_publication_run") or {}
+            if (state.get("pending_review")
+                    or state.get("phase") not in {QUOTE_DOCUMENTARY_PHASE, "en_translation_finalize"}
+                    or resumed["progressive_publication"].get("status") not in {
+                        "progressive_published", "progressive_publication_already_published"}
+                    or run.get("stop_status") not in {
+                        None, "no_progressive_publication_prepared", "no_more_work", "no_progress"}):
+                return resumed
+            # The completed writes are already durable. Continue the ordinary
+            # editorial resume instead of making the agent call us again.
+            # Do not persist the transient publication summary in the workflow.
+            completed_progressive = {key: resumed[key] for key in
+                ("progressive_publication", "progressive_publication_run") if key in resumed}
         if _local_review_resume(project_root, state):
             # Return an existing review without any remote access or advance.
             return state
@@ -3370,7 +3383,8 @@ def start_workflow(
             state["updated_at"] = now_iso()
             _save_workflow(project_root, state)
         try:
-            return _mechanical_advance(project_root, state)
+            advanced = _mechanical_advance(project_root, state)
+            return {**advanced, **completed_progressive} if completed_progressive else advanced
         except FrenchCheckpointError as exc:
             current = _load_workflow(project_root, selected_id)
             current["status"] = "blocked_remote_publication"
