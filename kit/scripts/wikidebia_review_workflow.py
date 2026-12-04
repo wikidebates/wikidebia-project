@@ -2875,6 +2875,18 @@ def _mechanical_advance(
             return state
         if phase == "apply_render_release":
             workspace, meta = _current_workspace_meta(project_root, state)
+            if meta.get("status") in {"bilingual_rendered", "release_ready"}:
+                # The workspace can be ahead of the workflow after an
+                # interruption. The existing release entry point checks the
+                # workspace seal, rendered tree and report, and reuses an
+                # already packaged archive. Never reapply a completed review.
+                render_sha = str((meta.get("rendered_copy") or {}).get("tree_sha256") or "")
+                release = release_workspace(project_root, debate_id, str(state["work_id"]), render_sha)
+                state.pop("quote_index_blocker", None)
+                state.update(phase="release_ready", status="release_ready",
+                             release=release, updated_at=now_iso())
+                _save_workflow(project_root, state)
+                continue
             review = load_json(workspace / "reviews/en/translation_review.json", "revue anglaise")
             # Compatibility guard for already-finalized reviews produced by an
             # older kit that allowed typographic apostrophes in English titles.
