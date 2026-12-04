@@ -868,3 +868,8 @@ Toutes les exigences 1.1.6 restent actives sauf contradiction explicite ci-dessu
 - Autorise les lots de pages indépendamment convergées et contrôlées avant la clôture globale ; les autres pages restent en revue.
 - Réutilise le consentement explicite aux lots successifs du même Work, sans l'étendre aux mises à jour anglaises ni à la clôture finale.
 - Conserve les plans autorisés après une actualisation compatible de l'implémentation et réutilise les publications attestées à la clôture.
+
+## 1.2.96 — 4 décembre 2026 — reprises progressives et corrections ciblées
+
+- Réutilisation du consentement ordinaire pour les compléments documentaires et les corrections exactes de cibles sur les pages créées par le même Work. Réemploi des observations et validations acquises ; les conflits locaux n'interrompent pas les opérations indépendantes.
+- Conservation de la révision consolidée 1.2.95 à l'identique ; la nouvelle révision reprend la source active autoritative (qui différait déjà du snapshot sur un paragraphe de rappel des titres affichés). Validateur 0.4.114, kit 2.16.56.

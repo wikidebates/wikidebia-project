@@ -2709,3 +2709,38 @@ def test_documentary_only_correction_preserves_every_argument(tmp_path):
     wf._merge_page_correction(tmp_path, prepared)
     assert common.load_json(tmp_path / wf.EN_REVIEW_PATH) == draft
     assert not path.exists()
+
+
+def test_documentary_registry_configuration_failure_keeps_work_resumable(tmp_path, monkeypatch):
+    import wikidebia_quote_bridge as bridge
+    import wikidebia_quote_auto as auto
+    mechanical_advance = wf._mechanical_advance
+    project, base, pending, draft, src, french, candidate, lock = _deferred_documentary_fixture(
+        tmp_path, monkeypatch, known_only=True)
+    state = wf.import_review(project, "debat_test", _return_deferred_documentary(tmp_path, project, pending))
+    before = (base / wf.EN_REVIEW_PATH).read_bytes()
+    receipt = state["quote_documentary_deferred"]
+    monkeypatch.setattr(wf, "_mechanical_advance", mechanical_advance)
+    monkeypatch.setattr(wf, "_current_workspace_meta", lambda *a: (base, {"status": "en_translation_review_ready"}))
+    monkeypatch.setattr(wf, "_schedule_deferred_documentary_semantic", lambda *a: False)
+    monkeypatch.setattr(bridge, "_snapshot_inputs", lambda *a: (base, lock, (base, {}, {}, {"arguments": [french]}, {})))
+    monkeypatch.setattr(bridge, "locked_items", lambda *a: ([src], {src["id"]: "A0001"}))
+    def unavailable(*a, **k):
+        raise bridge.QuoteBridgeError("incomplete_private_quote_relay_configuration")
+    monkeypatch.setattr(auto, "_configured_registry", unavailable)
+    result = wf._mechanical_advance(project, state)
+    assert result["quote_documentary_registry_warning"] == "incomplete_private_quote_relay_configuration"
+    assert result["quote_documentary_deferred"] == receipt
+    assert (base / wf.EN_REVIEW_PATH).read_bytes() == before
+    assert wf._load_workflow(project, "debat_test") == result
+    assert wf._mechanical_advance(project, result) == result
+    monkeypatch.setattr(auto, "_configured_registry", lambda *a, **k: (base, base, "prepared", None, "local"))
+    monkeypatch.setattr(auto, "prepare_configured", lambda *a, **k: {"candidate_hashes": {}})
+    resumed = wf._mechanical_advance(project, result)
+    assert "quote_documentary_registry_warning" not in resumed
+    assert resumed["quote_documentary_deferred"] == receipt
+    def integrity_error(*a, **k):
+        raise bridge.QuoteBridgeError("portable_registry_integrity_error")
+    monkeypatch.setattr(auto, "_configured_registry", integrity_error)
+    with pytest.raises(bridge.QuoteBridgeError, match="integrity_error"):
+        wf._mechanical_advance(project, resumed)

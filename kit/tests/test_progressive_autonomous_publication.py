@@ -139,3 +139,289 @@ def test_first_opt_in_survives_archived_english_conflict(monkeypatch, tmp_path):
     final.write_json(archive / "publication-preparation.json", prepared)
     with pytest.raises(final.FinalPublicationError):
         final._progressive_work_grant(tmp_path, debate, work, reference=expected)
+
+
+def test_exact_existing_english_argument_is_reusable_without_creation_provenance(tmp_path):
+    from types import SimpleNamespace
+    from wikidebia_publish import GenericPublisher
+
+    text = "{{Argument|summary=Independent argument}}"
+    path = tmp_path / "argument.wiki"
+    path.write_text(text, encoding="utf-8")
+    row = {"language": "en", "page_type": "argument", "page_id": "A1",
+           "canonical_title": "An independent argument"}
+    publisher = SimpleNamespace(
+        root=tmp_path, operation={"id": "test", "kind": "full_page"},
+        _progressive_report={},
+        _source_path=lambda row: path,
+        _publication_text=lambda row, text: text,
+        _parameter=lambda language: None,
+        _remote_title=lambda row: row["canonical_title"],
+        _summary_for_page=lambda *args: "Translation",
+        _tags_for_page=lambda *args: ["chatgpt"],
+        _is_new_english_translation_page=lambda row: True,
+        _remote_content_text=lambda language, text: text,
+        _verified_existing_translation_creation=lambda **kwargs: False,
+    )
+    action = GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text))
+    assert action.operation == "skip"
+    assert action.classification == "equivalent_existing"
+    assert action.desired_sha256 == action.remote_sha256
+    other = GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text + " changed"))
+    assert other.operation == "block"
+    publisher._progressive_report = None
+    ordinary = GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text))
+    assert ordinary.operation == "block"
+    publisher.operation["id"] = "workflow_final_publish_en"
+    closure = GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text))
+    assert closure.operation == "skip"
+    assert closure.desired_sha256 == closure.remote_sha256
+
+
+def test_drain_does_not_repeat_conflicts_or_lose_their_diagnostics(monkeypatch, tmp_path):
+    outcomes = iter([
+        {"status": "progressive_published", "receipt_sha256": "a",
+         "page_ids": ["demo", "A0001"], "deferred_pages": [{"page_id": "A0003", "reason": "collision"}]},
+        {"status": "progressive_published", "receipt_sha256": "b",
+         "page_ids": ["demo", "A0002"], "deferred_pages": [{"page_id": "A0004", "reason": "revision"}]},
+        {"status": "no_progressive_publication_prepared", "page_ids": []},
+        {"status": "no_progressive_publication_prepared", "page_ids": []},
+    ])
+    calls = []
+
+    def once(root, state, *args, **kwargs):
+        calls.append(set(kwargs.get("_excluded_page_ids", ())))
+        return {**state, "progressive_publication": next(outcomes)}
+
+    monkeypatch.setattr(workflow, "_progressive_workflow_once", once)
+    monkeypatch.setattr(final, "_progressive_work_grant", lambda *a: {"existing": True})
+    result = workflow._progressive_workflow_request(tmp_path, STATE)
+    assert calls == [set(), {"A0003"}, {"A0003", "A0004"}]
+    assert result["progressive_publication_run"]["deferred_pages"] == [
+        {"page_id": "A0003", "reason": "collision"}, {"page_id": "A0004", "reason": "revision"}]
+    workflow._progressive_workflow_request(tmp_path, STATE)
+    assert calls[-1] == set()
+
+
+def test_same_work_quote_completion_needs_no_third_plan():
+    decision = {"decision": "same_work_deferred_quote_completion",
+                "title": "Argument", "observed_revision_id": 7,
+                "observed_sha256": "a" * 64, "proposed_sha256": "b" * 64,
+                "added_citation_ids": ["A0001-C001"],
+                "previous_lot_receipt_sha256": "c" * 64}
+    action = {"operation": "update", "language": "en", "page_type": "argument",
+              "page_id": "A0001", "title": "Argument", "remote_revision_id": 7,
+              "remote_sha256": "a" * 64, "desired_sha256": "b" * 64}
+    fr = {"language": "fr", "page_id": "A0001"}
+    plans = {"en_plan": {"actions": [action], "blockers": []},
+             "fr_plan": {"operations": {"skip": [fr]}}}
+    approved = {"A0001": decision}
+    assert not final._needs_progressive_comparison(approved)
+    assert final._progressive_plan_conflicts(plans, ["A0001"], approved) == {}
+    action["remote_revision_id"] = 8
+    assert "A0001" in final._progressive_plan_conflicts(plans, ["A0001"], approved)
+    action.update(operation="create", remote_revision_id=None, remote_sha256=None)
+    assert "A0001" in final._progressive_plan_conflicts(plans, ["A0001"], approved)
+    assert final._needs_progressive_comparison({"A0001": {"decision": "explicit_user_request"}})
+
+
+def test_saved_two_plan_quote_completion_reopens(tmp_path):
+    import pytest
+    decision = {"decision": "same_work_deferred_quote_completion",
+                "title": "Argument", "observed_revision_id": 7,
+                "observed_sha256": "a" * 64, "proposed_sha256": "b" * 64,
+                "added_citation_ids": ["A0001-C001"],
+                "previous_lot_receipt_sha256": "c" * 64}
+    action = {"operation": "update", "language": "en", "page_type": "argument",
+              "page_id": "A0001", "title": "Argument", "remote_revision_id": 7,
+              "remote_sha256": "a" * 64, "desired_sha256": "b" * 64}
+    fr = {"language": "fr", "page_id": "A0001"}
+    config = {"operation": {"approved_existing_updates": {"A0001": decision}}}
+    for name, value in (
+        ("english-publication-config", config),
+        ("english-publication-plan", {"actions": [action], "blockers": []}),
+        ("french-update-config", {}),
+        ("french-update-plan", {"operations": {"skip": [fr]}}),
+    ):
+        final.write_json(tmp_path / (name + ".json"), value)
+    plans = final._load_saved_plans(tmp_path, tmp_path, require_safety=False)
+    assert final._progressive_plan_conflicts(plans, ["A0001"], {"A0001": decision}) == {}
+    decision["decision"] = "explicit_user_request"
+    final.write_json(tmp_path / "english-publication-config.json", config)
+    with pytest.raises(final.FinalPublicationError, match="plan de comparaison"):
+        final._load_saved_plans(tmp_path, tmp_path, require_safety=False)
+
+
+def test_fresh_progressive_preflight_reuses_plan_observations(monkeypatch, tmp_path):
+    import pytest
+    from types import SimpleNamespace
+    scope = {"kind": "progressive_local_projection"}
+    digest = "a" * 64
+    action = {"language": "en", "operation": "create", "page_id": "A0001",
+              "title": "English argument", "remote_revision_id": None, "remote_sha256": None}
+    update = {"language": "fr", "page_id": "A0001", "title": "Argument français",
+              "observed_revision_id": 9, "expected_revision_id": 9,
+              "remote_sha256": digest, "old_sha256": digest, "new_sha256": "b" * 64}
+    plans = {"en_config": {}, "fr_config": {},
+             "en_plan": {"publication_scope": scope, "actions": [action]},
+             "fr_plan": {"publication_scope": scope, "operations": {"update": [update]}}}
+    events = []
+    adapter = SimpleNamespace(
+        open_language=lambda lang, user: events.append(lang),
+        close_language=lambda: None,
+        assert_identity=lambda user: None,
+        available_change_tags=lambda: {"chatgpt", "translated-fr"},
+        user_rights=lambda: {"edit", "createpage"},
+        read_pages=lambda titles: pytest.fail("Redundant remote page reads"),
+    )
+    monkeypatch.setattr(final, "build_adapter", lambda *args: adapter)
+    observed = final._observe_preflight(tmp_path, plans, reuse_plan_observations=True)
+    assert events == ["en", "fr"]
+    assert [(row["language"], row["exists"], row["revision_id"], row["remote_sha256"])
+            for row in observed["remote_snapshots"]] == [
+                ("en", False, None, None), ("fr", True, 9, digest)]
+    update["expected_revision_id"] = 8
+    with pytest.raises(final.FinalPublicationError, match="divergente"):
+        final._observe_preflight(tmp_path, plans, reuse_plan_observations=True)
+    update["expected_revision_id"] = 9
+    adapter.user_rights = lambda: {"edit"}
+    with pytest.raises(final.FinalPublicationError, match="Droits anglais absents"):
+        final._observe_preflight(tmp_path, plans, reuse_plan_observations=True)
+
+
+def test_same_work_relation_repair_preserves_every_other_byte(tmp_path, monkeypatch):
+    import wikidebia_workflow_baseline as baseline
+    from wikidebia_update import sha_text
+
+    old, new = tmp_path / "previous", tmp_path / "next"
+    before = "{{Debate\n|introduction=Keep old child in this text.\n|pro-arguments={{Pro argument|page=Old child|displayed-title=Context}}\n}}\n"
+    after = before.replace("page=Old child", "page=New child")
+    row = {"language": "en", "page_id": "demo", "page_type": "debate",
+           "canonical_title": "Debate", "file_path": "debate.wiki"}
+    for directory, title, text in ((old, "Old child", before), (new, "New child", after)):
+        directory.mkdir()
+        (directory / "debate.wiki").write_text(text, encoding="utf-8")
+        final.write_json(directory / "manifest.json", {"pages": [row]})
+        final.write_json(directory / "data/registre_debat.json", {"graph": {"nodes": [
+            {"id": "A0001", "status": "active", "en": {"canonical_title": title}}]}})
+    published = [{**row, "revision_id": 7, "status": "published", "content_sha256": sha_text(before)}]
+    monkeypatch.setattr(baseline, "_load_signed_published_state", lambda *a: (None, {"pages": published}))
+    plans = {"en_plan": {"actions": [{**row, "operation": "create"}]},
+             "en_config": {"operation": {}}}
+    history = [(old, tmp_path, plans, {"completed_at": "2026-12-04", "receipt_sha256": "a" * 64})]
+    approvals = final._same_work_quote_updates(tmp_path, "demo", "work", new, history)
+    assert approvals["demo"]["decision"] == "same_work_relation_retarget"
+    assert approvals["demo"]["relation_retargets"] == {"Old child": "New child"}
+    action = {**row, "title": "Debate", "operation": "update", "remote_revision_id": 7,
+              "remote_sha256": sha_text(before), "desired_sha256": sha_text(after)}
+    proposed = {"en_plan": {"actions": [action], "blockers": []},
+                "en_config": {"operation": {"approved_existing_updates": approvals}},
+                "fr_plan": {"operations": {"skip": [{"language": "fr", "page_id": "demo"}]}}}
+    assert not final._needs_progressive_comparison(approvals)
+    assert final._progressive_plan_conflicts(proposed, ["demo"], approvals) == {}
+    assert final._covered_by_progressive_work_grant(proposed)
+    (new / "debate.wiki").write_text(after.replace("Keep old child", "Rewrite introduction"), encoding="utf-8")
+    assert final._same_work_quote_updates(tmp_path, "demo", "work", new, history) == {}
+    (new / "debate.wiki").write_text(after, encoding="utf-8")
+    published.append({"page_id": "A0001", "canonical_title": "Old child"})
+    assert final._same_work_quote_updates(tmp_path, "demo", "work", new, history) == {}
+    published.pop()
+    # English write attested, but a different page's French link failed:
+    # recovering the narrowed lot must not redo the link repair.
+    published[0].update(revision_id=8, content_sha256=sha_text(after))
+    recovered = final._same_work_quote_updates(tmp_path, "demo", "work", new, history)
+    assert recovered["demo"]["decision"] == "same_work_relation_reuse"
+    assert recovered["demo"]["observed_revision_id"] == 8
+    assert recovered["demo"]["observed_sha256"] == recovered["demo"]["proposed_sha256"]
+    plans["en_plan"]["actions"][0]["operation"] = "skip"
+    assert final._same_work_quote_updates(tmp_path, "demo", "work", new, history) == {}
+
+
+def test_exact_repaired_debate_reuses_existing_write_before_attestation(tmp_path):
+    from types import SimpleNamespace
+    from wikidebia_publish import GenericPublisher, sha_text
+    text = "{{Debate|pro-arguments={{Pro argument|page=New child|displayed-title=Context}}}}"
+    path = tmp_path / "debate.wiki"
+    path.write_text(text, encoding="utf-8")
+    row = {"language": "en", "page_type": "debate", "page_id": "demo", "canonical_title": "Debate"}
+    approval = {"decision": "same_work_relation_retarget", "page_id": "demo",
+                "title": "Debate", "proposed_sha256": sha_text(text),
+                "previous_lot_receipt_sha256": "a" * 64}
+    publisher = SimpleNamespace(
+        root=tmp_path, operation={"id": "workflow_final_publish_en", "kind": "full_page",
+                                 "approved_existing_updates": {"demo": approval}},
+        _progressive_report={},
+        _source_path=lambda row: path,
+        _publication_text=lambda row, text: text,
+        _parameter=lambda language: None,
+        _remote_title=lambda row: row["canonical_title"],
+        _summary_for_page=lambda *args: "Correction",
+        _tags_for_page=lambda *args: ["chatgpt"],
+        _is_new_english_translation_page=lambda row: True,
+        _remote_content_text=lambda language, text: text,
+        _verified_existing_translation_creation=lambda **kwargs: False,
+    )
+    reused = GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text))
+    assert reused.operation == "skip"
+    assert reused.remote_sha256 == reused.desired_sha256
+    assert GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text + "x")).operation == "block"
+    publisher.operation["approved_existing_updates"] = {}
+    assert GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text)).operation == "block"
+
+
+def test_recovered_exact_relation_pair_is_reusable_at_next_resume(tmp_path):
+    fr = {"language": "fr", "page_id": "demo", "page_type": "debate",
+          "canonical_title": "Débat", "sha256": "a" * 64}
+    before = {"language": "en", "page_id": "demo", "page_type": "debate",
+              "canonical_title": "Debate", "sha256": "b" * 64}
+    after = {**before, "sha256": "c" * 64}
+    old_plans = {"_manifest": {"pages": [fr, before]}, "en_config": {"operation": {}}}
+    new_plans = {"_manifest": {"pages": [fr, after]},
+                 "en_config": {"operation": {"approved_existing_updates": {
+                     "demo": {"decision": "same_work_relation_reuse"}}}}}
+    history = [(tmp_path, tmp_path, old_plans, {"completed_at": "2026-12-03"}),
+               (tmp_path, tmp_path, new_plans, {"completed_at": "2026-12-04"})]
+    assert final._completed_progressive_pairs(tmp_path, "demo", "work", history) == {
+        "demo": {"fr": fr, "en": after}}
+    new_plans["en_config"]["operation"]["approved_existing_updates"] = {}
+    assert final._completed_progressive_pairs(tmp_path, "demo", "work", history) == {}
+
+
+def test_mixed_ordinary_update_lot_is_narrowed_after_local_conflict(tmp_path, monkeypatch):
+    from wikidebia_publish import PartialPublicationError
+    import wikidebia_workflow_baseline as baseline_module
+    import wikidebia_render as render
+
+    debate, work = STATE["debate_id"], STATE["work_id"]
+    state_dir = tmp_path / ".state/final-publication" / debate / work / "progressive-plans" / ("a" * 64)
+    state_dir.mkdir(parents=True)
+    (state_dir / "authorization.json").write_text("{}", encoding="utf-8")
+    prepared = {"page_ids": [debate, "A0001", "A0002"], "deferred_pages": []}
+    batch = {"pages": list(prepared["page_ids"])}
+    actions = [{"page_id": debate, "page_type": "debate", "operation": "update"},
+               {"page_id": "A0001", "page_type": "argument", "operation": "create"},
+               {"page_id": "A0002", "page_type": "argument", "operation": "create"}]
+    plans = {"en_plan": {"plan_sha256": "b" * 64, "actions": actions},
+             "en_config": {"operation": {"approved_existing_updates": {
+                 debate: {"decision": "same_work_relation_retarget"}}}}}
+    consent = {"authorize_remaining_progressive_lots": True,
+               "authorization_sha256": "c" * 64}
+    monkeypatch.setattr(baseline_module, "_load_signed_published_state", lambda *a: None)
+    monkeypatch.setattr(render, "restrict_progressive_publication_batch",
+                        lambda root, value, ids: {"pages": ids})
+    monkeypatch.setattr(final, "_completed_progressive_transactions", lambda *a, **k: [])
+    calls = []
+    def narrowed(root, debate_id, work_id, value, transactions, deferred):
+        calls.append((value, deferred))
+        return {"status": "no_progressive_publication_prepared"}
+    monkeypatch.setattr(final, "_prepare_progressive_batch_locked", narrowed)
+    error = PartialPublicationError("Conflict", deferred_page_ids=["A0001"])
+    result = final._recover_progressive_conflicts(
+        tmp_path, debate, work, state_dir, prepared, {"progressive_batch": batch},
+        plans, consent, error, language="en")
+    assert result["status"] == "no_progressive_publication_prepared"
+    assert calls == [({"pages": [debate, "A0002"]},
+                      [{"page_id": "A0001", "reason": "english_revision_conflict_during_write"}])]
+    assert not state_dir.exists()
+    assert (state_dir.parent.parent / "progressive-attempts" / state_dir.name /
+            consent["authorization_sha256"] / "authorization.json").exists()

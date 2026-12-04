@@ -211,6 +211,144 @@ RELATION_PARAMETER_LAYOUT = {
 }
 
 
+def _link_edit_mask(text: str) -> str:
+    """Hide comments and opaque tags without changing any character offsets."""
+    pattern = re.compile(
+        r"<!--.*?-->|<(nowiki|pre|source|syntaxhighlight|math|ref|gallery|code)\b"
+        r"[^>]*?(?:/\s*>|>.*?</\1\s*>)",
+        re.IGNORECASE | re.DOTALL,
+    )
+    masked = pattern.sub(lambda match: " " * len(match.group()), text)
+    if re.search(r"<!--|</?(?:nowiki|pre|source|syntaxhighlight|math|ref|gallery|code)\b",
+                 masked, re.IGNORECASE):
+        raise UpdateError("Balisage non fermé ou ambigu dans une correction de lien")
+    return masked
+
+
+def _direct_link_templates(masked: str):
+    """Use the graph parser's spans, retaining only outermost calls."""
+    from wikidebia_graph_extract import _template_spans
+    end = 0
+    for start, stop in _template_spans(masked):
+        if start < end:
+            continue
+        end = stop
+        yield start, stop
+
+
+def _link_parameter_ranges(masked: str, name: str):
+    """Locate named parameters in the original byte-preserving projection."""
+    if not masked.startswith("{{") or not masked.endswith("}}"):
+        raise UpdateError("Modèle de lien illisible")
+    segments = _split_top_level(masked[2:-2], "|")
+    offset = 2 + len(segments[0]) + 1
+    matches = []
+    for segment in segments[1:]:
+        pair = _split_top_level(segment, "=", maxsplit=1)
+        if len(pair) == 2 and normalize_key(pair[0].strip()) == normalize_key(name):
+            matches.append((offset + len(pair[0]) + 1, offset + len(segment)))
+        offset += len(segment) + 1
+    return matches
+
+
+def _unique_link_parameter(masked: str, name: str):
+    matches = _link_parameter_ranges(masked, name)
+    if len(matches) != 1:
+        raise UpdateError(f"Paramètre {name} absent ou ambigu dans une correction de lien")
+    return matches[0]
+
+
+def _link_target_edit(text, masked, start, stop, replacements):
+    a, b = _unique_link_parameter(masked[start:stop], "page")
+    a, b = start + a, start + b
+    value = masked[a:b]
+    old = value.strip()
+    if old not in replacements:
+        return None
+    first, last = a + len(value) - len(value.lstrip()), a + len(value.rstrip())
+    if text[first:last] != old:
+        raise UpdateError("Balisage interne ambigu dans la cible de lien")
+    new = replacements[old]
+    if (not isinstance(new, str) or not new.strip() or new != new.strip()
+            or any(char in new for char in "{}[]|<>\r\n#")):
+        raise UpdateError("Cible de lien non admissible")
+    if old == new:
+        return None
+    return first, last, new
+
+
+def retarget_argument_links(text: str, language: str, page_type: str,
+                            replacements: dict[str, str]) -> str:
+    """Change only direct relation page= values for established title identities.
+
+    The caller supplies already resolved old/new canonical titles. This is not
+    a semantic equivalence test or publication authorization. No reconstruction
+    of the wiki page (or even of the enclosing relation template) is performed.
+    """
+    if not replacements:
+        return text
+    masked = _link_edit_mask(text)
+    model = "debat" if (language, page_type) == ("fr", "debate") else page_type
+    main = [(a, b) for a, b in _direct_link_templates(masked)
+            if normalize_key(masked[a+2:b-2].split("|", 1)[0].strip()) == model]
+    if len(main) != 1:
+        raise UpdateError("Modèle principal absent ou ambigu pour la correction des liens")
+    start, stop = main[0]
+    edits = []
+    for parameter, template, _displayed in RELATION_PARAMETER_LAYOUT[(language, page_type)]:
+        fields = _link_parameter_ranges(masked[start:stop], parameter)
+        if len(fields) > 1:
+            raise UpdateError(f"Paramètre relationnel ambigu : {parameter}")
+        if not fields:
+            continue
+        a, b = (start + value for value in fields[0])
+        value = masked[a:b]
+        end = 0
+        for first, last in _direct_link_templates(value):
+            if value[end:first].strip():
+                raise UpdateError(f"Contenu relationnel non canonique : {parameter}")
+            name = value[first+2:last-2].split("|", 1)[0]
+            if normalize_key(name.strip()) != normalize_key(template):
+                raise UpdateError(f"Modèle relationnel inattendu : {parameter}")
+            edit = _link_target_edit(text, masked, a+first, a+last, replacements)
+            if edit is not None:
+                edits.append(edit)
+            end = last
+        if value[end:].strip():
+            raise UpdateError(f"Contenu relationnel non canonique : {parameter}")
+    for a, b, target in sorted(edits, reverse=True):
+        text = text[:a] + target + text[b:]
+    return text
+
+
+def _retarget_french_interlanguage(text: str, page_type: str, old: str, new: str) -> str:
+    masked = _link_edit_mask(text)
+    model = "debat" if page_type == "debate" else "argument"
+    main = [(a, b) for a, b in _direct_link_templates(masked)
+            if normalize_key(masked[a+2:b-2].split("|", 1)[0].strip()) == model]
+    if len(main) != 1:
+        raise UpdateError("Modèle principal absent ou ambigu pour le lien interlangue")
+    start, stop = main[0]
+    a, b = (start + value for value in _unique_link_parameter(masked[start:stop], "interlangue"))
+    value = masked[a:b]
+    links = list(_direct_link_templates(value))
+    if len(links) != 1:
+        raise UpdateError("Lien interlangue absent ou ambigu")
+    first, last = links[0]
+    if value[:first].strip() or value[last:].strip():
+        raise UpdateError("Contenu interlangue inattendu")
+    raw = value[first:last]
+    link = parse_template(raw)
+    if link is None or normalize_key(link.name) != "lien interlangue" or link.get("langue") != "en":
+        raise UpdateError("Lien interlangue anglais introuvable")
+    _unique_link_parameter(raw, "langue")
+    edit = _link_target_edit(text, masked, a+first, a+last, {old: new})
+    if edit is None:
+        raise UpdateError("Cible interlangue précédente non retrouvée")
+    first, last, target = edit
+    return text[:first] + target + text[last:]
+
+
 def _relation_displayed_titles(
     text: str, language: str, page_type: str, *, reject_empty: bool = True,
 ) -> dict[str, list[tuple[bool, str]]]:
@@ -1047,10 +1185,9 @@ def add_french_interlanguage_to_remote(
             if current_title != expected_english_title:
                 if not previous_english_title or current_title != previous_english_title:
                     raise UpdateError("Paramètre interlangue distant divergent de la cible anglaise attendue")
-                new_raw = replace_parameter(
-                    call.raw, "interlangue", french_interlanguage_value(expected_english_title),
-                )
-                return remote_text.replace(call.raw, new_raw, 1), "template_retargeted"
+                return _retarget_french_interlanguage(
+                    remote_text, page_type, current_title, expected_english_title,
+                ), "template_retargeted"
             return remote_text, "template_existing"
 
         addition = f"|interlangue={french_interlanguage_value(expected_english_title)}\n"

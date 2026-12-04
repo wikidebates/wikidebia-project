@@ -1944,7 +1944,8 @@ def test_final_english_uncertain_or_global_failure_still_stops_writes(tmp_path, 
 
 
 @pytest.mark.parametrize("code", ["editconflict", "articleexists", "protectedpage",
-                                  "badtoken", "assertuserfailed"])
+                                  "invalidtitle", "titleblacklist-forbidden", "titleblacklist-forbidden-edit",
+                                  "badtoken", "assertuserfailed", "abusefilter-disallowed"])
 def test_mediawiki_adapter_classifies_only_definite_page_refusals(tmp_path, code):
     adapter = module.PywikibotAdapter("wikidebates", {"en": "en"}, tmp_path)
     class Refused(RuntimeError):
@@ -1958,8 +1959,32 @@ def test_mediawiki_adapter_classifies_only_definite_page_refusals(tmp_path, code
     adapter.site = SimpleNamespace(tokens={"csrf": "test"},
                                    simple_request=lambda **kwargs: SimpleNamespace(submit=submit))
     adapter.assert_identity = lambda expected: None
-    expected = (module.PageRevisionConflict if code in {"editconflict", "articleexists", "protectedpage"}
-                else Refused)
-    with pytest.raises(expected):
+    expected = (module.PageRevisionConflict if code in {
+        "editconflict", "articleexists", "protectedpage", "invalidtitle",
+        "titleblacklist-forbidden", "titleblacklist-forbidden-edit",
+    } else Refused)
+    with pytest.raises(expected) as caught:
         adapter.write_page(title="Title", text="text", summary="summary", tags=["chatgpt"],
                            expected_user="ChatGPT", create_only=True, base_revision_id=None)
+    if expected is module.PageRevisionConflict:
+        assert caught.value.api_code == code
+
+
+def test_definitive_title_refusal_preserves_reason_and_other_english_writes(tmp_path):
+    publisher, adapter, plan = _final_english_publication_fixture(tmp_path)
+    original_write = adapter.write_page
+
+    def write(**kwargs):
+        if kwargs["title"] == "Title EN":
+            raise module.PageRevisionConflict(
+                "Title refused", api_code="titleblacklist-forbidden")
+        return original_write(**kwargs)
+
+    adapter.write_page = write
+    with pytest.raises(module.PartialPublicationError) as caught:
+        publisher.publish(plan=plan, confirmation=plan["plan_sha256"])
+    assert caught.value.deferred_page_ids == ("A1",)
+    assert caught.value.deferred_reasons == {"A1": "mediawiki_titleblacklist-forbidden"}
+    assert ("en", "Title EN") not in adapter.pages
+    assert ("en", "Argument EN 2") in adapter.pages
+    assert ("en", "Argument EN 3") in adapter.pages

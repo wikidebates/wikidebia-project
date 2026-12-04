@@ -66,13 +66,18 @@ class CollisionError(PublicationError):
 class PageRevisionConflict(RevisionConflict):
     """Definitive, page-local refusal before a write; other pages are unaffected."""
 
+    def __init__(self, message, *, api_code=None):
+        super().__init__(message)
+        self.api_code = api_code
+
 
 class PartialPublicationError(RevisionConflict):
     """Some authorized pages remain pending; no complete state may be attested."""
 
-    def __init__(self, message, *, deferred_page_ids=()):
+    def __init__(self, message, *, deferred_page_ids=(), deferred_reasons=None):
         super().__init__(message)
         self.deferred_page_ids = tuple(deferred_page_ids)
+        self.deferred_reasons = dict(deferred_reasons or {})
 
 
 def normalize_wikicode(text: str) -> str:
@@ -816,8 +821,9 @@ class PywikibotAdapter:
             # as local conflicts.
             code = getattr(exc, "code", None)
             if code in {"editconflict", "articleexists", "pagedeleted", "missingtitle",
-                        "protectedpage", "protectedtitle"}:
-                raise PageRevisionConflict(f"Refus MediaWiki {code} : {title}") from exc
+                        "protectedpage", "protectedtitle", "invalidtitle",
+                        "titleblacklist-forbidden", "titleblacklist-forbidden-edit"}:
+                raise PageRevisionConflict(f"Refus MediaWiki {code} : {title}", api_code=code) from exc
             raise
         return int(data["edit"]["newrevid"])
 
@@ -924,16 +930,20 @@ class GenericPublisher:
         # this Work, not another first creation. The final planner derives
         # this decision from completed lots and the existing published state.
         decision = (self.operation.get("approved_existing_updates") or {}).get(row.get("page_id")) or {}
-        if decision.get("decision") in {"same_work_deferred_quote_completion", "same_work_deferred_quote_reuse"}:
+        if decision.get("decision") in {"same_work_deferred_quote_completion", "same_work_deferred_quote_reuse",
+                                        "same_work_relation_retarget", "same_work_relation_reuse"}:
+            kind = decision["decision"]
             return (
-                row.get("page_type") == "argument"
+                row.get("page_type") in ({"argument", "debate"} if kind.startswith("same_work_relation_") else {"argument"})
                 and decision.get("page_id") == row.get("page_id")
                 and decision.get("title") == title
                 and decision.get("observed_revision_id") == revision_id
                 and decision.get("observed_sha256") == sha_text(remote_text)
                 and bool(decision.get("previous_lot_receipt_sha256"))
                 and (bool(decision.get("added_citation_ids"))
-                     if decision["decision"] == "same_work_deferred_quote_completion"
+                     if kind == "same_work_deferred_quote_completion"
+                     else bool(decision.get("relation_retargets"))
+                     if kind == "same_work_relation_retarget"
                      else decision.get("proposed_sha256") == decision.get("observed_sha256"))
             )
         observed = self.adapter.read_revision(title, revision_id)
@@ -1223,6 +1233,8 @@ class GenericPublisher:
 
     def _summary_for_page(self, language: str, page_id: str, page_type: str) -> str:
         completion = (self.operation.get("approved_existing_updates") or {}).get(page_id) or {}
+        if language == "en" and completion.get("decision") == "same_work_relation_retarget":
+            return "Correction of argument link targets following title review"
         if language == "en" and completion.get("decision") == "same_work_deferred_quote_completion":
             count = len(completion["added_citation_ids"])
             return "Addition of deferred quotation" if count == 1 else f"Addition of {count} deferred quotations"
@@ -1882,6 +1894,34 @@ class GenericPublisher:
                 remote_target = remote_text
                 desired_text = local_text
                 if self._is_new_english_translation_page(row):
+                    # The exact reuse accepted in a progressive Work must
+                    # also survive its ordinary final closure. No authorship
+                    # is inferred and this branch never edits the reused page.
+                    approved = (self.operation.get("approved_existing_updates") or {}).get(page_id) or {}
+                    desired_remote = self._remote_content_text(language, desired_text)
+                    repaired_debate = (
+                        page_type == "debate"
+                        and approved.get("decision") in {"same_work_relation_retarget", "same_work_relation_reuse"}
+                        and approved.get("page_id") == page_id
+                        and approved.get("title") == title
+                        and approved.get("proposed_sha256") == sha_text(desired_remote)
+                        and bool(approved.get("previous_lot_receipt_sha256"))
+                    )
+                    if ((getattr(self, "_progressive_report", None) is not None
+                            or self.operation.get("id") == "workflow_final_publish_en")
+                            and (page_type == "argument" or repaired_debate)
+                            and title == row.get("canonical_title")
+                            and remote_text == desired_remote):
+                        return PageAction(
+                            **common,
+                            remote_revision_id=revision_id,
+                            remote_sha256=sha_text(remote_text),
+                            remote_target_sha256=sha_text(remote_text),
+                            desired_sha256=sha_text(remote_text),
+                            classification="equivalent_existing",
+                            operation="skip",
+                            note="Traduction identique déjà présente au titre canonique attendu.",
+                        )
                     if not self._verified_existing_translation_creation(
                         row=row,
                         title=title,
@@ -2670,6 +2710,7 @@ class GenericPublisher:
         heartbeat_handle = self._start_progress_heartbeat(plan)
         counts = {"created": 0, "updated": 0, "skipped": 0}
         deferred: list[dict[str, Any]] = []
+        deferred_reasons: dict[str, str] = {}
         # Start with the final English lot only. In this workflow each
         # Argument edit is independent once Debate has been established.
         # The paired French publication still requires a complete English lot.
@@ -2715,8 +2756,10 @@ class GenericPublisher:
                             if _progress is not None:
                                 _progress.pop(key, None)
                             deferred.append(action)
+                            if exc.api_code:
+                                deferred_reasons[str(action["page_id"])] = "mediawiki_" + exc.api_code
                             self._log({"event": "page_conflict_deferred", **self._identity(action),
-                                       "error_type": type(exc).__name__})
+                                       "error_type": type(exc).__name__, "api_code": exc.api_code})
                             self._write_progress(
                                 plan, progress, "running", phase=phase,
                                 total_count=total_count, current_action=action,
@@ -2751,6 +2794,7 @@ class GenericPublisher:
                             f"({ids}). {len(progress)}/{total_count} pages traitées ; "
                             "les autres arguments autorisés ont été traités sans écraser les pages en conflit.",
                             deferred_page_ids=[row["page_id"] for row in deferred],
+                            deferred_reasons=deferred_reasons,
                         )
                     self._save_published_state(current_language, language_actions, plan)
                 finally:
@@ -2852,6 +2896,12 @@ class GenericPublisher:
             raise PageRevisionConflict(f"Révision distante divergente depuis le plan : {action['title']}")
         if desired_sha != action["desired_sha256"]:
             raise PublicationError(f"Résultat local divergent du plan : {action['title']}")
+        decision = (self.operation.get("approved_existing_updates") or {}).get(action.get("page_id")) or {}
+        if decision.get("decision") == "same_work_relation_retarget":
+            from wikidebia_update import retarget_argument_links
+            if retarget_argument_links(remote_text, "en", action["page_type"],
+                                       decision["relation_retargets"]) != desired_text:
+                raise PublicationError("La réparation anglaise modifierait autre chose que les cibles de liens")
         new_revision = self.adapter.write_page(
             title=action["title"],
             text=desired_text,

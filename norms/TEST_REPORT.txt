@@ -1,5 +1,5 @@
-Wikidéb’IA Normes 1.2.95 — rapport de cohérence
-Norme active unique : 1.2.95 ; norme 1.2.94 précédant la consolidation candidate archivée à l’identique (commit b7a133ef, SHA-256 3cbd9ed3bf07f10f1ad0969b8d1847088425f79f6800e1275dae3be10c4fef8b).
+Wikidéb’IA Normes 1.2.96 — rapport de cohérence
+Norme active unique : 1.2.96 ; révision consolidée 1.2.95 archivée à l’identique (SHA-256 2cb86d753d231af25849f8d804ece406f58d27c9f70202a95bd6b2d0d2e22549).
 Catalogue : 545 exigences ; GOV-017, RND-010 et RND-011 consolidés.
 Copies normatives strictement identiques attendues dans la livraison ; protections éditoriales et documentaires, intégrité, autorisations, révisions et archives historiques maintenues.
 CI complète et export à confirmer sur l'arbre versionné avant fusion.

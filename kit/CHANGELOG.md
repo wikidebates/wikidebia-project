@@ -712,3 +712,9 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 
 - Consolide les changements de rationalisation déjà validés : fin des expirations artificielles, autorisations et preuves réutilisables, reprises et publications partielles, validation différentielle, sélection normative non bloquante et installation sans suites CI redondantes.
 - Norme 1.2.95, validateur 0.4.113 ; les anciens producteurs et artefacts restent soumis aux contrats de schéma, de contenu et de capacité applicables.
+
+## 2.16.56 — 4 décembre 2026 — reprises progressives ciblées
+
+- Corrections exactes de liens et compléments documentaires sur les pages créées par le même Work, sous le consentement acquis.
+- Réutilisation des observations, isolation des refus locaux et des lots mixtes, audits documentaires évités sur les pages inchangées.
+- Registre local exploitable en l'absence de clé distante ; aucune nouvelle famille de reçus.

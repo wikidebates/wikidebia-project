@@ -1045,7 +1045,8 @@ def _progressive_quote_preflight(workspace, source, draft, arguments, page_ids):
 
 
 def preview_progressive_english_pages(project_root: Path, debate_id: str, work_id: str,
-                                      *, _include_page_text: bool = False) -> dict[str, Any]:
+                                      *, _include_page_text: bool = False,
+                                      _defer_quote_preflight: bool = False) -> dict[str, Any]:
     """Render exact local candidates in memory, never a release or a write authorization.
 
     A relation needs a validated destination title, not a fully translated
@@ -1213,10 +1214,18 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
             page["rendered_text"] = text
         pages.append(page)
     page_ids = [row["page_id"] for row in pages]
-    quote_preflight = _progressive_quote_preflight(
-        workspace, source, draft,
-        [row for row in final["arguments"] if row["id"] in known_titles], page_ids)
-    checked = quote_preflight["quote_checked_page_ids"]
+    quote_arguments = [row for row in final["arguments"] if row["id"] in known_titles]
+    if _defer_quote_preflight:
+        # Only the internal batch builder may defer the audit until it has
+        # removed exact, already completed pairs from the write candidates.
+        if not _include_page_text:
+            raise RenderError("Audit différé réservé à la préparation interne")
+        quote_preflight = None
+        checked = page_ids
+    else:
+        quote_preflight = _progressive_quote_preflight(
+            workspace, source, draft, quote_arguments, page_ids)
+        checked = quote_preflight["quote_checked_page_ids"]
     result = {"status": "local_preview", "publication_authorized": False,
               "remote_checks_performed": False, "finalization_required": True,
               "renderable_pages": pages, "deferred_pages": deferred,
@@ -1229,6 +1238,8 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
         result["_working_review"] = review
         result["_semantic_ledger"] = ledger
         result["_working_registry"] = registry
+        if _defer_quote_preflight:
+            result["_working_quote_context"] = (workspace, source, draft, quote_arguments)
         result["_working_quote_policy"] = {
             "citation_place_policy": PLACE_POLICY,
             **({"published_quote_contract": draft["published_quote_contract"]}
@@ -1289,7 +1300,7 @@ def _progressive_french_validation_sources(project_root, debate_id, work_id, reg
 
 def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_id: str,
                                       *, _stage_copy: bool = False, _page_ids=None,
-                                      _completed_pairs=None) -> dict[str, Any]:
+                                      _completed_pairs=None, _excluded_page_ids=()) -> dict[str, Any]:
     """Assemble exact candidate bytes and independently check each page.
 
     By default this remains an in-memory diagnostic. The internal staging
@@ -1300,8 +1311,10 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
     import sys
     from wikidebia_translation_review import semantic_page_hashes
 
-    preview = preview_progressive_english_pages(project_root, debate_id, work_id,
-                                                _include_page_text=True)
+    defer_quote_audit = bool(_completed_pairs or _excluded_page_ids)
+    preview = preview_progressive_english_pages(
+        project_root, debate_id, work_id, _include_page_text=True,
+        **({"_defer_quote_preflight": True} if defer_quote_audit else {}))
     review = preview.pop("_working_review")
     ledger = preview.pop("_semantic_ledger")
     registry = preview.pop("_working_registry")
@@ -1313,9 +1326,9 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
     source, french_texts = None, {}
     already = set()
     if _completed_pairs and ids:
-        # Match the exact previously published pair before the independent
-        # validator or portable-registry call, not after staging another copy.
-        # The complete preview and quote audit above still see all candidates.
+        # Match the exact previously published pair before any new quote
+        # audit, independent validation or portable-registry consultation.
+        # Keep the whole reviewed scope for comparing any newly added quote.
         from wikidebia_final_publication import _same_rendered_pair
         source, french_texts = _progressive_french_validation_sources(
             project_root, debate_id, work_id, registry, ids)
@@ -1339,6 +1352,29 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
         ids = [pid for pid in ids if pid not in already or pid == "debate"]
         if not (set(ids) - already):
             ids = []
+    # A drain invocation has already observed these remote conflicts. Do not
+    # revalidate or plan the same arguments again until a new invocation.
+    # The Debate anchor is never excluded; its normal guards remain active.
+    excluded = set(_excluded_page_ids)
+    ids = [pid for pid in ids if pid == "debate" or pid not in excluded]
+    if _completed_pairs is not None and not (set(ids) - already):
+        ids = []
+    if defer_quote_audit:
+        context = preview.pop("_working_quote_context")
+        if ids:
+            # Previously written unchanged pages are evidence, not new
+            # publication candidates. Still compare new quotations with the
+            # full reviewed scope to retain duplicate detection.
+            preview["quote_preflight"] = _progressive_quote_preflight(*context, ids)
+            checked = preview["quote_preflight"]["quote_checked_page_ids"]
+            ids = checked if "debate" in checked else []
+        else:
+            preview["quote_preflight"] = {
+                "status": "not_required", "index_sha256": None,
+                "quote_checked_page_ids": [], "deferred_pages": [],
+                "portable_registry_recheck_page_ids": [],
+                "complete_corpus_checked": False, "publication_authorized": False,
+            }
     wikicode_check = {"status": "not_required", "checked_page_ids": [], "deferred_pages": []}
     if ids:
         validator_src = (project_root / "validator" / "src").resolve()

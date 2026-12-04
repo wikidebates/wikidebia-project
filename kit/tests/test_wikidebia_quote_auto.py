@@ -665,3 +665,22 @@ def test_remote_v1_cannot_downgrade_previously_enriched_registry(tmp_path, monke
     with pytest.raises(auto.bridge.QuoteBridgeError, match="requires_enriched_snapshot"):
         auto._configured_registry(project, env)
 
+
+
+def test_missing_relay_key_reuses_local_registry_without_search_or_sync(tmp_path, monkeypatch):
+    resolver = tmp_path / "resolver"
+    resolver.mkdir()
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "works.sqlite3").touch()
+    env = {"WIKIDEBIA_QUOTE_RESOLVER_ROOT": str(resolver),
+           "WIKIDEBIA_QUOTE_RESOLVER_STATE": str(state),
+           "WIKIDEBIA_QUOTE_RECEIPTS_URL": "https://example.test/registry.enc"}
+    monkeypatch.setattr(auto.runner, "_private_state", lambda *args: state)
+    monkeypatch.setattr(auto, "_has_documentary_registry", lambda *args: True)
+    configured = auto._configured_registry(tmp_path, env, require_enriched_remote=True)
+    assert configured[:3] == (resolver, state, "prepared")
+    assert configured[3]["registry_warning"] and "snapshot_status" not in configured[3]
+    assert configured[4] == "local"
+    with pytest.raises(auto.bridge.QuoteBridgeError, match="incomplete_private_quote_relay_configuration"):
+        auto._configured_registry(tmp_path, env, require_fresh=True)

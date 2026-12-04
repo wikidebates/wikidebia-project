@@ -1,3 +1,7 @@
+# Wikidéb’IA Validator 0.4.114
+
+Synchronisation de la norme 1.2.96 et du kit 2.16.56 ; contrôles substantiels inchangés.
+
 # Wikidéb’IA Validator 0.4.113
 
 Continuité opérationnelle : contrôle indépendant des preuves d'unicité sans expiration artificielle, cache facultatif des contrôles locaux sans constat, concordance de la norme 1.2.95 / kit 2.16.55.

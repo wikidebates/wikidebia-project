@@ -1164,8 +1164,12 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
                 assert rows[row["page_id"]] == row
             assert "A0004" in rows
         observed_scopes.clear()
+        import wikidebia_render as progressive_render
+        def unexpected_quote_audit(*args, **kwargs):
+            pytest.fail("Aucun nouvel audit de citations après épuisement des lots")
         with monkeypatch.context() as scoped:
             scoped.setattr(subprocess, "run", observed_run)
+            scoped.setattr(progressive_render, "_progressive_quote_preflight", unexpected_quote_audit)
             exhausted = orchestration.publish_prepared_workflow(project, "debat_test")["progressive_publication"]
         assert not observed_scopes
         assert exhausted["status"] == "no_progressive_publication_prepared"

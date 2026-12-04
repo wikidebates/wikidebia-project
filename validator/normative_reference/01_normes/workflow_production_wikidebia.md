@@ -350,4 +350,4 @@ Appliquer le principe transversal de la norme active : reprendre le workflow nor
 
 ## Publication progressive et clôture globale
 
-Le § 12 de la norme active régit la validation par page, les lots EN puis liens FR, la reprise après mise à niveau compatible et l'option explicite `--authorize-remaining-lots`. Ne jamais déclarer la release complète sur la base d'un lot. La clôture globale conserve son autorisation et réutilise les écritures attestées.
+Le § 12 de la norme active régit la validation par page, les lots EN puis liens FR, la reprise après mise à niveau compatible et l'option explicite `--authorize-remaining-lots`. Ne jamais déclarer la release complète sur la base d'un lot. Le consentement aux lots successifs couvre aussi les compléments documentaires et les corrections exactes des cibles relationnelles sur les pages créées par le même Work. Une clôture sans nouvelle écriture peut réutiliser ce consentement ; les modifications hors mandat exigent une décision appropriée. Réutiliser les écritures attestées.
