@@ -704,7 +704,7 @@ def test_finalize_rejects_non_english_debate_source(tmp_path: Path):
         raise AssertionError("Source française acceptée dans la projection anglaise")
 
 
-def test_apply_translation_creates_distinct_bilingual_copy(tmp_path: Path):
+def test_apply_translation_creates_distinct_bilingual_copy(tmp_path: Path, monkeypatch):
     project, workspace, work_id = make_french_locked(tmp_path)
     prepare_fixture_translation(project, "debat_test", work_id)
     complete_translation_review(workspace)
@@ -714,7 +714,14 @@ def test_apply_translation_creates_distinct_bilingual_copy(tmp_path: Path):
     fr_meta = (workspace / "content-reviewed-copy/data/fr_page_metadata_lock.json").read_bytes()
     fr_content = (workspace / "content-reviewed-copy/data/fr_content_lock.json").read_bytes()
     complete_semantic_convergence(project, work_id)
+    calls = []
+    original = translation._run_validator
+    def validate(*args, **kwargs):
+        calls.append((kwargs["scopes"], kwargs["json_output"].name))
+        return original(*args, **kwargs)
+    monkeypatch.setattr(translation, "_run_validator", validate)
     result = translation.apply_review(project, "debat_test", work_id, sealed["review_sha256"])
+    assert calls == [(("schema", "coherence", "graph", "files", "sources", "bilingual", "workflow"), "en_translation_validation.json")]
     target = workspace / "translated-copy"
     assert result["status"] == "en_translation_applied"
     assert target.is_dir()
@@ -739,6 +746,8 @@ def test_apply_translation_creates_distinct_bilingual_copy(tmp_path: Path):
     manifest = json.loads((target / "manifest.json").read_text(encoding="utf-8"))
     assert "argument_name_discovery_revision" not in manifest["editorial_controls"]
     assert manifest["editorial_controls"]["argument_name_discovery_path"] == "reviews/argument_name_discovery_review.json"
+    assert "reports/en_translation_preflight.json" not in manifest["editorial_controls"]["required_reports"]
+    assert "reports/en_translation_validation.json" in manifest["editorial_controls"]["required_reports"]
 
 
 

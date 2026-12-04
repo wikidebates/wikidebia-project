@@ -2264,7 +2264,6 @@ def _prepare_final_controls(
     controls["individual_review_report_path"] = "reports/render_report.json"
     controls["required_reports"] = [
         "reports/render_report.json",
-        "reports/render_preflight.json",
         "reports/final_validation.json",
     ]
     controls["historical_text_render_validation_mode"] = "differential_preservation_v1"
@@ -2721,26 +2720,17 @@ def _build_rendered_copy(
         "interlanguage": {"french_pages_with_link": 1 + len(nodes), "english_pages_with_link": 0},
         "citations": {"fr": sum(len(row.get("citations") or []) for row in fr_args.values()), "en": sum(len(row.get("citations") or []) for row in en_args.values())},
     })
-    # Required-report placeholders make the package self-consistent while the
-    # validator is producing the reports that will replace them.
-    write_json(target / "reports/render_preflight.json", {"status": "pending"})
+    # The required final report exists as a pending placeholder only inside
+    # this temporary build. The single full validator pass replaces it.
     write_json(target / "reports/final_validation.json", {"status": "pending"})
 
-    # First validate all page-level and bilingual constraints without workflow,
-    # then run the complete validator including workflow.
-    preflight = _run_validator(
-        project_root, target,
-        scopes=("schema", "coherence", "graph", "batches", "sources", "files", "wikicode", "bilingual", "editorial"),
-        json_output=target / "reports/render_preflight.json",
-        text_output=target / "reports/render_preflight.txt",
-    )
     final = _run_validator(
         project_root, target, scopes=("all",),
         json_output=target / "reports/final_validation.json",
         text_output=target / "reports/final_validation.txt",
     )
     report = load_json(target / "reports/render_report.json", "rapport de rendu")
-    report.update({"result": "passed", "preflight_result": preflight.get("result"), "final_validation_result": final.get("result"), "validated_at": now_iso()})
+    report.update({"result": "passed", "final_validation_result": final.get("result"), "validated_at": now_iso()})
     write_json(target / "reports/render_report.json", report)
     return {"render_lock": render_lock, "changeset": changeset, "validator_result": final.get("result"), "pages": len(page_manifests)}
 

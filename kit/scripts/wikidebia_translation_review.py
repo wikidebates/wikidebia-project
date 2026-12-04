@@ -3842,13 +3842,13 @@ def _build_translated_copy(project_root: Path, source: Path, target: Path, revie
     controls["documentary_resource_registry_schema_version"] = "1.0"
     controls["argument_name_discovery_path"] = "reviews/argument_name_discovery_review.json"
     required_reports = controls.setdefault("required_reports", [])
-    for rel in ("reports/en_translation_preflight.json", "reports/en_translation_validation.json"):
-        if rel not in required_reports: required_reports.append(rel)
+    if "reports/en_translation_validation.json" not in required_reports:
+        required_reports.append("reports/en_translation_validation.json")
     manifest["updated_at"] = timestamp
     write_json(target / "manifest.json", manifest)
-    preflight = _run_validator(project_root, target, scopes=("schema", "coherence", "graph", "files", "sources"), json_output=target / "reports/en_translation_preflight.json", text_output=target / "reports/en_translation_preflight.txt")
+    # A single pass covers the former preflight and workflow checks.
     validation = _run_validator(project_root, target, scopes=("schema", "coherence", "graph", "files", "sources", "bilingual", "workflow"), json_output=target / "reports/en_translation_validation.json", text_output=target / "reports/en_translation_validation.txt")
-    return {"metadata_lock": metadata_lock, "content_lock": content_lock, "translation_lock": translation_lock, "changeset": changeset, "preflight_result": preflight.get("result"), "validator_result": validation.get("result")}
+    return {"metadata_lock": metadata_lock, "content_lock": content_lock, "translation_lock": translation_lock, "changeset": changeset, "validator_result": validation.get("result")}
 
 
 def apply_review(project_root: Path, debate_id: str, work_id: str, confirm_review_sha256: str) -> dict[str, Any]:
