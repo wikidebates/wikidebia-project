@@ -1011,9 +1011,10 @@ def _historical_progressive_lot(root, directory, receipt):
         if (plan.get("publication_scope") != scope
                 or plan.get("plan_sha256") != _canonical(plan, "plan_sha256")):
             raise FinalPublicationError("Plan historique progressif divergent : " + language)
-        written = _progressive_write_receipt(directory, plans, language)
+        written = _progressive_write_receipt(directory, plans, language, completion=receipt)
         if written["receipt_sha256"] != receipt.get(name + "_receipt_sha256"):
             raise FinalPublicationError("Résultat historique d'écriture divergent : " + language)
+        plans["_" + language + "_write_receipt"] = written
     return plans
 
 
@@ -1512,12 +1513,19 @@ def _covered_by_progressive_work_grant(plans):
                for row in plans["en_plan"]["actions"])
 
 
-def _progressive_write_receipt(state_dir, plans, language):
-    path = state_dir / ("english-publication-receipt.json" if language == "en"
-                        else "french-publication-receipt.json")
-    if not path.is_file() or path.is_symlink():
-        raise FinalPublicationError("Reçu d’écriture progressif absent : " + language)
-    value = load_json(path, "reçu d’écriture progressif")
+def _progressive_write_receipt(state_dir, plans, language, *, completion=None):
+    """Reuse the closing receipt for finished lots; keep legacy and active envelopes readable."""
+    if completion is not None and "write_results" in completion:
+        results = completion["write_results"]
+        value = results.get(language) if isinstance(results, dict) else None
+        if not isinstance(value, dict):
+            raise FinalPublicationError("Résultat d’écriture progressif absent : " + language)
+    else:
+        path = state_dir / ("english-publication-receipt.json" if language == "en"
+                            else "french-publication-receipt.json")
+        if not path.is_file() or path.is_symlink():
+            raise FinalPublicationError("Reçu d’écriture progressif absent : " + language)
+        value = load_json(path, "reçu d’écriture progressif")
     statuses = {"published"} if language == "en" else {"published", "verified_no_changes"}
     if (value.get("receipt_sha256") != _canonical(value, "receipt_sha256")
             or value.get("status") not in statuses
@@ -1533,8 +1541,8 @@ def _progressive_completion(state_dir, prepared, baseline, plans, preflight, aut
     if not path.is_file() or path.is_symlink():
         raise FinalPublicationError("Reçu de clôture progressive invalide")
     value = load_json(path, "reçu de lot progressif")
-    english = _progressive_write_receipt(state_dir, plans, "en")
-    french = _progressive_write_receipt(state_dir, plans, "fr")
+    english = _progressive_write_receipt(state_dir, plans, "en", completion=value)
+    french = _progressive_write_receipt(state_dir, plans, "fr", completion=value)
     if (value.get("receipt_sha256") != _canonical(value, "receipt_sha256")
             or value.get("schema") != FINAL_RECEIPT_SCHEMA
             or value.get("status") != "progressive_published" or value.get("full_release") is not False
@@ -1844,6 +1852,10 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
                    "authorization_sha256": authorization["authorization_sha256"],
                    "english_receipt_sha256": en_receipt["receipt_sha256"],
                    "french_receipt_sha256": fr_receipt["receipt_sha256"],
+                   # The two temporary execution envelopes are useful only
+                   # while the bilingual lot is open. Retain their exact
+                   # contents in the existing closing receipt.
+                   "write_results": {"en": en_receipt, "fr": fr_receipt},
                    "public_visibility_status": public["status"],
                    "public_visibility_mode": public.get("verification_mode", "api_only"),
                    "public_visibility_report_sha256": public["report_sha256"],
@@ -1854,7 +1866,14 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
         if prepared.get("deferred_pages"):
             receipt["deferred_pages"] = prepared["deferred_pages"]
         receipt["receipt_sha256"] = _canonical(receipt, "receipt_sha256")
-        write_json(completion_path, receipt)
+        # Commit durably before removing any temporary recovery file.
+        # Cleanup failure does not invalidate completed writes.
+        write_json_atomic(completion_path, receipt)
+        for name in ("english-publication-receipt.json", "french-publication-receipt.json"):
+            try:
+                (state_dir / name).unlink(missing_ok=True)
+            except OSError as exc:
+                logging.getLogger(__name__).warning("Reçu intermédiaire conservé : %s", exc)
         return receipt
 
 
