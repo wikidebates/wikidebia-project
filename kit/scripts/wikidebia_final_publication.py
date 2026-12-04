@@ -1131,18 +1131,42 @@ def _completed_progressive_transactions(project_root, debate_id, work_id, *, bes
 
 
 def historical_progressive_title_refusals(project_root, debate_id, work_id, titles):
-    """Reuse the existing write journal for definitive, unchanged title refusals.
+    """Reuse published identities and the ordinary title-refusal journal.
 
-    This is only an editorial diagnostic. Missing or unreadable historical logs
-    do not block preparation, and the diagnostic never authorizes a write.
-    An explicit operator retry after a filter change bypasses this history.
+    These are local editorial diagnostics, not authorization or a fresh
+    observation of the wiki. Prefer the already published title of the same
+    logical argument over generating another title. The ordinary planner
+    still checks the current remote content before any write.
     """
-    if not titles or os.environ.get("WIKIDEBIA_RETRY_REFUSED_TITLES") == "1":
+    if not titles:
         return {}
+    from wikidebia_workflow_baseline import _load_signed_published_state, _page_map
+    try:
+        latest = _load_signed_published_state(project_root, debate_id, "en")
+        published = {pid: row for (typ, pid), row in _page_map(latest[1], "état publié").items()
+                     if typ == "argument"} if latest else {}
+    except (RuntimeError, ValueError, OSError, TypeError, KeyError, AttributeError):
+        published = {}
+    result = {}
+    for pid, title in titles.items():
+        previous = published.get(pid) or {}
+        target = previous.get("canonical_title")
+        if (previous.get("status") != "published"
+                or type(previous.get("revision_id")) is not int or previous["revision_id"] <= 0
+                or not isinstance(title, str) or not title.strip()
+                or not isinstance(target, str) or not target.strip()
+                or title.strip() == target):
+            continue
+        result[pid] = {"page_id": pid, "title": title, "language": "en",
+                       "reason": "published_title_changed", "correction": "canonical_title",
+                       "suggested_title": target}
+    # A filter change does not erase the identity of an existing page.
+    if os.environ.get("WIKIDEBIA_RETRY_REFUSED_TITLES") == "1":
+        return result
     base = project_root / ".state/final-publication" / debate_id / work_id
     archives = base / "progressive-attempts"
     if not archives.is_dir():
-        return {}
+        return result
     codes = {"invalidtitle", "titleblacklist-forbidden", "titleblacklist-forbidden-edit"}
     candidates = {}
     for path in sorted(archives.glob("*/*/english-publication-plan.json")):
@@ -1165,16 +1189,9 @@ def historical_progressive_title_refusals(project_root, debate_id, work_id, titl
         except (RuntimeError, ValueError, OSError, TypeError, KeyError, AttributeError):
             continue
     if not candidates:
-        return {}
+        return result
     # Do not keep a creation refusal after a successful attested creation
     # at that title. For updates, compare the intended published content.
-    from wikidebia_workflow_baseline import _load_signed_published_state
-    try:
-        latest = _load_signed_published_state(project_root, debate_id, "en")
-        published = {row["page_id"]: row for row in latest[1]["pages"]} if latest else {}
-    except (RuntimeError, ValueError, OSError, TypeError, KeyError, AttributeError):
-        published = {}
-    result = {}
     for tree, actions in candidates.items():
         path = project_root / "logs" / debate_id / ("final-" + tree) / "workflow_final_publish_en.jsonl"
         if not path.is_file() or path.is_symlink():
@@ -1216,7 +1233,8 @@ def historical_progressive_title_refusals(project_root, debate_id, work_id, titl
                         continue
         except (OSError, UnicodeError):
             continue
-        result.update({pid: item for (pid, _title), item in local.items()})
+        for (pid, _title), item in local.items():
+            result.setdefault(pid, item)
     return result
 
 

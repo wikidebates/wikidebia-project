@@ -252,6 +252,26 @@ def test_drain_does_not_repeat_conflicts_or_lose_their_diagnostics(monkeypatch, 
     review["arguments"][0]["translation"]["canonical_title"] = "Corrected title"
     assert english_remote_title_refusals(tmp_path, debate, work, review) == {}
 
+    # Recover the identity of an already published argument even without a
+    # refusal log. A different draft title must not cause another creation.
+    published = {"debate_id": debate, "language": "en", "pages": [
+        {"page_id": "A0003", "page_type": "argument", "status": "published",
+         "canonical_title": "Original published title", "revision_id": 12,
+         "content_sha256": "d" * 64},
+        {"page_id": "A0004", "page_type": "argument", "status": "deleted",
+         "canonical_title": "Retired title", "revision_id": 13},
+    ]}
+    published["state_sha256"] = final.sha_object(published)
+    final.write_json(tmp_path / ".state/published" / debate / "en/latest.json", published)
+    expected = {"A0003": {"page_id": "A0003", "title": "Corrected title",
+                          "language": "en", "reason": "published_title_changed",
+                          "correction": "canonical_title", "suggested_title": "Original published title"}}
+    assert english_remote_title_refusals(tmp_path, debate, work, review) == expected
+    monkeypatch.setenv("WIKIDEBIA_RETRY_REFUSED_TITLES", "1")
+    assert english_remote_title_refusals(tmp_path, debate, work, review) == expected
+    review["arguments"][0]["translation"]["canonical_title"] = "Original published title"
+    assert english_remote_title_refusals(tmp_path, debate, work, review) == {}
+
 
 def test_same_work_quote_completion_needs_no_third_plan():
     decision = {"decision": "same_work_deferred_quote_completion",

@@ -1194,7 +1194,7 @@ def english_title_collision_findings(review, active_nodes):
 
 
 def english_remote_title_refusals(project_root, debate_id, work_id, review):
-    """Reuse the Work's existing publication journal, not a new title check."""
+    """Reuse published identities and the Work journal without remote reads."""
     from wikidebia_final_publication import historical_progressive_title_refusals
     titles = {row["id"]: row["translation"].get("canonical_title")
               for row in review.get("arguments") or []
@@ -3465,8 +3465,13 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str, *,
     # a late global failure after the documentary audit.
     collisions = english_title_collision_findings(review, active_nodes)
     for pid, row in english_remote_title_refusals(project_root, debate_id, work_id, review).items():
-        error = (f"Titre anglais refusé par MediaWiki : {row['title']!r} ({row['reason']}). "
-                 "Corriger uniquement le titre canonique, en conservant le sens et les autres champs.")
+        if row.get("suggested_title"):
+            error = (f"Titre anglais déjà publié pour le même argument : {row['suggested_title']!r} ; "
+                     f"titre du brouillon : {row['title']!r}. "
+                     "Réutiliser le titre publié après vérification de son sens ; ne pas créer un doublon.")
+        else:
+            error = (f"Titre anglais refusé par MediaWiki : {row['title']!r} ({row['reason']}). "
+                     "Corriger uniquement le titre canonique, en conservant le sens et les autres champs.")
         collisions[pid] = "; ".join(value for value in (collisions.get(pid), error) if value)
     if collisions:
         blocked_by_id = {row["page_id"]: row for row in blocked}

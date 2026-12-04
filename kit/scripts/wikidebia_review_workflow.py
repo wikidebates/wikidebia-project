@@ -1922,7 +1922,9 @@ def _schedule_deferred_documentary_semantic(project_root, state, workspace):
                 "source_review_type": "remote_title_refusals",
                 "recorded_at": now_iso(), "failed_page_ids": sorted(refusals),
                 "findings": [{**row, "field": "canonical_title",
-                              "issue": "Titre refusé par MediaWiki ; corriger le titre sans changer le sens."}
+                              "issue": ("Réutiliser le titre publié de cet argument, sans créer de doublon."
+                                        if row.get("suggested_title") else
+                                        "Titre refusé par MediaWiki ; corriger le titre sans changer le sens.")}
                              for row in refusals.values()],
             }
             write_json(findings_path, findings)
@@ -4298,7 +4300,8 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
               "préserver leur sens, les citations et les autres revues. "
               "Ne pas répéter une tentative avec le même titre inchangé.")
         for row in title_refusals.values():
-            print(f"  {row['page_id']} : {row['title']} ({row['reason']})")
+            suggestion = f" — titre publié à réutiliser : {row['suggested_title']}" if row.get("suggested_title") else ""
+            print(f"  {row['page_id']} : {row['title']} ({row['reason']}){suggestion}")
     completion = (progressive.get("editorial_publication_completion")
                   or preview.get("editorial_publication_completion") or {})
     if completion.get("publication_status") == "complete":
