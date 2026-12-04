@@ -716,6 +716,17 @@ def _install_release_copy(project_root: Path, debate_id: str, release_copy: Path
     }
 
 
+def _needs_progressive_comparison(approved):
+    """Same-Work quote completions already bind the exact old and new bytes.
+
+    Keep the historical comparison for explicit adoptions of other pages,
+    but do not build it again just to repeat those same revision checks.
+    """
+    return any(decision.get("decision") not in {
+        "same_work_deferred_quote_completion", "same_work_deferred_quote_reuse",
+    } for decision in approved.values())
+
+
 def _load_or_build_plans(
     project_root: Path,
     debate_id: str,
@@ -736,7 +747,7 @@ def _load_or_build_plans(
     same_work_updates = _same_work_updates or {}
     approved_updates = {**same_work_updates, **_approved_english_updates(release_copy)}
     safety_config_path = safety_config = safety_plan = None
-    if not progressive or approved_updates:
+    if not progressive or _needs_progressive_comparison(approved_updates):
         safety_config_path, safety_config = _update_config(
             project_root, debate_id, release_copy, state_dir,
             ["en"] if preserved or progressive else ["fr", "en"], "safety-update-config.json"
@@ -869,8 +880,8 @@ def _progressive_plan_conflicts(plans, page_ids, approved):
 
     safety_plan = plans.get("safety_plan")
     safety_by_id = index_operations(safety_plan, "en") if safety_plan is not None else None
-    if safety_by_id is None and approved:
-        raise FinalPublicationError("Une modification anglaise autorisée exige le plan de comparaison")
+    if safety_by_id is None and _needs_progressive_comparison(approved):
+        raise FinalPublicationError("Une adoption anglaise explicite exige le plan de comparaison")
     french_by_id = index_operations(plans["fr_plan"], "fr")
     actions = index_english(plans["en_plan"]["actions"])
     blockers = index_english(plans["en_plan"]["blockers"])
@@ -887,12 +898,18 @@ def _progressive_plan_conflicts(plans, page_ids, approved):
                 raise FinalPublicationError("Paire bilingue incomplète dans les plans")
             action = english["actions"][0]
             if safety is None:
-                # A skip must attest the exact planned bytes, not just a
-                # whitespace-normalized equivalence. Updates retain comparison.
-                if (action["operation"] not in {"create", "skip"}
-                        or (action["operation"] == "skip"
-                            and action.get("remote_sha256") != action.get("desired_sha256"))):
-                    raise FinalPublicationError("Le plan anglais ordinaire ne permet que création ou réutilisation exacte")
+                # The ordinary writer and _assert_safe_english_plan already
+                # bind same-Work completions to the exact attested revision
+                # and the validated proposed bytes. No third plan is needed.
+                decision = approved.get(pid) or {}
+                if action["operation"] == "update":
+                    if decision.get("decision") != "same_work_deferred_quote_completion":
+                        raise FinalPublicationError("Mise à jour hors du complément documentaire du Work")
+                elif action["operation"] == "skip":
+                    if action.get("remote_sha256") != action.get("desired_sha256"):
+                        raise FinalPublicationError("Réutilisation anglaise non exactement équivalente")
+                elif action["operation"] != "create" or decision:
+                    raise FinalPublicationError("Création anglaise incompatible avec la décision de réutilisation")
             else:
                 _assert_safe_update_plan(safety, full=True, approved_updates=approved)
                 s = [(kind, row) for kind, rows in safety["operations"].items() for row in rows]

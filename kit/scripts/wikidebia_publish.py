@@ -1888,11 +1888,11 @@ class GenericPublisher:
                 remote_target = remote_text
                 desired_text = local_text
                 if self._is_new_english_translation_page(row):
-                    # An exact existing translation at the expected canonical
-                    # title is reusable in a progressive Work even if it was
-                    # created by another contributor. Never claim its creation
-                    # or overwrite it on that basis.
-                    if (getattr(self, "_progressive_report", None) is not None
+                    # The exact reuse accepted in a progressive Work must
+                    # also survive its ordinary final closure. No authorship
+                    # is inferred and this branch never edits the reused page.
+                    if ((getattr(self, "_progressive_report", None) is not None
+                            or self.operation.get("id") == "workflow_final_publish_en")
                             and page_type == "argument"
                             and title == row.get("canonical_title")
                             and remote_text == self._remote_content_text(language, desired_text)):

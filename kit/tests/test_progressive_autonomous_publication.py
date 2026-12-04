@@ -172,6 +172,10 @@ def test_exact_existing_english_argument_is_reusable_without_creation_provenance
     publisher._progressive_report = None
     ordinary = GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text))
     assert ordinary.operation == "block"
+    publisher.operation["id"] = "workflow_final_publish_en"
+    closure = GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text))
+    assert closure.operation == "skip"
+    assert closure.desired_sha256 == closure.remote_sha256
 
 
 def test_drain_does_not_repeat_conflicts_or_lose_their_diagnostics(monkeypatch, tmp_path):
@@ -197,3 +201,25 @@ def test_drain_does_not_repeat_conflicts_or_lose_their_diagnostics(monkeypatch, 
         {"page_id": "A0003", "reason": "collision"}, {"page_id": "A0004", "reason": "revision"}]
     workflow._progressive_workflow_request(tmp_path, STATE)
     assert calls[-1] == set()
+
+
+def test_same_work_quote_completion_needs_no_third_plan():
+    decision = {"decision": "same_work_deferred_quote_completion",
+                "title": "Argument", "observed_revision_id": 7,
+                "observed_sha256": "a" * 64, "proposed_sha256": "b" * 64,
+                "added_citation_ids": ["A0001-C001"],
+                "previous_lot_receipt_sha256": "c" * 64}
+    action = {"operation": "update", "language": "en", "page_type": "argument",
+              "page_id": "A0001", "title": "Argument", "remote_revision_id": 7,
+              "remote_sha256": "a" * 64, "desired_sha256": "b" * 64}
+    fr = {"language": "fr", "page_id": "A0001"}
+    plans = {"en_plan": {"actions": [action], "blockers": []},
+             "fr_plan": {"operations": {"skip": [fr]}}}
+    approved = {"A0001": decision}
+    assert not final._needs_progressive_comparison(approved)
+    assert final._progressive_plan_conflicts(plans, ["A0001"], approved) == {}
+    action["remote_revision_id"] = 8
+    assert "A0001" in final._progressive_plan_conflicts(plans, ["A0001"], approved)
+    action.update(operation="create", remote_revision_id=None, remote_sha256=None)
+    assert "A0001" in final._progressive_plan_conflicts(plans, ["A0001"], approved)
+    assert final._needs_progressive_comparison({"A0001": {"decision": "explicit_user_request"}})
