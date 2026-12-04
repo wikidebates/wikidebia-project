@@ -3830,6 +3830,7 @@ class PlanExecutor:
         lock_heartbeat_handle = self._start_lock_heartbeat(lock)
         total_count = len(ordered)
         emit_stride = max(1, int(self.config.get("progress_emit_every_operations", 25)))
+        grouped_progress = independent and getattr(self, "_progressive_batch", None) is not None
         execution_started = False
         try:
             results = self._load_progress(plan, execution_mode, ordered)
@@ -3857,11 +3858,12 @@ class PlanExecutor:
                     self.adapter.assert_identity(user)
                     for row in [item for item in rows if item["operation"] != "delete"]:
                         current = row
-                        self._write_progress(
-                            plan, execution_mode, results, "running",
-                            phase=phase, total_count=total_count, current=row,
-                            deferred_actions=deferred, emit=not execution_started,
-                        )
+                        if not grouped_progress or not execution_started:
+                            self._write_progress(
+                                plan, execution_mode, results, "running",
+                                phase=phase, total_count=total_count, current=row,
+                                deferred_actions=deferred, emit=not execution_started,
+                            )
                         execution_started = True
                         try:
                             result = self._execute_one(row, user, plan)
@@ -3878,12 +3880,15 @@ class PlanExecutor:
                         results.append(result)
                         if independent:
                             results.sort(key=lambda item: order[self._operation_identity(item)])
-                        self._write_progress(
-                            plan, execution_mode, results, "running",
-                            phase=phase, total_count=total_count, current=row,
-                            deferred_actions=deferred,
-                            emit=len(results) % emit_stride == 0 or len(results) == total_count,
-                        )
+                        emit_now = len(results) % emit_stride == 0 or len(results) == total_count
+                        # Link-only retries attest the already equivalent remote
+                        # page. The last unpersisted group can be reread safely.
+                        if not grouped_progress or emit_now:
+                            self._write_progress(
+                                plan, execution_mode, results, "running",
+                                phase=phase, total_count=total_count, current=row,
+                                deferred_actions=deferred, emit=emit_now,
+                            )
                     if deferred:
                         current = deferred[0]
                         ids = ", ".join(str(row["page_id"]) for row in deferred[:20])
@@ -3929,7 +3934,8 @@ class PlanExecutor:
                 phase=phase, total_count=total_count, emit=True,
             )
             return receipt
-        except Exception as exc:
+        except BaseException as exc:
+            # Retain the last group on keyboard interruption as well.
             if progress_loaded:
                 try:
                     self._write_progress(

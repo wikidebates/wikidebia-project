@@ -2633,6 +2633,7 @@ class GenericPublisher:
         current_action: dict[str, Any] | None = None
         execution_started = False
         emit_stride = max(1, int(self.config.get("progress_emit_every_operations", 25)))
+        grouped_progress = getattr(self, "_progressive_report", None) is not None
         try:
             for current_language in self.languages:
                 language_actions = [item for item in actions if item["language"] == current_language]
@@ -2645,11 +2646,12 @@ class GenericPublisher:
                     self._change_tag_gate(current_language)
                     for action in language_actions:
                         current_action = action
-                        self._write_progress(
-                            plan, progress, "running",
-                            phase=phase, total_count=total_count, current_action=action,
-                            deferred_actions=deferred, emit=not execution_started,
-                        )
+                        if not grouped_progress or not execution_started:
+                            self._write_progress(
+                                plan, progress, "running",
+                                phase=phase, total_count=total_count, current_action=action,
+                                deferred_actions=deferred, emit=not execution_started,
+                            )
                         execution_started = True
                         summary = self._summary_for_action(action)
                         key = (str(action["language"]), str(action["page_id"]))
@@ -2676,12 +2678,16 @@ class GenericPublisher:
                             progress[key] = result
                         if _progress is not None:
                             _progress.update(progress)
-                        self._write_progress(
-                            plan, progress, "running",
-                            phase=phase, total_count=total_count, current_action=action,
-                            deferred_actions=deferred,
-                            emit=len(progress) % emit_stride == 0 or len(progress) == total_count,
-                        )
+                        emit_now = len(progress) % emit_stride == 0 or len(progress) == total_count
+                        # Progressive creations and exact skips are idempotent.
+                        # Save the existing recovery checkpoint at reporting
+                        # boundaries, not twice for each successful page.
+                        if not grouped_progress or emit_now:
+                            self._write_progress(
+                                plan, progress, "running",
+                                phase=phase, total_count=total_count, current_action=action,
+                                deferred_actions=deferred, emit=emit_now,
+                            )
                         counts[result] += 1
                         delay = max(0.0, float(self.config.get("write_delay_seconds", 0.5)))
                         if result in {"created", "updated"} and delay:
@@ -2707,7 +2713,8 @@ class GenericPublisher:
                 phase=phase, total_count=total_count, emit=True,
             )
             return counts
-        except Exception as exc:
+        except BaseException as exc:
+            # Also retain the current group on an ordinary keyboard interrupt.
             try:
                 self._write_progress(
                     plan, progress, "failed",
