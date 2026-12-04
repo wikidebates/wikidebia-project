@@ -328,8 +328,8 @@
     },
     {
       "path": "GUIDE_GLOBAL_RESUME.md",
-      "size_bytes": 4114,
-      "sha256": "5c6ffa7621ad061e3c67298912e73b9ef0fba9289f7f8d2525e8cf6b01243a55"
+      "size_bytes": 4297,
+      "sha256": "834b7eb0c3cac63cf5f2fc3ad6ad9b5ccfef6c5902f9f62ae9a27fbfa811fc81"
     },
     {
       "path": "GUIDE_GRAPH_EXTRACT.md",
@@ -1873,8 +1873,8 @@
     },
     {
       "path": "scripts/wikidebia_global_resume.py",
-      "size_bytes": 25318,
-      "sha256": "02373e143cf9a698cebd6acb787b6ede4d46ac44bd564ee7d86c3bb19f870a67"
+      "size_bytes": 26555,
+      "sha256": "332d510412aa6ad5251e64a3f35e3175e070029b7a2092cbb7544d9504fb36bd"
     },
     {
       "path": "scripts/wikidebia_graph_actions.py",
@@ -1908,8 +1908,8 @@
     },
     {
       "path": "scripts/wikidebia_manage.py",
-      "size_bytes": 178373,
-      "sha256": "2f5a06c963a389e8f87004e2a3853f856f61c48683f998652402066d149284b1"
+      "size_bytes": 178375,
+      "sha256": "c33f975d73946571ef74cb30e5e3b364eec45eaad951e1df3eef38dbc404f048"
     },
     {
       "path": "scripts/wikidebia_offline_bilingual.py",
@@ -2663,8 +2663,8 @@
     },
     {
       "path": "tests/test_wikidebia_global_resume.py",
-      "size_bytes": 17122,
-      "sha256": "95e0430e980d6853b1f1760612382bc2e2e749bf3d67e551d0d827d90a87a047"
+      "size_bytes": 18143,
+      "sha256": "9e73765261f7d4b392711ff1e416eeeb3ecb0edd0f80ca7775dcd8b69786d18c"
     },
     {
       "path": "tests/test_wikidebia_graph_extract.py",

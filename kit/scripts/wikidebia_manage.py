@@ -3228,7 +3228,7 @@ def build_parser() -> argparse.ArgumentParser:
     resume_parser.add_argument("--work-id")
     resume_parser.add_argument(
         "--machine-readable", action="store_true",
-        help="Afficher le JSON complet plutôt que la prochaine action concise",
+        help="Exporter le registre global historique et afficher le JSON complet",
     )
 
     benchmark_parser = sub.add_parser(

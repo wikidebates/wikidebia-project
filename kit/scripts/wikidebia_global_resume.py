@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Discover active editorial work and write a signed global resume registry."""
+"""Discover active editorial work; export the historical registry on request."""
 from __future__ import annotations
 
 import argparse
@@ -291,12 +291,14 @@ def _workspace_entry(
 
 
 def _discover_workspace_entries(
-    project_root: Path,
+    project_root: Path, *, debate_id: str | None = None, work_id: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     workspaces_root = project_root / ".state/editorial-workspaces"
     entries: list[dict[str, Any]] = []
     ignored: list[dict[str, str]] = []
-    for path in sorted(workspaces_root.glob("*/*/workspace.json")):
+    # The caller validates both identities before using them as path components.
+    pattern = f"{debate_id or '*'}/{work_id or '*'}/workspace.json"
+    for path in sorted(workspaces_root.glob(pattern)):
         relative = relative_to_project(path.parent, project_root)
         if path.is_symlink() or path.parent.is_symlink() or path.parent.parent.is_symlink():
             ignored.append({"workspace_path": relative, "reason": "unsafe_symlink"})
@@ -386,18 +388,20 @@ def _workflow_entry(project_root: Path, workflow_path: Path) -> dict[str, Any]:
 
 
 def _discover_preworkspace_entries(
-    project_root: Path,
+    project_root: Path, *, debate_id: str | None = None, work_id: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     workflows_root = project_root / ".state/workflows"
     entries: list[dict[str, Any]] = []
     ignored: list[dict[str, str]] = []
-    for path in sorted(workflows_root.glob("*/workflow.json")):
+    for path in sorted(workflows_root.glob(f"{debate_id or '*'}/workflow.json")):
         relative = relative_to_project(path, project_root)
         if path.is_symlink() or path.parent.is_symlink():
             ignored.append({"workflow_path": relative, "reason": "unsafe_symlink"})
             continue
         try:
-            entries.append(_workflow_entry(project_root, path))
+            entry = _workflow_entry(project_root, path)
+            if work_id is None or entry.get("work_id") == work_id:
+                entries.append(entry)
         except FileExistsError:
             # The workspace summary is richer and becomes authoritative as soon
             # as its canonical workspace.json exists.
@@ -470,46 +474,63 @@ def discover_resume(
     *,
     debate_id: str | None = None,
     work_id: str | None = None,
+    record_history: bool = True,
 ) -> dict[str, Any]:
+    """Keep the original registry export contract for programmatic callers.
+
+    Ordinary CLI discovery is a read-only, scoped lookup; its selected Work
+    and next action come from exactly the same underlying evidence.
+    """
     project_root = project_root.expanduser().resolve()
     if debate_id is not None:
         debate_id = validate_debate_id(debate_id)
     if work_id is not None:
         work_id = validate_work_id(work_id)
-    workspace_entries, ignored_workspaces = _discover_workspace_entries(project_root)
-    workflow_entries, ignored_workflows = _discover_preworkspace_entries(project_root)
+    # Only an explicit registry export needs to enumerate unrelated Works
+    # and reconstruct the global history, even when selection is filtered.
+    scope = {} if record_history else {"debate_id": debate_id, "work_id": work_id}
+    workspace_entries, ignored_workspaces = _discover_workspace_entries(project_root, **scope)
+    workflow_entries, ignored_workflows = _discover_preworkspace_entries(project_root, **scope)
     entries = sorted(
         [*workspace_entries, *workflow_entries],
         key=lambda row: (str(row.get("debate_id") or ""), str(row.get("work_id") or "")),
     )
-    events, invalid_events = _record_events(project_root, entries)
     active = [row for row in entries if row.get("active") is True]
-    registry: dict[str, Any] = {
-        "schema": REGISTRY_SCHEMA,
-        "active_works": active,
-        "active_count": len(active),
-        "journal": [
-            {
-                "event_sha256": row["event_sha256"],
-                "debate_id": row["debate_id"],
-                "work_id": row["work_id"],
-                "state_key": row["state_key"],
-                "recorded_at": row["recorded_at"],
-            }
-            for row in events
-        ],
-        "journal_event_count": len(events),
-        "ignored_invalid_event_count": invalid_events,
-        "ignored_workspace_count": len(ignored_workspaces),
-        "ignored_workspaces": ignored_workspaces,
-        "ignored_workflow_count": len(ignored_workflows),
-        "ignored_workflows": ignored_workflows,
-        "remote_access_performed": False,
-        "remote_write_performed": False,
-    }
-    registry["registry_sha256"] = sha_object(registry)
-    registry_path = project_root / ".state/resume/registry.json"
-    write_json(registry_path, registry)
+    history = {}
+    if record_history:
+        events, invalid_events = _record_events(project_root, entries)
+        registry: dict[str, Any] = {
+            "schema": REGISTRY_SCHEMA,
+            "active_works": active,
+            "active_count": len(active),
+            "journal": [
+                {
+                    "event_sha256": row["event_sha256"],
+                    "debate_id": row["debate_id"],
+                    "work_id": row["work_id"],
+                    "state_key": row["state_key"],
+                    "recorded_at": row["recorded_at"],
+                }
+                for row in events
+            ],
+            "journal_event_count": len(events),
+            "ignored_invalid_event_count": invalid_events,
+            "ignored_workspace_count": len(ignored_workspaces),
+            "ignored_workspaces": ignored_workspaces,
+            "ignored_workflow_count": len(ignored_workflows),
+            "ignored_workflows": ignored_workflows,
+            "remote_access_performed": False,
+            "remote_write_performed": False,
+        }
+        registry["registry_sha256"] = sha_object(registry)
+        registry_path = project_root / ".state/resume/registry.json"
+        write_json(registry_path, registry)
+        history = {
+            "registry_path": relative_to_project(registry_path, project_root),
+            "registry_sha256": registry["registry_sha256"],
+            "journal_event_count": len(events),
+            "ignored_invalid_event_count": invalid_events,
+        }
 
     matches = [
         row for row in active
@@ -537,10 +558,7 @@ def discover_resume(
         "active_count": len(active),
         "matching_count": len(matches),
         **({"selected": selected} if selected else {"choices": choices}),
-        "registry_path": relative_to_project(registry_path, project_root),
-        "registry_sha256": registry["registry_sha256"],
-        "journal_event_count": len(events),
-        "ignored_invalid_event_count": invalid_events,
+        **history,
         "ignored_workspace_count": len(ignored_workspaces),
         "ignored_workflow_count": len(ignored_workflows),
         "remote_access_performed": False,
@@ -553,7 +571,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--debate-id")
     parser.add_argument("--work-id")
     parser.add_argument("--project-root", type=Path, default=Path.cwd())
-    parser.add_argument("--machine-readable", action="store_true")
+    parser.add_argument("--machine-readable", action="store_true",
+                        help="Exporter le registre historique complet et afficher le JSON")
     return parser
 
 
@@ -561,6 +580,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     result = discover_resume(
         args.project_root, debate_id=args.debate_id, work_id=args.work_id,
+        record_history=args.machine_readable,
     )
     if args.machine_readable:
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))

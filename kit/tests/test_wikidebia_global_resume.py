@@ -275,7 +275,7 @@ def test_terminal_preworkspace_workflow_is_journaled_but_not_active(tmp_path: Pa
     assert result["journal_event_count"] == 1
 
 
-def test_multiple_active_works_require_compact_explicit_selection(tmp_path: Path, monkeypatch):
+def test_multiple_active_works_require_compact_explicit_selection(tmp_path: Path, monkeypatch, capsys):
     project = tmp_path / "project"
     _workspace(project, "debat_a", "EDIT-TEST-001")
     _workspace(project, "debat_b", "EDIT-TEST-002")
@@ -296,6 +296,27 @@ def test_multiple_active_works_require_compact_explicit_selection(tmp_path: Path
     assert selected["status"] == "ready"
     assert selected["selected"]["work_id"] == "EDIT-TEST-002"
     assert selected["journal_event_count"] == 3
+
+    # Ordinary CLI resume must not depend on the journal or inspect other
+    # workspaces once the requested Work is known.
+    registry = project / ".state/resume/registry.json"
+    before = registry.read_bytes()
+    scanned = []
+    def targeted_summary(_root, debate_id, work_id):
+        scanned.append((debate_id, work_id))
+        assert (debate_id, work_id) == ("debat_b", "EDIT-TEST-002")
+        return _summary(debate_id, work_id)
+
+    def unexpected_history(*args, **kwargs):
+        raise AssertionError("ordinary resume must not reconstruct the journal")
+
+    monkeypatch.setattr(resume, "summarize_workspace", targeted_summary)
+    monkeypatch.setattr(resume, "_record_events", unexpected_history)
+    assert resume.main(["--project-root", str(project), "--debate-id", "debat_b",
+                        "--work-id", "EDIT-TEST-002"]) == 0
+    assert "Work : EDIT-TEST-002" in capsys.readouterr().out
+    assert scanned == [("debat_b", "EDIT-TEST-002")]
+    assert registry.read_bytes() == before
 
 
 def test_matching_translation_capsule_overrides_generic_workspace_step(tmp_path: Path, monkeypatch):
