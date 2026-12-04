@@ -2050,7 +2050,10 @@ def _resume_documentary_translation(project_root, state, *, direct_evidence_path
             evidence, outcomes, errors = selection.matching_attested_evidence(
                 workspace, draft, lock, items, owners, hashes, portable_hashes=portable_hashes,
                 registry_blocked=sorted(blocked_local), deferred_candidates=hashes)
-            if errors:
+            # The selector defers invalid occurrences and returns only
+            # independently verified, unambiguous evidence. An unidentified
+            # damaged file still yields no evidence at all.
+            if errors and not evidence:
                 return state
             updated = draft
             summary = {"selected": [], "second_review_required": []}

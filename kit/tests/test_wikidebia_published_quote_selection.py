@@ -482,6 +482,30 @@ def test_thirty_exact_local_attestations_reused_without_new_review(tmp_path):
         assert row["translation_warning_appended"] is False
     assert draft == before
 
+    # A content-addressed but invalid competing proof identifies one
+    # occurrence. It cannot invalidate the other 29 independent decisions.
+    invalid = deepcopy(evidence[0])
+    invalid["review"]["rights_review"]["note"] += " Invalid unsealed change."
+    invalid_path = review.write_private(tmp_path, invalid, "evidence")
+    found, states, errors = selection.matching_attested_evidence(
+        tmp_path, draft, LOCK, items, owners, hashes)
+    assert errors == 1
+    assert states[items[0]["id"]] == "local_evidence_audit_required"
+    assert found == evidence[1:]
+    updated, summary = selection.select_draft(
+        draft, LOCK, items, owners, [content], found)
+    assert summary["selected"] == sorted(hashes.keys() - {items[0]["id"]})
+    assert updated["arguments"][0]["translation"]["citations"][0] == trans["citations"][0]
+    assert draft == before
+
+    # A damaged file without a verified identity still cannot be assigned
+    # to an occurrence, so no ambiguous local selection is made.
+    invalid_path.write_text("{}", encoding="utf-8")
+    found, states, errors = selection.matching_attested_evidence(
+        tmp_path, draft, LOCK, items, owners, hashes)
+    assert not found and errors == 1
+    assert set(states.values()) == {"local_evidence_audit_required"}
+
 
 def test_recovery_preserves_low_ratio_second_review():
     from test_wikidebia_quote_bridge import item
