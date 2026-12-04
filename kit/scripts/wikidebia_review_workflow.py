@@ -3476,6 +3476,32 @@ def start_workflow(
             state["updated_at"] = now_iso()
             _save_workflow(project_root, state)
         state = _resume_after_access_preflight(project_root, state)
+        parked_documentary = (
+            not force_refresh and state.get("phase") == QUOTE_DOCUMENTARY_PHASE
+            and state.get("status") == QUOTE_DOCUMENTARY_STATUS
+            and not state.get("pending_review")
+            and not state.get("quote_documentary_semantic_findings"))
+        parked_summary = None
+        if parked_documentary and state.get("work_id"):
+            # A completed current projection is a stopping point, not a new
+            # publication request. Only consult the local history here; an
+            # already opened transaction still takes precedence.
+            try:
+                work = validate_work_id(str(state["work_id"]))
+            except (ValueError, RuntimeError):
+                work = None
+            if work:
+                from wikidebia_final_publication import _pending_progressive_directory
+                base = project_root / ".state/final-publication" / selected_id / work
+                final_started = any((base / name).exists() or (base / name).is_symlink()
+                                    for name in ("authorization.json", PENDING_PLAN_MIGRATION,
+                                                 "publication-receipt.json"))
+                if (not final_started
+                        and any((base / "progressive-plans").glob("*/publication-receipt.json"))
+                        and _pending_progressive_directory(project_root, selected_id, work) is None):
+                    parked_summary = status_summary(project_root, selected_id)
+                    if _documentary_only_completion(parked_summary):
+                        return parked_summary
         resumed = _progressive_workflow_request(project_root, state, resume_only=True)
         completed_progressive = {}
         if resumed is not None:
@@ -3493,26 +3519,17 @@ def start_workflow(
             # Do not persist the transient publication summary in the workflow.
             completed_progressive = {key: resumed[key] for key in
                 ("progressive_publication", "progressive_publication_run") if key in resumed}
-        if (not force_refresh and state.get("phase") == QUOTE_DOCUMENTARY_PHASE
-                and state.get("status") == QUOTE_DOCUMENTARY_STATUS
-                and not state.get("pending_review")
-                and not state.get("quote_documentary_semantic_findings")):
+        if parked_documentary:
             # Publication is complete on the current draft. Do not query
             # the documentary registry again just because the user resumes
             # the workflow. Preserve the existing parked receipt and permit
             # explicit refresh or direct documentary evidence at any time.
-            completion = (completed_progressive.get("progressive_publication") or {}).get(
-                "editorial_publication_completion")
             summary = {**state, **completed_progressive}
             if resumed is None:
                 # A completed Work without an autonomous-publication grant
                 # can also be recognized from the ordinary read-only status.
-                summary = status_summary(project_root, selected_id)
-                completion = (summary.get("progressive_publication_preview") or {}).get(
-                    "editorial_publication_completion")
-            if (completion and completion.get("editorial_status") == "complete"
-                    and completion.get("publication_status") == "complete"
-                    and completion.get("documentary_status") == "pending"):
+                summary = parked_summary or status_summary(project_root, selected_id)
+            if _documentary_only_completion(summary):
                 return summary
         if _local_review_resume(project_root, state):
             # Return an existing review without any remote access or advance.
@@ -4290,6 +4307,21 @@ def status_summary(project_root: Path, debate_id: str) -> dict[str, Any]:
     return state
 
 
+def _documentary_only_completion(state: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """A terminal editorial result, derived without changing the saved Work."""
+    completion = ((state.get("progressive_publication") or {}).get("editorial_publication_completion")
+                  or (state.get("progressive_publication_preview") or {}).get("editorial_publication_completion"))
+    if (state.get("phase") == QUOTE_DOCUMENTARY_PHASE
+            and state.get("status") == QUOTE_DOCUMENTARY_STATUS
+            and not state.get("pending_review")
+            and not state.get("quote_documentary_semantic_findings")
+            and completion and completion.get("editorial_status") == "complete"
+            and completion.get("publication_status") == "complete"
+            and completion.get("documentary_status") == "pending"):
+        return completion
+    return None
+
+
 def _print_user_result(state: Mapping[str, Any]) -> None:
     progressive = state.get("progressive_publication") or {}
     run = state.get("progressive_publication_run") or {}
@@ -4304,6 +4336,16 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
               "écritures attestées conservées, voir les rapports publics.")
     elif progressive.get("public_visibility_status") not in {None, "publié et vérifié"}:
         print(f"Écritures attestées ; contrôle public : {progressive['public_visibility_status']}.")
+    parked = _documentary_only_completion(state)
+    if parked:
+        missing = sum(len(row["citation_ids"]) for row in parked["deferred_citations"])
+        print(f"Chantier éditorial terminé : {len(parked['published_page_ids'])} "
+              "couples FR/EN publiés d’après les lots existants.")
+        print(f"Compléments facultatifs : {missing} citations différées ; "
+              "la livraison globale complète n’est pas encore scellée.")
+        print("Aucune relance ordinaire nécessaire. Après un apport documentaire, "
+              "importer les preuves admissibles ou reprendre le même Work avec --force-refresh.")
+        return
     if progressive.get("status") == "progressive_publication_prepared":
         print(f"Lot progressif préparé : {len(progressive['page_ids'])} couples FR/EN, "
               f"{len(progressive.get('deferred_pages', []))} différés.")

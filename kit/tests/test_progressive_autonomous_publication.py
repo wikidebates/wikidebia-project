@@ -8,7 +8,7 @@ import wikidebia_review_workflow as workflow
 STATE = {"debate_id": "demo", "work_id": "EDIT-20261203-001", "phase": "en_translation_finalize"}
 
 
-def test_drain_progressive_lots_until_no_more_ready(monkeypatch, tmp_path):
+def test_drain_progressive_lots_until_no_more_ready(monkeypatch, tmp_path, capsys):
     outcomes = iter([
         {"status": "progressive_published", "receipt_sha256": "a", "page_ids": ["demo", "A0001"]},
         {"status": "progressive_published", "receipt_sha256": "b", "page_ids": ["demo", "A0002"]},
@@ -59,7 +59,8 @@ def test_drain_progressive_lots_until_no_more_ready(monkeypatch, tmp_path):
              "quote_documentary_deferred": {"plan": {"candidate_hashes": {"C1": "a"}}}}
     workflow._save_workflow(tmp_path, state)
     complete = {"editorial_status": "complete", "publication_status": "complete",
-                "documentary_status": "pending", "deferred_citations": [
+                "documentary_status": "pending", "published_page_ids": ["demo", "A0003"],
+                "deferred_citations": [
                     {"page_id": "A0003", "citation_ids": ["C1"]}]}
     exhausted = {"status": "no_progressive_publication_prepared", "page_ids": [],
                  "editorial_publication_completion": complete}
@@ -87,6 +88,38 @@ def test_drain_progressive_lots_until_no_more_ready(monkeypatch, tmp_path):
     result = workflow.start_workflow(tmp_path, "Demo", debate_id="demo")
     assert len(calls) == 1
     assert result["progressive_publication_preview"]["editorial_publication_completion"] == complete
+
+    # A parked, already published Work returns its local result before
+    # acquiring a publication lock or trying another publication lot.
+    base = tmp_path / ".state/final-publication" / "demo" / state["work_id"] / "progressive-plans"
+    completed = base / "completed"
+    completed.mkdir(parents=True)
+    (completed / "publication-receipt.json").write_text("{}")
+    attempts = []
+    def resume(root, current, **kwargs):
+        attempts.append(current)
+        return {**current, "progressive_publication": {
+            "status": "progressive_publication_resume_required"}}
+    monkeypatch.setattr(workflow, "_progressive_workflow_request", resume)
+    result = workflow.start_workflow(tmp_path, "Demo", debate_id="demo")
+    assert result["progressive_publication_preview"]["editorial_publication_completion"] == complete
+    assert not attempts
+    assert workflow._load_workflow(tmp_path, "demo") == state
+    workflow._print_user_result(result)
+    output = capsys.readouterr().out
+    assert "Chantier éditorial terminé" in output
+    assert "Aucune relance ordinaire nécessaire" in output
+    assert "Traiter uniquement les candidats restants" not in output
+    assert "Aucune publication autorisée" not in output
+
+    # An authorized but unfinished transaction must never be hidden by
+    # the completion of the previously published projection.
+    pending = base / "pending"
+    pending.mkdir()
+    (pending / "authorization.json").write_text("{}")
+    result = workflow.start_workflow(tmp_path, "Demo", debate_id="demo")
+    assert len(attempts) == 1
+    assert result["progressive_publication"]["status"] == "progressive_publication_resume_required"
 
 
 def test_drain_stops_if_same_receipt_returns(monkeypatch, tmp_path):
