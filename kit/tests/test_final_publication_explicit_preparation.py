@@ -312,6 +312,32 @@ def test_resume_recovers_only_the_existing_authorized_plan(tmp_path, monkeypatch
             final.publish_final_release(tmp_path, debate, work, release)
         assert calls == ["public"] * 3
 
+        # A completed English write alone must also be sufficient for the
+        # remaining French interlanguage edits, but not for read-only mode.
+        (state_dir / "french-publication-receipt.json").unlink()
+        with pytest.raises(final.FinalPublicationError, match="Reçu d’écriture finale invalide"):
+            final.publish_final_release(tmp_path, debate, work, release)
+        assert calls == ["public"] * 3
+        valid = {"status": "published", "plan_sha256": plans["en_plan"]["plan_sha256"]}
+        valid["receipt_sha256"] = final._canonical(valid, "receipt_sha256")
+        _write(path, valid)
+        plans["fr_config"] = {"test_language": "fr"}
+
+        def reach_french_writer(config, project_root):
+            assert config == plans["fr_config"]
+            calls.append("fr")
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(final, "build_adapter", reach_french_writer)
+        for kwargs in ({}, {"confirm_preflight_sha256": preflight["preflight_sha256"]}):
+            with pytest.raises(KeyboardInterrupt):
+                final.publish_final_release(tmp_path, debate, work, release, **kwargs)
+        with pytest.raises(final.FinalPublicationError, match="deux reçus"):
+            final.publish_final_release(tmp_path, debate, work, release,
+                                       confirm_preflight_sha256=preflight["preflight_sha256"],
+                                       verify_only=True)
+        assert calls == ["public"] * 3 + ["fr"] * 2
+
 
 @pytest.mark.parametrize("authorized", [True, False])
 def test_plain_workflow_resumes_only_existing_authorization(tmp_path, monkeypatch, authorized):
