@@ -289,8 +289,10 @@ def _verify_content_inventory(package_root: Path) -> dict[str, Any]:
     return inventory
 
 
-def _validate_fresh_archive(project_root: Path, archive: Path, workspace: Path, report_json: Path, report_txt: Path) -> dict[str, Any]:
-    """Extract the exact ZIP into a fresh directory and validate that immutable artifact."""
+def _validate_fresh_archive(project_root: Path, archive: Path, workspace: Path,
+                            report_json: Path, report_txt: Path, *,
+                            expected_tree_sha256: str) -> dict[str, Any]:
+    """Validate the fresh extraction of the exact final local package."""
     with tempfile.TemporaryDirectory(prefix=".fresh-archive-validation-", dir=workspace) as tmp:
         extracted = Path(tmp) / "extracted"
         extracted.mkdir()
@@ -304,6 +306,10 @@ def _validate_fresh_archive(project_root: Path, archive: Path, workspace: Path, 
             bad = bundle.testzip()
             if bad is not None:
                 raise ReleaseError(f"CRC invalide dans l’archive finale : {bad}")
+        # The external full validation is performed once, on the extracted
+        # archive. Check that it represents the exact local release tree.
+        if full_tree_sha256(extracted) != expected_tree_sha256:
+            raise ReleaseError("L’extraction de l’archive finale diverge du corpus local")
         _verify_content_inventory(extracted)
         result = _run_validator(project_root, extracted, scopes=("all",), json_output=report_json, text_output=report_txt)
         if result.get("result") not in {"passed", "passed_with_warnings"}:
@@ -472,19 +478,18 @@ def release_workspace(project_root: Path, debate_id: str, work_id: str, confirm_
         shutil.rmtree(temp_copy)
         built = _build_release_copy(project_root, source, temp_copy, debate_id=debate_id, work_id=work_id)
         tree_hash = full_tree_sha256(temp_copy)
-        external_json = temp_artifact / "postrelease-validation.json"
-        external_txt = temp_artifact / "postrelease-validation.txt"
-        final_validation = _run_validator(
-            project_root, temp_copy, scopes=("all",), json_output=external_json, text_output=external_txt,
-        )
-        if final_validation.get("result") not in {"passed", "passed_with_warnings"}:
-            raise ReleaseError("La validation externe du paquet final a échoué")
+        # A separate full pass on temp_copy would repeat the final external
+        # validation of its byte-identical fresh extraction below.
         archive = temp_artifact / f"{debate_id}.zip"
         _write_deterministic_zip(temp_copy, archive, built["timestamp"])
         archive_sha = sha256_file(archive)
         fresh_json = temp_artifact / "fresh-archive-validation.json"
         fresh_txt = temp_artifact / "fresh-archive-validation.txt"
-        fresh_validation = _validate_fresh_archive(project_root, archive, workspace, fresh_json, fresh_txt)
+        fresh_validation = _validate_fresh_archive(
+            project_root, archive, workspace, fresh_json, fresh_txt,
+            expected_tree_sha256=tree_hash,
+        )
+        fresh_report_sha = sha256_file(fresh_json)
         receipt = {
             "schema": RELEASE_RECEIPT_SCHEMA,
             "schema_version": "1.0",
@@ -507,13 +512,15 @@ def release_workspace(project_root: Path, debate_id: str, work_id: str, confirm_
             "archive_name": archive.name,
             "archive_sha256": archive_sha,
             "archive_size_bytes": archive.stat().st_size,
-            "postrelease_validation_result": final_validation.get("result"),
-            "postrelease_validation_sha256": sha256_file(external_json),
+            # Compatibility aliases: both results now refer to the single
+            # actual external report, fresh-archive-validation.json.
+            "postrelease_validation_result": fresh_validation.get("result"),
+            "postrelease_validation_sha256": fresh_report_sha,
             "fresh_archive_validation_result": fresh_validation.get("result"),
-            "fresh_archive_validation_sha256": sha256_file(fresh_json),
+            "fresh_archive_validation_sha256": fresh_report_sha,
             "fresh_archive_audited_sha256": archive_sha,
             "validation_layers": {
-                **copy.deepcopy(final_validation.get("validation_layers") or {}),
+                **copy.deepcopy(fresh_validation.get("validation_layers") or {}),
                 "fresh_archive": {
                     "status": "passed" if fresh_validation.get("result") == "passed" else "passed_with_warnings",
                     "errors": int((fresh_validation.get("summary") or {}).get("errors", 0)),
