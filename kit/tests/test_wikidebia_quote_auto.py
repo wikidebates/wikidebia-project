@@ -551,11 +551,24 @@ def test_final_publication_reports_snapshot_freshness_without_blocking(tmp_path,
                                     "authenticated_and_fresh": fresh}}
     if not fresh:
         result["registry_freshness_warning"] = "révocations ultérieures non confirmées"
-    def check(root, package, *, synchronize):
+    calls = []
+    def check(root, package, *, synchronize, page_ids):
         assert synchronize
+        calls.append(page_ids)
         return result
     monkeypatch.setattr(auto, "check_portable_package", check)
-    assert final._check_current_portable_package(tmp_path, tmp_path / "release", synchronize=True) == result
+    plan = {"actions": [
+        {"page_id": "A0001", "operation": "skip"},
+        {"page_id": "A0002", "operation": "create"},
+        {"page_id": "A0003", "operation": "update"},
+    ]}
+    assert final._check_current_portable_package(
+        tmp_path, tmp_path / "release", synchronize=True, plan=plan) == result
+    assert calls == [{"A0002", "A0003"}]
+    plan["actions"] = plan["actions"][:1]
+    assert final._check_current_portable_package(
+        tmp_path, tmp_path / "release", synchronize=True, plan=plan) is None
+    assert calls == [{"A0002", "A0003"}]
     output = capsys.readouterr()
     assert output.out == ""
     if fresh:
@@ -575,6 +588,24 @@ def test_final_portable_check_skips_private_registry_for_legacy_works(tmp_path, 
                                     {"id": "A0001-C002", "published_quote_evidence": {"schema": "legacy"}}]}
     ], LOCK, environ={}) is None
     assert auto.check_portable_package(tmp_path, tmp_path) is None
+    # A previous publication can carry a portable proof without making the
+    # registry a dependency of a new, unrelated page.
+    data = tmp_path / "data"
+    data.mkdir()
+    previous = {"id": "A0001", "citations": [
+        {"published_quote_evidence": {"documentary_proof": {}}}]}
+    new = {"id": "A0002", "citations": [
+        {"published_quote_evidence": {"documentary_proof": {}}}]}
+    (data / "en_content_lock.json").write_text(json.dumps({"arguments": [previous, new]}))
+    assert auto.check_portable_package(tmp_path, tmp_path, page_ids={"A0003"}) is None
+    (data / "fr_content_lock.json").write_text("{}")
+    def selected_only(project, arguments, lock_sha, *, synchronize):
+        assert arguments == [new]
+        assert synchronize is True
+        return {"checked": 1}
+    monkeypatch.setattr(auto, "check_portable_registry", selected_only)
+    assert auto.check_portable_package(
+        tmp_path, tmp_path, synchronize=True, page_ids={"A0002"}) == {"checked": 1}
 
 
 def test_portable_registry_requires_enriched_remote_snapshot(tmp_path, monkeypatch):

@@ -2388,12 +2388,24 @@ def _migrate_english_plan_after_kit_change(
         return new_plans, new_preflight, new_authorization
 
 
-def _check_current_portable_package(project_root, release_copy, *, remote_execution_started=False, synchronize=False):
+def _check_current_portable_package(project_root, release_copy, *, remote_execution_started=False,
+                                    synchronize=False, plan=None):
     from wikidebia_quote_auto import check_portable_package
     from wikidebia_quote_bridge import QuoteBridgeError
     from wikidebia_published_quote_contract import PublishedQuoteError
     try:
-        result = check_portable_package(project_root, release_copy, synchronize=synchronize)
+        options = {"synchronize": synchronize}
+        actions = plan.get("actions") if plan is not None else None
+        if isinstance(actions, list) and all(
+                row.get("operation") in {"create", "update", "skip"}
+                and isinstance(row.get("page_id"), str) and row["page_id"] for row in actions):
+            # An equivalent existing page cannot introduce another quotation.
+            # Do not let old documentary dependencies obstruct unrelated writes.
+            page_ids = {row["page_id"] for row in actions if row["operation"] != "skip"}
+            if not page_ids:
+                return None
+            options["page_ids"] = page_ids
+        result = check_portable_package(project_root, release_copy, **options)
         if result and result.get("registry_freshness_warning"):
             snapshot = result["registry_snapshot"]
             print("Avertissement citations : " + result["registry_freshness_warning"]
@@ -2597,8 +2609,9 @@ def prepare_final_release(
     # final plans whether any write remains. A skip-only closure cannot
     # introduce a quotation or change a portable source.
     grant = _progressive_work_grant(project_root, debate_id, work_id)
+    # The portable registry is consulted at execution, not while merely
+    # preparing or re-presenting a plan. The public uniqueness audit is separate.
     if not grant:
-        _check_current_portable_package(project_root, release_copy)
         _quote_preflight(project_root,debate_id,work_id,release_copy)
     preparation_path = state_dir / "publication-preparation.json"
     if preparation_path.is_file():
@@ -2617,7 +2630,6 @@ def prepare_final_release(
                 or full_tree_sha256(release_copy) != existing.get("release_copy_tree_sha256")):
             raise FinalPublicationError("Préparation de publication devenue incohérente")
         if grant and not _same_work_noop_plans(release_copy, baseline, plans):
-            _check_current_portable_package(project_root, release_copy)
             _quote_preflight(project_root,debate_id,work_id,release_copy)
         if preflight["preflight_sha256"] == existing["preflight_sha256"]:
             return existing
@@ -2651,7 +2663,6 @@ def prepare_final_release(
                                  **({"_completed_page_ids": completed_ids} if completed_ids else {}),
                                  **({"_same_work_updates": same_work_updates} if same_work_updates else {}))
     if grant and not _same_work_noop_plans(release_copy, baseline, plans):
-        _check_current_portable_package(project_root, release_copy)
         _quote_preflight(project_root,debate_id,work_id,release_copy)
     preflight = _preflight(project_root, state_dir, plans)
     if preserved:
@@ -2924,7 +2935,8 @@ def publish_final_release(
                 authorization = _authorization(state_dir, baseline, preflight, revalidation=revalidation,
                                                inherited_progressive_authorization=inherited)
             else:
-                portable_check = _check_current_portable_package(project_root, release_copy, synchronize=True)
+                portable_check = _check_current_portable_package(
+                    project_root, release_copy, synchronize=True, plan=plans["en_plan"])
                 quote_check = _quote_preflight(project_root,debate_id,work_id,release_copy)
                 authorization = _authorization(state_dir, baseline, preflight, revalidation=revalidation,
                                                quote_check=quote_check)
@@ -2955,7 +2967,8 @@ def publish_final_release(
                                             remote_execution_started=True)
             if resuming and not progressive_noop:
                 portable_check = _check_current_portable_package(
-                    project_root, release_copy, remote_execution_started=True, synchronize=True)
+                    project_root, release_copy, remote_execution_started=True, synchronize=True,
+                    plan=plans["en_plan"])
                 _fresh_quote_resume(project_root,debate_id,work_id,release_copy,authorization,plans)
         if verified_receipts is not None:
             en_receipt = verified_receipts[0]
