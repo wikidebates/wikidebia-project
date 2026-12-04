@@ -1130,6 +1130,96 @@ def _completed_progressive_transactions(project_root, debate_id, work_id, *, bes
         yield root, path.parent, plans, receipt
 
 
+def historical_progressive_title_refusals(project_root, debate_id, work_id, titles):
+    """Reuse the existing write journal for definitive, unchanged title refusals.
+
+    This is only an editorial diagnostic. Missing or unreadable historical logs
+    do not block preparation, and the diagnostic never authorizes a write.
+    An explicit operator retry after a filter change bypasses this history.
+    """
+    if not titles or os.environ.get("WIKIDEBIA_RETRY_REFUSED_TITLES") == "1":
+        return {}
+    base = project_root / ".state/final-publication" / debate_id / work_id
+    archives = base / "progressive-attempts"
+    if not archives.is_dir():
+        return {}
+    codes = {"invalidtitle", "titleblacklist-forbidden", "titleblacklist-forbidden-edit"}
+    candidates = {}
+    for path in sorted(archives.glob("*/*/english-publication-plan.json")):
+        tree = path.parent.parent.name
+        try:
+            if path.is_symlink() or not re.fullmatch(r"[a-f0-9]{64}", tree):
+                continue
+            plan = load_json(path, "plan anglais archivé")
+            scope = plan.get("publication_scope") or {}
+            if (plan.get("debate_id") != debate_id or scope.get("work_id") != work_id
+                    or scope.get("kind") != "progressive_local_projection"):
+                continue
+            for action in plan.get("actions") or []:
+                pid, title = action.get("page_id"), action.get("title")
+                if (action.get("language") == "en" and action.get("page_type") == "argument"
+                        and action.get("operation") in {"create", "update"}
+                        and pid in titles and titles[pid] == title):
+                    candidates.setdefault(tree, {}).setdefault((pid, title), {})[
+                        plan["plan_sha256"]] = action
+        except (RuntimeError, ValueError, OSError, TypeError, KeyError, AttributeError):
+            continue
+    if not candidates:
+        return {}
+    # Do not keep a creation refusal after a successful attested creation
+    # at that title. For updates, compare the intended published content.
+    from wikidebia_workflow_baseline import _load_signed_published_state
+    try:
+        latest = _load_signed_published_state(project_root, debate_id, "en")
+        published = {row["page_id"]: row for row in latest[1]["pages"]} if latest else {}
+    except (RuntimeError, ValueError, OSError, TypeError, KeyError, AttributeError):
+        published = {}
+    result = {}
+    for tree, actions in candidates.items():
+        path = project_root / "logs" / debate_id / ("final-" + tree) / "workflow_final_publish_en.jsonl"
+        if not path.is_file() or path.is_symlink():
+            continue
+        local = {}
+        try:
+            with path.open(encoding="utf-8") as stream:
+                for line in stream:
+                    try:
+                        event = json.loads(line)
+                        key = (event.get("page_id"), event.get("title"))
+                        matches = actions.get(key) or {}
+                        if (not matches or event.get("language") != "en"
+                                or event.get("operation_id") != "workflow_final_publish_en"):
+                            continue
+                        plan_sha = event.get("plan_sha256")
+                        # Legacy events are confined by the archived copy
+                        # directory, exact page identity and exact title.
+                        if plan_sha is not None and plan_sha not in matches:
+                            continue
+                        if event.get("event") in {"page_creation_verified", "page_update_verified",
+                                                  "resume_skip_equivalent", "skip_equivalent"}:
+                            local.pop(key, None)
+                            continue
+                        code = event.get("api_code")
+                        if event.get("event") != "page_conflict_deferred" or code not in codes:
+                            continue
+                        pid, title = key
+                        previous = published.get(pid) or {}
+                        relevant = [matches[plan_sha]] if plan_sha is not None else matches.values()
+                        if (previous.get("canonical_title") == title and previous.get("status") == "published"
+                                and all(action.get("operation") == "create"
+                                        or action.get("desired_sha256") == previous.get("content_sha256")
+                                        for action in relevant)):
+                            continue
+                        local[key] = {"page_id": pid, "title": title, "language": "en",
+                                      "reason": "mediawiki_" + code, "correction": "canonical_title"}
+                    except (ValueError, TypeError, AttributeError):
+                        continue
+        except (OSError, UnicodeError):
+            continue
+        result.update({pid: item for (pid, _title), item in local.items()})
+    return result
+
+
 def _archived_progressive_english_lots(project_root, debate_id, work_id):
     """Read successful EN writes from attempts interrupted before FR attestation.
 
@@ -1442,6 +1532,9 @@ def _prepare_progressive_batch_locked(project_root, debate_id, work_id, batch, t
     from wikidebia_render import restrict_progressive_publication_batch
     already = set(batch.get("already_published_page_ids") or [])
     deferred = list(deferred)
+    for row in batch.get("remote_title_refusals") or []:
+        if not any(item["page_id"] == row["page_id"] for item in deferred):
+            deferred.append(row)
     while batch.get("pages"):
         info = batch["publication_copy"]
         root = (project_root / info["path"]).resolve()

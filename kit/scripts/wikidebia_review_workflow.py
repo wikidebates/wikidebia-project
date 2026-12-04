@@ -2569,7 +2569,12 @@ def _finalize_english_return(project_root: Path, state: dict[str, Any], workspac
     try:
         if acquire_index:
             review = load_json(workspace / EN_REVIEW_PATH, "revue anglaise conservée")
-            _ensure_active_quote_index(project_root, state, workspace, review)
+            from wikidebia_translation_review import english_remote_title_refusals
+            # The ordinary local finalizer can already emit a targeted
+            # correction. Do not fetch a public quotation index first.
+            if not english_remote_title_refusals(project_root, str(state["debate_id"]),
+                                                 str(state["work_id"]), review):
+                _ensure_active_quote_index(project_root, state, workspace, review)
         finalize_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]))
     except (TranslationQuoteIndexRequired, QuoteIndexPreparationError) as exc:
         state.pop("translation_page_preflight", None)
@@ -4215,14 +4220,16 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
     elif progressive.get("status") == "progressive_publication_resume_required":
         print(f"Reprendre le lot déjà autorisé : ./wikidebia workflow-publish {state.get('debate_id')}")
     deferred = run.get("deferred_pages", progressive.get("deferred_pages", []))
-    title_refusals = [row for row in deferred if row.get("correction") == "canonical_title"]
+    preview = state.get("progressive_publication_preview") or {}
+    title_refusals = {row["page_id"]: row for row in [
+        *deferred, *preview.get("remote_title_refusals", [])]
+        if row.get("correction") == "canonical_title"}
     if title_refusals:
         print("Titres anglais refusés : corriger uniquement les titres canoniques concernés, "
               "préserver leur sens, les citations et les autres revues. "
               "Ne pas répéter une tentative avec le même titre inchangé.")
-        for row in title_refusals:
+        for row in title_refusals.values():
             print(f"  {row['page_id']} : {row['title']} ({row['reason']})")
-    preview = state.get("progressive_publication_preview") or {}
     completion = (progressive.get("editorial_publication_completion")
                   or preview.get("editorial_publication_completion") or {})
     if completion.get("publication_status") == "complete":

@@ -1193,6 +1193,16 @@ def english_title_collision_findings(review, active_nodes):
     return findings
 
 
+def english_remote_title_refusals(project_root, debate_id, work_id, review):
+    """Reuse the Work's existing publication journal, not a new title check."""
+    from wikidebia_final_publication import historical_progressive_title_refusals
+    titles = {row["id"]: row["translation"].get("canonical_title")
+              for row in review.get("arguments") or []
+              if isinstance(row, dict) and isinstance(row.get("translation"), dict)
+              and isinstance(row.get("id"), str)}
+    return historical_progressive_title_refusals(project_root, debate_id, work_id, titles)
+
+
 def translation_review_sha256(review: Mapping[str, Any]) -> str:
     body = copy.deepcopy(dict(review))
     body.pop("review_sha256", None)
@@ -3454,6 +3464,10 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str, *,
     # A canonical-title collision is an ordinary localized correction, not
     # a late global failure after the documentary audit.
     collisions = english_title_collision_findings(review, active_nodes)
+    for pid, row in english_remote_title_refusals(project_root, debate_id, work_id, review).items():
+        error = (f"Titre anglais refusé par MediaWiki : {row['title']!r} ({row['reason']}). "
+                 "Corriger uniquement le titre canonique, en conservant le sens et les autres champs.")
+        collisions[pid] = "; ".join(value for value in (collisions.get(pid), error) if value)
     if collisions:
         blocked_by_id = {row["page_id"]: row for row in blocked}
         for pid, error in collisions.items():

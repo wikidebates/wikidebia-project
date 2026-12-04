@@ -1060,7 +1060,7 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
         _merge_translated_sources_with_existing, _remap_final_source_ids,
         _reuses_existing_english_page, load_progressive_working_review,
         semantic_known_failures, read_optional_semantic_audit, TranslationReviewError, PLACE_POLICY,
-        english_title_collision_findings,
+        english_title_collision_findings, english_remote_title_refusals,
     )
 
     workspace, _ = _load_workspace(project_root, debate_id, work_id)
@@ -1146,6 +1146,7 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
     except TranslationReviewError:
         shared_sources, shared_remap = None, None
     known_titles = set(titles)
+    refusals = english_remote_title_refusals(project_root, debate_id, work_id, draft)
     available_source_ids = set(by_source)
     pages, deferred = [], []
     for pid in ["debate", *sorted(drafts)]:
@@ -1158,6 +1159,8 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
             reasons.append("unresolved_semantic_finding")
         if pid in title_errors:
             reasons.append("title_unavailable_or_conflicting")
+        if pid in refusals:
+            reasons.append("remote_title_refused")
         if missing:
             reasons.append("linked_title_unavailable_or_conflicting")
         if reasons:
@@ -1219,6 +1222,7 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
     result = {"status": "local_preview", "publication_authorized": False,
               "remote_checks_performed": False, "finalization_required": True,
               "renderable_pages": pages, "deferred_pages": deferred,
+              **({"remote_title_refusals": list(refusals.values())} if refusals else {}),
               "reused_english_page_ids": sorted(reused),
               "first_batch_page_ids": page_ids if "debate" in page_ids else [],
               "debate_first_blocked": "debate" not in page_ids,
@@ -1525,6 +1529,8 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
               "debate_id": debate_id, "work_id": work_id,
               "deferred_quote_page_ids": deferred_quote_pages,
               "pages": [{**by_id[pid], "semantic_sha256": independent[pid]} for pid in ids],
+              **({"remote_title_refusals": preview["remote_title_refusals"]}
+                 if preview.get("remote_title_refusals") else {}),
               "quote_preflight": preview["quote_preflight"],
               "portable_registry_check": portable_check,
               "page_wikicode_validation": wikicode_check,

@@ -1848,8 +1848,8 @@
     },
     {
       "path": "scripts/wikidebia_final_publication.py",
-      "size_bytes": 195447,
-      "sha256": "0ab943a29ee5fb359b4e62fbc5af74ae28811584362e33aa024b599e02daabe2"
+      "size_bytes": 200690,
+      "sha256": "c174feed7680f87c6ea0975e7756c2ea8ff7a636302a65a2f89c3bcbc59cd808"
     },
     {
       "path": "scripts/wikidebia_fr_alias_pageids.py",
@@ -1933,8 +1933,8 @@
     },
     {
       "path": "scripts/wikidebia_publish.py",
-      "size_bytes": 152100,
-      "sha256": "56bd52b4f563341f313399c91c5560f85a747708c05a7de70754526abcc81259"
+      "size_bytes": 152175,
+      "sha256": "7b186969d39f871f86d0fc250568bc2748927d746bc9becdd51f1a0be7282571"
     },
     {
       "path": "scripts/wikidebia_published_quote_contract.py",
@@ -2033,8 +2033,8 @@
     },
     {
       "path": "scripts/wikidebia_render.py",
-      "size_bytes": 158615,
-      "sha256": "bbc41921c166d7357555d3ccbb154236c789e21e7d113f3164f17bfb3676ef45"
+      "size_bytes": 159045,
+      "sha256": "3ae2e4bfa65e052faef2c7cd3b33286ab78672a1b4904ee2149b1d7f4f4576d7"
     },
     {
       "path": "scripts/wikidebia_retro_tag.py",
@@ -2043,8 +2043,8 @@
     },
     {
       "path": "scripts/wikidebia_review_workflow.py",
-      "size_bytes": 258796,
-      "sha256": "728bdac219e0993a96ea8c5df59d8407c49cd2b82e5e0e27ad4a15cb605dd38a"
+      "size_bytes": 259282,
+      "sha256": "cb470f13405fcd1c429295fbc5205d15efc5e8f69bb00b9b78a5f29cb3b468e3"
     },
     {
       "path": "scripts/wikidebia_semantic_convergence.py",
@@ -2118,8 +2118,8 @@
     },
     {
       "path": "scripts/wikidebia_translation_review.py",
-      "size_bytes": 254543,
-      "sha256": "e8f356ed25fce80bc9f5d3a955172828719388c88fbf5b8a1548496fc5b95b6e"
+      "size_bytes": 255525,
+      "sha256": "beeea7ab18b5ae31cd886883423c5a8b2654f2c49f832a6f8da02277b6cff552"
     },
     {
       "path": "scripts/wikidebia_translation_source.py",
@@ -2403,8 +2403,8 @@
     },
     {
       "path": "tests/test_progressive_autonomous_publication.py",
-      "size_bytes": 28814,
-      "sha256": "ff9bfe6fb1fe5be75added774d3fb4894141f26f97e562200ab622408032e341"
+      "size_bytes": 31329,
+      "sha256": "d5b71ba8a9062d1f44edac87de37555a27188b8c0c8417db2438d4fd4f002101"
     },
     {
       "path": "tests/test_public_visibility_gate.py",

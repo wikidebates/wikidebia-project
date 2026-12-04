@@ -216,6 +216,42 @@ def test_drain_does_not_repeat_conflicts_or_lose_their_diagnostics(monkeypatch, 
     workflow._progressive_workflow_request(tmp_path, STATE)
     assert calls[-1] == set()
 
+    # A refused title survives a process restart through the ordinary
+    # archived plan and log. No receipt or additional remote check is needed.
+    import json
+    from wikidebia_translation_review import english_remote_title_refusals
+    debate, work = STATE["debate_id"], STATE["work_id"]
+    tree = "a" * 64
+    directory = (tmp_path / ".state/final-publication" / debate / work
+                 / "progressive-attempts" / tree / ("b" * 64))
+    directory.mkdir(parents=True)
+    plan = {"debate_id": debate, "plan_sha256": "c" * 64,
+            "publication_scope": {"kind": "progressive_local_projection", "work_id": work},
+            "actions": [{"language": "en", "page_type": "argument", "page_id": "A0003",
+                         "title": "Rejected title", "operation": "create"}]}
+    final.write_json(directory / "english-publication-plan.json", plan)
+    log = tmp_path / "logs" / debate / ("final-" + tree) / "workflow_final_publish_en.jsonl"
+    log.parent.mkdir(parents=True)
+    event = {"event": "page_conflict_deferred", "language": "en", "page_id": "A0003",
+             "operation_id": "workflow_final_publish_en", "title": "Rejected title",
+             "plan_sha256": plan["plan_sha256"], "api_code": "titleblacklist-forbidden"}
+    log.write_text(json.dumps(event) + "\n", encoding="utf-8")
+    review = {"arguments": [{"id": "A0003", "translation": {"canonical_title": "Rejected title"}},
+                            {"id": "A0004", "translation": {"canonical_title": "Other title"}}]}
+    refused = english_remote_title_refusals(tmp_path, debate, work, review)
+    assert refused == {"A0003": {"page_id": "A0003", "title": "Rejected title",
+                                  "language": "en", "reason": "mediawiki_titleblacklist-forbidden",
+                                  "correction": "canonical_title"}}
+    batch = {"pages": [], "remote_title_refusals": list(refused.values())}
+    result = final._prepare_progressive_batch_locked(tmp_path, debate, work, batch, [])
+    assert result["deferred_pages"] == list(refused.values())
+    assert english_remote_title_refusals(tmp_path, debate, work + "-other", review) == {}
+    monkeypatch.setenv("WIKIDEBIA_RETRY_REFUSED_TITLES", "1")
+    assert english_remote_title_refusals(tmp_path, debate, work, review) == {}
+    monkeypatch.delenv("WIKIDEBIA_RETRY_REFUSED_TITLES")
+    review["arguments"][0]["translation"]["canonical_title"] = "Corrected title"
+    assert english_remote_title_refusals(tmp_path, debate, work, review) == {}
+
 
 def test_same_work_quote_completion_needs_no_third_plan():
     decision = {"decision": "same_work_deferred_quote_completion",

@@ -2801,6 +2801,7 @@ class GenericPublisher:
                             if exc.api_code:
                                 deferred_reasons[str(action["page_id"])] = "mediawiki_" + exc.api_code
                             self._log({"event": "page_conflict_deferred", **self._identity(action),
+                                       "plan_sha256": plan["plan_sha256"],
                                        "error_type": type(exc).__name__, "api_code": exc.api_code})
                             self._write_progress(
                                 plan, progress, "running", phase=phase,
