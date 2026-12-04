@@ -37,10 +37,14 @@ actuelle des chiffres ou une nouvelle approbation documentaire française. Les
 champs correspondants restent explicitement faux. Les références historiques
 brutes restent conservées ; elles ne deviennent pas des sources anglaises.
 
-La préparation, la revue individuelle, la recherche documentaire anglophone, les
-deux passes de convergence, l'application, le rendu et la release utilisent
-ensuite les commandes habituelles. Les incertitudes historiques sont consignées
-séparément et ne justifient aucune suppression de citation ni ajout de résumé.
+La préparation, la traduction avec revue individuelle intégrée, la recherche
+documentaire anglophone, l'application, le rendu et la release utilisent les
+commandes habituelles. Les passes de convergence séparées restent facultatives,
+comme dans le parcours ordinaire (TRN-024 et TRN-034). Une validation finale
+réussie, y compris avec avertissements, n'exige pas un reçu supplémentaire.
+Les constats sémantiques non corrigés restent bloquants sur leur périmètre.
+Les incertitudes historiques sont consignées séparément et ne justifient aucune
+suppression de citation ni ajout de résumé.
 
 Le rendu français ajoute seulement le lien interlangue. Le validateur le compare
 exactement au fichier importé, puis vérifie la cible du lien. Les règles de
@@ -64,7 +68,8 @@ la mention et sa position à la citation française gelée.
 Une revue scellée peut être rouverte avec `--reopen-review`, `--reviewer` et
 `--note` tant qu'aucun rendu final n'existe. La revue et toute copie déjà appliquée
 sont archivées après vérification de leur empreinte. Rien n'est remplacé ni
-publié ; la refinalisation exige une nouvelle convergence sur l'empreinte courante.
+publié ; la refinalisation vérifie les corrections réelles sur le contenu courant,
+sans imposer de nouvelles passes ni de reçu de convergence séparé.
 
 Un paquet `release_ready` reste local. La commande `publish-preserved DEBAT
 --work-id WORK` rattache la release au workflow et prépare le préflight en
