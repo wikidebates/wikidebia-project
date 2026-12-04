@@ -1289,7 +1289,7 @@ def _progressive_french_validation_sources(project_root, debate_id, work_id, reg
 
 def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_id: str,
                                       *, _stage_copy: bool = False, _page_ids=None,
-                                      _completed_pairs=None) -> dict[str, Any]:
+                                      _completed_pairs=None, _excluded_page_ids=()) -> dict[str, Any]:
     """Assemble exact candidate bytes and independently check each page.
 
     By default this remains an in-memory diagnostic. The internal staging
@@ -1339,6 +1339,13 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
         ids = [pid for pid in ids if pid not in already or pid == "debate"]
         if not (set(ids) - already):
             ids = []
+    # A drain invocation has already observed these remote conflicts. Do not
+    # revalidate or plan the same arguments again until a new invocation.
+    # The Debate anchor is never excluded; its normal guards remain active.
+    excluded = set(_excluded_page_ids)
+    ids = [pid for pid in ids if pid == "debate" or pid not in excluded]
+    if _completed_pairs is not None and not (set(ids) - already):
+        ids = []
     wikicode_check = {"status": "not_required", "checked_page_ids": [], "deferred_pages": []}
     if ids:
         validator_src = (project_root / "validator" / "src").resolve()

@@ -172,3 +172,28 @@ def test_exact_existing_english_argument_is_reusable_without_creation_provenance
     publisher._progressive_report = None
     ordinary = GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text))
     assert ordinary.operation == "block"
+
+
+def test_drain_does_not_repeat_conflicts_or_lose_their_diagnostics(monkeypatch, tmp_path):
+    outcomes = iter([
+        {"status": "progressive_published", "receipt_sha256": "a",
+         "page_ids": ["demo", "A0001"], "deferred_pages": [{"page_id": "A0003", "reason": "collision"}]},
+        {"status": "progressive_published", "receipt_sha256": "b",
+         "page_ids": ["demo", "A0002"], "deferred_pages": [{"page_id": "A0004", "reason": "revision"}]},
+        {"status": "no_progressive_publication_prepared", "page_ids": []},
+        {"status": "no_progressive_publication_prepared", "page_ids": []},
+    ])
+    calls = []
+
+    def once(root, state, *args, **kwargs):
+        calls.append(set(kwargs.get("_excluded_page_ids", ())))
+        return {**state, "progressive_publication": next(outcomes)}
+
+    monkeypatch.setattr(workflow, "_progressive_workflow_once", once)
+    monkeypatch.setattr(final, "_progressive_work_grant", lambda *a: {"existing": True})
+    result = workflow._progressive_workflow_request(tmp_path, STATE)
+    assert calls == [set(), {"A0003"}, {"A0003", "A0004"}]
+    assert result["progressive_publication_run"]["deferred_pages"] == [
+        {"page_id": "A0003", "reason": "collision"}, {"page_id": "A0004", "reason": "revision"}]
+    workflow._progressive_workflow_request(tmp_path, STATE)
+    assert calls[-1] == set()

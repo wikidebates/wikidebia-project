@@ -917,12 +917,14 @@ def prepare_progressive_publication(project_root: Path, debate_id: str, work_id:
 
 
 def prepare_and_publish_progressive_publication(project_root: Path, debate_id: str,
-                                               work_id: str) -> dict[str, Any]:
+                                               work_id: str, *, _excluded_page_ids=()) -> dict[str, Any]:
     """Reuse the local validation when preparation and writing share a lock."""
     from wikidebia_review_workflow import _final_publication_lock
     project_root = project_root.resolve()
     with _final_publication_lock(project_root, debate_id):
-        prepared = _prepare_progressive_publication_locked(project_root, debate_id, work_id)
+        prepared = _prepare_progressive_publication_locked(
+            project_root, debate_id, work_id,
+            **({"_excluded_page_ids": _excluded_page_ids} if _excluded_page_ids else {}))
         if prepared.get("status") != "progressive_publication_prepared":
             return prepared
         return publish_progressive_publication(
@@ -1198,7 +1200,8 @@ def _completed_progressive_pairs(project_root, debate_id, work_id, transactions=
     return {pid: pair for pid, pair in pairs.items() if pid not in ambiguous}
 
 
-def _prepare_progressive_publication_locked(project_root: Path, debate_id: str, work_id: str) -> dict[str, Any]:
+def _prepare_progressive_publication_locked(project_root: Path, debate_id: str, work_id: str,
+                                            *, _excluded_page_ids=()) -> dict[str, Any]:
     """Prepare existing bilingual plans for independently checked pages.
 
     A remote conflict on an Argument defers its FR/EN pair, not the
@@ -1220,7 +1223,8 @@ def _prepare_progressive_publication_locked(project_root: Path, debate_id: str, 
         project_root, debate_id, work_id, best_effort=True))
     completed = _completed_progressive_pairs(project_root, debate_id, work_id, transactions)
     batch = prepare_progressive_english_batch(project_root, debate_id, work_id,
-                                              _stage_copy=True, _completed_pairs=completed)
+                                              _stage_copy=True, _completed_pairs=completed,
+                                              **({"_excluded_page_ids": _excluded_page_ids} if _excluded_page_ids else {}))
     return _prepare_progressive_batch_locked(project_root, debate_id, work_id, batch, transactions)
 
 

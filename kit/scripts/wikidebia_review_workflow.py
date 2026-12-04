@@ -3928,7 +3928,7 @@ def import_review(
 
 def _progressive_workflow_once(project_root, state, confirmation=None, *,
                                   verify_only=False, resume_only=False,
-                                  authorize_remaining_lots=False):
+                                  authorize_remaining_lots=False, _excluded_page_ids=()):
     """Route the ordinary workflow command to an exact partial publication.
 
     A lot's ordinary preparation and authorization are its durable state.
@@ -3971,7 +3971,9 @@ def _progressive_workflow_once(project_root, state, confirmation=None, *,
     if confirmation is None:
         if verify_only:
             raise WorkflowError("La reprise en lecture seule exige un lot progressif déjà autorisé")
-        result = prepare_and_publish_progressive_publication(project_root, debate, work)
+        result = prepare_and_publish_progressive_publication(
+            project_root, debate, work,
+            **({"_excluded_page_ids": _excluded_page_ids} if _excluded_page_ids else {}))
     else:
         matches = []
         directories = {path.parent for pattern in (
@@ -4046,9 +4048,14 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
     last_completed = None
     stop_status = None
     public_warnings = []
+    deferred = {}
     while result is not None:
         lot = result["progressive_publication"]
         stop_status = lot.get("status")
+        # Conflicts in the same drain remain deferred, without creating an
+        # additional persistent cache or changing any authorized lot.
+        for row in lot.get("deferred_pages") or []:
+            deferred[row["page_id"]] = row
         if stop_status not in completed_statuses:
             break
         identity = lot.get("receipt_sha256") or lot.get("publication_receipt_sha256")
@@ -4062,13 +4069,17 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
         if lot.get("public_visibility_status") not in {None, "publié et vérifié"}:
             public_warnings.append({"page_ids": sorted(page_ids),
                                     "status": lot["public_visibility_status"]})
-        following = _progressive_workflow_once(project_root, state)
+        for pid in page_ids:
+            deferred.pop(pid, None)
+        excluded = set(deferred) - {debate}
+        following = _progressive_workflow_once(
+            project_root, state,
+            **({"_excluded_page_ids": excluded} if excluded else {}))
         if following is None:
             stop_status = "no_more_work"
             break
         result = following
     if seen:
-        terminal = result["progressive_publication"]
         # Keep the existing single-lot result contract for callers resuming
         # a successful write. A pending confirmation still takes precedence.
         if stop_status in {"no_progressive_publication_prepared", "no_progress", "no_more_work"}:
@@ -4076,7 +4087,7 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
         result = {**result, "progressive_publication_run": {
             "completed_lots": len(seen), "page_ids": sorted(published),
             "stop_status": stop_status,
-            "deferred_pages": terminal.get("deferred_pages", []),
+            "deferred_pages": [deferred[pid] for pid in sorted(deferred)],
             "public_visibility_warnings": public_warnings,
         }}
     return result
