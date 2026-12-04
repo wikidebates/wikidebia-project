@@ -17,7 +17,20 @@ def test_drain_progressive_lots_until_no_more_ready(monkeypatch, tmp_path):
     monkeypatch.setattr(workflow, "_progressive_workflow_once",
                         lambda root, state, *a, **k: {**state, "progressive_publication": next(outcomes)})
     monkeypatch.setattr(final, "_progressive_work_grant", lambda *a: {"existing": True})
-    result = workflow._progressive_workflow_request(tmp_path, STATE)
+    state = {**STATE, "schema": workflow.WORKFLOW_SCHEMA, "debate_title": "Demo",
+             "short_code": workflow.derive_short_code("demo"), "status": "running"}
+    workflow._save_workflow(tmp_path, state)
+    def advance(root, current):
+        # The completed lot summary is a return value, not editorial state.
+        assert current == state
+        advanced = {**current, "phase": "release_ready", "status": "release_ready"}
+        workflow._save_workflow(root, advanced)
+        return advanced
+    monkeypatch.setattr(workflow, "_mechanical_advance", advance)
+    result = workflow.start_workflow(tmp_path, "Demo", debate_id="demo")
+    assert result["phase"] == "release_ready"
+    assert workflow._load_workflow(tmp_path, "demo")["phase"] == "release_ready"
+    assert "progressive_publication" not in workflow._load_workflow(tmp_path, "demo")
     assert result["progressive_publication"]["status"] == "progressive_published"
     assert result["progressive_publication"]["receipt_sha256"] == "b"
     assert result["progressive_publication_run"]["stop_status"] == "no_progressive_publication_prepared"
