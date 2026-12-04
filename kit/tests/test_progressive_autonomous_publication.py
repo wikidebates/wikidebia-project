@@ -139,3 +139,36 @@ def test_first_opt_in_survives_archived_english_conflict(monkeypatch, tmp_path):
     final.write_json(archive / "publication-preparation.json", prepared)
     with pytest.raises(final.FinalPublicationError):
         final._progressive_work_grant(tmp_path, debate, work, reference=expected)
+
+
+def test_exact_existing_english_argument_is_reusable_without_creation_provenance(tmp_path):
+    from types import SimpleNamespace
+    from wikidebia_publish import GenericPublisher
+
+    text = "{{Argument|summary=Independent argument}}"
+    path = tmp_path / "argument.wiki"
+    path.write_text(text, encoding="utf-8")
+    row = {"language": "en", "page_type": "argument", "page_id": "A1",
+           "canonical_title": "An independent argument"}
+    publisher = SimpleNamespace(
+        root=tmp_path, operation={"id": "test", "kind": "full_page"},
+        _progressive_report={},
+        _source_path=lambda row: path,
+        _publication_text=lambda row, text: text,
+        _parameter=lambda language: None,
+        _remote_title=lambda row: row["canonical_title"],
+        _summary_for_page=lambda *args: "Translation",
+        _tags_for_page=lambda *args: ["chatgpt"],
+        _is_new_english_translation_page=lambda row: True,
+        _remote_content_text=lambda language, text: text,
+        _verified_existing_translation_creation=lambda **kwargs: False,
+    )
+    action = GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text))
+    assert action.operation == "skip"
+    assert action.classification == "equivalent_existing"
+    assert action.desired_sha256 == action.remote_sha256
+    other = GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text + " changed"))
+    assert other.operation == "block"
+    publisher._progressive_report = None
+    ordinary = GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text))
+    assert ordinary.operation == "block"
