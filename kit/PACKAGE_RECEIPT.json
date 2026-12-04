@@ -1,11 +1,11 @@
 {
   "artifact": "wikidebia-kit",
-  "version": "2.16.55",
-  "normative_revision": "1.2.95",
+  "version": "2.16.56",
+  "normative_revision": "1.2.96",
   "status": "passed",
   "declared_file_count": 585,
-  "declared_test_count": 2492,
-  "package_manifest_sha256": "6e34f4a40e7aa5a570ac4a290a598f63687fbb51050a06782c6a1c85f91d4af6",
+  "declared_test_count": 2510,
+  "package_manifest_sha256": "64770af7d8417340ddc9847f4394b8d358afb63a2c467e97b862386c0884cc28",
   "generated_date": "2026-12-04",
-  "receipt_sha256": "ba75cd632a63a07a239d2f302b71cac8ac706a2c368641aa4d9d1a2b135c535c"
+  "receipt_sha256": "c104fc4e2beb30a3373bf4767e7c0a2026029bc37e9347982e2ae71f3830281f"
 }
