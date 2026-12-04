@@ -188,15 +188,45 @@ def test_status_routes_local_finalization_without_copying_hashes(tmp_path, monke
     completed = status.summarize_workspace(tmp_path, debate, work)
     assert completed["next_action"] == "finalize_english_translation_review"
 
+    # No open progressive attempt: the ordinary orchestration owns the
+    # already completed local checkpoints.
+    for checkpoint in ("en_translation_review_finalized", "en_translation_applied",
+                       "bilingual_rendered", "release_ready"):
+        meta.update(status=checkpoint, english_translation_review={"review_sha256": "f" * 64})
+        current = {**workflow, "phase": "apply_render_release", "debate_title": "Débat test ?"}
+        write_json(workflow_path, current)
+        resumed = status.summarize_workspace(tmp_path, debate, work)
+        assert resumed["next_action"] == "continue_editorial_workflow"
+        assert resumed["next_command"] == "./wikidebia workflow 'Débat test ?' --debate-id debat_test"
+        assert resumed["status_check_remote_access"] is False
+        write_json(workflow_path, {**current, "work_id": "EDIT-TEST-002"})
+        standalone = status.summarize_workspace(tmp_path, debate, work)
+        expected = ("apply_english_translation" if checkpoint == "en_translation_review_finalized"
+                    else "finalize_workspace_read_only")
+        assert standalone["next_action"] == expected
+        write_json(workflow_path, {**current, "pending_review": {"review_type": "en_translation_correction"}})
+        pending_review = status.summarize_workspace(tmp_path, debate, work)
+        assert pending_review["next_action"] == expected
+
 
 def test_status_does_not_invent_semantic_review_inputs():
     result = status._next_step(
         _meta("en_translation_review_finalized"), "debat_test", "EDIT-TEST-001"
     )
 
-    assert result["action"] == "record_two_semantic_convergence_passes"
+    assert result["action"] == "inspect_finalized_translation_review"
     assert result["command"] is None
-    assert "humaines" in result["note"]
+    assert "Empreinte" in result["note"]
+
+    # Integrated semantic review does not require the optional historical
+    # convergence receipt. The real application checks known findings.
+    result = status._next_step(
+        _meta("en_translation_review_finalized",
+              english_translation_review={"review_sha256": "a" * 64}),
+        "debat_test", "EDIT-TEST-001",
+    )
+    assert result["action"] == "apply_english_translation"
+    assert result["command"].endswith("--apply --confirm-review-sha256 " + "a" * 64)
 
 
 def test_published_workspace_is_terminal():

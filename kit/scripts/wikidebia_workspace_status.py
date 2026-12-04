@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -95,17 +96,18 @@ def _next_step(meta: Mapping[str, Any], debate_id: str, work_id: str) -> dict[st
         action = "finalize_english_translation_review"
         command = _command("corpus-workspace-translation", debate_id, work_id, "--finalize")
     elif status == "en_translation_review_finalized":
-        convergence = meta.get("semantic_convergence") or {}
+        # A separate convergence receipt is optional. The application
+        # validates the finalized review and any known semantic findings.
         digest = str((meta.get("english_translation_review") or {}).get("review_sha256") or "")
-        if convergence.get("status") == "converged" and digest:
+        if digest:
             action = "apply_english_translation"
             command = _command(
                 "corpus-workspace-translation", debate_id, work_id,
                 "--apply", "--confirm-review-sha256", digest,
             )
         else:
-            action = "record_two_semantic_convergence_passes"
-            note = "Deux méthodes et notes de relecture humaines sont requises avant l’application."
+            action = "inspect_finalized_translation_review"
+            note = "Empreinte de la revue anglaise finalisée absente ; vérifier cette revue sans inventer d'attestation."
     elif status in {"en_translation_applied", "bilingual_rendered", "release_ready"}:
         action = "finalize_workspace_read_only"
         command = _command("corpus-workspace-finalize", debate_id, work_id)
@@ -444,6 +446,22 @@ def summarize_workspace(project_root: Path, debate_id: str, work_id: str) -> dic
                     "remote_read_possible": True, "remote_write_possible": False,
                     "note": "Préparer le préflight de publication préservée en lecture seule.",
                 }
+
+    # Once an orchestrated Work has finalized or applied its translation,
+    # use the same workflow that owns its local checkpoints and publication.
+    # The standalone finalize command is still useful for standalone Works.
+    if next_step["action"] in {"apply_english_translation", "finalize_workspace_read_only"}:
+        workflow = _matching_workflow(project_root, debate_id, work_id)
+        if (workflow and not workflow.get("pending_review")
+                and (workflow.get("phase") == "apply_render_release"
+                     or (status == "release_ready" and workflow.get("phase") == "release_ready"))):
+            title = str(workflow.get("debate_title") or debate_id)
+            next_step = {
+                "action": "continue_editorial_workflow",
+                "command": f"./wikidebia workflow {shlex.quote(title)} --debate-id {debate_id}",
+                "remote_read_possible": True, "remote_write_possible": True,
+                "note": "Reprendre le workflow du même Work à son dernier checkpoint, sous les autorisations existantes.",
+            }
 
     if no_change_plan_sha256 and comparison_id and progressive_step is None:
         next_step = {
