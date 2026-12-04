@@ -930,16 +930,20 @@ class GenericPublisher:
         # this Work, not another first creation. The final planner derives
         # this decision from completed lots and the existing published state.
         decision = (self.operation.get("approved_existing_updates") or {}).get(row.get("page_id")) or {}
-        if decision.get("decision") in {"same_work_deferred_quote_completion", "same_work_deferred_quote_reuse"}:
+        if decision.get("decision") in {"same_work_deferred_quote_completion", "same_work_deferred_quote_reuse",
+                                        "same_work_relation_retarget", "same_work_relation_reuse"}:
+            kind = decision["decision"]
             return (
-                row.get("page_type") == "argument"
+                row.get("page_type") in ({"argument", "debate"} if kind.startswith("same_work_relation_") else {"argument"})
                 and decision.get("page_id") == row.get("page_id")
                 and decision.get("title") == title
                 and decision.get("observed_revision_id") == revision_id
                 and decision.get("observed_sha256") == sha_text(remote_text)
                 and bool(decision.get("previous_lot_receipt_sha256"))
                 and (bool(decision.get("added_citation_ids"))
-                     if decision["decision"] == "same_work_deferred_quote_completion"
+                     if kind == "same_work_deferred_quote_completion"
+                     else bool(decision.get("relation_retargets"))
+                     if kind == "same_work_relation_retarget"
                      else decision.get("proposed_sha256") == decision.get("observed_sha256"))
             )
         observed = self.adapter.read_revision(title, revision_id)
@@ -1229,6 +1233,8 @@ class GenericPublisher:
 
     def _summary_for_page(self, language: str, page_id: str, page_type: str) -> str:
         completion = (self.operation.get("approved_existing_updates") or {}).get(page_id) or {}
+        if language == "en" and completion.get("decision") == "same_work_relation_retarget":
+            return "Correction of argument link targets following title review"
         if language == "en" and completion.get("decision") == "same_work_deferred_quote_completion":
             count = len(completion["added_citation_ids"])
             return "Addition of deferred quotation" if count == 1 else f"Addition of {count} deferred quotations"
@@ -2880,6 +2886,12 @@ class GenericPublisher:
             raise PageRevisionConflict(f"Révision distante divergente depuis le plan : {action['title']}")
         if desired_sha != action["desired_sha256"]:
             raise PublicationError(f"Résultat local divergent du plan : {action['title']}")
+        decision = (self.operation.get("approved_existing_updates") or {}).get(action.get("page_id")) or {}
+        if decision.get("decision") == "same_work_relation_retarget":
+            from wikidebia_update import retarget_argument_links
+            if retarget_argument_links(remote_text, "en", action["page_type"],
+                                       decision["relation_retargets"]) != desired_text:
+                raise PublicationError("La réparation anglaise modifierait autre chose que les cibles de liens")
         new_revision = self.adapter.write_page(
             title=action["title"],
             text=desired_text,

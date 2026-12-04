@@ -287,3 +287,44 @@ def test_fresh_progressive_preflight_reuses_plan_observations(monkeypatch, tmp_p
     adapter.user_rights = lambda: {"edit"}
     with pytest.raises(final.FinalPublicationError, match="Droits anglais absents"):
         final._observe_preflight(tmp_path, plans, reuse_plan_observations=True)
+
+
+def test_same_work_relation_repair_preserves_every_other_byte(tmp_path, monkeypatch):
+    import wikidebia_workflow_baseline as baseline
+    from wikidebia_update import sha_text
+
+    old, new = tmp_path / "previous", tmp_path / "next"
+    before = "{{Debate\n|introduction=Keep old child in this text.\n|pro-arguments={{Pro argument|page=Old child|displayed-title=Context}}\n}}\n"
+    after = before.replace("page=Old child", "page=New child")
+    row = {"language": "en", "page_id": "demo", "page_type": "debate",
+           "canonical_title": "Debate", "file_path": "debate.wiki"}
+    for directory, title, text in ((old, "Old child", before), (new, "New child", after)):
+        directory.mkdir()
+        (directory / "debate.wiki").write_text(text, encoding="utf-8")
+        final.write_json(directory / "manifest.json", {"pages": [row]})
+        final.write_json(directory / "data/registre_debat.json", {"graph": {"nodes": [
+            {"id": "A0001", "status": "active", "en": {"canonical_title": title}}]}})
+    published = [{**row, "revision_id": 7, "status": "published", "content_sha256": sha_text(before)}]
+    monkeypatch.setattr(baseline, "_load_signed_published_state", lambda *a: (None, {"pages": published}))
+    plans = {"en_plan": {"actions": [{**row, "operation": "create"}]},
+             "en_config": {"operation": {}}}
+    history = [(old, tmp_path, plans, {"completed_at": "2026-12-04", "receipt_sha256": "a" * 64})]
+    approvals = final._same_work_quote_updates(tmp_path, "demo", "work", new, history)
+    assert approvals["demo"]["decision"] == "same_work_relation_retarget"
+    assert approvals["demo"]["relation_retargets"] == {"Old child": "New child"}
+    action = {**row, "title": "Debate", "operation": "update", "remote_revision_id": 7,
+              "remote_sha256": sha_text(before), "desired_sha256": sha_text(after)}
+    proposed = {"en_plan": {"actions": [action], "blockers": []},
+                "en_config": {"operation": {"approved_existing_updates": approvals}},
+                "fr_plan": {"operations": {"skip": [{"language": "fr", "page_id": "demo"}]}}}
+    assert not final._needs_progressive_comparison(approvals)
+    assert final._progressive_plan_conflicts(proposed, ["demo"], approvals) == {}
+    assert final._covered_by_progressive_work_grant(proposed)
+    (new / "debate.wiki").write_text(after.replace("Keep old child", "Rewrite introduction"), encoding="utf-8")
+    assert final._same_work_quote_updates(tmp_path, "demo", "work", new, history) == {}
+    (new / "debate.wiki").write_text(after, encoding="utf-8")
+    published.append({"page_id": "A0001", "canonical_title": "Old child"})
+    assert final._same_work_quote_updates(tmp_path, "demo", "work", new, history) == {}
+    published.pop()
+    plans["en_plan"]["actions"][0]["operation"] = "skip"
+    assert final._same_work_quote_updates(tmp_path, "demo", "work", new, history) == {}
