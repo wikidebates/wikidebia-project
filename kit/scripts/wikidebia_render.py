@@ -1483,6 +1483,26 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
     if _completed_pairs is not None:
         result["already_published_page_ids"] = sorted(
             debate_id if pid == "debate" else pid for pid in already)
+    # Exact previously completed pairs already carry the local and remote
+    # checks. Missing documentary additions do not make those pages unpublished.
+    # This is a derived status, not a new seal, release or authorization.
+    if (_completed_pairs is not None and _page_ids is None
+            and "debate" in by_id and not preview["deferred_pages"]
+            and set(by_id) <= already):
+        pending = [
+            {"page_id": debate_id if pid == "debate" else pid,
+             "citation_ids": copy.deepcopy(row["deferred_citation_ids"])}
+            for pid, row in by_id.items() if row.get("deferred_citation_ids")
+        ]
+        result["editorial_publication_completion"] = {
+            "scope": "current_work_pairs",
+            "editorial_status": "complete",
+            "publication_status": "complete",
+            "documentary_status": "pending" if pending else "complete",
+            "published_page_ids": result["already_published_page_ids"],
+            "reused_english_page_ids": preview["reused_english_page_ids"],
+            "deferred_citations": pending,
+        }
     if _stage_copy and ids:
         result["publication_copy"] = _materialize_progressive_publication_copy(
             project_root, debate_id, work_id, source, registry, review["final_values"],

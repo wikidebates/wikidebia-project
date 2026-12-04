@@ -4107,7 +4107,12 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
         # Keep the existing single-lot result contract for callers resuming
         # a successful write. A pending confirmation still takes precedence.
         if stop_status in {"no_progressive_publication_prepared", "no_progress", "no_more_work"}:
+            completion = (result.get("progressive_publication") or {}).get("editorial_publication_completion")
             result = last_completed
+            if completion is not None:
+                result = {**result, "progressive_publication": {
+                    **result["progressive_publication"],
+                    "editorial_publication_completion": completion}}
         result = {**result, "progressive_publication_run": {
             "completed_lots": len(seen), "page_ids": sorted(published),
             "stop_status": stop_status,
@@ -4203,6 +4208,13 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
               f"{len(progressive.get('deferred_pages', []))} différés.")
     elif progressive.get("status") == "progressive_publication_resume_required":
         print(f"Reprendre le lot déjà autorisé : ./wikidebia workflow-publish {state.get('debate_id')}")
+    completion = progressive.get("editorial_publication_completion") or {}
+    if completion.get("publication_status") == "complete":
+        print(f"Travail éditorial et publication des {len(completion['published_page_ids'])} "
+              "couples du Work achevés d’après les lots existants.")
+        if completion.get("documentary_status") == "pending":
+            missing = sum(len(row["citation_ids"]) for row in completion["deferred_citations"])
+            print(f"Complément documentaire indépendant : {missing} citations encore à intégrer.")
     preview = state.get("progressive_publication_preview") or {}
     if preview.get("status") == "local_preview":
         print(f"Aperçu local : {len(preview['renderable_pages'])} pages anglaises convergées et rendables, "
@@ -4228,8 +4240,11 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
         if state.get("quote_documentary_semantic_findings"):
             print("Les constats non corrigés sont conservés pour une correction ciblée ou la continuation.")
         print("Ne pas relancer en boucle la synchronisation d’un registre inchangé ni refaire les revues acquises. "
-              "Reprendre après un apport de preuve ou une correction ciblée. "
-              "La finalisation et la publication globales restent en attente.")
+              "Reprendre après un apport de preuve ou une correction ciblée.")
+        if completion.get("publication_status") == "complete":
+            print("Seul le complément documentaire et la livraison finale restent à terminer.")
+        else:
+            print("La finalisation et la publication globales restent en attente.")
         return
     if state.get("status") == "quote_index_required":
         if state.get("phase") == "en_translation_finalize":

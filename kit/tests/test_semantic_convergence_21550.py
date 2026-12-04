@@ -1173,6 +1173,7 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
             exhausted = orchestration.publish_prepared_workflow(project, "debat_test")["progressive_publication"]
         assert not observed_scopes
         assert exhausted["status"] == "no_progressive_publication_prepared"
+        assert "editorial_publication_completion" not in exhausted  # the reserved page is still absent
         assert orchestration.main(["--project-root", str(project), "--machine-readable",
                                    "workflow-publish", "debat_test"]) == 0
         assert set(exhausted["already_published_page_ids"]) == logical
@@ -1344,6 +1345,20 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         if not candidate["citation_ids"]:
             assert "|quotes=" not in old_english[1]
         assert common.load_json(review_path) == provisional_draft
+        # The last page has been published without the reserved quotation.
+        # Derive completion from the existing pairs, without another audit.
+        with monkeypatch.context() as scoped:
+            import wikidebia_render as progressive_render
+            scoped.setattr(progressive_render,
+                           "_progressive_quote_preflight",
+                           lambda *args: pytest.fail("No quote audit for completed pairs"))
+            completed = publication.prepare_progressive_publication(project, "debat_test", work_id)
+        assert completed["status"] == "no_progressive_publication_prepared"
+        completion = completed["editorial_publication_completion"]
+        assert completion["editorial_status"] == completion["publication_status"] == "complete"
+        assert completion["documentary_status"] == "pending"
+        assert completion["deferred_citations"] == [{"page_id": reserved, "citation_ids": [cid]}]
+        assert adapter.write_count == writes_before + 2
         common.write_json(review_path, original_draft)
     sealed = translation.finalize_review(project, "debat_test", work_id)
     assert not (workspace / "reviews/en/semantic_convergence_review.json").exists()

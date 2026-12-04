@@ -1467,6 +1467,8 @@ def _prepare_progressive_batch_locked(project_root, debate_id, work_id, batch, t
     return {"status": "no_progressive_publication_prepared", "debate_id": debate_id,
             "work_id": work_id, "page_ids": [], "deferred_pages": deferred,
             "already_published_page_ids": sorted(already),
+            **({"editorial_publication_completion": batch["editorial_publication_completion"]}
+               if "editorial_publication_completion" in batch else {}),
             "remote_write_authorized": False, "remote_write_performed": False, "full_release": False}
 
 
