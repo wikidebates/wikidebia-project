@@ -66,13 +66,18 @@ class CollisionError(PublicationError):
 class PageRevisionConflict(RevisionConflict):
     """Definitive, page-local refusal before a write; other pages are unaffected."""
 
+    def __init__(self, message, *, api_code=None):
+        super().__init__(message)
+        self.api_code = api_code
+
 
 class PartialPublicationError(RevisionConflict):
     """Some authorized pages remain pending; no complete state may be attested."""
 
-    def __init__(self, message, *, deferred_page_ids=()):
+    def __init__(self, message, *, deferred_page_ids=(), deferred_reasons=None):
         super().__init__(message)
         self.deferred_page_ids = tuple(deferred_page_ids)
+        self.deferred_reasons = dict(deferred_reasons or {})
 
 
 def normalize_wikicode(text: str) -> str:
@@ -816,8 +821,9 @@ class PywikibotAdapter:
             # as local conflicts.
             code = getattr(exc, "code", None)
             if code in {"editconflict", "articleexists", "pagedeleted", "missingtitle",
-                        "protectedpage", "protectedtitle"}:
-                raise PageRevisionConflict(f"Refus MediaWiki {code} : {title}") from exc
+                        "protectedpage", "protectedtitle", "invalidtitle",
+                        "titleblacklist-forbidden", "titleblacklist-forbidden-edit"}:
+                raise PageRevisionConflict(f"Refus MediaWiki {code} : {title}", api_code=code) from exc
             raise
         return int(data["edit"]["newrevid"])
 
@@ -2688,6 +2694,7 @@ class GenericPublisher:
         heartbeat_handle = self._start_progress_heartbeat(plan)
         counts = {"created": 0, "updated": 0, "skipped": 0}
         deferred: list[dict[str, Any]] = []
+        deferred_reasons: dict[str, str] = {}
         # Start with the final English lot only. In this workflow each
         # Argument edit is independent once Debate has been established.
         # The paired French publication still requires a complete English lot.
@@ -2733,8 +2740,10 @@ class GenericPublisher:
                             if _progress is not None:
                                 _progress.pop(key, None)
                             deferred.append(action)
+                            if exc.api_code:
+                                deferred_reasons[str(action["page_id"])] = "mediawiki_" + exc.api_code
                             self._log({"event": "page_conflict_deferred", **self._identity(action),
-                                       "error_type": type(exc).__name__})
+                                       "error_type": type(exc).__name__, "api_code": exc.api_code})
                             self._write_progress(
                                 plan, progress, "running", phase=phase,
                                 total_count=total_count, current_action=action,
@@ -2769,6 +2778,7 @@ class GenericPublisher:
                             f"({ids}). {len(progress)}/{total_count} pages traitées ; "
                             "les autres arguments autorisés ont été traités sans écraser les pages en conflit.",
                             deferred_page_ids=[row["page_id"] for row in deferred],
+                            deferred_reasons=deferred_reasons,
                         )
                     self._save_published_state(current_language, language_actions, plan)
                 finally:

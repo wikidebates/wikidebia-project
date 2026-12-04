@@ -1654,7 +1654,8 @@ def _recover_progressive_conflicts(project_root, debate_id, work_id, state_dir,
     remaining = [pid for pid in prepared["page_ids"] if pid not in failed]
     deferred = list(prepared.get("deferred_pages") or [])
     reason = "english_revision_conflict_during_write" if language == "en" else "french_revision_conflict_during_write"
-    deferred.extend({"page_id": pid, "reason": reason} for pid in sorted(failed))
+    reasons = getattr(error, "deferred_reasons", {})
+    deferred.extend({"page_id": pid, "reason": reasons.get(pid, reason)} for pid in sorted(failed))
     if debate_id in remaining and set(remaining) - already:
         batch = restrict_progressive_publication_batch(project_root, batch, remaining)
     else:
