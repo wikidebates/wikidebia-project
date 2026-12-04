@@ -3493,6 +3493,27 @@ def start_workflow(
             # Do not persist the transient publication summary in the workflow.
             completed_progressive = {key: resumed[key] for key in
                 ("progressive_publication", "progressive_publication_run") if key in resumed}
+        if (not force_refresh and state.get("phase") == QUOTE_DOCUMENTARY_PHASE
+                and state.get("status") == QUOTE_DOCUMENTARY_STATUS
+                and not state.get("pending_review")
+                and not state.get("quote_documentary_semantic_findings")):
+            # Publication is complete on the current draft. Do not query
+            # the documentary registry again just because the user resumes
+            # the workflow. Preserve the existing parked receipt and permit
+            # explicit refresh or direct documentary evidence at any time.
+            completion = (completed_progressive.get("progressive_publication") or {}).get(
+                "editorial_publication_completion")
+            summary = {**state, **completed_progressive}
+            if resumed is None:
+                # A completed Work without an autonomous-publication grant
+                # can also be recognized from the ordinary read-only status.
+                summary = status_summary(project_root, selected_id)
+                completion = (summary.get("progressive_publication_preview") or {}).get(
+                    "editorial_publication_completion")
+            if (completion and completion.get("editorial_status") == "complete"
+                    and completion.get("publication_status") == "complete"
+                    and completion.get("documentary_status") == "pending"):
+                return summary
         if _local_review_resume(project_root, state):
             # Return an existing review without any remote access or advance.
             return state
@@ -3517,6 +3538,15 @@ def start_workflow(
             _save_workflow(project_root, state)
         try:
             advanced = _mechanical_advance(project_root, state)
+            # A documentary import changes the current projection. Keep the
+            # historical lot summary but do not claim its old completion
+            # describes the newly amended draft.
+            if (advanced.get("phase") != state.get("phase")
+                    or advanced.get("quote_documentary_deferred") != state.get("quote_documentary_deferred")):
+                lot = completed_progressive.get("progressive_publication")
+                if lot and "editorial_publication_completion" in lot:
+                    completed_progressive["progressive_publication"] = {
+                        k: v for k, v in lot.items() if k != "editorial_publication_completion"}
             return {**advanced, **completed_progressive} if completed_progressive else advanced
         except FrenchCheckpointError as exc:
             current = _load_workflow(project_root, selected_id)
@@ -4336,7 +4366,10 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
         print("Ne pas relancer en boucle la synchronisation d’un registre inchangé ni refaire les revues acquises. "
               "Reprendre après un apport de preuve ou une correction ciblée.")
         if completion.get("publication_status") == "complete":
-            print("Seul le complément documentaire et la livraison finale restent à terminer.")
+            print("Chantier éditorial et publication terminés ; seules les citations différées et la livraison finale restent ouvertes.")
+            print("Ne pas relancer la publication. Après de nouvelles preuves documentaires, reprendre avec "
+                  "./wikidebia workflow et le même titre, suivi de --force-refresh, "
+                  "ou importer directement les preuves admissibles.")
         else:
             print("La finalisation et la publication globales restent en attente.")
         return
@@ -4476,7 +4509,8 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--debate-id")
     start.add_argument("--short-code")
     start.add_argument("--snapshot", type=Path)
-    start.add_argument("--force-refresh", action="store_true")
+    start.add_argument("--force-refresh", action="store_true",
+                       help="Actualiser l'extraction initiale ou reprendre les citations différées après achèvement éditorial")
     imp = sub.add_parser("review-import")
     imp.add_argument("debate_id")
     imp.add_argument("archive", type=Path)

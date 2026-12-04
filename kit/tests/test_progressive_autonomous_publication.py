@@ -51,6 +51,43 @@ def test_drain_progressive_lots_until_no_more_ready(monkeypatch, tmp_path):
     assert result["progressive_publication"] == diagnostic
     assert "progressive_publication" not in workflow._load_workflow(tmp_path, "demo")
 
+    # When all current bilingual pairs are complete, ordinary resume must
+    # not mechanically contact the documentary registry. The existing
+    # refresh option still allows explicit documentary continuation.
+    state = {**state, "phase": workflow.QUOTE_DOCUMENTARY_PHASE,
+             "status": workflow.QUOTE_DOCUMENTARY_STATUS,
+             "quote_documentary_deferred": {"plan": {"candidate_hashes": {"C1": "a"}}}}
+    workflow._save_workflow(tmp_path, state)
+    complete = {"editorial_status": "complete", "publication_status": "complete",
+                "documentary_status": "pending", "deferred_citations": [
+                    {"page_id": "A0003", "citation_ids": ["C1"]}]}
+    exhausted = {"status": "no_progressive_publication_prepared", "page_ids": [],
+                 "editorial_publication_completion": complete}
+    monkeypatch.setattr(workflow, "_progressive_workflow_request",
+                        lambda root, current, **kw: {**current, "progressive_publication": exhausted})
+    calls = []
+    def documentary_advance(root, current):
+        calls.append(current)
+        assert current == state
+        return {**current, "phase": "en_translation_finalize", "quote_documentary_deferred": None}
+    monkeypatch.setattr(workflow, "_mechanical_advance", documentary_advance)
+    result = workflow.start_workflow(tmp_path, "Demo", debate_id="demo")
+    assert result["progressive_publication"]["editorial_publication_completion"] == complete
+    assert not calls
+    assert workflow._load_workflow(tmp_path, "demo") == state
+    result = workflow.start_workflow(tmp_path, "Demo", debate_id="demo", force_refresh=True)
+    assert len(calls) == 1
+    assert result["phase"] == "en_translation_finalize"
+    assert "editorial_publication_completion" not in result["progressive_publication"]
+
+    # Recognition of historical completion does not require the Work grant.
+    monkeypatch.setattr(workflow, "_progressive_workflow_request", lambda *a, **k: None)
+    monkeypatch.setattr(workflow, "status_summary", lambda *a: {
+        **state, "progressive_publication_preview": {"editorial_publication_completion": complete}})
+    result = workflow.start_workflow(tmp_path, "Demo", debate_id="demo")
+    assert len(calls) == 1
+    assert result["progressive_publication_preview"]["editorial_publication_completion"] == complete
+
 
 def test_drain_stops_if_same_receipt_returns(monkeypatch, tmp_path):
     calls = []
