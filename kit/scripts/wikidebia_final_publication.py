@@ -2605,14 +2605,9 @@ def prepare_final_release(
         raise FinalPublicationError("Une migration est à reprendre avec le préflight approuvé", remote_execution_started=True)
     if (state_dir / "authorization.json").exists():
         raise FinalPublicationError("Publication déjà autorisée : reprendre avec le plan autorisé")
-    # For a Work already published progressively, decide from the real
-    # final plans whether any write remains. A skip-only closure cannot
-    # introduce a quotation or change a portable source.
-    grant = _progressive_work_grant(project_root, debate_id, work_id)
-    # The portable registry is consulted at execution, not while merely
-    # preparing or re-presenting a plan. The public uniqueness audit is separate.
-    if not grant:
-        _quote_preflight(project_root,debate_id,work_id,release_copy)
+    # Preparation grants no write access. Both documentary registry and
+    # public quotation checks are handled before authorizing real writes,
+    # not while building or re-presenting the remote comparison plans.
     preparation_path = state_dir / "publication-preparation.json"
     if preparation_path.is_file():
         existing = load_json(preparation_path, "préparation de publication")
@@ -2629,8 +2624,6 @@ def prepare_final_release(
                        for key in ("en", "fr", "safety"))
                 or full_tree_sha256(release_copy) != existing.get("release_copy_tree_sha256")):
             raise FinalPublicationError("Préparation de publication devenue incohérente")
-        if grant and not _same_work_noop_plans(release_copy, baseline, plans):
-            _quote_preflight(project_root,debate_id,work_id,release_copy)
         if preflight["preflight_sha256"] == existing["preflight_sha256"]:
             return existing
         # Older kits could overwrite the approved preflight and stop before
@@ -2662,8 +2655,6 @@ def prepare_final_release(
                                  preserved=preserved,
                                  **({"_completed_page_ids": completed_ids} if completed_ids else {}),
                                  **({"_same_work_updates": same_work_updates} if same_work_updates else {}))
-    if grant and not _same_work_noop_plans(release_copy, baseline, plans):
-        _quote_preflight(project_root,debate_id,work_id,release_copy)
     preflight = _preflight(project_root, state_dir, plans)
     if preserved:
         _verify_preserved_preflight(release_copy, baseline, preflight,

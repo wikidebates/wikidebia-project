@@ -49,6 +49,7 @@ def test_prepare_signs_exact_plans_without_permission_to_write(tmp_path, monkeyp
     def unexpected_registry(*args, **kwargs):
         pytest.fail("Plan preparation must not repeat the write-time portable registry check")
     monkeypatch.setattr(final, "_check_current_portable_package", unexpected_registry)
+    monkeypatch.setattr(final, "_quote_preflight", unexpected_registry)
     value = final.prepare_final_release(root, "demo", "EDIT-20261121-001", release)
     assert calls == ["plans", "preflight"]
     assert value["preflight_sha256"] == "p" * 64

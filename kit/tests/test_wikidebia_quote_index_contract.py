@@ -187,22 +187,38 @@ def test_package_gate_detects_missing_proof_and_preserves_immutable_files(tmp_pa
 def test_publication_preflight_failure_precedes_authorization(tmp_path,monkeypatch):
     import wikidebia_final_publication as publication
     from wikidebia_quote_index_contract import QuoteIndexError
-    from wikidebia_quote_index_stage import package_audit
     import wikidebia_quote_index_stage as stage_module
+    calls = []
     def blocked(*args,**kwargs):
+        calls.append("quote_audit")
         raise QuoteIndexError("final_quote_exact_duplicates")
     monkeypatch.setattr(stage_module,"package_audit",blocked)
-    with pytest.raises(publication.FinalPublicationError,match="exact_duplicates"):
-        publication.prepare_final_release(tmp_path,"test_debate","test_work",tmp_path/"release")
+    baseline = {"baseline_sha256": "b"*64, "fr": {"mode": "ordinary"}}
+    plans = {
+        "en_plan": {"plan_sha256": "e"*64, "actions": [
+            {"page_id": "A0001", "operation": "create"}]},
+        "fr_plan": {"plan_sha256": "f"*64},
+        "safety_plan": {"plan_sha256": "c"*64},
+    }
+    preflight = {"preflight_sha256": "a"*64}
+    root = tmp_path/"release"
+    root.mkdir()
+    (root/"manifest.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(publication, "seal_workflow_release_baseline", lambda *a, **k: baseline)
+    monkeypatch.setattr(publication, "_load_or_build_plans", lambda *a, **k: plans)
+    monkeypatch.setattr(publication, "_preflight", lambda *a, **k: preflight)
+    prepared = publication.prepare_final_release(tmp_path,"test_debate","test_work",root)
     state=tmp_path/".state/final-publication/test_debate/test_work"
+    assert prepared["status"] == "publication_prepared"
+    assert not calls
     assert not (state/"authorization.json").exists()
-    assert not (state/"publication-preparation.json").exists()
+    assert (state/"publication-preparation.json").exists()
     monkeypatch.setattr(publication,"_verify_prepared_publication",lambda *args:
-        ({"fr":{"mode":"ordinary"}},{"en_plan":{"actions":[
-            {"page_id":"A0001","operation":"create"}]}},{},{}))
+        (baseline,plans,preflight,{}))
     with pytest.raises(publication.FinalPublicationError,match="exact_duplicates"):
-        publication.publish_final_release(tmp_path,"test_debate","test_work",tmp_path/"release",
+        publication.publish_final_release(tmp_path,"test_debate","test_work",root,
                                           confirm_preflight_sha256="a"*64)
+    assert calls == ["quote_audit"]
     assert not (state/"authorization.json").exists()
 
 
