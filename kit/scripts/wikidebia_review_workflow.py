@@ -1922,7 +1922,8 @@ def _resume_documentary_translation(project_root, state, *, direct_evidence_path
     current registry, not the source corpus. Integrate every independently
     verified passage immediately, including complete explicit local reviews
     when the registry reports only missing attestations. Keep a reduced plan
-    for the residual cases; issue the continuation ZIP once it is empty.
+    for the residual cases; once empty, resume ordinary finalization directly
+    unless a further editorial decision requires the continuation ZIP.
     """
     from contextlib import nullcontext
     from wikidebia_corpus_build import exclusive_lock
@@ -2124,13 +2125,21 @@ def _resume_documentary_translation(project_root, state, *, direct_evidence_path
                     write_json(report, continuation)
                     findings_context = (["reviews/en/semantic_convergence_findings.json"]
                                         if resumed.pop("quote_documentary_semantic_findings", False) else [])
-                    create_review_package(project_root, resumed, review_type=receipt["review_type"], base=workspace,
-                        editable_paths=[EN_REVIEW_PATH, EN_SOURCES_PATH],
-                        context_paths=[*[row["target_path"] for row in receipt["context_files"]
-                                         if row["target_path"] != QUOTE_DOCUMENTARY_RESUME],
-                                       QUOTE_DOCUMENTARY_RESUME, *findings_context],
-                        counts={**receipt["counts"], "quote_documentary_pending": 0,
-                                "quote_documentary_resumed": len(cumulative)})
+                    if second_reviews or findings_context:
+                        create_review_package(project_root, resumed, review_type=receipt["review_type"], base=workspace,
+                            editable_paths=[EN_REVIEW_PATH, EN_SOURCES_PATH],
+                            context_paths=[*[row["target_path"] for row in receipt["context_files"]
+                                             if row["target_path"] != QUOTE_DOCUMENTARY_RESUME],
+                                           QUOTE_DOCUMENTARY_RESUME, *findings_context],
+                            counts={**receipt["counts"], "quote_documentary_pending": 0,
+                                    "quote_documentary_resumed": len(cumulative)})
+                    else:
+                        # Commit the recovered draft before ordinary
+                        # finalization. Its actual checks still decide
+                        # whether a targeted correction is necessary.
+                        resumed["phase"] = "en_translation_finalize"
+                        resumed["updated_at"] = now_iso()
+                        _save_workflow(project_root, resumed)
             except Exception:
                 for original, backup in saved:
                     if backup.exists():
@@ -2689,6 +2698,9 @@ def _mechanical_advance(
                 _save_workflow(project_root, state)
                 continue
             resumed = _resume_documentary_translation(project_root, state)
+            if resumed["phase"] == "en_translation_finalize":
+                state = resumed
+                continue
             if (resumed != state and resumed["phase"] == QUOTE_DOCUMENTARY_PHASE
                     and _schedule_deferred_documentary_semantic(project_root, resumed, workspace)):
                 state = resumed
