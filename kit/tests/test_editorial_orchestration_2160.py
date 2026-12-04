@@ -1743,8 +1743,8 @@ def test_release_ready_resume_enters_final_publication_without_rerunning_semanti
     assert result["status"] == result["phase"] == "published"
     assert calls == ["prepare", "final", "reconcile"]
 
-    # A process interrupted after committing the render or release can still
-    # have its old workflow phase. The committed workspace is authoritative.
+    # A process interrupted after committing the translation, render or release
+    # can still have its old workflow phase. The committed workspace is authoritative.
     initial_state = {**state, "phase": "apply_render_release", "status": "running"}
     for key in ("publication_preparation", "final_publication", "release"):
         initial_state.pop(key, None)
@@ -1760,9 +1760,17 @@ def test_release_ready_resume_enters_final_publication_without_rerunning_semanti
         return {"status": "release_ready", "archive": "outgoing/debat_test.zip"}
 
     monkeypatch.setattr(wf, "release_workspace", resume_release)
-    for checkpoint in ("bilingual_rendered", "release_ready"):
+    def resume_render(root, debate, work, review_sha):
+        assert (root, debate, work, review_sha) == (project, "debat_test", work_id, "5" * 64)
+        calls.append("render")
+        return {"rendered_copy_tree_sha256": "6" * 64}
+
+    for checkpoint in ("en_translation_applied", "bilingual_rendered", "release_ready"):
+        monkeypatch.setattr(wf, "render_workspace",
+                            resume_render if checkpoint == "en_translation_applied" else unexpected)
         meta = common.load_json(workspace / "workspace.json")
-        meta.update(status=checkpoint, rendered_copy={"tree_sha256": "6" * 64})
+        meta.update(status=checkpoint, translated_copy={"review_sha256": "5" * 64},
+                    rendered_copy={"tree_sha256": "6" * 64})
         meta["workspace_sha256"] = wf.workspace_receipt_hash(meta)
         common.write_json(workspace / "workspace.json", meta)
         resumed = dict(initial_state)
@@ -1771,7 +1779,10 @@ def test_release_ready_resume_enters_final_publication_without_rerunning_semanti
         result = wf._mechanical_advance(project, resumed)
         assert result["status"] == result["phase"] == "publication_prepared"
         assert result["release"]["archive"] == "outgoing/debat_test.zip"
-        assert calls == ["release", "prepare"]
+        expected = ["release", "prepare"]
+        if checkpoint == "en_translation_applied":
+            expected.insert(0, "render")
+        assert calls == expected
 
 
 def test_final_publication_conflict_is_persisted_without_reopening_reviews(tmp_path: Path, monkeypatch):
