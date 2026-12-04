@@ -334,6 +334,35 @@ def test_same_work_relation_repair_preserves_every_other_byte(tmp_path, monkeypa
     assert not final._needs_progressive_comparison(approvals)
     assert final._progressive_plan_conflicts(proposed, ["demo"], approvals) == {}
     assert final._covered_by_progressive_work_grant(proposed)
+
+    from types import SimpleNamespace
+    from wikidebia_update import same_work_relation_overlay, UpdateError
+    import pytest
+    human = before.replace("Keep old child in this text.", "Human edited introduction.")
+    human = human.replace("|pro-arguments=", "|pro-arguments=<!-- keep this -->")
+    expected = human.replace("page=Old child", "page=New child")
+    snapshots = {"Debate": (True, 12, human)}
+    adapter = SimpleNamespace(open_language_read_only=lambda lang: None,
+                              close_language=lambda: None,
+                              read_pages=lambda titles: {title: snapshots[title] for title in titles})
+    monkeypatch.setattr(final, "build_adapter", lambda *args: adapter)
+    live = final._bind_live_relation_updates(tmp_path, "demo", new, tmp_path, approvals)
+    assert live["demo"]["observed_revision_id"] == 12
+    assert live["demo"]["observed_sha256"] == sha_text(human)
+    assert live["demo"]["proposed_sha256"] == sha_text(expected)
+    assert live["demo"]["canonical_proposed_sha256"] == sha_text(after)
+    assert same_work_relation_overlay(after, human, "debate", live["demo"]) == expected
+    assert final._progressive_plan_conflicts(
+        {**proposed, "en_plan": {"actions": [{**action, "remote_revision_id": 12,
+                                              "remote_sha256": sha_text(human),
+                                              "desired_sha256": sha_text(expected)}], "blockers": []}},
+        ["demo"], live) == {}
+    snapshots["Debate"] = (True, 13, expected)
+    reused = final._bind_live_relation_updates(tmp_path, "demo", new, tmp_path, approvals)
+    assert reused["demo"]["decision"] == "same_work_relation_reuse"
+    assert reused["demo"]["proposed_sha256"] == sha_text(expected)
+    with pytest.raises(UpdateError, match="Cible relationnelle attendue absente"):
+        same_work_relation_overlay(after, human.replace("page=Old child", "page=Other child"), "debate", live["demo"])
     (new / "debate.wiki").write_text(after.replace("Keep old child", "Rewrite introduction"), encoding="utf-8")
     assert final._same_work_quote_updates(tmp_path, "demo", "work", new, history) == {}
     (new / "debate.wiki").write_text(after, encoding="utf-8")
@@ -379,6 +408,19 @@ def test_exact_repaired_debate_reuses_existing_write_before_attestation(tmp_path
     assert reused.operation == "skip"
     assert reused.remote_sha256 == reused.desired_sha256
     assert GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text + "x")).operation == "block"
+    before = text.replace("page=New child", "page=Old child") + "\n<!-- Human note -->"
+    after = before.replace("page=Old child", "page=New child")
+    approval.update(canonical_proposed_sha256=sha_text(text), relation_retargets={"Old child": "New child"},
+                    observed_revision_id=124, observed_sha256=sha_text(before), proposed_sha256=sha_text(after))
+    publisher._verified_existing_translation_creation = lambda **kwargs: True
+    publisher.operation["update_existing"] = True
+    repair = GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 124, before))
+    assert repair.operation == "update"
+    assert repair.desired_sha256 == sha_text(after)
+    publisher._manifest_page = lambda *args: row
+    from dataclasses import asdict
+    assert GenericPublisher._desired_text(publisher, asdict(repair), before)[0] == after
+    publisher._verified_existing_translation_creation = lambda **kwargs: False
     publisher.operation["approved_existing_updates"] = {}
     assert GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text)).operation == "block"
 

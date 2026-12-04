@@ -807,7 +807,8 @@ def _load_or_build_plans(
     # and for the complete release, including already prepared older lots.
     progressive = _progressive_batch is not None
     planner_kwargs = {"_progressive_batch": _progressive_batch} if progressive else {}
-    same_work_updates = _same_work_updates or {}
+    same_work_updates = _bind_live_relation_updates(project_root, debate_id, release_copy, state_dir,
+                                                    _same_work_updates or {})
     approved_updates = {**same_work_updates, **_approved_english_updates(release_copy)}
     safety_config_path = safety_config = safety_plan = None
     if not progressive or _needs_progressive_comparison(approved_updates):
@@ -815,8 +816,13 @@ def _load_or_build_plans(
             project_root, debate_id, release_copy, state_dir,
             ["en"] if preserved or progressive else ["fr", "en"], "safety-update-config.json"
         )
+        overlays = {pid: decision for pid, decision in same_work_updates.items()
+                    if decision.get("canonical_proposed_sha256") and approved_updates.get(pid) == decision}
+        if overlays:
+            safety_config["same_work_relation_overlays"] = overlays
         if preserved:
             safety_config["preserved_source_publication"] = True
+        if overlays or preserved:
             write_json(safety_config_path, safety_config)
         safety_adapter = build_adapter(safety_config, project_root)
         # No retirement is inferred from absence in a partial or narrower graph.
@@ -1218,15 +1224,16 @@ def _reviewed_relation_retargets(previous_root, root, published):
 def _same_work_quote_updates(project_root, debate_id, work_id, root, transactions):
     """Derive exact quotation additions or link repairs on same-Work creations.
 
-    Reuse the existing approval/receipt structures. An unrelated existing
-    page, a different remote revision, or a change to any other byte is not
-    eligible for automatic link repair.
+    Reuse existing approval/receipt structures. The canonical delta must be
+    relation-only; current human changes are preserved when that delta is
+    subsequently bound to the live page.
     """
     from wikidebia_citation_passages import deferred_quote_additions
     from wikidebia_update import UpdateError, retarget_argument_links
     from wikidebia_workflow_baseline import _load_signed_published_state
 
     candidates, created, quote_candidates, repaired = {}, set(), set(), set()
+    relation_history = {}
     for previous_root, _directory, plans, receipt in sorted(
             transactions, key=lambda row: row[3]["completed_at"]):
         manifest = plans.get("_manifest")
@@ -1253,7 +1260,10 @@ def _same_work_quote_updates(project_root, debate_id, work_id, root, transaction
                     quote_candidates.add(pid)
                 if decision in {"same_work_relation_retarget", "same_work_relation_reuse"}:
                     repaired.add(pid)
+                    if approvals[pid].get("canonical_proposed_sha256"):
+                        relation_history[pid] = approvals[pid]
             else:
+                relation_history.pop(pid, None)
                 candidates.pop(pid, None)
                 quote_candidates.discard(pid)
                 repaired.discard(pid)
@@ -1284,8 +1294,6 @@ def _same_work_quote_updates(project_root, debate_id, work_id, root, transaction
         new_text = (root / row["file_path"]).read_text(encoding="utf-8")
         old_sha, new_sha = sha_text(old_text), sha_text(new_text)
         current_sha = state.get("content_sha256")
-        if current_sha not in {old_sha, new_sha}:
-            continue
         # An interrupted lot may already have attested the English write
         # before its French links were finished. Establish the same exact
         # allowed change below, then reuse its bytes rather than edit again.
@@ -1295,11 +1303,18 @@ def _same_work_quote_updates(project_root, debate_id, work_id, root, transaction
                  "observed_sha256": state["content_sha256"], "proposed_sha256": sha_text(new_text),
                  "previous_lot_receipt_sha256": receipt["receipt_sha256"]}
         if new_text == old_text:
-            if pid in repaired or pid in quote_candidates:
+            earlier = relation_history.get(pid) or {}
+            if (earlier.get("canonical_proposed_sha256") == new_sha
+                    and earlier.get("proposed_sha256") == current_sha):
+                result[pid] = {**bound, "decision": "same_work_relation_reuse",
+                               "proposed_sha256": current_sha,
+                               "canonical_proposed_sha256": new_sha,
+                               "relation_retargets": earlier["relation_retargets"]}
+            elif current_sha == new_sha and (pid in repaired or pid in quote_candidates):
                 result[pid] = {**bound, "decision": ("same_work_relation_reuse" if pid in repaired
                                else "same_work_deferred_quote_reuse")}
             continue
-        if pid in quote_candidates and row["page_type"] == "argument":
+        if current_sha in {old_sha, new_sha} and pid in quote_candidates and row["page_type"] == "argument":
             ids = row.get("citation_ids")
             if ids is None:
                 ids = [citation["id"] for citation in (values.get(pid) or {}).get("citations", [])]
@@ -1322,11 +1337,49 @@ def _same_work_quote_updates(project_root, debate_id, work_id, root, transaction
         try:
             if retarget_argument_links(old_text, "en", row["page_type"], replacements) != new_text:
                 continue
+            replacements = {old: new for old, new in replacements.items()
+                            if retarget_argument_links(old_text, "en", row["page_type"], {old: new}) != old_text}
         except UpdateError:
             continue
         result[pid] = {**bound, "decision": ("same_work_relation_reuse"
                        if already_written else "same_work_relation_retarget"),
-                       "relation_retargets": replacements}
+                       "relation_retargets": replacements, "canonical_proposed_sha256": new_sha}
+    return result
+
+
+def _bind_live_relation_updates(project_root, debate_id, root, run_dir, approvals):
+    """Reuse the ordinary approvals, binding a relation-only delta to live bytes."""
+    from wikidebia_update import UpdateError, same_work_relation_overlay
+
+    candidates = {pid: decision for pid, decision in approvals.items()
+                  if decision.get("canonical_proposed_sha256")}
+    if not candidates:
+        return approvals
+    manifest = load_json(root / "manifest.json", "manifest proposé")
+    rows = {row["page_id"]: row for row in manifest["pages"] if row["language"] == "en"}
+    config = _common_remote(project_root, debate_id, root, run_dir, ["en"])
+    adapter = build_adapter(config, project_root)
+    result = dict(approvals)
+    adapter.open_language_read_only("en")
+    try:
+        snapshots = _read_preflight_pages(adapter, [decision["title"] for decision in candidates.values()])
+        for pid, decision in candidates.items():
+            exists, revision, remote = snapshots[decision["title"]]
+            if not exists or type(revision) is not int or revision <= 0:
+                continue
+            row = rows[pid]
+            local = (root / row["file_path"]).read_text(encoding="utf-8")
+            try:
+                desired = same_work_relation_overlay(local, remote, row["page_type"], decision)
+            except UpdateError:
+                # The ordinary planner emits a page-local blocker for this
+                # unresolved relation. Other candidates remain independent.
+                continue
+            result[pid] = {**decision, "observed_revision_id": revision,
+                           "observed_sha256": sha_text(remote), "proposed_sha256": sha_text(desired),
+                           "decision": "same_work_relation_reuse" if desired == remote else "same_work_relation_retarget"}
+    finally:
+        adapter.close_language()
     return result
 
 
@@ -1422,7 +1475,7 @@ def _prepare_progressive_batch_locked(project_root, debate_id, work_id, batch, t
                                      **({"_same_work_updates": same_work_updates} if same_work_updates else {}))
         ids = info["page_ids"]
         conflicts = _progressive_plan_conflicts(plans, ids,
-            {**same_work_updates, **_approved_english_updates(root)})
+            plans["en_config"]["operation"].get("approved_existing_updates") or {})
         if not conflicts:
             # Both fresh plans already contain the observed remote revisions.
             # Only recheck access now; the actual writers recheck targets.
@@ -2151,6 +2204,14 @@ def _verify_preserved_preflight(
                 and decision.get("decision") in {"same_work_deferred_quote_completion", "same_work_relation_retarget"}
                 and decision.get("observed_revision_id") == previous["revision_id"]
                 and decision.get("observed_sha256") == previous["content_sha256"])
+            overlay = (decision.get("canonical_proposed_sha256")
+                       and decision.get("decision") in {"same_work_relation_retarget", "same_work_relation_reuse"}
+                       and row["exists"] and row["operation"] in {"skip", "update"}
+                       and row["title"] == previous["canonical_title"] == decision.get("title")
+                       and row["revision_id"] == decision.get("observed_revision_id")
+                       and row["remote_sha256"] == decision.get("observed_sha256"))
+            if overlay:
+                continue
             if (not row["exists"] or (row["operation"] != "skip" and not allowed_completion)
                     or row["title"] != previous["canonical_title"]
                     or row["remote_sha256"] != previous["content_sha256"]
@@ -2739,12 +2800,20 @@ def _same_work_noop_plans(release_copy, baseline, plans):
     for row in actions:
         pid = row["page_id"]
         old = previous[pid]
+        decision = (((plans.get("en_config") or {}).get("operation") or {}).get("approved_existing_updates") or {}).get(pid) or {}
+        expected_sha = old.get("content_sha256")
+        if (decision.get("decision") == "same_work_relation_reuse"
+                and decision.get("canonical_proposed_sha256")
+                and decision.get("observed_sha256") == decision.get("proposed_sha256")
+                and decision.get("title") == row.get("title")
+                and decision.get("observed_revision_id") == row.get("remote_revision_id")):
+            expected_sha = decision["proposed_sha256"]
         if (row.get("operation") != "skip" or row.get("language") != "en"
                 or row.get("title") != titles["en", pid]
                 or old.get("canonical_title") != row.get("title")
-                or not old.get("content_sha256")
-                or row.get("desired_sha256") != old["content_sha256"]
-                or row.get("remote_sha256") != old["content_sha256"]):
+                or not expected_sha
+                or row.get("desired_sha256") != expected_sha
+                or row.get("remote_sha256") != expected_sha):
             return False
     operations = plans["fr_plan"].get("operations") or {}
     skips = operations.get("skip") or []

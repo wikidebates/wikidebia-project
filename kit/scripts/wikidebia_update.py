@@ -318,6 +318,27 @@ def retarget_argument_links(text: str, language: str, page_type: str,
     return text
 
 
+def same_work_relation_overlay(local_text: str, remote_text: str, page_type: str,
+                               decision: dict[str, Any]) -> str:
+    """Apply the reviewed canonical relation delta to the current wiki bytes."""
+    replacements = decision.get("relation_retargets")
+    if (decision.get("decision") not in {"same_work_relation_retarget", "same_work_relation_reuse"}
+            or decision.get("canonical_proposed_sha256") != sha_text(local_text)
+            or not isinstance(replacements, dict) or not replacements
+            or len(set(replacements.values())) != len(replacements)
+            or not decision.get("previous_lot_receipt_sha256")):
+        raise UpdateError("Correction relationnelle hors du delta canonique du Work")
+    desired = retarget_argument_links(remote_text, "en", page_type, replacements)
+    # A removed or independently redirected relation is not silently restored.
+    # An already corrected relation is an ordinary skip, preserving human edits.
+    for old, new in replacements.items():
+        reverse = {new: old}
+        if (retarget_argument_links(local_text, "en", page_type, reverse) == local_text
+                or retarget_argument_links(desired, "en", page_type, reverse) == desired):
+            raise UpdateError(f"Cible relationnelle attendue absente : {new}")
+    return desired
+
+
 def _retarget_french_interlanguage(text: str, page_type: str, old: str, new: str) -> str:
     masked = _link_edit_mask(text)
     model = "debat" if page_type == "debate" else "argument"
@@ -3107,6 +3128,46 @@ class RemoteUpdatePlanner:
                         proposed, revision_id, remote_text = imported
                         exists = True
                 self._plan_interlanguage_only_page(language, proposed, exists, revision_id, remote_text, buckets)
+                continue
+            relation = (self.config.get("same_work_relation_overlays") or {}).get(str(proposed["page_id"])) if language == "en" else None
+            if relation:
+                # The final comparison consumes the same effective overlay as
+                # the ordinary English writer, not a reconstruction of the page.
+                op = self._base_operation(language=language, page_id=proposed["page_id"],
+                    page_type=proposed["page_type"], title=proposed["title"],
+                    justification="Correction minimale des cibles relationnelles du Work")
+                op.update(source_path=proposed["source_path"], local_file_sha256=proposed["file_sha256"],
+                          new_sha256=proposed["content_sha256"], observed_revision_id=revision_id,
+                          remote_sha256=sha_text(remote_text) if exists else None, phase=0)
+                try:
+                    if (not exists or revision_id is None or prior is None
+                            or prior.title != proposed["title"] or relation.get("page_id") != proposed["page_id"]
+                            or relation.get("title") != proposed["title"]
+                            or relation.get("observed_revision_id") != revision_id
+                            or relation.get("observed_sha256") != sha_text(remote_text)):
+                        raise UpdateError("Révision de correction relationnelle divergente")
+                    desired = same_work_relation_overlay(proposed["content"], remote_text,
+                                                         proposed["page_type"], relation)
+                    if sha_text(desired) != relation.get("proposed_sha256"):
+                        raise UpdateError("Résultat de correction relationnelle divergent")
+                except UpdateError as exc:
+                    op["justification"] = str(exc)
+                    buckets["blocked"].append(op)
+                    continue
+                effective = self._materialize_remote_overlay(proposed, desired)
+                op.update(source_path=effective["source_path"], local_file_sha256=effective["file_sha256"],
+                          new_sha256=effective["content_sha256"],
+                          original_source_path=effective["original_source_path"],
+                          original_local_file_sha256=effective["original_file_sha256"],
+                          original_new_sha256=effective["original_content_sha256"])
+                if desired == remote_text:
+                    buckets["skip"].append(op)
+                else:
+                    op.update(old_sha256=sha_text(remote_text), expected_revision_id=revision_id,
+                              phase=1 if proposed["page_type"] == "debate" else 3,
+                              preconditions=["remote_snapshot_unchanged", "baserevid_unchanged"],
+                              edit_summary="Correction of argument link targets following title review")
+                    buckets["update"].append(op)
                 continue
             if not exists and self._block_compound_title(language, proposed, buckets):
                 continue

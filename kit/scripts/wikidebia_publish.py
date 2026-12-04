@@ -370,6 +370,17 @@ def replace_parameter(
         + text[span.value_end:]
     )
 
+def _same_work_relation_desired_text(decision, local_text, remote_text, page_type):
+    from wikidebia_update import UpdateError, same_work_relation_overlay
+    try:
+        desired = same_work_relation_overlay(local_text, remote_text, page_type, decision)
+    except UpdateError as exc:
+        raise PageRevisionConflict(str(exc)) from exc
+    if sha_text(desired) != decision.get("proposed_sha256"):
+        raise PageRevisionConflict("Correction relationnelle distante divergente du plan")
+    return desired
+
+
 @dataclass
 class PageAction:
     operation_id: str
@@ -1888,8 +1899,11 @@ class GenericPublisher:
             edit_summary=page_summary,
             change_tags=page_tags,
         )
+        approved = (self.operation.get("approved_existing_updates") or {}).get(page_id) or {}
+        relation_overlay = language == "en" and bool(approved.get("canonical_proposed_sha256"))
         if not exists:
-            if self.operation["kind"] == "full_page" and self.operation.get("create_missing", True):
+            if (self.operation["kind"] == "full_page" and self.operation.get("create_missing", True)
+                    and not relation_overlay):
                 desired_create_text = local_text
                 desired_create_text = self._remote_content_text(language, desired_create_text)
                 return PageAction(
@@ -1916,13 +1930,13 @@ class GenericPublisher:
         try:
             if self.operation["kind"] == "full_page":
                 remote_target = remote_text
-                desired_text = local_text
+                desired_text = (_same_work_relation_desired_text(approved, local_text, remote_text, page_type)
+                                if relation_overlay else local_text)
                 if self._is_new_english_translation_page(row):
                     # The exact reuse accepted in a progressive Work must
                     # also survive its ordinary final closure. No authorship
                     # is inferred and this branch never edits the reused page.
-                    approved = (self.operation.get("approved_existing_updates") or {}).get(page_id) or {}
-                    desired_remote = self._remote_content_text(language, desired_text)
+                    desired_remote = desired_text if relation_overlay else self._remote_content_text(language, desired_text)
                     repaired_debate = (
                         page_type == "debate"
                         and approved.get("decision") in {"same_work_relation_retarget", "same_work_relation_reuse"}
@@ -1990,7 +2004,8 @@ class GenericPublisher:
                     local_target,
                     insert_if_missing=insert_missing,
                 )
-            desired_text = self._remote_content_text(language, desired_text)
+            if not relation_overlay:
+                desired_text = self._remote_content_text(language, desired_text)
         except PublicationError as exc:
             return PageAction(
                 **common,
@@ -2344,6 +2359,9 @@ class GenericPublisher:
         local_target = local_text if not parameter else extract_parameter(local_text, str(parameter))
         if sha_text(local_target) != action["local_target_sha256"]:
             raise PublicationError(f"Cible locale modifiée depuis le plan : {action['page_id']}")
+        decision = (self.operation.get("approved_existing_updates") or {}).get(action.get("page_id")) or {}
+        if action["language"] == "en" and decision.get("canonical_proposed_sha256"):
+            return _same_work_relation_desired_text(decision, local_text, remote_text, action["page_type"]), local_target
         desired = (
             local_text
             if not parameter
