@@ -1886,7 +1886,8 @@ def _schedule_deferred_documentary_semantic(project_root, state, workspace):
             return False
         plan = receipt["plan"]
         pending_ids = set(plan["candidate_hashes"]) | set(plan.get("known_correspondence_hashes", {}))
-        _, citations = _documentary_draft_rows(load_json(workspace / EN_REVIEW_PATH, "brouillon documentaire"))
+        draft = load_json(workspace / EN_REVIEW_PATH, "brouillon documentaire")
+        _, citations = _documentary_draft_rows(draft)
         if not pending_ids or not pending_ids <= set(citations):
             return False
         pending_pages = {citations[cid][0] for cid in pending_ids}
@@ -1906,6 +1907,38 @@ def _schedule_deferred_documentary_semantic(project_root, state, workspace):
         if not reuse:
             prepare_deferred_semantic_review(project_root, str(state["debate_id"]), str(state["work_id"]),
                                              pending_pages)
+        # A definitive title refusal can be corrected even on a page with
+        # a reserved quotation: the correction must not touch the quotation.
+        # Reuse the existing correction package and diagnostic, without
+        # manufacturing a semantic pass or calling the documentary registry.
+        from wikidebia_translation_review import english_remote_title_refusals
+        refusals = english_remote_title_refusals(project_root, str(state["debate_id"]),
+                                                str(state["work_id"]), draft)
+        if refusals:
+            findings_path = workspace / "reviews/en/semantic_convergence_findings.json"
+            findings = {
+                "schema": "wikidebia-semantic-convergence-findings-1.0",
+                "debate_id": state["debate_id"], "work_id": state["work_id"],
+                "source_review_type": "remote_title_refusals",
+                "recorded_at": now_iso(), "failed_page_ids": sorted(refusals),
+                "findings": [{**row, "field": "canonical_title",
+                              "issue": "Titre refusé par MediaWiki ; corriger le titre sans changer le sens."}
+                             for row in refusals.values()],
+            }
+            write_json(findings_path, findings)
+            # Historical flag for the existing localized correction route,
+            # not evidence that a semantic audit has been performed.
+            state["quote_documentary_semantic_findings"] = True
+            try:
+                scope = _deferred_semantic_correction_scope(state, workspace)
+            except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError):
+                state.pop("quote_documentary_semantic_findings", None)
+                return False
+            if scope is not None:
+                state["phase"] = "en_translation_correction"
+                state["status"] = "running"
+                return True
+            state.pop("quote_documentary_semantic_findings", None)
         # The projection already carries the canonical reviewed values; it
         # can feed the progressive renderer without any additional audit.
         return False
@@ -2224,7 +2257,8 @@ def _deferred_semantic_correction_scope(state, workspace):
     if not state.get("quote_documentary_semantic_findings"):
         return None
     findings = load_json(workspace / "reviews/en/semantic_convergence_findings.json", "constats sémantiques")
-    if findings.get("scoped_semantic_findings") is not True:
+    title_only = findings.get("source_review_type") == "remote_title_refusals"
+    if not title_only and findings.get("scoped_semantic_findings") is not True:
         return None
     receipt = state["quote_documentary_deferred"]
     if (receipt.get("schema") != "wikidebia-quote-documentary-deferred-1"
@@ -2257,10 +2291,18 @@ def _deferred_semantic_correction_scope(state, workspace):
     if (not isinstance(failed, list) or not failed
             or any(not isinstance(pid, str) for pid in failed)
             or len(failed) != len(set(failed))
-            or not set(failed) <= ({"debate", *arguments} - reserved_pages)
+            or not set(failed) <= (set(arguments) if title_only else {"debate", *arguments} - reserved_pages)
             or findings.get("debate_id") != state["debate_id"]
             or findings.get("work_id") != state["work_id"]):
         raise WorkflowError("Constats hors des pages indépendantes du brouillon")
+    if title_only:
+        rows = findings.get("findings") or []
+        if (len(rows) != len(failed) or {row.get("page_id") for row in rows} != set(failed)
+                or any(row.get("field") != "canonical_title"
+                       or row.get("correction") != "canonical_title"
+                       or row.get("title") != arguments[row["page_id"]]["translation"].get("canonical_title")
+                       for row in rows)):
+            raise WorkflowError("Diagnostic de refus de titre divergent du brouillon")
     return set(failed)
 
 
@@ -2284,7 +2326,10 @@ def _complete_deferred_semantic_correction(project_root, state, workspace, befor
     """Merge a real correction, then rebind only the existing draft receipt."""
     if before == after:
         raise WorkflowError("Correction anglaise sans progrès")
-    permitted = {"arguments", "relation_labels"} | ({"debate"} if "debate" in scope else set())
+    findings = load_json(workspace / "reviews/en/semantic_convergence_findings.json", "constats ciblés")
+    title_only = findings.get("source_review_type") == "remote_title_refusals"
+    permitted = {"arguments"} if title_only else (
+        {"arguments", "relation_labels"} | ({"debate"} if "debate" in scope else set()))
     if ({k: v for k, v in before.items() if k not in permitted}
             != {k: v for k, v in after.items() if k not in permitted}):
         raise WorkflowError("Correction anticipée hors des champs sémantiques ciblés")
@@ -2315,19 +2360,43 @@ def _complete_deferred_semantic_correction(project_root, state, workspace, befor
                    != {k: v for k, v in new.items() if k not in editable}):
             raise WorkflowError("Libellé contextuel hors correction")
     _assert_quote_review_provenance(before, after)
+    if title_only:
+        from wikidebia_translation_review import (
+            _validate_argument_titles, english_title_collision_findings, english_remote_title_refusals,
+        )
+        for pid in scope:
+            old, new = old_pages[pid], new_pages[pid]
+            a, b = old["translation"], new["translation"]
+            editable = {"canonical_title", "canonical_title_semantic_inventory_note",
+                        "displayed_title_identity_pattern_reviewed", "displayed_title_identity_pattern_note"}
+            if (a.get("canonical_title") == b.get("canonical_title")
+                    or {k: v for k, v in old.items() if k != "translation"}
+                       != {k: v for k, v in new.items() if k != "translation"}
+                    or {k: v for k, v in a.items() if k not in editable}
+                       != {k: v for k, v in b.items() if k not in editable}):
+                raise WorkflowError("Correction de titre sans progrès ou hors du titre canonique : " + pid)
+            _validate_argument_titles(b, pid, a["french"]["metadata"])
+        registry = load_json(workspace / "content-reviewed-copy/data/registre_debat.json", "registre du débat")
+        active = [node for node in registry["graph"]["nodes"] if node.get("status") == "active"]
+        conflicts = english_title_collision_findings(after, active)
+        refusals = english_remote_title_refusals(project_root, str(state["debate_id"]),
+                                                str(state["work_id"]), after)
+        if scope & (set(conflicts) | set(refusals)):
+            raise WorkflowError("Titre corrigé déjà refusé ou en collision")
     receipt = copy.deepcopy(state["quote_documentary_deferred"])
     plan = receipt["plan"]
     pending = set(plan["candidate_hashes"]) | set(plan.get("known_correspondence_hashes", {}))
     owners = {old_quotes[cid][0] for cid in pending}
     prepare_deferred_semantic_review(project_root, str(state["debate_id"]), str(state["work_id"]), owners)
-    partial = load_partial_semantic_review(project_root, str(state["debate_id"]), str(state["work_id"]))
-    from wikidebia_translation_review import semantic_page_hashes
-    hashes = semantic_page_hashes(partial)
-    ledger = load_json(workspace / SEMANTIC_RECEIPT_PATH, "registre sémantique")
-    previous = ledger["passes"][-1]
-    if (not scope <= set(hashes) or not scope <= set(previous["failed_page_ids"])
-            or any(hashes[pid] == previous["page_sha256"][pid] for pid in scope)):
-        raise WorkflowError("Correction sans modification sémantique vérifiable sur toutes les pages ciblées")
+    if not title_only:
+        partial = load_partial_semantic_review(project_root, str(state["debate_id"]), str(state["work_id"]))
+        from wikidebia_translation_review import semantic_page_hashes
+        hashes = semantic_page_hashes(partial)
+        ledger = load_json(workspace / SEMANTIC_RECEIPT_PATH, "registre sémantique")
+        previous = ledger["passes"][-1]
+        if (not scope <= set(hashes) or not scope <= set(previous["failed_page_ids"])
+                or any(hashes[pid] == previous["page_sha256"][pid] for pid in scope)):
+            raise WorkflowError("Correction sans modification sémantique vérifiable sur toutes les pages ciblées")
     receipt["review_file_sha256"] = _sha256_file(workspace / EN_REVIEW_PATH)
     receipt.pop("receipt_sha256")
     receipt["receipt_sha256"] = canonical_json_sha256(receipt)
