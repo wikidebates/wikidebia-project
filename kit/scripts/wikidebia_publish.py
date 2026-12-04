@@ -1897,11 +1897,21 @@ class GenericPublisher:
                     # The exact reuse accepted in a progressive Work must
                     # also survive its ordinary final closure. No authorship
                     # is inferred and this branch never edits the reused page.
+                    approved = (self.operation.get("approved_existing_updates") or {}).get(page_id) or {}
+                    desired_remote = self._remote_content_text(language, desired_text)
+                    repaired_debate = (
+                        page_type == "debate"
+                        and approved.get("decision") in {"same_work_relation_retarget", "same_work_relation_reuse"}
+                        and approved.get("page_id") == page_id
+                        and approved.get("title") == title
+                        and approved.get("proposed_sha256") == sha_text(desired_remote)
+                        and bool(approved.get("previous_lot_receipt_sha256"))
+                    )
                     if ((getattr(self, "_progressive_report", None) is not None
                             or self.operation.get("id") == "workflow_final_publish_en")
-                            and page_type == "argument"
+                            and (page_type == "argument" or repaired_debate)
                             and title == row.get("canonical_title")
-                            and remote_text == self._remote_content_text(language, desired_text)):
+                            and remote_text == desired_remote):
                         return PageAction(
                             **common,
                             remote_revision_id=revision_id,

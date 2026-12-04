@@ -1262,8 +1262,14 @@ def _same_work_quote_updates(project_root, debate_id, work_id, root, transaction
             continue
         old_text = (previous_root / previous["file_path"]).read_text(encoding="utf-8")
         new_text = (root / row["file_path"]).read_text(encoding="utf-8")
-        if sha_text(old_text) != state.get("content_sha256"):
+        old_sha, new_sha = sha_text(old_text), sha_text(new_text)
+        current_sha = state.get("content_sha256")
+        if current_sha not in {old_sha, new_sha}:
             continue
+        # An interrupted lot may already have attested the English write
+        # before its French links were finished. Establish the same exact
+        # allowed change below, then reuse its bytes rather than edit again.
+        already_written = current_sha == new_sha
         bound = {"page_id": pid, "title": row["canonical_title"],
                  "observed_revision_id": state["revision_id"],
                  "observed_sha256": state["content_sha256"], "proposed_sha256": sha_text(new_text),
@@ -1284,7 +1290,8 @@ def _same_work_quote_updates(project_root, debate_id, work_id, root, transaction
             except (ValueError, RuntimeError, TypeError, KeyError):
                 added = None
             if added:
-                result[pid] = {**bound, "decision": "same_work_deferred_quote_completion",
+                result[pid] = {**bound, "decision": ("same_work_deferred_quote_reuse"
+                               if already_written else "same_work_deferred_quote_completion"),
                                "added_citation_ids": added}
                 continue
         if previous_root not in replacements_by_root:
@@ -1297,7 +1304,8 @@ def _same_work_quote_updates(project_root, debate_id, work_id, root, transaction
                 continue
         except UpdateError:
             continue
-        result[pid] = {**bound, "decision": "same_work_relation_retarget",
+        result[pid] = {**bound, "decision": ("same_work_relation_reuse"
+                       if already_written else "same_work_relation_retarget"),
                        "relation_retargets": replacements}
     return result
 
@@ -1751,7 +1759,7 @@ def _recover_progressive_conflicts(project_root, debate_id, work_id, state_dir,
     actions = {row["page_id"]: row for row in plans["en_plan"]["actions"]}
     if (not failed or not failed <= set(actions)
             or any(actions[pid].get("page_type") != "argument" for pid in failed)
-            or any(row["operation"] not in {"create", "skip"} for row in actions.values())
+            or not _covered_by_progressive_work_grant(plans)
             or (not authorization.get("authorize_remaining_progressive_lots")
                 and not _progressive_work_grant(project_root, debate_id, work_id))):
         raise error

@@ -326,5 +326,44 @@ def test_same_work_relation_repair_preserves_every_other_byte(tmp_path, monkeypa
     published.append({"page_id": "A0001", "canonical_title": "Old child"})
     assert final._same_work_quote_updates(tmp_path, "demo", "work", new, history) == {}
     published.pop()
+    # English write attested, but a different page's French link failed:
+    # recovering the narrowed lot must not redo the link repair.
+    published[0].update(revision_id=8, content_sha256=sha_text(after))
+    recovered = final._same_work_quote_updates(tmp_path, "demo", "work", new, history)
+    assert recovered["demo"]["decision"] == "same_work_relation_reuse"
+    assert recovered["demo"]["observed_revision_id"] == 8
+    assert recovered["demo"]["observed_sha256"] == recovered["demo"]["proposed_sha256"]
     plans["en_plan"]["actions"][0]["operation"] = "skip"
     assert final._same_work_quote_updates(tmp_path, "demo", "work", new, history) == {}
+
+
+def test_exact_repaired_debate_reuses_existing_write_before_attestation(tmp_path):
+    from types import SimpleNamespace
+    from wikidebia_publish import GenericPublisher, sha_text
+    text = "{{Debate|pro-arguments={{Pro argument|page=New child|displayed-title=Context}}}}"
+    path = tmp_path / "debate.wiki"
+    path.write_text(text, encoding="utf-8")
+    row = {"language": "en", "page_type": "debate", "page_id": "demo", "canonical_title": "Debate"}
+    approval = {"decision": "same_work_relation_retarget", "page_id": "demo",
+                "title": "Debate", "proposed_sha256": sha_text(text),
+                "previous_lot_receipt_sha256": "a" * 64}
+    publisher = SimpleNamespace(
+        root=tmp_path, operation={"id": "workflow_final_publish_en", "kind": "full_page",
+                                 "approved_existing_updates": {"demo": approval}},
+        _progressive_report={},
+        _source_path=lambda row: path,
+        _publication_text=lambda row, text: text,
+        _parameter=lambda language: None,
+        _remote_title=lambda row: row["canonical_title"],
+        _summary_for_page=lambda *args: "Correction",
+        _tags_for_page=lambda *args: ["chatgpt"],
+        _is_new_english_translation_page=lambda row: True,
+        _remote_content_text=lambda language, text: text,
+        _verified_existing_translation_creation=lambda **kwargs: False,
+    )
+    reused = GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text))
+    assert reused.operation == "skip"
+    assert reused.remote_sha256 == reused.desired_sha256
+    assert GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text + "x")).operation == "block"
+    publisher.operation["approved_existing_updates"] = {}
+    assert GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text)).operation == "block"
