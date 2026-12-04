@@ -374,14 +374,30 @@ def _configured_registry(project, env, *, require_enriched_remote=False, synchro
         "private_https" if url and not url.endswith(".enc") else "encrypted_snapshot")
     remote = bool(url or key or env.get("WIKIDEBIA_QUOTE_RECEIPTS_TRANSPORT"))
     default = project / ".state/quote-resolver"
-    if synchronize and remote and (not key or bundle or sha or
-                   transport not in {"encrypted_snapshot", "private_https"} or
-                   (transport == "private_https" and not url)):
-        raise bridge.QuoteBridgeError("incomplete_private_quote_relay_configuration")
     if remote and not root:
         root = str(project / ".state/quote-resolver-code")
     if remote and not state:
         state = str(default)
+    if synchronize and remote:
+        if (bundle or sha or transport not in {"encrypted_snapshot", "private_https"}
+                or (transport == "private_https" and not url)):
+            raise bridge.QuoteBridgeError("incomplete_private_quote_relay_configuration")
+        if not key:
+            # Missing credentials cannot make previously imported local
+            # evidence disappear. Do not fetch, import, search or claim
+            # freshness. The ordinary local proof/applicability checks still
+            # run, and strict diagnostics retain the configuration error.
+            if (not require_fresh and root and state
+                    and (Path(state) / "works.sqlite3").is_file()
+                    and Path(root).is_dir()):
+                resolver, local_state = Path(root).resolve(), Path(state)
+                runner._private_state(local_state, project, resolver, "prepared")
+                if require_enriched_remote and not _has_documentary_registry(project, resolver, local_state):
+                    raise bridge.QuoteBridgeError("portable_registry_requires_enriched_snapshot")
+                return resolver, local_state, "prepared", {
+                    "registry_warning": "Clé du registre absente ; seules les preuves locales disponibles sont consultées."
+                }, "local"
+            raise bridge.QuoteBridgeError("incomplete_private_quote_relay_configuration")
     if not state and (default / "works.sqlite3").is_file():
         state = str(default)
     if not any((state, bundle, sha)):
@@ -572,6 +588,8 @@ def prepare_configured(project, debate, work, *, environ=None, audit_budget=500,
             "publication_authorized": False}
     if transfer and "snapshot_status" in transfer:
         result["snapshot_status"] = transfer["snapshot_status"]
+    if transfer and transfer.get("registry_warning"):
+        result["registry_warning"] = transfer["registry_warning"]
     if known_correspondences:
         result["known_correspondence_hashes"] = {cid: value["sha256"] for cid, value in known_correspondences.items()}
         result["known_correspondence_reasons"] = dict(Counter(value["reason"] for value in known_correspondences.values()))
@@ -669,6 +687,8 @@ def check_portable_registry(project, arguments, lock_sha, *, environ=None, synch
         # Keep the strict ordinary release gate unchanged. The progressive
         # caller may retain other pages from this same authenticated query.
         result["deferred_page_ids"] = sorted(invalid_pages | {owners[cid] for cid in refused})
+    if transfer and transfer.get("registry_warning"):
+        result["registry_freshness_warning"] = transfer["registry_warning"]
     snapshot = (transfer or {}).get("snapshot_status")
     if synchronize and snapshot is not None:
         result["registry_snapshot"] = dict(snapshot)
