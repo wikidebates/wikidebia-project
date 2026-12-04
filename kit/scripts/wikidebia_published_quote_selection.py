@@ -410,13 +410,22 @@ def matching_attested_evidence(workspace, draft, lock_sha, items, owners, candid
         fail("published_quote_recovery_unsafe_evidence_directory")
     found = {}
     unreadable = 0
+    invalid_occurrences = set()
     for path in sorted(directory.glob("*.json")):
+        # A readable, content-addressed file can identify its own candidate.
+        # A proof that fails verification then affects only that occurrence.
+        # A file whose identity cannot be established remains a global
+        # ambiguity: it might contain a competing review for any candidate.
         try:
             value = read_evidence(workspace, path)
             candidate = value["candidate"]
             cid = candidate["item"]["id"]
             if cid not in eligible or value["candidate_sha256"] != candidate_hashes[cid]:
                 continue
+        except (ValueError, RuntimeError, OSError, KeyError, TypeError, AttributeError):
+            unreadable += 1
+            continue
+        try:
             if ("documentary_proof" in value
                     and value["evidence_sha256"] != portable_hashes.get(cid)):
                 # Cached portable proofs never stand in for the current lookup.
@@ -424,15 +433,16 @@ def matching_attested_evidence(workspace, draft, lock_sha, items, owners, candid
             contract.verify_evidence(value, lock_sha, source_items[cid], owners[cid])
             found.setdefault(cid, []).append(value)
         except (ValueError, RuntimeError, OSError, KeyError, TypeError, AttributeError):
-            unreadable += 1
-    # A damaged local file might have contained a competing review. Do not
-    # silently choose a winner. Keep the remaining debate editable.
+            invalid_occurrences.add(cid)
     if unreadable:
         for cid in eligible:
             outcomes[cid] = "local_evidence_audit_required"
-        return [], outcomes, unreadable
+        return [], outcomes, unreadable + len(invalid_occurrences)
     evidence = []
     for cid in sorted(eligible):
+        if cid in invalid_occurrences:
+            outcomes[cid] = "local_evidence_audit_required"
+            continue
         values = found.get(cid, [])
         if len(values) > 1:
             outcomes[cid] = "competing_local_reviews"
@@ -444,7 +454,7 @@ def matching_attested_evidence(workspace, draft, lock_sha, items, owners, candid
             outcomes[cid] = ("portable_review_recovered" if "documentary_proof" in value
                              else "exact_review_recovered")
             evidence.append(value)
-    return evidence, outcomes, unreadable
+    return evidence, outcomes, len(invalid_occurrences)
 
 
 def select_workspace(project, debate_id, work_id, evidence_paths, index_sha=None, *, replace_pending_package=False, withdrawal=None, candidate_hashes=None, portable_hashes=None, registry_blocked=None):

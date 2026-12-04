@@ -2359,6 +2359,28 @@ def test_documentary_resume_integrates_ready_candidate_even_if_reserved_one_is_p
     assert "quote_documentary_deferred" not in finished
     assert (base / wf.EN_SOURCES_PATH).read_bytes() == old_sources
 
+    # Replay the same starting draft with both candidates available, but a
+    # competing invalid local proof for the second occurrence. Only the
+    # affected citation must stay deferred.
+    import wikidebia_published_quote_contract as contract
+    common.write_json(base / wf.EN_REVIEW_PATH, current)
+    common.write_json(base / wf.QUOTE_DOCUMENTARY_PLAN, receipt["plan"])
+    wf._save_workflow(project, state)
+    invalid = contract.lockable_portable_evidence(portable_fixture(second))
+    invalid.pop("documentary_proof")
+    invalid["review"]["rights_review"]["note"] += " Invalid unsealed change."
+    invalid_path = published.write_private(base, invalid, "evidence")
+    partial = wf._resume_documentary_translation(project, state)
+    remaining = partial["quote_documentary_deferred"]
+    assert remaining["selected"] == [cid]
+    assert remaining["plan"]["candidate_hashes"] == {other_id: second_sha}
+    assert remaining["plan"]["known_correspondence_hashes"] == {}
+    assert partial["pending_review"] is None
+    invalid_path.unlink()
+    finished = wf._resume_documentary_translation(project, partial)
+    assert finished["quote_documentary_completed"]["selected"] == sorted([cid, other_id])
+    assert (base / wf.EN_SOURCES_PATH).read_bytes() == old_sources
+
 
 
 def test_documentary_status_distinguishes_candidates_reservations_and_progress(capsys):
