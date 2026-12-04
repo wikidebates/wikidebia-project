@@ -2264,16 +2264,11 @@ def _build_content_copy(project_root: Path, source: Path, target: Path, review: 
         "quantitative_claim_review_required": True,
     }
     required_reports = controls.setdefault("required_reports", [])
-    for rel in ("reports/fr_content_preflight.json", "reports/fr_content_validation.json"):
-        if rel not in required_reports:
-            required_reports.append(rel)
+    if "reports/fr_content_validation.json" not in required_reports:
+        required_reports.append("reports/fr_content_validation.json")
     manifest["updated_at"] = timestamp
     write_json(target / "manifest.json", manifest)
-    preflight = _run_validator(
-        project_root, target, scopes=("schema", "coherence", "graph", "files"),
-        json_output=target / "reports/fr_content_preflight.json",
-        text_output=target / "reports/fr_content_preflight.txt",
-    )
+    # The complete pass already includes every former preflight scope.
     final_validation = _run_validator(
         project_root, target, scopes=("schema", "coherence", "graph", "files", "workflow"),
         json_output=target / "reports/fr_content_validation.json",
@@ -2283,7 +2278,6 @@ def _build_content_copy(project_root: Path, source: Path, target: Path, review: 
         "content_lock": content_lock,
         "changeset": changeset,
         "validator_result": final_validation.get("result"),
-        "preflight_result": preflight.get("result"),
     }
 
 

@@ -1758,8 +1758,8 @@
     },
     {
       "path": "scripts/wikidebia_content_review.py",
-      "size_bytes": 142000,
-      "sha256": "f88dbd16748b39b4f6117e3f58c49103013e291a0911e92caa84dec6acf5557e"
+      "size_bytes": 141735,
+      "sha256": "9c488c945d85290894e4fbee94879d4871319852dad6206cf86e67ff2faf21ab"
     },
     {
       "path": "scripts/wikidebia_continuity.py",
@@ -2033,8 +2033,8 @@
     },
     {
       "path": "scripts/wikidebia_render.py",
-      "size_bytes": 154530,
-      "sha256": "9cc2478a065cd52f11f8df2ae96b41eb2da2d76783746598585617e88d409ae1"
+      "size_bytes": 153922,
+      "sha256": "f69dcd9ff33163a73839d23c7b13d5a0f4bf9fb924bf5d0647d588afd57aa249"
     },
     {
       "path": "scripts/wikidebia_retro_tag.py",
@@ -2118,8 +2118,8 @@
     },
     {
       "path": "scripts/wikidebia_translation_review.py",
-      "size_bytes": 252749,
-      "sha256": "f688e6855e760d26d70af8ef70c5b3782cf4827c99366b83ffe62c7a69bc9279"
+      "size_bytes": 252514,
+      "sha256": "7039ddaa004a6d444cf9e6fd78043d7046294e6ca049fdd63412b53f60e56618"
     },
     {
       "path": "scripts/wikidebia_translation_source.py",
@@ -2573,8 +2573,8 @@
     },
     {
       "path": "tests/test_wikidebia_content_review.py",
-      "size_bytes": 47918,
-      "sha256": "4e4a3f52db4b2c72d1ec2bec371dec50c3a6219aeb5a5d9e7aa4f57b7930c407"
+      "size_bytes": 48543,
+      "sha256": "738a0025f5a76edf47f25f2071cf7a111237a2f5f91420c9171895031638850b"
     },
     {
       "path": "tests/test_wikidebia_continuity.py",
@@ -2808,8 +2808,8 @@
     },
     {
       "path": "tests/test_wikidebia_render.py",
-      "size_bytes": 50034,
-      "sha256": "4054fac130713b3007fe2ca6011e9cdaa9896412cb0f4aa1c75c74d3e453d88e"
+      "size_bytes": 50664,
+      "sha256": "53c1372485874a3e321210171e45351fb4bb304d0de5e15d071b45d0a3e2ccea"
     },
     {
       "path": "tests/test_wikidebia_retro_tag.py",
@@ -2878,8 +2878,8 @@
     },
     {
       "path": "tests/test_wikidebia_translation_review.py",
-      "size_bytes": 112874,
-      "sha256": "16ab4970f4e22239e1ec9fa17c5320d6709daa7e5c1761574b279ea05b761c59"
+      "size_bytes": 113505,
+      "sha256": "e1f78a65394c2335be1ea622aea017b3d2813cee48c4f5089b02b0c795f8fa91"
     },
     {
       "path": "tests/test_wikidebia_translation_worklist.py",

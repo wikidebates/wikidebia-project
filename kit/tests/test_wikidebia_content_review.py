@@ -311,7 +311,7 @@ def test_finalize_rejects_unverified_source(tmp_path: Path):
         raise AssertionError("Source non vérifiée acceptée")
 
 
-def test_apply_content_review_creates_distinct_copy(tmp_path: Path):
+def test_apply_content_review_creates_distinct_copy(tmp_path: Path, monkeypatch):
     project, workspace, work_id = make_metadata_applied(tmp_path)
     content.prepare_review(project, "debat_test", work_id)
     complete_content_review(workspace)
@@ -320,7 +320,17 @@ def test_apply_content_review_creates_distinct_copy(tmp_path: Path):
     working_hash = common.full_tree_sha256(workspace / "working-copy")
     reviewed_hash = common.full_tree_sha256(workspace / "reviewed-copy")
     metadata_lock = (workspace / "reviewed-copy/data/fr_page_metadata_lock.json").read_bytes()
+    calls = []
+    original = content._run_validator
+    def validate(*args, **kwargs):
+        calls.append((kwargs["scopes"], kwargs["json_output"].name))
+        return original(*args, **kwargs)
+    monkeypatch.setattr(content, "_run_validator", validate)
     result = content.apply_review(project, "debat_test", work_id, finalized["review_sha256"])
+    assert calls == [(("schema", "coherence", "graph", "files", "workflow"), "fr_content_validation.json")]
+    reports = common.load_json(workspace / "content-reviewed-copy/manifest.json")["editorial_controls"]["required_reports"]
+    assert "reports/fr_content_preflight.json" not in reports
+    assert "reports/fr_content_validation.json" in reports
     target = workspace / "content-reviewed-copy"
     assert result["status"] == "fr_content_applied"
     assert target.is_dir()

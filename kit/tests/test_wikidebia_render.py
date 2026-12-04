@@ -106,11 +106,22 @@ def approve_fixture_placements(workspace: Path) -> None:
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def test_render_creates_distinct_bilingual_pages_and_direct_interlanguage_links(tmp_path: Path):
+def test_render_creates_distinct_bilingual_pages_and_direct_interlanguage_links(tmp_path: Path, monkeypatch):
     project, workspace, work_id, review_sha = make_translated(tmp_path)
     translated_before = common.full_tree_sha256(workspace / "translated-copy")
+    calls = []
+    original = render._run_validator
+    def validate(*args, **kwargs):
+        calls.append((kwargs["scopes"], kwargs["json_output"].name))
+        return original(*args, **kwargs)
+    monkeypatch.setattr(render, "_run_validator", validate)
     result = render.render_workspace(project, "debat_test", work_id, review_sha)
+    assert calls == [(("all",), "final_validation.json")]
     target = workspace / "rendered-copy"
+    reports = json.loads((target / "manifest.json").read_text(encoding="utf-8"))["editorial_controls"]["required_reports"]
+    assert "reports/render_preflight.json" not in reports
+    assert "reports/final_validation.json" in reports
+    assert not (target / "reports/render_preflight.json").exists()
     assert result["status"] == "bilingual_rendered"
     assert result["pages"] == 10
     assert result["french_interlanguage_links"] == 5
