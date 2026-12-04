@@ -971,6 +971,11 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         assert not (staged.parent.parent / "publication-receipt.json").exists()
         assert not (workspace / "release-copy").exists()
         assert publication.publish_progressive_publication(project, "debat_test", work_id, digest) == result
+        # The closed lot no longer needs two separate execution envelopes.
+        # Keep their exact results in the ordinary completion receipt.
+        for lang, name in (("en", "english"), ("fr", "french")):
+            assert not (directory / (name + "-publication-receipt.json")).exists()
+            assert result["write_results"][lang]["receipt_sha256"] == result[name + "_receipt_sha256"]
         assert adapter.write_count == expected_count * 2
         writes = [event for event in adapter.events if event[0] == "write"]
         assert [event[1] for event in writes] == ["en"] * expected_count + ["fr"] * expected_count

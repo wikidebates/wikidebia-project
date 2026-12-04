@@ -365,7 +365,9 @@ def _progressive_release_history(project_root, debate_id, work_id):
                     raise WorkflowBaselineError("Inventaire anglais différent du reçu")
                 actions = plan["actions"]
             else:
-                wrapper = _progressive_write_receipt(directory, plans, "fr")
+                wrapper = plans.get("_fr_write_receipt")
+                if wrapper is None:
+                    wrapper = _progressive_write_receipt(directory, plans, "fr")
                 if digest != wrapper.get("underlying_receipt_sha256"):
                     raise WorkflowBaselineError("Reçu français différent de l'exécution terminée")
                 actions = [row for kind in ("update", "skip")
