@@ -69,6 +69,31 @@ def test_relation_rendering_guard_allows_target_change_with_preserved_label():
     module.assert_relation_rendering_safe(old, moved, "fr", "argument")
 
 
+def test_relation_retarget_preserves_current_wikitext():
+    remote = (
+        "{{Argument\n|summary=Human edit {{Objection|page=Old title}}\n"
+        "|quotes={{Quote|quote=Old title|page=Old title}}\n"
+        "|justifications={{Justification |page= Old title  <!-- keep -->\n"
+        "|displayed-title=Old title}}<!-- {{Justification|page=Old title}} -->"
+        "{{Justification|page=Other title|displayed-title=Other}}\n"
+        "|objections={{Objection|page=Second title|displayed-title=Unchanged}}\n"
+        "|historical=keep\n}}\n[[Category:Old title]]\n"
+    )
+    expected = remote.replace("|page= Old title  <!-- keep -->",
+                              "|page= New title  <!-- keep -->").replace(
+        "|page=Second title|displayed-title=Unchanged",
+        "|page=Final title|displayed-title=Unchanged")
+    changes = {"Old title": "New title", "Second title": "Final title"}
+    assert module.retarget_argument_links(remote, "en", "argument", changes) == expected
+    assert module.retarget_argument_links(expected, "en", "argument", changes) == expected
+
+
+def test_relation_retarget_rejects_duplicate_page_parameter():
+    remote = "{{Argument|objections={{Objection|page=Old|page=Other}}}}"
+    with pytest.raises(module.UpdateError, match="Paramètre page absent ou ambigu"):
+        module.retarget_argument_links(remote, "en", "argument", {"Old": "New"})
+
+
 class FakeAdapter:
     def __init__(self, pages=None, rights=None):
         self.pages = dict(pages or {})
@@ -1356,7 +1381,7 @@ def test_59_interlanguage_only_executor_rechecks_pure_overlay(tmp_path):
 def test_59b_interlanguage_only_explicitly_retargets_superseded_title(tmp_path):
     remote = argument("Texte humain").replace(
         "|rubriques=Société",
-        "|interlangue={{Lien interlangue\n|langue=en\n|page=Old English title\n}}\n|rubriques=Société",
+        "|interlangue={{Lien interlangue | langue = en |page=Old English title  <!-- keep -->\n}}\n|rubriques=Société",
     )
     proposed = argument("Version corpus")
     config, path = make_fixture(tmp_path, languages=("fr",), old_pages=[], new_pages=[("fr", "A1", "Titre", proposed)])
@@ -1374,7 +1399,7 @@ def test_59b_interlanguage_only_explicitly_retargets_superseded_title(tmp_path):
     receipt = module.PlanExecutor(config, adapter, path).execute(plan, plan["plan_sha256"])
     assert receipt["counts"]["updated"] == 1
     final = adapter.pages[("fr", "Titre")][1]
-    assert "Texte humain" in final and "|page=Final English title" in final
+    assert final == remote.replace("|page=Old English title", "|page=Final English title")
 
 
 def test_60_postwrite_verification_retries_until_chatgpt_tag_is_visible(tmp_path):
