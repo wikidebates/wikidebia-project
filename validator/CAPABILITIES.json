@@ -4,9 +4,9 @@
   "component": "validator",
   "release_source": "VERSIONS.json",
   "release": {
-    "norm": "1.2.95",
-    "validator": "0.4.113",
-    "kit": "2.16.55"
+    "norm": "1.2.96",
+    "validator": "0.4.114",
+    "kit": "2.16.56"
   },
   "emits": {
     "validator_report": [
