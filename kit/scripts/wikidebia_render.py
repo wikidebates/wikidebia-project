@@ -1060,6 +1060,7 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
         _merge_translated_sources_with_existing, _remap_final_source_ids,
         _reuses_existing_english_page, load_progressive_working_review,
         semantic_known_failures, read_optional_semantic_audit, TranslationReviewError, PLACE_POLICY,
+        english_title_collision_findings, english_remote_title_refusals,
     )
 
     workspace, _ = _load_workspace(project_root, debate_id, work_id)
@@ -1087,16 +1088,10 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
     if final.get("debate") is not None:
         ready["debate"] = final["debate"]
     titles = {}
-    claimed = defaultdict(set)
     title_errors = {}
-    def title_key(title):
-        return " ".join(title.replace("_", " ").split()).casefold()
 
     for pid, node in nodes.items():
         row = node["en"] if pid in reused else drafts[pid]
-        proposed = row.get("canonical_title")
-        if isinstance(proposed, str) and proposed.strip():
-            claimed[title_key(proposed)].add(pid)
         try:
             if pid in reused:
                 canonical, displayed = row.get("canonical_title"), row.get("displayed_title")
@@ -1119,17 +1114,12 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
                 node["en"].update(sections=ready[pid]["sections"], keywords=ready[pid]["keywords"])
         except TranslationReviewError as exc:
             title_errors[pid] = str(exc)
-    proposed_debate = (draft.get("debate") or {}).get("canonical_title")
-    if isinstance(proposed_debate, str) and proposed_debate.strip():
-        claimed[title_key(proposed_debate)].add("debate")
     if "debate" in ready:
         titles["debate"] = (ready["debate"]["canonical_title"], None)
         registry["debate"]["pages"]["en"]["canonical_title"] = titles["debate"][0]
-    for ids in claimed.values():
-        if len(ids) > 1:
-            for pid in ids:
-                title_errors[pid] = "Collision de titres canoniques"
-                titles.pop(pid, None)
+    for pid, error in english_title_collision_findings(draft, nodes.values()).items():
+        title_errors[pid] = error
+        titles.pop(pid, None)
 
     dependencies = defaultdict(set)
     for occurrence in graph.get("occurrences") or []:
@@ -1156,6 +1146,7 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
     except TranslationReviewError:
         shared_sources, shared_remap = None, None
     known_titles = set(titles)
+    refusals = english_remote_title_refusals(project_root, debate_id, work_id, draft)
     available_source_ids = set(by_source)
     pages, deferred = [], []
     for pid in ["debate", *sorted(drafts)]:
@@ -1168,6 +1159,8 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
             reasons.append("unresolved_semantic_finding")
         if pid in title_errors:
             reasons.append("title_unavailable_or_conflicting")
+        if pid in refusals:
+            reasons.append("remote_title_refused")
         if missing:
             reasons.append("linked_title_unavailable_or_conflicting")
         if reasons:
@@ -1229,6 +1222,7 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
     result = {"status": "local_preview", "publication_authorized": False,
               "remote_checks_performed": False, "finalization_required": True,
               "renderable_pages": pages, "deferred_pages": deferred,
+              **({"remote_title_refusals": list(refusals.values())} if refusals else {}),
               "reused_english_page_ids": sorted(reused),
               "first_batch_page_ids": page_ids if "debate" in page_ids else [],
               "debate_first_blocked": "debate" not in page_ids,
@@ -1298,6 +1292,88 @@ def _progressive_french_validation_sources(project_root, debate_id, work_id, reg
     return source, result
 
 
+def _match_completed_progressive_pairs(project_root, debate_id, work_id, registry,
+                                       ids, by_id, completed_pairs):
+    """Match the exact local pairs against the existing completed lots."""
+    from wikidebia_final_publication import _same_rendered_pair
+    already = set()
+    source, french_texts = _progressive_french_validation_sources(
+        project_root, debate_id, work_id, registry, ids)
+    nodes = {node["id"]: node for node in registry["graph"]["nodes"]}
+    for pid in ids:
+        logical = debate_id if pid == "debate" else pid
+        if logical not in completed_pairs:
+            continue
+        typ = "debate" if pid == "debate" else "argument"
+        fr_title = (registry["debate"]["pages"]["fr"]["canonical_title"] if pid == "debate"
+                    else nodes[pid]["fr"]["canonical_title"])
+        pair = {
+            "fr": {"page_id": logical, "page_type": typ, "language": "fr",
+                   "canonical_title": fr_title,
+                   "sha256": hashlib.sha256(french_texts[pid].encode("utf-8")).hexdigest()},
+            "en": {"page_id": logical, "page_type": typ, "language": "en",
+                   "canonical_title": by_id[pid]["title"], "sha256": by_id[pid]["render_sha256"]},
+        }
+        if _same_rendered_pair(completed_pairs[logical], pair):
+            already.add(pid)
+    return source, french_texts, already
+
+
+def _editorial_publication_completion(debate_id, preview, by_id, already):
+    """Derive status without introducing a seal, release or authorization."""
+    if ("debate" not in by_id or preview["deferred_pages"] or not set(by_id) <= already):
+        return None
+    pending = [
+        {"page_id": debate_id if pid == "debate" else pid,
+         "citation_ids": copy.deepcopy(row["deferred_citation_ids"])}
+        for pid, row in by_id.items() if row.get("deferred_citation_ids")
+    ]
+    return {
+        "scope": "current_work_pairs",
+        "editorial_status": "complete",
+        "publication_status": "complete",
+        "documentary_status": "pending" if pending else "complete",
+        "published_page_ids": sorted(debate_id if pid == "debate" else pid for pid in already),
+        "reused_english_page_ids": preview["reused_english_page_ids"],
+        "deferred_citations": pending,
+    }
+
+
+def progressive_status_preview(project_root, debate_id, work_id):
+    """Read-only status: no quote audit, independent validation or remote lookup."""
+    from wikidebia_final_publication import (
+        _completed_progressive_pairs, _completed_progressive_transactions,
+    )
+    preview = preview_progressive_english_pages(
+        project_root, debate_id, work_id, _include_page_text=True, _defer_quote_preflight=True)
+    registry = preview.pop("_working_registry")
+    for key in ("_working_review", "_semantic_ledger", "_working_quote_context", "_working_quote_policy"):
+        preview.pop(key)
+    by_id = {row["page_id"]: row for row in preview["renderable_pages"]}
+    history = list(_completed_progressive_transactions(
+        project_root, debate_id, work_id, best_effort=True))
+    completed_pairs = _completed_progressive_pairs(project_root, debate_id, work_id, history)
+    already = set()
+    if completed_pairs and by_id:
+        _, _, already = _match_completed_progressive_pairs(
+            project_root, debate_id, work_id, registry, list(by_id), by_id, completed_pairs)
+    preview["quote_preflight"] = {
+        "status": "not_run_status_only", "index_sha256": None,
+        "quote_checked_page_ids": [], "deferred_pages": [],
+        "portable_registry_recheck_page_ids": [],
+        "complete_corpus_checked": False, "publication_authorized": False,
+    }
+    preview["first_quote_checked_batch_page_ids"] = []
+    preview["already_published_page_ids"] = sorted(
+        debate_id if pid == "debate" else pid for pid in already)
+    completion = _editorial_publication_completion(debate_id, preview, by_id, already)
+    if completion is not None:
+        preview["editorial_publication_completion"] = completion
+    for row in preview["renderable_pages"]:
+        row.pop("rendered_text", None)
+    return preview
+
+
 def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_id: str,
                                       *, _stage_copy: bool = False, _page_ids=None,
                                       _completed_pairs=None, _excluded_page_ids=()) -> dict[str, Any]:
@@ -1326,29 +1402,8 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
     source, french_texts = None, {}
     already = set()
     if _completed_pairs and ids:
-        # Match the exact previously published pair before any new quote
-        # audit, independent validation or portable-registry consultation.
-        # Keep the whole reviewed scope for comparing any newly added quote.
-        from wikidebia_final_publication import _same_rendered_pair
-        source, french_texts = _progressive_french_validation_sources(
-            project_root, debate_id, work_id, registry, ids)
-        nodes = {node["id"]: node for node in registry["graph"]["nodes"]}
-        for pid in ids:
-            logical = debate_id if pid == "debate" else pid
-            if logical not in _completed_pairs:
-                continue
-            typ = "debate" if pid == "debate" else "argument"
-            fr_title = (registry["debate"]["pages"]["fr"]["canonical_title"] if pid == "debate"
-                        else nodes[pid]["fr"]["canonical_title"])
-            pair = {
-                "fr": {"page_id": logical, "page_type": typ, "language": "fr",
-                       "canonical_title": fr_title,
-                       "sha256": hashlib.sha256(french_texts[pid].encode("utf-8")).hexdigest()},
-                "en": {"page_id": logical, "page_type": typ, "language": "en",
-                       "canonical_title": by_id[pid]["title"], "sha256": by_id[pid]["render_sha256"]},
-            }
-            if _same_rendered_pair(_completed_pairs[logical], pair):
-                already.add(pid)
+        source, french_texts, already = _match_completed_progressive_pairs(
+            project_root, debate_id, work_id, registry, ids, by_id, _completed_pairs)
         ids = [pid for pid in ids if pid not in already or pid == "debate"]
         if not (set(ids) - already):
             ids = []
@@ -1474,6 +1529,8 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
               "debate_id": debate_id, "work_id": work_id,
               "deferred_quote_page_ids": deferred_quote_pages,
               "pages": [{**by_id[pid], "semantic_sha256": independent[pid]} for pid in ids],
+              **({"remote_title_refusals": preview["remote_title_refusals"]}
+                 if preview.get("remote_title_refusals") else {}),
               "quote_preflight": preview["quote_preflight"],
               "portable_registry_check": portable_check,
               "page_wikicode_validation": wikicode_check,
@@ -1483,6 +1540,10 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
     if _completed_pairs is not None:
         result["already_published_page_ids"] = sorted(
             debate_id if pid == "debate" else pid for pid in already)
+    if _completed_pairs is not None and _page_ids is None:
+        completion = _editorial_publication_completion(debate_id, preview, by_id, already)
+        if completion is not None:
+            result["editorial_publication_completion"] = completion
     if _stage_copy and ids:
         result["publication_copy"] = _materialize_progressive_publication_copy(
             project_root, debate_id, work_id, source, registry, review["final_values"],

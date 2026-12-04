@@ -370,6 +370,17 @@ def replace_parameter(
         + text[span.value_end:]
     )
 
+def _same_work_relation_desired_text(decision, local_text, remote_text, page_type):
+    from wikidebia_update import UpdateError, same_work_relation_overlay
+    try:
+        desired = same_work_relation_overlay(local_text, remote_text, page_type, decision)
+    except UpdateError as exc:
+        raise PageRevisionConflict(str(exc)) from exc
+    if sha_text(desired) != decision.get("proposed_sha256"):
+        raise PageRevisionConflict("Correction relationnelle distante divergente du plan")
+    return desired
+
+
 @dataclass
 class PageAction:
     operation_id: str
@@ -1709,29 +1720,39 @@ class GenericPublisher:
             "counts": counts,
         }
 
-    def _spam_blacklist_gate(self, rows: list[dict[str, Any]]) -> None:
+    def _spam_blacklist_gate(self, rows: list[dict[str, Any]], *,
+                             defer_conflicts: bool = False) -> dict[str, str]:
         checker = getattr(self.adapter, "spam_blacklist_matches", None)
         if not callable(checker):
-            return
+            return {}
         by_url: dict[str, set[str]] = {}
         for row in rows:
             text = self._publication_text(row, self._source_path(row).read_text(encoding="utf-8"))
+            text = self._remote_content_text(str(row["language"]), text)
             for url in re.findall(r"https?://[^\s<>\[\]{}|\"']+", text):
                 by_url.setdefault(url, set()).add(str(row.get("page_id") or "?"))
         if not by_url:
-            return
+            return {}
         matches = checker(sorted(by_url))
-        if matches:
-            affected = sorted({
-                page_id for url, page_ids in by_url.items()
-                if any(match in url for match in matches)
-                for page_id in page_ids
-            })
-            raise PublicationError(
-                "URL refusée par la liste anti-spam MediaWiki avant publication : "
-                + ", ".join(sorted(matches))
-                + (" (pages : " + ", ".join(affected) + ")" if affected else "")
-            )
+        if not matches:
+            return {}
+        by_page: dict[str, set[str]] = {}
+        matched = set()
+        for url, page_ids in by_url.items():
+            refused = {match for match in matches if match in url}
+            matched.update(refused)
+            for page_id in page_ids:
+                if refused:
+                    by_page.setdefault(page_id, set()).update(refused)
+        prefix = "URL refusée par la liste anti-spam MediaWiki avant publication : "
+        if defer_conflicts and matched == set(matches):
+            return {pid: prefix + ", ".join(sorted(values))
+                    for pid, values in by_page.items()}
+        affected = sorted(by_page)
+        raise PublicationError(
+            prefix + ", ".join(sorted(matches))
+            + (" (pages : " + ", ".join(affected) + ")" if affected else "")
+        )
 
     def _publication_text(self, row: Mapping[str, Any], text: str) -> str:
         if self.operation["kind"] == "full_page" and any(
@@ -1765,7 +1786,9 @@ class GenericPublisher:
             try:
                 self.adapter.assert_identity(user)
                 self._change_tag_gate(language)
-                self._spam_blacklist_gate(rows)
+                progressive = getattr(self, "_progressive_report", None) is not None
+                if not progressive:
+                    self._spam_blacklist_gate(rows)
                 # The adapter already supports 50-page MediaWiki batches.
                 # A planning pass can safely reuse this read-only snapshot:
                 # write-time checks still re-read each page individually.
@@ -1778,10 +1801,22 @@ class GenericPublisher:
                     not isinstance(snapshots, dict) or set(snapshots) != set(titles)
                 ):
                     raise PublicationError("Réponse MediaWiki incomplète pendant la préparation du plan")
-                for row, title in zip(rows, titles):
-                    action = self._plan_row(
-                        row, remote_snapshot=snapshots[title] if snapshots is not None else None
-                    )
+                language_actions = [
+                    self._plan_row(row, remote_snapshot=snapshots[title] if snapshots is not None else None)
+                    for row, title in zip(rows, titles)
+                ]
+                if progressive:
+                    # An equivalent existing page needs no edit and no URL
+                    # recheck. Isolate definitive refusals in the same plan.
+                    write_rows = [row for row, action in zip(rows, language_actions)
+                                  if action.operation in {"create", "update"}]
+                    refused = self._spam_blacklist_gate(write_rows, defer_conflicts=True)
+                    for action in language_actions:
+                        if action.page_id in refused:
+                            action.operation = "block"
+                            action.classification = "spam_blacklist"
+                            action.note = refused[action.page_id]
+                for action in language_actions:
                     action_dict = asdict(action)
                     actions.append(action_dict)
                     if action.operation == "block":
@@ -1864,8 +1899,11 @@ class GenericPublisher:
             edit_summary=page_summary,
             change_tags=page_tags,
         )
+        approved = (self.operation.get("approved_existing_updates") or {}).get(page_id) or {}
+        relation_overlay = language == "en" and bool(approved.get("canonical_proposed_sha256"))
         if not exists:
-            if self.operation["kind"] == "full_page" and self.operation.get("create_missing", True):
+            if (self.operation["kind"] == "full_page" and self.operation.get("create_missing", True)
+                    and not relation_overlay):
                 desired_create_text = local_text
                 desired_create_text = self._remote_content_text(language, desired_create_text)
                 return PageAction(
@@ -1892,13 +1930,13 @@ class GenericPublisher:
         try:
             if self.operation["kind"] == "full_page":
                 remote_target = remote_text
-                desired_text = local_text
+                desired_text = (_same_work_relation_desired_text(approved, local_text, remote_text, page_type)
+                                if relation_overlay else local_text)
                 if self._is_new_english_translation_page(row):
                     # The exact reuse accepted in a progressive Work must
                     # also survive its ordinary final closure. No authorship
                     # is inferred and this branch never edits the reused page.
-                    approved = (self.operation.get("approved_existing_updates") or {}).get(page_id) or {}
-                    desired_remote = self._remote_content_text(language, desired_text)
+                    desired_remote = desired_text if relation_overlay else self._remote_content_text(language, desired_text)
                     repaired_debate = (
                         page_type == "debate"
                         and approved.get("decision") in {"same_work_relation_retarget", "same_work_relation_reuse"}
@@ -1966,7 +2004,8 @@ class GenericPublisher:
                     local_target,
                     insert_if_missing=insert_missing,
                 )
-            desired_text = self._remote_content_text(language, desired_text)
+            if not relation_overlay:
+                desired_text = self._remote_content_text(language, desired_text)
         except PublicationError as exc:
             return PageAction(
                 **common,
@@ -2320,6 +2359,9 @@ class GenericPublisher:
         local_target = local_text if not parameter else extract_parameter(local_text, str(parameter))
         if sha_text(local_target) != action["local_target_sha256"]:
             raise PublicationError(f"Cible locale modifiée depuis le plan : {action['page_id']}")
+        decision = (self.operation.get("approved_existing_updates") or {}).get(action.get("page_id")) or {}
+        if action["language"] == "en" and decision.get("canonical_proposed_sha256"):
+            return _same_work_relation_desired_text(decision, local_text, remote_text, action["page_type"]), local_target
         desired = (
             local_text
             if not parameter
@@ -2759,6 +2801,7 @@ class GenericPublisher:
                             if exc.api_code:
                                 deferred_reasons[str(action["page_id"])] = "mediawiki_" + exc.api_code
                             self._log({"event": "page_conflict_deferred", **self._identity(action),
+                                       "plan_sha256": plan["plan_sha256"],
                                        "error_type": type(exc).__name__, "api_code": exc.api_code})
                             self._write_progress(
                                 plan, progress, "running", phase=phase,
@@ -2846,14 +2889,27 @@ class GenericPublisher:
             if exists:
                 if revision_id is None:
                     raise PageRevisionConflict(f"Révision distante absente : {action['title']}")
-                if self._is_new_english_translation_page(row) and not self._verified_existing_translation_creation(
-                    row=row,
-                    title=action["title"],
-                    revision_id=revision_id,
-                    remote_text=remote_text,
-                    summary=summary,
-                    tags=action_tags,
-                ):
+                exact_argument_reuse = (
+                    self._is_new_english_translation_page(row)
+                    and (getattr(self, "_progressive_report", None) is not None
+                         or self.operation.get("id") == "workflow_final_publish_en")
+                    and row.get("page_type") == "argument"
+                    and action["title"] == row.get("canonical_title")
+                    and remote_text == desired_text
+                )
+                # The same exact reuse accepted at planning must remain
+                # available if the page appears between planning and writing.
+                # This is a skip, not an attribution or an update.
+                if (self._is_new_english_translation_page(row)
+                        and not exact_argument_reuse
+                        and not self._verified_existing_translation_creation(
+                            row=row,
+                            title=action["title"],
+                            revision_id=revision_id,
+                            remote_text=remote_text,
+                            summary=summary,
+                            tags=action_tags,
+                        )):
                     raise PageRevisionConflict(f"Collision anglaise non vérifiée depuis le plan : {action['title']}")
                 if sha_text(remote_text) == action["desired_sha256"]:
                     self._log({"event": "resume_skip_equivalent", **self._identity(action), "revision_id": revision_id})

@@ -586,6 +586,55 @@ def test_documentary_reservation_does_not_delay_independent_semantic_passes(tmp_
     assert not (workspace / "translated-copy").exists()
     assert not wf._schedule_deferred_documentary_semantic(project, state, workspace)
 
+    # A remote title refusal on the reserved quotation owner is not a
+    # semantic audit failure. Use the existing correction ZIP while keeping
+    # every documentary reservation and every quotation byte unchanged.
+    current = common.load_json(path)
+    pid = owner["id"]
+    rejected = next(row["translation"]["canonical_title"] for row in current["arguments"] if row["id"] == pid)
+    def refusals(root, debate, work, review):
+        title = next(row["translation"]["canonical_title"] for row in review["arguments"] if row["id"] == pid)
+        return {pid: {"page_id": pid, "title": title, "language": "en",
+                      "reason": "mediawiki_titleblacklist-forbidden", "correction": "canonical_title"}} if title == rejected else {}
+    monkeypatch.setattr(translation, "english_remote_title_refusals", refusals)
+    previous_receipt = copy.deepcopy(state["quote_documentary_deferred"])
+    ledger_path = workspace / wf.SEMANTIC_RECEIPT_PATH
+    previous_ledger = ledger_path.read_bytes() if ledger_path.is_file() else None
+    assert wf._schedule_deferred_documentary_semantic(project, state, workspace)
+    wf._save_workflow(project, state)
+    wf._prepare_translation_package(project, state, correction=True)
+    package = project / state["pending_review"]["package_path"]
+    with zipfile.ZipFile(package) as z:
+        scoped = json.loads(z.read("editable/" + wf.EN_PAGE_CORRECTION_PATH))
+        assert [row["id"] for row in scoped["arguments"]] == [pid]
+        assert "editable/" + wf.EN_SOURCES_PATH not in z.namelist()
+    def repair_title(root, unrelated=False):
+        file = root / "editable" / wf.EN_PAGE_CORRECTION_PATH
+        value = common.load_json(file)
+        row = value["arguments"][0]["translation"]
+        row["canonical_title"] = rejected[:-1] + " in practice?" if rejected.endswith("?") else rejected + " in practice"
+        row["canonical_title_semantic_inventory_note"] = "Reviewed the alternative title against the French source."
+        row["displayed_title_identity_pattern_reviewed"] = True
+        row["displayed_title_identity_pattern_note"] = "The displayed title retains the original meaning."
+        if unrelated:
+            row["summary"] += " Unrelated change."
+        common.write_json(file, value)
+    invalid = tmp_path / "title-with-unrelated-change.zip"
+    rewrite_zip(package, invalid, lambda root: repair_title(root, unrelated=True))
+    with pytest.raises(wf.WorkflowError, match="hors du titre canonique"):
+        wf.import_review(project, "debat_test", invalid)
+    assert common.load_json(path) == current
+    corrected = tmp_path / "reserved-page-title-correction.zip"
+    rewrite_zip(package, corrected, repair_title)
+    state = wf.import_review(project, "debat_test", corrected)
+    assert state["phase"] == wf.QUOTE_DOCUMENTARY_PHASE and state["pending_review"] is None
+    assert state["quote_documentary_deferred"]["plan"] == previous_receipt["plan"]
+    assert state["quote_documentary_deferred"]["sources_file_sha256"] == previous_receipt["sources_file_sha256"]
+    assert state["quote_documentary_deferred"]["review_file_sha256"] != previous_receipt["review_file_sha256"]
+    assert wf._documentary_draft_rows(common.load_json(path))[1] == wf._documentary_draft_rows(current)[1]
+    assert (workspace / wf.EN_SOURCES_PATH).read_bytes() == sources_before
+    assert (ledger_path.read_bytes() if ledger_path.is_file() else None) == previous_ledger
+
 
 def test_documentary_projection_never_seals_even_if_reserved_page_is_locally_complete(tmp_path):
     from test_wikidebia_translation_review import common
@@ -1173,6 +1222,7 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
             exhausted = orchestration.publish_prepared_workflow(project, "debat_test")["progressive_publication"]
         assert not observed_scopes
         assert exhausted["status"] == "no_progressive_publication_prepared"
+        assert "editorial_publication_completion" not in exhausted  # the reserved page is still absent
         assert orchestration.main(["--project-root", str(project), "--machine-readable",
                                    "workflow-publish", "debat_test"]) == 0
         assert set(exhausted["already_published_page_ids"]) == logical
@@ -1344,6 +1394,23 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         if not candidate["citation_ids"]:
             assert "|quotes=" not in old_english[1]
         assert common.load_json(review_path) == provisional_draft
+        # The last page has been published without the reserved quotation.
+        # Derive completion from the existing pairs, without another audit.
+        with monkeypatch.context() as scoped:
+            import wikidebia_render as progressive_render
+            scoped.setattr(progressive_render,
+                           "_progressive_quote_preflight",
+                           lambda *args: pytest.fail("No quote audit for completed pairs"))
+            completed = publication.prepare_progressive_publication(project, "debat_test", work_id)
+            status = orchestration.status_summary(project, "debat_test")["progressive_publication_preview"]
+        assert status["quote_preflight"]["status"] == "not_run_status_only"
+        assert status["editorial_publication_completion"] == completed["editorial_publication_completion"]
+        assert completed["status"] == "no_progressive_publication_prepared"
+        completion = completed["editorial_publication_completion"]
+        assert completion["editorial_status"] == completion["publication_status"] == "complete"
+        assert completion["documentary_status"] == "pending"
+        assert completion["deferred_citations"] == [{"page_id": reserved, "citation_ids": [cid]}]
+        assert adapter.write_count == writes_before + 2
         common.write_json(review_path, original_draft)
     sealed = translation.finalize_review(project, "debat_test", work_id)
     assert not (workspace / "reviews/en/semantic_convergence_review.json").exists()

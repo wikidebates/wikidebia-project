@@ -1653,6 +1653,24 @@ def test_finalization_lists_all_blocked_pages_and_citations_in_one_pass(tmp_path
     assert path.read_bytes() == before
     assert common.full_tree_sha256(workspace / "content-reviewed-copy") == source_before
     assert not (workspace / "translated-copy").exists()
+    # A collision is also returned through the ordinary page correction
+    # path before any global quote audit or finalization.
+    data = json.loads(json.dumps(original))
+    rows = {r["id"]: r["translation"] for r in data["arguments"]}
+    rows["A0002"]["canonical_title"] = rows["A0001"]["canonical_title"].replace(" ", "_")
+    common.write_json(path, data)
+    with pytest.raises(translation.TranslationPagesIncomplete) as exc:
+        translation.finalize_review(project, "debat_test", work_id)
+    assert set(exc.value.report["locally_ready"]) == {"A0003", "A0004"}
+    assert {row["page_id"] for row in exc.value.report["blocked"]} == {"A0001", "A0002"}
+    assert all("Collision de titres canoniques anglais" in row["error"] for row in exc.value.report["blocked"])
+    assert common.load_json(path, "draft") == data
+    # One locked pre-existing translation wins over a competing draft.
+    title = rows["A0001"]["canonical_title"]
+    reused = {"id": "A0099", "en": {"canonical_title": title, "title_status": "locked"},
+              "pages": {"en": {"wiki": {"check_status": "equivalent_existing",
+                                        "decision": "reuse_existing"}}}}
+    assert set(translation.english_title_collision_findings(data, [reused])) == {"A0001", "A0002"}
     common.write_json(path, original)
     assert translation.finalize_review(project, "debat_test", work_id)["status"] == "en_translation_review_finalized"
     assert not report_path.exists()

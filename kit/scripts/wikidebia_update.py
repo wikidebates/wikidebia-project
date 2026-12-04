@@ -303,22 +303,40 @@ def retarget_argument_links(text: str, language: str, page_type: str,
             continue
         a, b = (start + value for value in fields[0])
         value = masked[a:b]
-        end = 0
+        # Live pages may contain human annotations or extra templates. Only
+        # direct calls of the expected relation model are ours to retarget;
+        # all surrounding bytes and other template calls remain untouched.
         for first, last in _direct_link_templates(value):
-            if value[end:first].strip():
-                raise UpdateError(f"Contenu relationnel non canonique : {parameter}")
             name = value[first+2:last-2].split("|", 1)[0]
             if normalize_key(name.strip()) != normalize_key(template):
-                raise UpdateError(f"Modèle relationnel inattendu : {parameter}")
+                continue
             edit = _link_target_edit(text, masked, a+first, a+last, replacements)
             if edit is not None:
                 edits.append(edit)
-            end = last
-        if value[end:].strip():
-            raise UpdateError(f"Contenu relationnel non canonique : {parameter}")
     for a, b, target in sorted(edits, reverse=True):
         text = text[:a] + target + text[b:]
     return text
+
+
+def same_work_relation_overlay(local_text: str, remote_text: str, page_type: str,
+                               decision: dict[str, Any]) -> str:
+    """Apply the reviewed canonical relation delta to the current wiki bytes."""
+    replacements = decision.get("relation_retargets")
+    if (decision.get("decision") not in {"same_work_relation_retarget", "same_work_relation_reuse"}
+            or decision.get("canonical_proposed_sha256") != sha_text(local_text)
+            or not isinstance(replacements, dict) or not replacements
+            or len(set(replacements.values())) != len(replacements)
+            or not decision.get("previous_lot_receipt_sha256")):
+        raise UpdateError("Correction relationnelle hors du delta canonique du Work")
+    desired = retarget_argument_links(remote_text, "en", page_type, replacements)
+    # A removed or independently redirected relation is not silently restored.
+    # An already corrected relation is an ordinary skip, preserving human edits.
+    for old, new in replacements.items():
+        reverse = {new: old}
+        if (retarget_argument_links(local_text, "en", page_type, reverse) == local_text
+                or retarget_argument_links(desired, "en", page_type, reverse) == desired):
+            raise UpdateError(f"Cible relationnelle attendue absente : {new}")
+    return desired
 
 
 def _retarget_french_interlanguage(text: str, page_type: str, old: str, new: str) -> str:
@@ -1155,6 +1173,32 @@ def french_redirect_interlanguage_target(text: str) -> str | None:
     return next(iter(distinct))
 
 
+def _retarget_redirect_interlanguage(text: str, old: str, new: str) -> str:
+    """Retarget an explicitly identified direct link, preserving the redirect."""
+    if (not isinstance(new, str) or not new.strip() or new != new.strip()
+            or any(char in new for char in "{}[]|<>\r\n#")):
+        raise UpdateError("Cible de lien non admissible")
+    masked = _link_edit_mask(text)
+    templates = list(_direct_link_templates(masked))
+    edits = []
+    for match in re.finditer(r"(?im)^[ \t]*\[\[en:([^\]|\r\n]+)(?:\|[^\]\r\n]*)?\]\][ \t]*\r?$", masked):
+        a, b = match.span(1)
+        if any(start <= a < stop for start, stop in templates):
+            continue
+        value = masked[a:b]
+        if value.strip() != old:
+            raise UpdateError("Lien interlangue anglais divergent sur la redirection")
+        first, last = a + len(value) - len(value.lstrip()), a + len(value.rstrip())
+        if text[first:last] != old:
+            raise UpdateError("Balisage interne ambigu dans la cible de lien")
+        edits.append((first, last))
+    if not edits:
+        raise UpdateError("Cible interlangue précédente non retrouvée")
+    for first, last in reversed(edits):
+        text = text[:first] + new + text[last:]
+    return text
+
+
 def add_french_interlanguage_to_remote(
     remote_text: str,
     page_type: str,
@@ -1184,7 +1228,10 @@ def add_french_interlanguage_to_remote(
                 raise UpdateError("Paramètre interlangue distant divergent de la cible anglaise attendue")
             if current_title != expected_english_title:
                 if not previous_english_title or current_title != previous_english_title:
-                    raise UpdateError("Paramètre interlangue distant divergent de la cible anglaise attendue")
+                    raise InterlanguageTargetConflict(
+                        f"Paramètre interlangue distant divergent : cible actuelle {current_title!r}, "
+                        f"cible attendue {expected_english_title!r}", current_title, expected_english_title,
+                    )
                 return _retarget_french_interlanguage(
                     remote_text, page_type, current_title, expected_english_title,
                 ), "template_retargeted"
@@ -1208,7 +1255,14 @@ def add_french_interlanguage_to_remote(
         existing = french_redirect_interlanguage_target(remote_text)
         if existing is not None:
             if existing != expected_english_title:
-                raise UpdateError("Lien interlangue anglais divergent sur la redirection")
+                if not previous_english_title or existing != previous_english_title:
+                    raise InterlanguageTargetConflict(
+                        f"Lien interlangue anglais divergent sur la redirection : cible actuelle {existing!r}, "
+                        f"cible attendue {expected_english_title!r}", existing, expected_english_title,
+                    )
+                return _retarget_redirect_interlanguage(
+                    remote_text, existing, expected_english_title,
+                ), "redirect_retargeted"
             return remote_text, "redirect_existing"
         separator = "" if remote_text.endswith("\n") else "\n"
         return remote_text + separator + f"[[en:{expected_english_title}]]\n", "redirect_added"
@@ -1397,6 +1451,15 @@ def preserve_remote_lifecycle_parameters(
 
 class UpdateError(RuntimeError):
     pass
+
+
+class InterlanguageTargetConflict(UpdateError):
+    """The live French page already has a different direct English link."""
+
+    def __init__(self, message, current_title, expected_title):
+        super().__init__(message)
+        self.current_title = current_title
+        self.expected_title = expected_title
 
 
 class PlanConflict(UpdateError):
@@ -2764,6 +2827,9 @@ class RemoteUpdatePlanner:
                 "remote_excerpt": remote_text[:1000],
                 "phase": 0,
             })
+            if isinstance(exc, InterlanguageTargetConflict):
+                op["observed_english_title"] = exc.current_title
+                op["expected_english_title"] = exc.expected_title
             buckets["blocked"].append(op)
             return
         effective = self._materialize_remote_overlay(proposed, desired_text)
@@ -2778,7 +2844,7 @@ class RemoteUpdatePlanner:
             "original_local_file_sha256": effective["original_file_sha256"],
             "original_new_sha256": effective["original_content_sha256"],
         })
-        if representation == "template_retargeted":
+        if representation in {"template_retargeted", "redirect_retargeted"}:
             op["previous_interlanguage_title"] = previous_title
         if sha_text(remote_text) == effective["content_sha256"]:
             op["justification"] = "Lien interlangue distant déjà conforme; contenu distant conservé tel quel"
@@ -3074,6 +3140,46 @@ class RemoteUpdatePlanner:
                         proposed, revision_id, remote_text = imported
                         exists = True
                 self._plan_interlanguage_only_page(language, proposed, exists, revision_id, remote_text, buckets)
+                continue
+            relation = (self.config.get("same_work_relation_overlays") or {}).get(str(proposed["page_id"])) if language == "en" else None
+            if relation:
+                # The final comparison consumes the same effective overlay as
+                # the ordinary English writer, not a reconstruction of the page.
+                op = self._base_operation(language=language, page_id=proposed["page_id"],
+                    page_type=proposed["page_type"], title=proposed["title"],
+                    justification="Correction minimale des cibles relationnelles du Work")
+                op.update(source_path=proposed["source_path"], local_file_sha256=proposed["file_sha256"],
+                          new_sha256=proposed["content_sha256"], observed_revision_id=revision_id,
+                          remote_sha256=sha_text(remote_text) if exists else None, phase=0)
+                try:
+                    if (not exists or revision_id is None or prior is None
+                            or prior.title != proposed["title"] or relation.get("page_id") != proposed["page_id"]
+                            or relation.get("title") != proposed["title"]
+                            or relation.get("observed_revision_id") != revision_id
+                            or relation.get("observed_sha256") != sha_text(remote_text)):
+                        raise UpdateError("Révision de correction relationnelle divergente")
+                    desired = same_work_relation_overlay(proposed["content"], remote_text,
+                                                         proposed["page_type"], relation)
+                    if sha_text(desired) != relation.get("proposed_sha256"):
+                        raise UpdateError("Résultat de correction relationnelle divergent")
+                except UpdateError as exc:
+                    op["justification"] = str(exc)
+                    buckets["blocked"].append(op)
+                    continue
+                effective = self._materialize_remote_overlay(proposed, desired)
+                op.update(source_path=effective["source_path"], local_file_sha256=effective["file_sha256"],
+                          new_sha256=effective["content_sha256"],
+                          original_source_path=effective["original_source_path"],
+                          original_local_file_sha256=effective["original_file_sha256"],
+                          original_new_sha256=effective["original_content_sha256"])
+                if desired == remote_text:
+                    buckets["skip"].append(op)
+                else:
+                    op.update(old_sha256=sha_text(remote_text), expected_revision_id=revision_id,
+                              phase=1 if proposed["page_type"] == "debate" else 3,
+                              preconditions=["remote_snapshot_unchanged", "baserevid_unchanged"],
+                              edit_summary="Correction of argument link targets following title review")
+                    buckets["update"].append(op)
                 continue
             if not exists and self._block_compound_title(language, proposed, buckets):
                 continue
@@ -3941,8 +4047,11 @@ class PlanExecutor:
                             # unrelated human edit must not block other links.
                             # Execution still rechecks scopes if it can write.
                             continue
-                        self._assert_summary_scope(row, text, desired)
-                        self._assert_citation_scope(row, text, desired)
+                        if row.get("edit_summary_policy") == "french_interlanguage_addition":
+                            self._assert_french_interlanguage_scope(row, text, desired)
+                        else:
+                            self._assert_summary_scope(row, text, desired)
+                            self._assert_citation_scope(row, text, desired)
             finally:
                 self.adapter.close_language()
 
@@ -4551,6 +4660,15 @@ class PlanExecutor:
             raise PlanConflict(f"Contenu local divergent du plan : {row['title']}")
         return text
 
+    def _assert_french_interlanguage_scope(self, row: dict[str, Any], old_text: str, new_text: str) -> None:
+        """One exact overlay check, also for historical redirects without summaries."""
+        expected_title = self._english_title_for(str(row.get("page_id") or ""), str(row.get("page_type") or ""))
+        if row.get("language") != "fr" or not only_french_interlanguage_overlay(
+                old_text, new_text, str(row.get("page_type") or ""), expected_title,
+                row.get("previous_interlanguage_title"),
+        ):
+            raise PlanConflict(f"La modification n'est plus un ajout interlangue pur : {row.get('page_id')}")
+
     def _assert_summary_scope(self, row: dict[str, Any], old_text: str, new_text: str) -> None:
         try:
             assert_summary_change_authorized(old_text, new_text, row["language"], row["page_type"])
@@ -4633,12 +4751,7 @@ class PlanExecutor:
             if revision_id != row.get("expected_revision_id") or sha_text(remote_text) != row.get("old_sha256"):
                 raise LocalUpdateConflict(f"Modification distante intervenue depuis le plan : {title}")
             if row.get("edit_summary_policy") == "french_interlanguage_addition":
-                expected_title = self._english_title_for(str(row.get("page_id") or ""), str(row.get("page_type") or ""))
-                if row.get("language") != "fr" or not only_french_interlanguage_overlay(
-                    remote_text, desired, str(row.get("page_type") or ""), expected_title,
-                    row.get("previous_interlanguage_title"),
-                ):
-                    raise PlanConflict(f"La modification n'est plus un ajout interlangue pur : {row.get('page_id')}")
+                self._assert_french_interlanguage_scope(row, remote_text, desired)
                 # The exact overlay already proves that every other byte is
                 # preserved. Requiring current structural norms here would
                 # block historical empty relations, ligatures or redirects

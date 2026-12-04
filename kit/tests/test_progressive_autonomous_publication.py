@@ -8,7 +8,7 @@ import wikidebia_review_workflow as workflow
 STATE = {"debate_id": "demo", "work_id": "EDIT-20261203-001", "phase": "en_translation_finalize"}
 
 
-def test_drain_progressive_lots_until_no_more_ready(monkeypatch, tmp_path):
+def test_drain_progressive_lots_until_no_more_ready(monkeypatch, tmp_path, capsys):
     outcomes = iter([
         {"status": "progressive_published", "receipt_sha256": "a", "page_ids": ["demo", "A0001"]},
         {"status": "progressive_published", "receipt_sha256": "b", "page_ids": ["demo", "A0002"]},
@@ -36,6 +36,107 @@ def test_drain_progressive_lots_until_no_more_ready(monkeypatch, tmp_path):
     assert result["progressive_publication_run"]["stop_status"] == "no_progressive_publication_prepared"
     assert result["progressive_publication_run"]["completed_lots"] == 2
     assert result["progressive_publication_run"]["page_ids"] == ["A0001", "A0002", "demo"]
+
+    # A resumed Work with only a title refusal must retain the diagnostic
+    # without preventing the remaining editorial operation.
+    state = {**state, "phase": "en_translation_finalize"}
+    workflow._save_workflow(tmp_path, state)
+    diagnostic = {"status": "no_progressive_publication_prepared", "page_ids": [],
+                  "deferred_pages": [{"page_id": "A0003", "reason": "mediawiki_invalidtitle",
+                                     "title": "Rejected title", "correction": "canonical_title", "language": "en"}]}
+    outcomes = iter([None, {**state, "progressive_publication": diagnostic}])
+    monkeypatch.setattr(workflow, "_progressive_workflow_once", lambda *a, **k: next(outcomes))
+    result = workflow.start_workflow(tmp_path, "Demo", debate_id="demo")
+    assert result["phase"] == "release_ready"
+    assert result["progressive_publication"] == diagnostic
+    assert "progressive_publication" not in workflow._load_workflow(tmp_path, "demo")
+
+    # When all current bilingual pairs are complete, ordinary resume must
+    # not mechanically contact the documentary registry. The existing
+    # refresh option still allows explicit documentary continuation.
+    state = {**state, "phase": workflow.QUOTE_DOCUMENTARY_PHASE,
+             "status": workflow.QUOTE_DOCUMENTARY_STATUS,
+             "quote_documentary_deferred": {"plan": {"candidate_hashes": {"C1": "a"}}}}
+    workflow._save_workflow(tmp_path, state)
+    complete = {"editorial_status": "complete", "publication_status": "complete",
+                "documentary_status": "pending", "published_page_ids": ["demo", "A0003"],
+                "deferred_citations": [
+                    {"page_id": "A0003", "citation_ids": ["C1"]}]}
+    exhausted = {"status": "no_progressive_publication_prepared", "page_ids": [],
+                 "editorial_publication_completion": complete}
+    monkeypatch.setattr(workflow, "_progressive_workflow_request",
+                        lambda root, current, **kw: {**current, "progressive_publication": exhausted})
+    calls = []
+    def documentary_advance(root, current):
+        calls.append(current)
+        assert current == state
+        return {**current, "phase": "en_translation_finalize", "quote_documentary_deferred": None}
+    monkeypatch.setattr(workflow, "_mechanical_advance", documentary_advance)
+    result = workflow.start_workflow(tmp_path, "Demo", debate_id="demo")
+    assert result["progressive_publication"]["editorial_publication_completion"] == complete
+    assert not calls
+    assert workflow._load_workflow(tmp_path, "demo") == state
+    result = workflow.start_workflow(tmp_path, "Demo", debate_id="demo", force_refresh=True)
+    assert len(calls) == 1
+    assert result["phase"] == "en_translation_finalize"
+    assert "editorial_publication_completion" not in result["progressive_publication"]
+
+    # Recognition of historical completion does not require the Work grant.
+    real_status_summary = workflow.status_summary
+    monkeypatch.setattr(workflow, "_progressive_workflow_request", lambda *a, **k: None)
+    monkeypatch.setattr(workflow, "status_summary", lambda *a: {
+        **state, "progressive_publication_preview": {"editorial_publication_completion": complete}})
+    result = workflow.start_workflow(tmp_path, "Demo", debate_id="demo")
+    assert len(calls) == 1
+    assert result["progressive_publication_preview"]["editorial_publication_completion"] == complete
+
+    # A parked, already published Work returns its local result before
+    # acquiring a publication lock or trying another publication lot.
+    base = tmp_path / ".state/final-publication" / "demo" / state["work_id"] / "progressive-plans"
+    completed = base / "completed"
+    completed.mkdir(parents=True)
+    (completed / "publication-receipt.json").write_text("{}")
+    attempts = []
+    def resume(root, current, **kwargs):
+        attempts.append(current)
+        return {**current, "progressive_publication": {
+            "status": "progressive_publication_resume_required"}}
+    monkeypatch.setattr(workflow, "_progressive_workflow_request", resume)
+    result = workflow.start_workflow(tmp_path, "Demo", debate_id="demo")
+    assert result["progressive_publication_preview"]["editorial_publication_completion"] == complete
+    assert not attempts
+    assert workflow._load_workflow(tmp_path, "demo") == state
+    workflow._print_user_result(result)
+    output = capsys.readouterr().out
+    assert "Chantier éditorial terminé" in output
+    assert "Aucune relance ordinaire nécessaire" in output
+    assert "Traiter uniquement les candidats restants" not in output
+    assert "Aucune publication autorisée" not in output
+
+    # An authorized but unfinished transaction must never be hidden by
+    # the completion of the previously published projection.
+    pending = base / "pending"
+    pending.mkdir()
+    (pending / "authorization.json").write_text("{}")
+    result = workflow.start_workflow(tmp_path, "Demo", debate_id="demo")
+    assert len(attempts) == 1
+    assert result["progressive_publication"]["status"] == "progressive_publication_resume_required"
+
+    # The independent status command must not advertise terminal completion
+    # while that same transaction is still open.
+    import wikidebia_render as render
+    workspace = tmp_path / "workspace"
+    partial = workspace / workflow.PARTIAL_SEMANTIC_PATH
+    partial.parent.mkdir(parents=True)
+    partial.write_text("{}")
+    monkeypatch.setattr(workflow, "_workspace_path", lambda *a: workspace)
+    monkeypatch.setattr(render, "progressive_status_preview",
+                        lambda *a: {"editorial_publication_completion": complete})
+    result = real_status_summary(tmp_path, "demo")
+    assert "editorial_publication_completion" not in result["progressive_publication_preview"]
+    (pending / "authorization.json").unlink()
+    result = real_status_summary(tmp_path, "demo")
+    assert result["progressive_publication_preview"]["editorial_publication_completion"] == complete
 
 
 def test_drain_stops_if_same_receipt_returns(monkeypatch, tmp_path):
@@ -202,6 +303,100 @@ def test_drain_does_not_repeat_conflicts_or_lose_their_diagnostics(monkeypatch, 
     workflow._progressive_workflow_request(tmp_path, STATE)
     assert calls[-1] == set()
 
+    # A refused title survives a process restart through the ordinary
+    # archived plan and log. No receipt or additional remote check is needed.
+    import json
+    from wikidebia_translation_review import english_remote_title_refusals
+    debate, work = STATE["debate_id"], STATE["work_id"]
+    tree = "a" * 64
+    directory = (tmp_path / ".state/final-publication" / debate / work
+                 / "progressive-attempts" / tree / ("b" * 64))
+    directory.mkdir(parents=True)
+    plan = {"debate_id": debate, "plan_sha256": "c" * 64,
+            "publication_scope": {"kind": "progressive_local_projection", "work_id": work},
+            "actions": [{"language": "en", "page_type": "argument", "page_id": "A0003",
+                         "title": "Rejected title", "operation": "create"}]}
+    final.write_json(directory / "english-publication-plan.json", plan)
+    log = tmp_path / "logs" / debate / ("final-" + tree) / "workflow_final_publish_en.jsonl"
+    log.parent.mkdir(parents=True)
+    event = {"event": "page_conflict_deferred", "language": "en", "page_id": "A0003",
+             "operation_id": "workflow_final_publish_en", "title": "Rejected title",
+             "plan_sha256": plan["plan_sha256"], "api_code": "titleblacklist-forbidden"}
+    log.write_text(json.dumps(event) + "\n", encoding="utf-8")
+    review = {"arguments": [{"id": "A0003", "translation": {"canonical_title": "Rejected title"}},
+                            {"id": "A0004", "translation": {"canonical_title": "Other title"}}]}
+    refused = english_remote_title_refusals(tmp_path, debate, work, review)
+    assert refused == {"A0003": {"page_id": "A0003", "title": "Rejected title",
+                                  "language": "en", "reason": "mediawiki_titleblacklist-forbidden",
+                                  "correction": "canonical_title"}}
+    batch = {"pages": [], "remote_title_refusals": list(refused.values())}
+    result = final._prepare_progressive_batch_locked(tmp_path, debate, work, batch, [])
+    assert result["deferred_pages"] == list(refused.values())
+    assert english_remote_title_refusals(tmp_path, debate, work + "-other", review) == {}
+    monkeypatch.setenv("WIKIDEBIA_RETRY_REFUSED_TITLES", "1")
+    assert english_remote_title_refusals(tmp_path, debate, work, review) == {}
+    monkeypatch.delenv("WIKIDEBIA_RETRY_REFUSED_TITLES")
+    review["arguments"][0]["translation"]["canonical_title"] = "Corrected title"
+    assert english_remote_title_refusals(tmp_path, debate, work, review) == {}
+
+    # The current French page points to a different English title which
+    # contains exactly the intended translation. Store the suggestion in
+    # the ordinary blocked plan; do not authorize a write to either page.
+    from types import SimpleNamespace
+    root = tmp_path / "projection"
+    final.write_json(root / "data/registre_debat.json", {"graph": {"nodes": [
+        {"id": "A0003", "status": "active", "en": {"canonical_title": "Corrected title"}},
+        {"id": "A0004", "status": "active", "en": {"canonical_title": "Other title"}}]}})
+    fr_row = {"language": "fr", "page_type": "argument", "page_id": "A0003",
+              "expected_english_title": "Corrected title", "observed_english_title": "Existing title"}
+    fr_plan = {"debate_id": debate, "publication_scope": plan["publication_scope"],
+               "operations": {"blocked": [fr_row]}}
+    en_plan = {"actions": [{"language": "en", "page_type": "argument", "page_id": "A0003",
+                            "operation": "create", "title": "Corrected title",
+                            "desired_sha256": final.sha_text("{{Argument|summary=Text}}")}], "blockers": []}
+    observations = {"Existing title": (True, 20, "{{Argument|summary=Text}}")}
+    adapter = SimpleNamespace(open_language_read_only=lambda lang: None, close_language=lambda: None,
+                              read_pages=lambda titles: {title: observations[title] for title in titles})
+    final._record_equivalent_alternate_titles(root, fr_plan, en_plan, adapter)
+    diagnostic = fr_row["equivalent_english_title"]
+    assert diagnostic["suggested_title"] == "Existing title"
+    assert diagnostic["reason"] == "existing_equivalent_english_title"
+    path = (tmp_path / ".state/final-publication" / debate / work / "progressive-plans"
+            / ("d" * 64) / "french-update-plan.json")
+    final.write_json(path, fr_plan)
+    assert english_remote_title_refusals(tmp_path, debate, work, review) == {"A0003": diagnostic}
+    review["arguments"][0]["translation"]["canonical_title"] = "Existing title"
+    assert english_remote_title_refusals(tmp_path, debate, work, review) == {}
+    review["arguments"][0]["translation"]["canonical_title"] = "Corrected title"
+    review["arguments"][1]["translation"]["canonical_title"] = "Existing_title"
+    assert english_remote_title_refusals(tmp_path, debate, work, review) == {}
+    review["arguments"][1]["translation"]["canonical_title"] = "Other title"
+    path.unlink()
+    fr_row.pop("equivalent_english_title")
+    observations["Existing title"] = (True, 21, "{{Argument|summary=Different text}}")
+    final._record_equivalent_alternate_titles(root, fr_plan, en_plan, adapter)
+    assert "equivalent_english_title" not in fr_row
+
+    # Recover the identity of an already published argument even without a
+    # refusal log. A different draft title must not cause another creation.
+    published = {"debate_id": debate, "language": "en", "pages": [
+        {"page_id": "A0003", "page_type": "argument", "status": "published",
+         "canonical_title": "Original published title", "revision_id": 12,
+         "content_sha256": "d" * 64},
+        {"page_id": "A0004", "page_type": "argument", "status": "deleted",
+         "canonical_title": "Retired title", "revision_id": 13},
+    ]}
+    published["state_sha256"] = final.sha_object(published)
+    final.write_json(tmp_path / ".state/published" / debate / "en/latest.json", published)
+    expected = {"A0003": {"page_id": "A0003", "title": "Corrected title",
+                          "language": "en", "reason": "published_title_changed",
+                          "correction": "canonical_title", "suggested_title": "Original published title"}}
+    assert english_remote_title_refusals(tmp_path, debate, work, review) == expected
+    monkeypatch.setenv("WIKIDEBIA_RETRY_REFUSED_TITLES", "1")
+    assert english_remote_title_refusals(tmp_path, debate, work, review) == expected
+    review["arguments"][0]["translation"]["canonical_title"] = "Original published title"
+    assert english_remote_title_refusals(tmp_path, debate, work, review) == {}
+
 
 def test_same_work_quote_completion_needs_no_third_plan():
     decision = {"decision": "same_work_deferred_quote_completion",
@@ -320,6 +515,35 @@ def test_same_work_relation_repair_preserves_every_other_byte(tmp_path, monkeypa
     assert not final._needs_progressive_comparison(approvals)
     assert final._progressive_plan_conflicts(proposed, ["demo"], approvals) == {}
     assert final._covered_by_progressive_work_grant(proposed)
+
+    from types import SimpleNamespace
+    from wikidebia_update import same_work_relation_overlay, UpdateError
+    import pytest
+    human = before.replace("Keep old child in this text.", "Human edited introduction.")
+    human = human.replace("|pro-arguments=", "|pro-arguments=<!-- keep this -->")
+    expected = human.replace("page=Old child", "page=New child")
+    snapshots = {"Debate": (True, 12, human)}
+    adapter = SimpleNamespace(open_language_read_only=lambda lang: None,
+                              close_language=lambda: None,
+                              read_pages=lambda titles: {title: snapshots[title] for title in titles})
+    monkeypatch.setattr(final, "build_adapter", lambda *args: adapter)
+    live = final._bind_live_relation_updates(tmp_path, "demo", new, tmp_path, approvals)
+    assert live["demo"]["observed_revision_id"] == 12
+    assert live["demo"]["observed_sha256"] == sha_text(human)
+    assert live["demo"]["proposed_sha256"] == sha_text(expected)
+    assert live["demo"]["canonical_proposed_sha256"] == sha_text(after)
+    assert same_work_relation_overlay(after, human, "debate", live["demo"]) == expected
+    assert final._progressive_plan_conflicts(
+        {**proposed, "en_plan": {"actions": [{**action, "remote_revision_id": 12,
+                                              "remote_sha256": sha_text(human),
+                                              "desired_sha256": sha_text(expected)}], "blockers": []}},
+        ["demo"], live) == {}
+    snapshots["Debate"] = (True, 13, expected)
+    reused = final._bind_live_relation_updates(tmp_path, "demo", new, tmp_path, approvals)
+    assert reused["demo"]["decision"] == "same_work_relation_reuse"
+    assert reused["demo"]["proposed_sha256"] == sha_text(expected)
+    with pytest.raises(UpdateError, match="Cible relationnelle attendue absente"):
+        same_work_relation_overlay(after, human.replace("page=Old child", "page=Other child"), "debate", live["demo"])
     (new / "debate.wiki").write_text(after.replace("Keep old child", "Rewrite introduction"), encoding="utf-8")
     assert final._same_work_quote_updates(tmp_path, "demo", "work", new, history) == {}
     (new / "debate.wiki").write_text(after, encoding="utf-8")
@@ -365,6 +589,19 @@ def test_exact_repaired_debate_reuses_existing_write_before_attestation(tmp_path
     assert reused.operation == "skip"
     assert reused.remote_sha256 == reused.desired_sha256
     assert GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text + "x")).operation == "block"
+    before = text.replace("page=New child", "page=Old child") + "\n<!-- Human note -->"
+    after = before.replace("page=Old child", "page=New child")
+    approval.update(canonical_proposed_sha256=sha_text(text), relation_retargets={"Old child": "New child"},
+                    observed_revision_id=124, observed_sha256=sha_text(before), proposed_sha256=sha_text(after))
+    publisher._verified_existing_translation_creation = lambda **kwargs: True
+    publisher.operation["update_existing"] = True
+    repair = GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 124, before))
+    assert repair.operation == "update"
+    assert repair.desired_sha256 == sha_text(after)
+    publisher._manifest_page = lambda *args: row
+    from dataclasses import asdict
+    assert GenericPublisher._desired_text(publisher, asdict(repair), before)[0] == after
+    publisher._verified_existing_translation_creation = lambda **kwargs: False
     publisher.operation["approved_existing_updates"] = {}
     assert GenericPublisher._plan_row(publisher, row, remote_snapshot=(True, 123, text)).operation == "block"
 
@@ -399,7 +636,7 @@ def test_mixed_ordinary_update_lot_is_narrowed_after_local_conflict(tmp_path, mo
     prepared = {"page_ids": [debate, "A0001", "A0002"], "deferred_pages": []}
     batch = {"pages": list(prepared["page_ids"])}
     actions = [{"page_id": debate, "page_type": "debate", "operation": "update"},
-               {"page_id": "A0001", "page_type": "argument", "operation": "create"},
+               {"page_id": "A0001", "page_type": "argument", "operation": "create", "title": "Rejected title"},
                {"page_id": "A0002", "page_type": "argument", "operation": "create"}]
     plans = {"en_plan": {"plan_sha256": "b" * 64, "actions": actions},
              "en_config": {"operation": {"approved_existing_updates": {
@@ -415,13 +652,15 @@ def test_mixed_ordinary_update_lot_is_narrowed_after_local_conflict(tmp_path, mo
         calls.append((value, deferred))
         return {"status": "no_progressive_publication_prepared"}
     monkeypatch.setattr(final, "_prepare_progressive_batch_locked", narrowed)
-    error = PartialPublicationError("Conflict", deferred_page_ids=["A0001"])
+    error = PartialPublicationError("Conflict", deferred_page_ids=["A0001"],
+                                    deferred_reasons={"A0001": "mediawiki_titleblacklist-forbidden"})
     result = final._recover_progressive_conflicts(
         tmp_path, debate, work, state_dir, prepared, {"progressive_batch": batch},
         plans, consent, error, language="en")
     assert result["status"] == "no_progressive_publication_prepared"
     assert calls == [({"pages": [debate, "A0002"]},
-                      [{"page_id": "A0001", "reason": "english_revision_conflict_during_write"}])]
+                      [{"page_id": "A0001", "reason": "mediawiki_titleblacklist-forbidden",
+                        "title": "Rejected title", "language": "en", "correction": "canonical_title"}])]
     assert not state_dir.exists()
     assert (state_dir.parent.parent / "progressive-attempts" / state_dir.name /
             consent["authorization_sha256"] / "authorization.json").exists()

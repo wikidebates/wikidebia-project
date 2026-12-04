@@ -72,9 +72,12 @@ def test_late_existing_translation_prunes_only_exclusive_descendants(tmp_path: P
         def open_language_read_only(self, language):
             assert language == "en"
 
+        def read_pages(self, titles):
+            assert titles == ["Existing A"]
+            return {"Existing A": (True, 20, "{{Argument}}")}
+
         def read_page(self, title):
-            assert title == "Existing A"
-            return True, 20, "{{Argument}}"
+            raise AssertionError("Late reuse must use the shared batched read")
 
         def close_language(self):
             pass
@@ -91,6 +94,18 @@ def test_late_existing_translation_prunes_only_exclusive_descendants(tmp_path: P
     assert receipt["pruned_descendant_page_ids"] == ["A0002"]
     assert receipt["frontiers"][0]["english_revision_id"] == 20
     assert (state / "late-existing-english-reuse.json").is_file()
+
+    # Two distinct IDs claiming the same target are ambiguous and cannot
+    # trigger a new lookup or an adoption of either argument.
+    french_plan["operations"]["skip"].append({
+        **french_plan["operations"]["skip"][0], "page_id": "A0003",
+    })
+    def unexpected_adapter(*args):
+        raise AssertionError("Ambiguous targets must not be queried")
+    monkeypatch.setattr(final, "build_adapter", unexpected_adapter)
+    assert final._discover_late_existing_english_reuse(
+        tmp_path, release, state, french_plan, {"languages": ["en"]}
+    ) is None
 
 
 def test_remote_update_plan_filter_is_language_scoped_and_resigned():

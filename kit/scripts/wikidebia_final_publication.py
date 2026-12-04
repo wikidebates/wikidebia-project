@@ -430,12 +430,26 @@ def _discover_late_existing_english_reuse(
     if not candidates:
         return None
 
+    # A single target claimed by different logical pages is ambiguous.
+    # Do not adopt it twice; unrelated candidates can still be resolved.
+    def title_key(candidate):
+        return " ".join(candidate["english_title"].replace("_", " ").split()).casefold()
+
+    claims: dict[str, set[str]] = {}
+    for candidate in candidates:
+        claims.setdefault(title_key(candidate), set()).add(str(candidate["row"].get("page_id") or ""))
+    candidates = [candidate for candidate in candidates if len(claims[title_key(candidate)]) == 1]
+    if not candidates:
+        return None
+
     adapter = build_adapter(dict(english_config), project_root)
     verified: list[dict[str, Any]] = []
     adapter.open_language_read_only("en")
     try:
+        observations = _read_preflight_pages(
+            adapter, list(dict.fromkeys(candidate["english_title"] for candidate in candidates)))
         for candidate in candidates:
-            exists, revision_id, text = adapter.read_page(candidate["english_title"])
+            exists, revision_id, text = observations[candidate["english_title"]]
             if not exists or revision_id is None:
                 continue
             row = candidate["row"]
@@ -554,7 +568,9 @@ def _assert_safe_english_plan(plan: Mapping[str, Any], approved_updates: Mapping
     if blockers:
         raise FinalPublicationError(
             "Collision anglaise avant publication finale : " + "; ".join(
-                str(row.get("title") or row.get("page_id") or "page") for row in blockers[:8]
+                f"{row.get('title') or row.get('page_id') or 'page'}"
+                + (f" — {row['note']}" if row.get("note") else "")
+                for row in blockers[:8]
             )
         )
     for action in plan.get("actions") or []:
@@ -586,6 +602,77 @@ def _read_preflight_pages(adapter: Any, titles: list[str]) -> dict[str, tuple[bo
         if not isinstance(value, (tuple, list)) or len(value) != 3:
             raise FinalPublicationError(f"Réponse distante invalide pendant le préflight : {title}")
     return pages
+
+
+def _title_identity_key(title):
+    return " ".join(title.replace("_", " ").split()).casefold()
+
+
+def _record_equivalent_alternate_titles(root, french_plan, english_plan, adapter):
+    """Resolve the ordinary FR-link conflict using exact EN content, not title similarity.
+
+    Keep the existing blocked operation (no write is approved); only supply
+    an actionable title correction in that plan. A corrected draft will use
+    the normal canonical renderer and the ordinary exact-reuse writer.
+    """
+    conflicts = [row for row in french_plan["operations"].get("blocked", [])
+                 if row.get("page_type") == "argument" and row.get("language") == "fr"
+                 and isinstance(row.get("observed_english_title"), str)]
+    if not conflicts:
+        return
+    actions = {row["page_id"]: row for row in english_plan["actions"]
+               if row.get("language") == "en" and row.get("page_type") == "argument"
+               and row.get("operation") == "create" and row.get("desired_sha256")}
+    blocked = {row.get("page_id") for row in english_plan.get("blockers", [])}
+    registry = load_json(root / "data/registre_debat.json", "registre du lot")
+    owners = {}
+    for node in registry["graph"]["nodes"]:
+        title = (node.get("en") or {}).get("canonical_title")
+        if node.get("status") == "active" and isinstance(title, str) and title.strip():
+            owners.setdefault(_title_identity_key(title), set()).add(node["id"])
+    debate_title = (((registry.get("debate") or {}).get("pages") or {}).get("en") or {}).get("canonical_title")
+    if isinstance(debate_title, str) and debate_title.strip():
+        owners.setdefault(_title_identity_key(debate_title), set()).add("debate")
+    candidates = []
+    claims = {}
+    for row in conflicts:
+        pid = row["page_id"]
+        target = row["observed_english_title"]
+        action = actions.get(pid) or {}
+        if (pid in blocked or action.get("title") != row.get("expected_english_title")
+                or not target.strip() or target.strip() != target
+                or any(char in target for char in "{}[]|<>\r\n#")
+                or owners.get(_title_identity_key(target), set()) - {pid}):
+            continue
+        key = _title_identity_key(target)
+        claims.setdefault(key, set()).add(pid)
+        candidates.append((row, action, target, key))
+    candidates = [entry for entry in candidates if len(claims[entry[3]]) == 1]
+    if not candidates:
+        return
+    try:
+        adapter.open_language_read_only("en")
+        try:
+            observed = _read_preflight_pages(adapter, list(dict.fromkeys(entry[2] for entry in candidates)))
+        finally:
+            adapter.close_language()
+    except (RuntimeError, ValueError, OSError, TypeError, KeyError, AttributeError) as exc:
+        # Discovery is optional. Leave the existing local conflict unchanged.
+        logging.getLogger(__name__).warning("Titre alternatif non vérifié : %s", exc)
+        return
+    changed = False
+    for row, action, target, _key in candidates:
+        exists, revision, text = observed[target]
+        if (exists is True and type(revision) is int and revision > 0
+                and isinstance(text, str) and sha_text(text) == action["desired_sha256"]):
+            row["equivalent_english_title"] = {
+                "page_id": row["page_id"], "title": action["title"], "language": "en",
+                "reason": "existing_equivalent_english_title", "correction": "canonical_title",
+                "suggested_title": target,
+            }
+            changed = True
+    if changed:
+        french_plan["plan_sha256"] = _canonical(french_plan, "plan_sha256")
 
 
 def _remote_snapshot_for_update(adapter: Any, plan: Mapping[str, Any], languages: Iterable[str]) -> list[dict[str, Any]]:
@@ -785,13 +872,15 @@ def _load_or_build_plans(
     _progressive_batch: dict[str, Any] | None = None,
     _completed_page_ids: Iterable[str] = (),
     _same_work_updates=None,
+    _interlanguage_retargets=None,
 ) -> dict[str, Any]:
     # Ordinary progressive creation/skip requires only the actual EN writer
     # and FR link-overlay plans. Keep the historical comparison for replacements
     # and for the complete release, including already prepared older lots.
     progressive = _progressive_batch is not None
     planner_kwargs = {"_progressive_batch": _progressive_batch} if progressive else {}
-    same_work_updates = _same_work_updates or {}
+    same_work_updates = _bind_live_relation_updates(project_root, debate_id, release_copy, state_dir,
+                                                    _same_work_updates or {})
     approved_updates = {**same_work_updates, **_approved_english_updates(release_copy)}
     safety_config_path = safety_config = safety_plan = None
     if not progressive or _needs_progressive_comparison(approved_updates):
@@ -799,8 +888,13 @@ def _load_or_build_plans(
             project_root, debate_id, release_copy, state_dir,
             ["en"] if preserved or progressive else ["fr", "en"], "safety-update-config.json"
         )
+        overlays = {pid: decision for pid, decision in same_work_updates.items()
+                    if decision.get("canonical_proposed_sha256") and approved_updates.get(pid) == decision}
+        if overlays:
+            safety_config["same_work_relation_overlays"] = overlays
         if preserved:
             safety_config["preserved_source_publication"] = True
+        if overlays or preserved:
             write_json(safety_config_path, safety_config)
         safety_adapter = build_adapter(safety_config, project_root)
         # No retirement is inferred from absence in a partial or narrower graph.
@@ -817,6 +911,8 @@ def _load_or_build_plans(
     # live French page remains authoritative: human summaries, citations and
     # graph relations added after the editorial snapshot must be preserved.
     fr_config["interlanguage_only"] = True
+    if _interlanguage_retargets:
+        fr_config["interlanguage_retargets"] = dict(_interlanguage_retargets)
     if progressive:
         # Keep recovery receipts local to this exact lot, but merge the
         # published page inventory into the ordinary debate-wide state.
@@ -883,7 +979,9 @@ def _load_or_build_plans(
                 en_plan["blockers"].append({
                     "language": "en", "page_id": pid, "title": action["title"],
                     "classification": "published_title_changed",
-                    "note": "Le titre anglais déjà publié est différent ; aucun renommage automatique.",
+                    "previous_canonical_title": prior_titles[pid],
+                    "note": f"Titre anglais déjà publié : {prior_titles[pid]!r} ; "
+                            "réutiliser ce titre ou résoudre explicitement la divergence.",
                 })
         en_plan = _reorder_english_plan(en_plan)
         # Stale, unapproved diagnostic plans need not survive a fresh preparation.
@@ -891,6 +989,10 @@ def _load_or_build_plans(
             (state_dir / name).unlink(missing_ok=True)
     if not progressive:
         _assert_safe_english_plan(en_plan, approved_updates)
+    else:
+        _record_equivalent_alternate_titles(release_copy, fr_plan, en_plan, en_adapter)
+        if any(row.get("equivalent_english_title") for row in fr_plan["operations"].get("blocked", [])):
+            write_json(state_dir / "french-update-plan.json", fr_plan)
     write_json(state_dir / "english-publication-plan.json", en_plan)
 
     return {
@@ -1106,6 +1208,146 @@ def _completed_progressive_transactions(project_root, debate_id, work_id, *, bes
         yield root, path.parent, plans, receipt
 
 
+def historical_progressive_title_refusals(project_root, debate_id, work_id, titles):
+    """Reuse published identities and the ordinary title-refusal journal.
+
+    These are local editorial diagnostics, not authorization or a fresh
+    observation of the wiki. Prefer the already published title of the same
+    logical argument over generating another title. The ordinary planner
+    still checks the current remote content before any write.
+    """
+    if not titles:
+        return {}
+    from wikidebia_workflow_baseline import _load_signed_published_state, _page_map
+    try:
+        latest = _load_signed_published_state(project_root, debate_id, "en")
+        published = {pid: row for (typ, pid), row in _page_map(latest[1], "état publié").items()
+                     if typ == "argument"} if latest else {}
+    except (RuntimeError, ValueError, OSError, TypeError, KeyError, AttributeError):
+        published = {}
+    result = {}
+    for pid, title in titles.items():
+        previous = published.get(pid) or {}
+        target = previous.get("canonical_title")
+        if (previous.get("status") != "published"
+                or type(previous.get("revision_id")) is not int or previous["revision_id"] <= 0
+                or not isinstance(title, str) or not title.strip()
+                or not isinstance(target, str) or not target.strip()
+                or title.strip() == target):
+            continue
+        result[pid] = {"page_id": pid, "title": title, "language": "en",
+                       "reason": "published_title_changed", "correction": "canonical_title",
+                       "suggested_title": target}
+    # A filter change does not erase the identity of an existing page.
+    if os.environ.get("WIKIDEBIA_RETRY_REFUSED_TITLES") == "1":
+        return result
+    base = project_root / ".state/final-publication" / debate_id / work_id
+    # Reuse the diagnostic in the ordinary non-executed plan. It is not a
+    # publication permission and may be discarded by explicit retry.
+    alternatives = {}
+    for path in sorted((base / "progressive-plans").glob("*/french-update-plan.json")):
+        try:
+            if path.is_symlink() or (path.parent / "publication-receipt.json").is_file():
+                continue
+            plan = load_json(path, "plan français")
+            scope = plan.get("publication_scope") or {}
+            if (plan.get("debate_id") != debate_id or scope.get("work_id") != work_id
+                    or scope.get("kind") != "progressive_local_projection"
+                    or plan.get("plan_sha256") != _canonical(plan, "plan_sha256")):
+                continue
+            for row in plan["operations"].get("blocked", []):
+                item = row.get("equivalent_english_title") or {}
+                pid, target = item.get("page_id"), item.get("suggested_title")
+                if (pid not in titles or pid in published or pid != row.get("page_id")
+                        or item.get("reason") != "existing_equivalent_english_title"
+                        or item.get("correction") != "canonical_title" or item.get("language") != "en"
+                        or item.get("title") != titles[pid] or item.get("title") != row.get("expected_english_title")
+                        or not isinstance(target, str) or not target.strip()
+                        or target != row.get("observed_english_title")
+                        or any(other != pid and isinstance(title, str)
+                               and _title_identity_key(title) == _title_identity_key(target)
+                               for other, title in titles.items())):
+                    continue
+                alternatives.setdefault(pid, {})[target] = item
+        except (RuntimeError, ValueError, OSError, TypeError, KeyError, AttributeError):
+            continue
+    for pid, candidates in alternatives.items():
+        if len(candidates) == 1:
+            result.setdefault(pid, next(iter(candidates.values())))
+    archives = base / "progressive-attempts"
+    if not archives.is_dir():
+        return result
+    codes = {"invalidtitle", "titleblacklist-forbidden", "titleblacklist-forbidden-edit"}
+    candidates = {}
+    for path in sorted(archives.glob("*/*/english-publication-plan.json")):
+        tree = path.parent.parent.name
+        try:
+            if path.is_symlink() or not re.fullmatch(r"[a-f0-9]{64}", tree):
+                continue
+            plan = load_json(path, "plan anglais archivé")
+            scope = plan.get("publication_scope") or {}
+            if (plan.get("debate_id") != debate_id or scope.get("work_id") != work_id
+                    or scope.get("kind") != "progressive_local_projection"):
+                continue
+            for action in plan.get("actions") or []:
+                pid, title = action.get("page_id"), action.get("title")
+                if (action.get("language") == "en" and action.get("page_type") == "argument"
+                        and action.get("operation") in {"create", "update"}
+                        and pid in titles and titles[pid] == title):
+                    candidates.setdefault(tree, {}).setdefault((pid, title), {})[
+                        plan["plan_sha256"]] = action
+        except (RuntimeError, ValueError, OSError, TypeError, KeyError, AttributeError):
+            continue
+    if not candidates:
+        return result
+    # Do not keep a creation refusal after a successful attested creation
+    # at that title. For updates, compare the intended published content.
+    for tree, actions in candidates.items():
+        path = project_root / "logs" / debate_id / ("final-" + tree) / "workflow_final_publish_en.jsonl"
+        if not path.is_file() or path.is_symlink():
+            continue
+        local = {}
+        try:
+            with path.open(encoding="utf-8") as stream:
+                for line in stream:
+                    try:
+                        event = json.loads(line)
+                        key = (event.get("page_id"), event.get("title"))
+                        matches = actions.get(key) or {}
+                        if (not matches or event.get("language") != "en"
+                                or event.get("operation_id") != "workflow_final_publish_en"):
+                            continue
+                        plan_sha = event.get("plan_sha256")
+                        # Legacy events are confined by the archived copy
+                        # directory, exact page identity and exact title.
+                        if plan_sha is not None and plan_sha not in matches:
+                            continue
+                        if event.get("event") in {"page_creation_verified", "page_update_verified",
+                                                  "resume_skip_equivalent", "skip_equivalent"}:
+                            local.pop(key, None)
+                            continue
+                        code = event.get("api_code")
+                        if event.get("event") != "page_conflict_deferred" or code not in codes:
+                            continue
+                        pid, title = key
+                        previous = published.get(pid) or {}
+                        relevant = [matches[plan_sha]] if plan_sha is not None else matches.values()
+                        if (previous.get("canonical_title") == title and previous.get("status") == "published"
+                                and all(action.get("operation") == "create"
+                                        or action.get("desired_sha256") == previous.get("content_sha256")
+                                        for action in relevant)):
+                            continue
+                        local[key] = {"page_id": pid, "title": title, "language": "en",
+                                      "reason": "mediawiki_" + code, "correction": "canonical_title"}
+                    except (ValueError, TypeError, AttributeError):
+                        continue
+        except (OSError, UnicodeError):
+            continue
+        for (pid, _title), item in local.items():
+            result.setdefault(pid, item)
+    return result
+
+
 def _archived_progressive_english_lots(project_root, debate_id, work_id):
     """Read successful EN writes from attempts interrupted before FR attestation.
 
@@ -1197,18 +1439,79 @@ def _reviewed_relation_retargets(previous_root, root, published):
     return replacements
 
 
+def _same_work_interlanguage_retargets(project_root, debate_id, root, transactions):
+    """Reuse the previous paired title for an already attested replacement.
+
+    No remote lookup or new receipt: the previous completed pair supplies the
+    former target, and the current EN inventory identifies the new target.
+    The ordinary French overlay still checks the exact live old link and the
+    English plan must succeed before the French writer runs.
+    """
+    if not transactions:
+        return {}
+    from wikidebia_workflow_baseline import _load_signed_published_state, _page_map
+    try:
+        latest = _load_signed_published_state(project_root, debate_id, "en")
+        if latest is None:
+            return {}
+        published = {pid: row for (typ, pid), row in _page_map(latest[1], "état publié").items()
+                     if typ == "argument"}
+    except (RuntimeError, ValueError, OSError, TypeError, KeyError, AttributeError):
+        return {}
+    manifest = load_json(root / "manifest.json", "manifest proposé")
+    current = {(row["language"], row["page_id"]): row for row in manifest["pages"]
+               if row["page_type"] == "argument"}
+    candidates = {}
+    seen = set()
+    for previous_root, _directory, plans, receipt in sorted(
+            transactions, key=lambda row: row[3]["completed_at"], reverse=True):
+        historical = plans.get("_manifest")
+        if historical is None:
+            historical = load_json(previous_root / "manifest.json", "lot précédemment publié")
+        old = {(row["language"], row["page_id"]): row for row in historical["pages"]
+               if row["page_type"] == "argument"}
+        french = {row["page_id"]: row for kind in ("skip", "update")
+                  for row in (plans.get("fr_plan") or {}).get("operations", {}).get(kind, [])
+                  if row.get("language") == "fr"}
+        english = {row["page_id"]: row for row in plans["en_plan"]["actions"]
+                   if row.get("language") == "en" and row.get("operation") in {"skip", "create", "update"}}
+        replacements = None
+        for pid in (set(french) & set(english)) - seen:
+            seen.add(pid)
+            old_fr, old_en = old.get(("fr", pid)), old.get(("en", pid))
+            new_fr, new_en = current.get(("fr", pid)), current.get(("en", pid))
+            state = published.get(pid) or {}
+            if not all((old_fr, old_en, new_fr, new_en)):
+                continue
+            before, after = old_en["canonical_title"], new_en["canonical_title"]
+            if (not before or not after or before == after
+                    or french[pid].get("title") != old_fr["canonical_title"]
+                    or old_fr["canonical_title"] != new_fr["canonical_title"]
+                    or english[pid].get("title") != before
+                    or state.get("status") != "published"
+                    or state.get("canonical_title") != after
+                    or type(state.get("revision_id")) is not int or state["revision_id"] <= 0):
+                continue
+            if replacements is None:
+                replacements = _reviewed_relation_retargets(previous_root, root, published)
+            if replacements.get(before) == after:
+                candidates[pid] = before
+    return candidates
+
+
 def _same_work_quote_updates(project_root, debate_id, work_id, root, transactions):
     """Derive exact quotation additions or link repairs on same-Work creations.
 
-    Reuse the existing approval/receipt structures. An unrelated existing
-    page, a different remote revision, or a change to any other byte is not
-    eligible for automatic link repair.
+    Reuse existing approval/receipt structures. The canonical delta must be
+    relation-only; current human changes are preserved when that delta is
+    subsequently bound to the live page.
     """
     from wikidebia_citation_passages import deferred_quote_additions
     from wikidebia_update import UpdateError, retarget_argument_links
     from wikidebia_workflow_baseline import _load_signed_published_state
 
     candidates, created, quote_candidates, repaired = {}, set(), set(), set()
+    relation_history = {}
     for previous_root, _directory, plans, receipt in sorted(
             transactions, key=lambda row: row[3]["completed_at"]):
         manifest = plans.get("_manifest")
@@ -1235,7 +1538,10 @@ def _same_work_quote_updates(project_root, debate_id, work_id, root, transaction
                     quote_candidates.add(pid)
                 if decision in {"same_work_relation_retarget", "same_work_relation_reuse"}:
                     repaired.add(pid)
+                    if approvals[pid].get("canonical_proposed_sha256"):
+                        relation_history[pid] = approvals[pid]
             else:
+                relation_history.pop(pid, None)
                 candidates.pop(pid, None)
                 quote_candidates.discard(pid)
                 repaired.discard(pid)
@@ -1266,8 +1572,6 @@ def _same_work_quote_updates(project_root, debate_id, work_id, root, transaction
         new_text = (root / row["file_path"]).read_text(encoding="utf-8")
         old_sha, new_sha = sha_text(old_text), sha_text(new_text)
         current_sha = state.get("content_sha256")
-        if current_sha not in {old_sha, new_sha}:
-            continue
         # An interrupted lot may already have attested the English write
         # before its French links were finished. Establish the same exact
         # allowed change below, then reuse its bytes rather than edit again.
@@ -1277,11 +1581,18 @@ def _same_work_quote_updates(project_root, debate_id, work_id, root, transaction
                  "observed_sha256": state["content_sha256"], "proposed_sha256": sha_text(new_text),
                  "previous_lot_receipt_sha256": receipt["receipt_sha256"]}
         if new_text == old_text:
-            if pid in repaired or pid in quote_candidates:
+            earlier = relation_history.get(pid) or {}
+            if (earlier.get("canonical_proposed_sha256") == new_sha
+                    and earlier.get("proposed_sha256") == current_sha):
+                result[pid] = {**bound, "decision": "same_work_relation_reuse",
+                               "proposed_sha256": current_sha,
+                               "canonical_proposed_sha256": new_sha,
+                               "relation_retargets": earlier["relation_retargets"]}
+            elif current_sha == new_sha and (pid in repaired or pid in quote_candidates):
                 result[pid] = {**bound, "decision": ("same_work_relation_reuse" if pid in repaired
                                else "same_work_deferred_quote_reuse")}
             continue
-        if pid in quote_candidates and row["page_type"] == "argument":
+        if current_sha in {old_sha, new_sha} and pid in quote_candidates and row["page_type"] == "argument":
             ids = row.get("citation_ids")
             if ids is None:
                 ids = [citation["id"] for citation in (values.get(pid) or {}).get("citations", [])]
@@ -1304,11 +1615,49 @@ def _same_work_quote_updates(project_root, debate_id, work_id, root, transaction
         try:
             if retarget_argument_links(old_text, "en", row["page_type"], replacements) != new_text:
                 continue
+            replacements = {old: new for old, new in replacements.items()
+                            if retarget_argument_links(old_text, "en", row["page_type"], {old: new}) != old_text}
         except UpdateError:
             continue
         result[pid] = {**bound, "decision": ("same_work_relation_reuse"
                        if already_written else "same_work_relation_retarget"),
-                       "relation_retargets": replacements}
+                       "relation_retargets": replacements, "canonical_proposed_sha256": new_sha}
+    return result
+
+
+def _bind_live_relation_updates(project_root, debate_id, root, run_dir, approvals):
+    """Reuse the ordinary approvals, binding a relation-only delta to live bytes."""
+    from wikidebia_update import UpdateError, same_work_relation_overlay
+
+    candidates = {pid: decision for pid, decision in approvals.items()
+                  if decision.get("canonical_proposed_sha256")}
+    if not candidates:
+        return approvals
+    manifest = load_json(root / "manifest.json", "manifest proposé")
+    rows = {row["page_id"]: row for row in manifest["pages"] if row["language"] == "en"}
+    config = _common_remote(project_root, debate_id, root, run_dir, ["en"])
+    adapter = build_adapter(config, project_root)
+    result = dict(approvals)
+    adapter.open_language_read_only("en")
+    try:
+        snapshots = _read_preflight_pages(adapter, [decision["title"] for decision in candidates.values()])
+        for pid, decision in candidates.items():
+            exists, revision, remote = snapshots[decision["title"]]
+            if not exists or type(revision) is not int or revision <= 0:
+                continue
+            row = rows[pid]
+            local = (root / row["file_path"]).read_text(encoding="utf-8")
+            try:
+                desired = same_work_relation_overlay(local, remote, row["page_type"], decision)
+            except UpdateError:
+                # The ordinary planner emits a page-local blocker for this
+                # unresolved relation. Other candidates remain independent.
+                continue
+            result[pid] = {**decision, "observed_revision_id": revision,
+                           "observed_sha256": sha_text(remote), "proposed_sha256": sha_text(desired),
+                           "decision": "same_work_relation_reuse" if desired == remote else "same_work_relation_retarget"}
+    finally:
+        adapter.close_language()
     return result
 
 
@@ -1371,6 +1720,9 @@ def _prepare_progressive_batch_locked(project_root, debate_id, work_id, batch, t
     from wikidebia_render import restrict_progressive_publication_batch
     already = set(batch.get("already_published_page_ids") or [])
     deferred = list(deferred)
+    for row in batch.get("remote_title_refusals") or []:
+        if not any(item["page_id"] == row["page_id"] for item in deferred):
+            deferred.append(row)
     while batch.get("pages"):
         info = batch["publication_copy"]
         root = (project_root / info["path"]).resolve()
@@ -1399,12 +1751,14 @@ def _prepare_progressive_batch_locked(project_root, debate_id, work_id, batch, t
             # leave a stale preparation pointing to overwritten files.
             preparation_path.unlink()
         same_work_updates = _same_work_quote_updates(project_root, debate_id, work_id, root, transactions)
+        retargets = _same_work_interlanguage_retargets(project_root, debate_id, root, transactions)
         plans = _load_or_build_plans(project_root, debate_id, work_id, root, state_dir,
                                      _progressive_batch=batch,
-                                     **({"_same_work_updates": same_work_updates} if same_work_updates else {}))
+                                     **({"_same_work_updates": same_work_updates} if same_work_updates else {}),
+                                     **({"_interlanguage_retargets": retargets} if retargets else {}))
         ids = info["page_ids"]
         conflicts = _progressive_plan_conflicts(plans, ids,
-            {**same_work_updates, **_approved_english_updates(root)})
+            plans["en_config"]["operation"].get("approved_existing_updates") or {})
         if not conflicts:
             # Both fresh plans already contain the observed remote revisions.
             # Only recheck access now; the actual writers recheck targets.
@@ -1441,7 +1795,11 @@ def _prepare_progressive_batch_locked(project_root, debate_id, work_id, batch, t
             prepared["preparation_sha256"] = _canonical(prepared, "preparation_sha256")
             write_json(preparation_path, prepared)
             return prepared
-        deferred.extend({"page_id": pid, "reason": reason} for pid, reason in conflicts.items())
+        alternatives = {row["page_id"]: row["equivalent_english_title"]
+                        for row in plans["fr_plan"]["operations"].get("blocked", [])
+                        if row.get("equivalent_english_title")}
+        deferred.extend(alternatives.get(pid, {"page_id": pid, "reason": reason})
+                        for pid, reason in conflicts.items())
         remaining = [pid for pid in ids if pid not in conflicts]
         if debate_id not in remaining or not (set(remaining) - already):
             break
@@ -1449,6 +1807,8 @@ def _prepare_progressive_batch_locked(project_root, debate_id, work_id, batch, t
     return {"status": "no_progressive_publication_prepared", "debate_id": debate_id,
             "work_id": work_id, "page_ids": [], "deferred_pages": deferred,
             "already_published_page_ids": sorted(already),
+            **({"editorial_publication_completion": batch["editorial_publication_completion"]}
+               if "editorial_publication_completion" in batch else {}),
             "remote_write_authorized": False, "remote_write_performed": False, "full_release": False}
 
 
@@ -1796,7 +2156,15 @@ def _recover_progressive_conflicts(project_root, debate_id, work_id, state_dir,
     deferred = list(prepared.get("deferred_pages") or [])
     reason = "english_revision_conflict_during_write" if language == "en" else "french_revision_conflict_during_write"
     reasons = getattr(error, "deferred_reasons", {})
-    deferred.extend({"page_id": pid, "reason": reasons.get(pid, reason)} for pid in sorted(failed))
+    for pid in sorted(failed):
+        item = {"page_id": pid, "reason": reasons.get(pid, reason)}
+        if language == "en" and item["reason"] in {
+            "mediawiki_invalidtitle", "mediawiki_titleblacklist-forbidden",
+            "mediawiki_titleblacklist-forbidden-edit",
+        }:
+            item.update(title=actions[pid]["title"], language="en",
+                        correction="canonical_title")
+        deferred.append(item)
     if debate_id in remaining and set(remaining) - already:
         batch = restrict_progressive_publication_batch(project_root, batch, remaining)
     else:
@@ -2123,6 +2491,14 @@ def _verify_preserved_preflight(
                 and decision.get("decision") in {"same_work_deferred_quote_completion", "same_work_relation_retarget"}
                 and decision.get("observed_revision_id") == previous["revision_id"]
                 and decision.get("observed_sha256") == previous["content_sha256"])
+            overlay = (decision.get("canonical_proposed_sha256")
+                       and decision.get("decision") in {"same_work_relation_retarget", "same_work_relation_reuse"}
+                       and row["exists"] and row["operation"] in {"skip", "update"}
+                       and row["title"] == previous["canonical_title"] == decision.get("title")
+                       and row["revision_id"] == decision.get("observed_revision_id")
+                       and row["remote_sha256"] == decision.get("observed_sha256"))
+            if overlay:
+                continue
             if (not row["exists"] or (row["operation"] != "skip" and not allowed_completion)
                     or row["title"] != previous["canonical_title"]
                     or row["remote_sha256"] != previous["content_sha256"]
@@ -2711,12 +3087,20 @@ def _same_work_noop_plans(release_copy, baseline, plans):
     for row in actions:
         pid = row["page_id"]
         old = previous[pid]
+        decision = (((plans.get("en_config") or {}).get("operation") or {}).get("approved_existing_updates") or {}).get(pid) or {}
+        expected_sha = old.get("content_sha256")
+        if (decision.get("decision") == "same_work_relation_reuse"
+                and decision.get("canonical_proposed_sha256")
+                and decision.get("observed_sha256") == decision.get("proposed_sha256")
+                and decision.get("title") == row.get("title")
+                and decision.get("observed_revision_id") == row.get("remote_revision_id")):
+            expected_sha = decision["proposed_sha256"]
         if (row.get("operation") != "skip" or row.get("language") != "en"
                 or row.get("title") != titles["en", pid]
                 or old.get("canonical_title") != row.get("title")
-                or not old.get("content_sha256")
-                or row.get("desired_sha256") != old["content_sha256"]
-                or row.get("remote_sha256") != old["content_sha256"]):
+                or not expected_sha
+                or row.get("desired_sha256") != expected_sha
+                or row.get("remote_sha256") != expected_sha):
             return False
     operations = plans["fr_plan"].get("operations") or {}
     skips = operations.get("skip") or []
@@ -2804,13 +3188,15 @@ def prepare_final_release(
         raise FinalPublicationError(str(exc)) from exc
     preserved = baseline["fr"]["mode"] == PRESERVED_IMPORT_MODE
     completed_ids = (baseline.get("en") or {}).get("progressive_page_ids") or []
-    same_work_updates = (_same_work_quote_updates(project_root, debate_id, work_id, release_copy,
-                         list(_completed_progressive_transactions(project_root, debate_id, work_id)))
-                         if completed_ids else {})
+    transactions = (list(_completed_progressive_transactions(project_root, debate_id, work_id))
+                    if completed_ids else [])
+    same_work_updates = _same_work_quote_updates(project_root, debate_id, work_id, release_copy, transactions)
+    retargets = _same_work_interlanguage_retargets(project_root, debate_id, release_copy, transactions)
     plans = _load_or_build_plans(project_root, debate_id, work_id, release_copy, state_dir,
                                  preserved=preserved,
                                  **({"_completed_page_ids": completed_ids} if completed_ids else {}),
-                                 **({"_same_work_updates": same_work_updates} if same_work_updates else {}))
+                                 **({"_same_work_updates": same_work_updates} if same_work_updates else {}),
+                                 **({"_interlanguage_retargets": retargets} if retargets else {}))
     preflight = _preflight(project_root, state_dir, plans)
     if preserved:
         _verify_preserved_preflight(release_copy, baseline, preflight,

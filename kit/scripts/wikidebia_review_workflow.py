@@ -1886,7 +1886,8 @@ def _schedule_deferred_documentary_semantic(project_root, state, workspace):
             return False
         plan = receipt["plan"]
         pending_ids = set(plan["candidate_hashes"]) | set(plan.get("known_correspondence_hashes", {}))
-        _, citations = _documentary_draft_rows(load_json(workspace / EN_REVIEW_PATH, "brouillon documentaire"))
+        draft = load_json(workspace / EN_REVIEW_PATH, "brouillon documentaire")
+        _, citations = _documentary_draft_rows(draft)
         if not pending_ids or not pending_ids <= set(citations):
             return False
         pending_pages = {citations[cid][0] for cid in pending_ids}
@@ -1906,6 +1907,40 @@ def _schedule_deferred_documentary_semantic(project_root, state, workspace):
         if not reuse:
             prepare_deferred_semantic_review(project_root, str(state["debate_id"]), str(state["work_id"]),
                                              pending_pages)
+        # A definitive title refusal can be corrected even on a page with
+        # a reserved quotation: the correction must not touch the quotation.
+        # Reuse the existing correction package and diagnostic, without
+        # manufacturing a semantic pass or calling the documentary registry.
+        from wikidebia_translation_review import english_remote_title_refusals
+        refusals = english_remote_title_refusals(project_root, str(state["debate_id"]),
+                                                str(state["work_id"]), draft)
+        if refusals:
+            findings_path = workspace / "reviews/en/semantic_convergence_findings.json"
+            findings = {
+                "schema": "wikidebia-semantic-convergence-findings-1.0",
+                "debate_id": state["debate_id"], "work_id": state["work_id"],
+                "source_review_type": "remote_title_refusals",
+                "recorded_at": now_iso(), "failed_page_ids": sorted(refusals),
+                "findings": [{**row, "field": "canonical_title",
+                              "issue": ("Réutiliser le titre publié de cet argument, sans créer de doublon."
+                                        if row.get("suggested_title") else
+                                        "Titre refusé par MediaWiki ; corriger le titre sans changer le sens.")}
+                             for row in refusals.values()],
+            }
+            write_json(findings_path, findings)
+            # Historical flag for the existing localized correction route,
+            # not evidence that a semantic audit has been performed.
+            state["quote_documentary_semantic_findings"] = True
+            try:
+                scope = _deferred_semantic_correction_scope(state, workspace)
+            except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError):
+                state.pop("quote_documentary_semantic_findings", None)
+                return False
+            if scope is not None:
+                state["phase"] = "en_translation_correction"
+                state["status"] = "running"
+                return True
+            state.pop("quote_documentary_semantic_findings", None)
         # The projection already carries the canonical reviewed values; it
         # can feed the progressive renderer without any additional audit.
         return False
@@ -2224,7 +2259,8 @@ def _deferred_semantic_correction_scope(state, workspace):
     if not state.get("quote_documentary_semantic_findings"):
         return None
     findings = load_json(workspace / "reviews/en/semantic_convergence_findings.json", "constats sémantiques")
-    if findings.get("scoped_semantic_findings") is not True:
+    title_only = findings.get("source_review_type") == "remote_title_refusals"
+    if not title_only and findings.get("scoped_semantic_findings") is not True:
         return None
     receipt = state["quote_documentary_deferred"]
     if (receipt.get("schema") != "wikidebia-quote-documentary-deferred-1"
@@ -2257,10 +2293,18 @@ def _deferred_semantic_correction_scope(state, workspace):
     if (not isinstance(failed, list) or not failed
             or any(not isinstance(pid, str) for pid in failed)
             or len(failed) != len(set(failed))
-            or not set(failed) <= ({"debate", *arguments} - reserved_pages)
+            or not set(failed) <= (set(arguments) if title_only else {"debate", *arguments} - reserved_pages)
             or findings.get("debate_id") != state["debate_id"]
             or findings.get("work_id") != state["work_id"]):
         raise WorkflowError("Constats hors des pages indépendantes du brouillon")
+    if title_only:
+        rows = findings.get("findings") or []
+        if (len(rows) != len(failed) or {row.get("page_id") for row in rows} != set(failed)
+                or any(row.get("field") != "canonical_title"
+                       or row.get("correction") != "canonical_title"
+                       or row.get("title") != arguments[row["page_id"]]["translation"].get("canonical_title")
+                       for row in rows)):
+            raise WorkflowError("Diagnostic de refus de titre divergent du brouillon")
     return set(failed)
 
 
@@ -2284,7 +2328,10 @@ def _complete_deferred_semantic_correction(project_root, state, workspace, befor
     """Merge a real correction, then rebind only the existing draft receipt."""
     if before == after:
         raise WorkflowError("Correction anglaise sans progrès")
-    permitted = {"arguments", "relation_labels"} | ({"debate"} if "debate" in scope else set())
+    findings = load_json(workspace / "reviews/en/semantic_convergence_findings.json", "constats ciblés")
+    title_only = findings.get("source_review_type") == "remote_title_refusals"
+    permitted = {"arguments"} if title_only else (
+        {"arguments", "relation_labels"} | ({"debate"} if "debate" in scope else set()))
     if ({k: v for k, v in before.items() if k not in permitted}
             != {k: v for k, v in after.items() if k not in permitted}):
         raise WorkflowError("Correction anticipée hors des champs sémantiques ciblés")
@@ -2315,19 +2362,43 @@ def _complete_deferred_semantic_correction(project_root, state, workspace, befor
                    != {k: v for k, v in new.items() if k not in editable}):
             raise WorkflowError("Libellé contextuel hors correction")
     _assert_quote_review_provenance(before, after)
+    if title_only:
+        from wikidebia_translation_review import (
+            _validate_argument_titles, english_title_collision_findings, english_remote_title_refusals,
+        )
+        for pid in scope:
+            old, new = old_pages[pid], new_pages[pid]
+            a, b = old["translation"], new["translation"]
+            editable = {"canonical_title", "canonical_title_semantic_inventory_note",
+                        "displayed_title_identity_pattern_reviewed", "displayed_title_identity_pattern_note"}
+            if (a.get("canonical_title") == b.get("canonical_title")
+                    or {k: v for k, v in old.items() if k != "translation"}
+                       != {k: v for k, v in new.items() if k != "translation"}
+                    or {k: v for k, v in a.items() if k not in editable}
+                       != {k: v for k, v in b.items() if k not in editable}):
+                raise WorkflowError("Correction de titre sans progrès ou hors du titre canonique : " + pid)
+            _validate_argument_titles(b, pid, a["french"]["metadata"])
+        registry = load_json(workspace / "content-reviewed-copy/data/registre_debat.json", "registre du débat")
+        active = [node for node in registry["graph"]["nodes"] if node.get("status") == "active"]
+        conflicts = english_title_collision_findings(after, active)
+        refusals = english_remote_title_refusals(project_root, str(state["debate_id"]),
+                                                str(state["work_id"]), after)
+        if scope & (set(conflicts) | set(refusals)):
+            raise WorkflowError("Titre corrigé déjà refusé ou en collision")
     receipt = copy.deepcopy(state["quote_documentary_deferred"])
     plan = receipt["plan"]
     pending = set(plan["candidate_hashes"]) | set(plan.get("known_correspondence_hashes", {}))
     owners = {old_quotes[cid][0] for cid in pending}
     prepare_deferred_semantic_review(project_root, str(state["debate_id"]), str(state["work_id"]), owners)
-    partial = load_partial_semantic_review(project_root, str(state["debate_id"]), str(state["work_id"]))
-    from wikidebia_translation_review import semantic_page_hashes
-    hashes = semantic_page_hashes(partial)
-    ledger = load_json(workspace / SEMANTIC_RECEIPT_PATH, "registre sémantique")
-    previous = ledger["passes"][-1]
-    if (not scope <= set(hashes) or not scope <= set(previous["failed_page_ids"])
-            or any(hashes[pid] == previous["page_sha256"][pid] for pid in scope)):
-        raise WorkflowError("Correction sans modification sémantique vérifiable sur toutes les pages ciblées")
+    if not title_only:
+        partial = load_partial_semantic_review(project_root, str(state["debate_id"]), str(state["work_id"]))
+        from wikidebia_translation_review import semantic_page_hashes
+        hashes = semantic_page_hashes(partial)
+        ledger = load_json(workspace / SEMANTIC_RECEIPT_PATH, "registre sémantique")
+        previous = ledger["passes"][-1]
+        if (not scope <= set(hashes) or not scope <= set(previous["failed_page_ids"])
+                or any(hashes[pid] == previous["page_sha256"][pid] for pid in scope)):
+            raise WorkflowError("Correction sans modification sémantique vérifiable sur toutes les pages ciblées")
     receipt["review_file_sha256"] = _sha256_file(workspace / EN_REVIEW_PATH)
     receipt.pop("receipt_sha256")
     receipt["receipt_sha256"] = canonical_json_sha256(receipt)
@@ -2569,7 +2640,12 @@ def _finalize_english_return(project_root: Path, state: dict[str, Any], workspac
     try:
         if acquire_index:
             review = load_json(workspace / EN_REVIEW_PATH, "revue anglaise conservée")
-            _ensure_active_quote_index(project_root, state, workspace, review)
+            from wikidebia_translation_review import english_remote_title_refusals
+            # The ordinary local finalizer can already emit a targeted
+            # correction. Do not fetch a public quotation index first.
+            if not english_remote_title_refusals(project_root, str(state["debate_id"]),
+                                                 str(state["work_id"]), review):
+                _ensure_active_quote_index(project_root, state, workspace, review)
         finalize_translation_review(project_root, str(state["debate_id"]), str(state["work_id"]))
     except (TranslationQuoteIndexRequired, QuoteIndexPreparationError) as exc:
         state.pop("translation_page_preflight", None)
@@ -3400,6 +3476,32 @@ def start_workflow(
             state["updated_at"] = now_iso()
             _save_workflow(project_root, state)
         state = _resume_after_access_preflight(project_root, state)
+        parked_documentary = (
+            not force_refresh and state.get("phase") == QUOTE_DOCUMENTARY_PHASE
+            and state.get("status") == QUOTE_DOCUMENTARY_STATUS
+            and not state.get("pending_review")
+            and not state.get("quote_documentary_semantic_findings"))
+        parked_summary = None
+        if parked_documentary and state.get("work_id"):
+            # A completed current projection is a stopping point, not a new
+            # publication request. Only consult the local history here; an
+            # already opened transaction still takes precedence.
+            try:
+                work = validate_work_id(str(state["work_id"]))
+            except (ValueError, RuntimeError):
+                work = None
+            if work:
+                from wikidebia_final_publication import _pending_progressive_directory
+                base = project_root / ".state/final-publication" / selected_id / work
+                final_started = any((base / name).exists() or (base / name).is_symlink()
+                                    for name in ("authorization.json", PENDING_PLAN_MIGRATION,
+                                                 "publication-receipt.json"))
+                if (not final_started
+                        and any((base / "progressive-plans").glob("*/publication-receipt.json"))
+                        and _pending_progressive_directory(project_root, selected_id, work) is None):
+                    parked_summary = status_summary(project_root, selected_id)
+                    if _documentary_only_completion(parked_summary):
+                        return parked_summary
         resumed = _progressive_workflow_request(project_root, state, resume_only=True)
         completed_progressive = {}
         if resumed is not None:
@@ -3407,15 +3509,28 @@ def start_workflow(
             if (state.get("pending_review")
                     or state.get("phase") not in {QUOTE_DOCUMENTARY_PHASE, "en_translation_finalize"}
                     or resumed["progressive_publication"].get("status") not in {
-                        "progressive_published", "progressive_publication_already_published"}
+                        "progressive_published", "progressive_publication_already_published",
+                        "no_progressive_publication_prepared"}
                     or run.get("stop_status") not in {
                         None, "no_progressive_publication_prepared", "no_more_work", "no_progress"}):
                 return resumed
-            # The completed writes are already durable. Continue the ordinary
-            # editorial resume instead of making the agent call us again.
+            # Completed writes are durable; a local refusal or an exhausted
+            # publication scope must not prevent ordinary editorial resume.
             # Do not persist the transient publication summary in the workflow.
             completed_progressive = {key: resumed[key] for key in
                 ("progressive_publication", "progressive_publication_run") if key in resumed}
+        if parked_documentary:
+            # Publication is complete on the current draft. Do not query
+            # the documentary registry again just because the user resumes
+            # the workflow. Preserve the existing parked receipt and permit
+            # explicit refresh or direct documentary evidence at any time.
+            summary = {**state, **completed_progressive}
+            if resumed is None:
+                # A completed Work without an autonomous-publication grant
+                # can also be recognized from the ordinary read-only status.
+                summary = parked_summary or status_summary(project_root, selected_id)
+            if _documentary_only_completion(summary):
+                return summary
         if _local_review_resume(project_root, state):
             # Return an existing review without any remote access or advance.
             return state
@@ -3440,6 +3555,15 @@ def start_workflow(
             _save_workflow(project_root, state)
         try:
             advanced = _mechanical_advance(project_root, state)
+            # A documentary import changes the current projection. Keep the
+            # historical lot summary but do not claim its old completion
+            # describes the newly amended draft.
+            if (advanced.get("phase") != state.get("phase")
+                    or advanced.get("quote_documentary_deferred") != state.get("quote_documentary_deferred")):
+                lot = completed_progressive.get("progressive_publication")
+                if lot and "editorial_publication_completion" in lot:
+                    completed_progressive["progressive_publication"] = {
+                        k: v for k, v in lot.items() if k != "editorial_publication_completion"}
             return {**advanced, **completed_progressive} if completed_progressive else advanced
         except FrenchCheckpointError as exc:
             current = _load_workflow(project_root, selected_id)
@@ -4064,8 +4188,13 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
     # between lots, without reopening the user's editorial review.
     if result is None:
         result = _progressive_workflow_once(project_root, state)
-        if result is None or result["progressive_publication"].get("status") == "no_progressive_publication_prepared":
+        if result is None:
             return None
+        if result["progressive_publication"].get("status") == "no_progressive_publication_prepared":
+            # Keep actionable diagnostics and documentary completion even
+            # when no new lot was written in this invocation.
+            lot = result["progressive_publication"]
+            return result if (lot.get("deferred_pages") or lot.get("editorial_publication_completion")) else None
 
     seen = set()
     published = set()
@@ -4107,7 +4236,12 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
         # Keep the existing single-lot result contract for callers resuming
         # a successful write. A pending confirmation still takes precedence.
         if stop_status in {"no_progressive_publication_prepared", "no_progress", "no_more_work"}:
+            completion = (result.get("progressive_publication") or {}).get("editorial_publication_completion")
             result = last_completed
+            if completion is not None:
+                result = {**result, "progressive_publication": {
+                    **result["progressive_publication"],
+                    "editorial_publication_completion": completion}}
         result = {**result, "progressive_publication_run": {
             "completed_lots": len(seen), "page_ids": sorted(published),
             "stop_status": stop_status,
@@ -4161,16 +4295,45 @@ def status_summary(project_root: Path, debate_id: str) -> dict[str, Any]:
     if state.get("work_id"):
         workspace = _workspace_path(project_root, debate_id, str(state["work_id"]))
         if (workspace / PARTIAL_SEMANTIC_PATH).is_file():
-            from wikidebia_render import preview_progressive_english_pages
+            from wikidebia_render import progressive_status_preview
             try:
-                state["progressive_publication_preview"] = preview_progressive_english_pages(
-                    project_root, debate_id, str(state["work_id"]))
+                preview = progressive_status_preview(project_root, debate_id, str(state["work_id"]))
+                if preview.get("editorial_publication_completion"):
+                    # A published projection can coexist with an unfinished
+                    # transaction. Status must not tell the agent to stop then.
+                    from wikidebia_final_publication import _pending_progressive_directory
+                    base = project_root / ".state/final-publication" / debate_id / str(state["work_id"])
+                    if (any((base / name).exists() or (base / name).is_symlink()
+                            for name in ("authorization.json", PENDING_PLAN_MIGRATION,
+                                         "publication-receipt.json"))
+                            or _pending_progressive_directory(
+                                project_root, debate_id, str(state["work_id"])) is not None):
+                        preview.pop("editorial_publication_completion", None)
+                state["progressive_publication_preview"] = preview
             except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
                 # Read-only diagnostics must never prevent ordinary status/resume.
                 state["progressive_publication_preview"] = {
                     "status": "unavailable", "publication_authorized": False,
                     "detail": str(exc)}
     return state
+
+
+def _documentary_only_completion(state: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """A terminal editorial result, derived without changing the saved Work."""
+    progressive = state.get("progressive_publication") or {}
+    completion = (progressive.get("editorial_publication_completion")
+                  or (state.get("progressive_publication_preview") or {}).get("editorial_publication_completion"))
+    if (progressive.get("status") not in {"progressive_publication_prepared",
+                                         "progressive_publication_resume_required"}
+            and state.get("phase") == QUOTE_DOCUMENTARY_PHASE
+            and state.get("status") == QUOTE_DOCUMENTARY_STATUS
+            and not state.get("pending_review")
+            and not state.get("quote_documentary_semantic_findings")
+            and completion and completion.get("editorial_status") == "complete"
+            and completion.get("publication_status") == "complete"
+            and completion.get("documentary_status") == "pending"):
+        return completion
+    return None
 
 
 def _print_user_result(state: Mapping[str, Any]) -> None:
@@ -4187,6 +4350,16 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
               "écritures attestées conservées, voir les rapports publics.")
     elif progressive.get("public_visibility_status") not in {None, "publié et vérifié"}:
         print(f"Écritures attestées ; contrôle public : {progressive['public_visibility_status']}.")
+    parked = _documentary_only_completion(state)
+    if parked:
+        missing = sum(len(row["citation_ids"]) for row in parked["deferred_citations"])
+        print(f"Chantier éditorial terminé : {len(parked['published_page_ids'])} "
+              "couples FR/EN publiés d’après les lots existants.")
+        print(f"Compléments facultatifs : {missing} citations différées ; "
+              "la livraison globale complète n’est pas encore scellée.")
+        print("Aucune relance ordinaire nécessaire. Après un apport documentaire, "
+              "importer les preuves admissibles ou reprendre le même Work avec --force-refresh.")
+        return
     if progressive.get("status") == "progressive_publication_prepared":
         print(f"Lot progressif préparé : {len(progressive['page_ids'])} couples FR/EN, "
               f"{len(progressive.get('deferred_pages', []))} différés.")
@@ -4203,7 +4376,26 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
               f"{len(progressive.get('deferred_pages', []))} différés.")
     elif progressive.get("status") == "progressive_publication_resume_required":
         print(f"Reprendre le lot déjà autorisé : ./wikidebia workflow-publish {state.get('debate_id')}")
+    deferred = run.get("deferred_pages", progressive.get("deferred_pages", []))
     preview = state.get("progressive_publication_preview") or {}
+    title_refusals = {row["page_id"]: row for row in [
+        *deferred, *preview.get("remote_title_refusals", [])]
+        if row.get("correction") == "canonical_title"}
+    if title_refusals:
+        print("Titres anglais refusés : corriger uniquement les titres canoniques concernés, "
+              "préserver leur sens, les citations et les autres revues. "
+              "Ne pas répéter une tentative avec le même titre inchangé.")
+        for row in title_refusals.values():
+            suggestion = f" — titre publié à réutiliser : {row['suggested_title']}" if row.get("suggested_title") else ""
+            print(f"  {row['page_id']} : {row['title']} ({row['reason']}){suggestion}")
+    completion = (progressive.get("editorial_publication_completion")
+                  or preview.get("editorial_publication_completion") or {})
+    if completion.get("publication_status") == "complete":
+        print(f"Travail éditorial et publication des {len(completion['published_page_ids'])} "
+              "couples du Work achevés d’après les lots existants.")
+        if completion.get("documentary_status") == "pending":
+            missing = sum(len(row["citation_ids"]) for row in completion["deferred_citations"])
+            print(f"Complément documentaire indépendant : {missing} citations encore à intégrer.")
     if preview.get("status") == "local_preview":
         print(f"Aperçu local : {len(preview['renderable_pages'])} pages anglaises convergées et rendables, "
               f"{len(preview['deferred_pages'])} différées. Aucune publication autorisée.")
@@ -4228,8 +4420,14 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
         if state.get("quote_documentary_semantic_findings"):
             print("Les constats non corrigés sont conservés pour une correction ciblée ou la continuation.")
         print("Ne pas relancer en boucle la synchronisation d’un registre inchangé ni refaire les revues acquises. "
-              "Reprendre après un apport de preuve ou une correction ciblée. "
-              "La finalisation et la publication globales restent en attente.")
+              "Reprendre après un apport de preuve ou une correction ciblée.")
+        if completion.get("publication_status") == "complete":
+            print("Chantier éditorial et publication terminés ; seules les citations différées et la livraison finale restent ouvertes.")
+            print("Ne pas relancer la publication. Après de nouvelles preuves documentaires, reprendre avec "
+                  "./wikidebia workflow et le même titre, suivi de --force-refresh, "
+                  "ou importer directement les preuves admissibles.")
+        else:
+            print("La finalisation et la publication globales restent en attente.")
         return
     if state.get("status") == "quote_index_required":
         if state.get("phase") == "en_translation_finalize":
@@ -4367,7 +4565,8 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--debate-id")
     start.add_argument("--short-code")
     start.add_argument("--snapshot", type=Path)
-    start.add_argument("--force-refresh", action="store_true")
+    start.add_argument("--force-refresh", action="store_true",
+                       help="Actualiser l'extraction initiale ou reprendre les citations différées après achèvement éditorial")
     imp = sub.add_parser("review-import")
     imp.add_argument("debate_id")
     imp.add_argument("archive", type=Path)

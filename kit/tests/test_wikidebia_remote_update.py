@@ -73,9 +73,11 @@ def test_relation_retarget_preserves_current_wikitext():
     remote = (
         "{{Argument\n|summary=Human edit {{Objection|page=Old title}}\n"
         "|quotes={{Quote|quote=Old title|page=Old title}}\n"
-        "|justifications={{Justification |page= Old title  <!-- keep -->\n"
+        "|justifications=Human annotation {{Other model|page=Old title}}\n"
+        "{{Justification |page= Old title  <!-- keep -->\n"
         "|displayed-title=Old title}}<!-- {{Justification|page=Old title}} -->"
         "{{Justification|page=Other title|displayed-title=Other}}\n"
+        "Another human annotation\n"
         "|objections={{Objection|page=Second title|displayed-title=Unchanged}}\n"
         "|historical=keep\n}}\n[[Category:Old title]]\n"
     )
@@ -1378,20 +1380,50 @@ def test_59_interlanguage_only_executor_rechecks_pure_overlay(tmp_path):
         module.assert_relation_rendering_safe(remote, final, "fr", "argument")
 
 
-def test_59b_interlanguage_only_explicitly_retargets_superseded_title(tmp_path):
-    remote = argument("Texte humain").replace(
-        "|rubriques=Société",
-        "|interlangue={{Lien interlangue | langue = en |page=Old English title  <!-- keep -->\n}}\n|rubriques=Société",
-    )
+@pytest.mark.parametrize("redirect", [False, True])
+def test_59b_interlanguage_only_explicitly_retargets_superseded_title(tmp_path, redirect, monkeypatch):
+    if redirect:
+        remote = "#REDIRECTION [[Cible humaine]]\n\n<!-- keep -->\n[[en:Old English title  ]]\n"
+    else:
+        remote = argument("Texte humain").replace(
+            "|rubriques=Société",
+            "|interlangue={{Lien interlangue | langue = en |page=Old English title  <!-- keep -->\n}}\n|rubriques=Société",
+        )
     proposed = argument("Version corpus")
     config, path = make_fixture(tmp_path, languages=("fr",), old_pages=[], new_pages=[("fr", "A1", "Titre", proposed)])
     corpus = tmp_path / "corpus" / "demo"; en_dir = corpus / "output" / "en"; en_dir.mkdir(parents=True, exist_ok=True)
     en_file = en_dir / "A1.wiki"; en_file.write_text("{{Argument\n|summary=x\n}}\n", encoding="utf-8")
     manifest = json.loads((corpus / "manifest.json").read_text()); manifest["translation_status"] = {"en": "ready"}; manifest["pages"].append({"language":"en","page_id":"A1","page_type":"argument","canonical_title":"Final English title","file_path":"output/en/A1.wiki","sha256":module.sha_file(en_file)}); (corpus / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     config["interlanguage_only"] = True
-    config["interlanguage_retargets"] = {"A1": "Old English title"}
+    import wikidebia_final_publication as publication
+    import wikidebia_workflow_baseline as baseline
+    old = tmp_path / "old-pair"
+    old.mkdir()
+    previous = json.loads(json.dumps(manifest))
+    previous["pages"][-1]["canonical_title"] = "Old English title"
+    for directory, title in ((old, "Old English title"), (corpus, "Final English title")):
+        publication.write_json(directory / "data/registre_debat.json", {"graph": {"nodes": [
+            {"id": "A1", "status": "active", "en": {"canonical_title": title}}]}})
+    published = {"pages": [{"page_id": "A1", "page_type": "argument", "status": "published",
+                            "canonical_title": "Final English title", "revision_id": 12}]}
+    monkeypatch.setattr(baseline, "_load_signed_published_state", lambda *args: (None, published))
+    plans = {"_manifest": previous,
+             "en_plan": {"actions": [{"language": "en", "page_id": "A1", "title": "Old English title",
+                                      "operation": "create"}]},
+             "fr_plan": {"operations": {"update": [{"language": "fr", "page_id": "A1", "title": "Titre"}]}}}
+    history = [(old, tmp_path, plans, {"completed_at": "2026-12-04"})]
+    retargets = publication._same_work_interlanguage_retargets(tmp_path, "demo", corpus, history)
+    assert retargets == {"A1": "Old English title"}
+    published["pages"][0]["canonical_title"] = "Unrelated English title"
+    assert publication._same_work_interlanguage_retargets(tmp_path, "demo", corpus, history) == {}
+    published["pages"][0]["canonical_title"] = "Final English title"
     path.write_text(json.dumps(config), encoding="utf-8")
     adapter = FakeAdapter({("fr", "Titre"): (11, remote)})
+    conflict = module.RemoteUpdatePlanner(config, adapter, path).build_plan()["operations"]["blocked"][0]
+    assert conflict["observed_english_title"] == "Old English title"
+    assert conflict["expected_english_title"] == "Final English title"
+    config["interlanguage_retargets"] = retargets
+    path.write_text(json.dumps(config), encoding="utf-8")
     plan = module.RemoteUpdatePlanner(config, adapter, path).build_plan()
     assert plan["counts"]["update"] == 1 and plan["counts"]["blocked"] == 0
     row = plan["operations"]["update"][0]
@@ -1399,7 +1431,10 @@ def test_59b_interlanguage_only_explicitly_retargets_superseded_title(tmp_path):
     receipt = module.PlanExecutor(config, adapter, path).execute(plan, plan["plan_sha256"])
     assert receipt["counts"]["updated"] == 1
     final = adapter.pages[("fr", "Titre")][1]
-    assert final == remote.replace("|page=Old English title", "|page=Final English title")
+    assert row["interlanguage_representation"] == ("redirect_retargeted" if redirect else "template_retargeted")
+    assert final == remote.replace("Old English title", "Final English title")
+    assert not module.only_french_interlanguage_overlay(remote, final, "argument", "Final English title")
+    assert module.only_french_interlanguage_overlay(remote, final, "argument", "Final English title", "Old English title")
 
 
 def test_60_postwrite_verification_retries_until_chatgpt_tag_is_visible(tmp_path):
