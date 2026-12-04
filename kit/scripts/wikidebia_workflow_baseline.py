@@ -288,26 +288,32 @@ def _progressive_release_history(project_root, debate_id, work_id):
     """
     from wikidebia_final_publication import (
         _completed_progressive_transactions, _pending_progressive_directory,
-        _progressive_write_receipt, FinalPublicationError,
+        _archived_progressive_english_lots, _progressive_write_receipt, FinalPublicationError,
     )
     try:
         if _pending_progressive_directory(project_root, debate_id, work_id) is not None:
             raise WorkflowBaselineError("Reprendre le lot progressif autorisé avant la clôture")
         transactions = list(_completed_progressive_transactions(project_root, debate_id, work_id))
+        english_attempts = list(_archived_progressive_english_lots(project_root, debate_id, work_id))
     except FinalPublicationError as exc:
         raise WorkflowBaselineError(str(exc)) from exc
-    if not transactions:
+    if not transactions and not english_attempts:
         return None
 
     result = {"lot_receipt_sha256": sorted(receipt["receipt_sha256"]
                                           for _, _, _, receipt in transactions)}
     for language in ("fr", "en"):
+        lots = transactions + english_attempts if language == "en" else transactions
         by_plan = {plans[language + "_plan"]["plan_sha256"]: (root, directory, plans)
-                   for root, directory, plans, _ in transactions}
-        if len(by_plan) != len(transactions):
+                   for root, directory, plans, _ in lots}
+        if len(by_plan) != len(lots):
             raise WorkflowBaselineError("Plan de lot progressif dupliqué")
         latest = _load_signed_published_state(project_root, debate_id, language)
         if latest is None:
+            if language == "fr" and not lots:
+                result["fr"] = {"pages": []}
+                result["french_anchor"] = None
+                continue
             raise WorkflowBaselineError("État publié progressif absent : " + language)
         state_path, current = latest
         archives = {}
@@ -333,6 +339,15 @@ def _progressive_release_history(project_root, debate_id, work_id):
             if state.get("source_manifest_sha256") != sha256_file(root / "manifest.json"):
                 raise WorkflowBaselineError("État progressif rattaché à une autre copie")
             path = project_root / str(state.get("receipt_path") or "")
+            if language == "en" and directory.parent.parent.name == "progressive-attempts":
+                # The ordinary inventory records the receipt's original path.
+                # Follow its relative name into this archived attempt, without
+                # rewriting the published inventory or creating another receipt.
+                original = (directory.parent.parent.parent / "progressive-plans" / root.name
+                            / "receipts" / debate_id)
+                if not path.resolve().is_relative_to(original.resolve()):
+                    raise WorkflowBaselineError("Reçu anglais extérieur à la tentative archivée")
+                path = directory / "receipts" / debate_id / path.resolve().relative_to(original.resolve())
             if (not path.is_file() or path.is_symlink()
                     or not path.resolve().is_relative_to((directory / "receipts" / debate_id).resolve())):
                 raise WorkflowBaselineError("Reçu d'état extérieur au lot progressif")
@@ -421,7 +436,10 @@ def _progressive_release_history(project_root, debate_id, work_id):
             "plan_sha256": current["plan_sha256"],
             "pages": [row for key, row in sorted(rows(current).items()) if key in covered],
         }
-    if {row["page_id"] for row in result["fr"]["pages"]} != {row["page_id"] for row in result["en"]["pages"]}:
+    # The French subset consists of completed pairs. English-only successes
+    # are ordinary existing pages in the final plan; their missing links
+    # still have to be written, not declared completed.
+    if not {row["page_id"] for row in result["fr"]["pages"]} <= {row["page_id"] for row in result["en"]["pages"]}:
         raise WorkflowBaselineError("Couverture bilingue des lots publiés divergente")
     return result
 

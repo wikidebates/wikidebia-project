@@ -1277,6 +1277,10 @@ class LocalUpdateConflict(PlanConflict):
 class PartialUpdateError(PlanConflict):
     """Independent updates advanced, but their complete plan is not attested."""
 
+    def __init__(self, message, *, deferred_page_ids=()):
+        super().__init__(message)
+        self.deferred_page_ids = tuple(deferred_page_ids)
+
 
 def utc_now() -> str:
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
@@ -3887,7 +3891,8 @@ class PlanExecutor:
                             ids += ", …"
                         raise PartialUpdateError(
                             f"Ajouts interlangues français partiels : {len(deferred)} argument(s) à reprendre "
-                            f"({ids}). {len(results)}/{total_count} opérations traitées sans écraser les pages en conflit."
+                            f"({ids}). {len(results)}/{total_count} opérations traitées sans écraser les pages en conflit.",
+                            deferred_page_ids=[row["page_id"] for row in deferred],
                         )
                     # Verify the complete new graph before the first destructive deletion.
                     delete_rows = [item for item in rows if item["operation"] == "delete"]

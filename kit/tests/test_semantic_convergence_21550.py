@@ -1075,8 +1075,35 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
         assert adapter.pages.pop(("en", collision["canonical_title"])) == (
             99, "{{Argument|summary=Unrelated}}")
 
+        # A later French revision conflict must keep the actual English
+        # inventory, release the unfinished attempt, and leave the pair open.
+        active_executor = publication.PlanExecutor
+        original_update = active_executor._execute_one
+        fr_target = second_fr["operations"]["update"][0]["title"]
+        fr_before = adapter.pages[("fr", fr_target)]
+        def late_french_conflict(self, row, user, plan):
+            if row["page_id"] == "A0004":
+                adapter.pages[("fr", fr_target)] = (fr_before[0] + 10000, fr_before[1])
+            return original_update(self, row, user, plan)
+        with monkeypatch.context() as late:
+            late.setattr(active_executor, "_execute_one", late_french_conflict)
+            deferred_link = orchestration.publish_prepared_workflow(
+                project, "debat_test")["progressive_publication"]
+        assert deferred_link["status"] == "no_progressive_publication_prepared"
+        assert deferred_link["deferred_pages"] == [
+            {"page_id": "A0004", "reason": "french_revision_conflict_during_write"}]
+        assert adapter.write_count == expected_count * 2 + 1
+        assert adapter.pages[("fr", fr_target)] == (fr_before[0] + 10000, fr_before[1])
+        assert publication._pending_progressive_directory(project, "debat_test", work_id) is None
+        assert len(list(attempts.glob("*/english-publication-receipt.json"))) == 1
+        en_after_conflict = adapter.pages[("en", collision["canonical_title"])]
+        import wikidebia_workflow_baseline as recovered_baseline
+        history_before_link = recovered_baseline._progressive_release_history(project, "debat_test", work_id)
+        assert {row["page_id"] for row in history_before_link["en"]["pages"]} == logical
+        assert {row["page_id"] for row in history_before_link["fr"]["pages"]} == logical - {"A0004"}
+
         # No second preflight confirmation is needed after the explicit
-        # Work opt-in; the new lot is still individually planned and checked.
+        # Work opt-in; only the still-missing French link is written.
         import subprocess
         import json
         actual_run = subprocess.run
@@ -1107,6 +1134,7 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
             "en_plan": {"actions": [{"operation": "update"}]}})
         assert orchestration._load_workflow(project, "debat_test") == workflow_state
         assert adapter.write_count == expected_count * 2 + 2
+        assert adapter.pages[("en", collision["canonical_title"])] == en_after_conflict
         for lang in ("fr", "en"):
             current = common.load_json(project / f".state/published/debat_test/{lang}/latest.json")
             rows = {row["page_id"]: row for row in current["pages"]}

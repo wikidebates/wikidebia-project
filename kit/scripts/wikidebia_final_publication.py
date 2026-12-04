@@ -46,7 +46,7 @@ from wikidebia_publish import (
     sha_text,
 )
 from wikidebia_release_info import KIT_VERSION, VALIDATOR_VERSION
-from wikidebia_update import RemoteUpdatePlanner, PlanExecutor, build_adapter, sha_object
+from wikidebia_update import RemoteUpdatePlanner, PlanExecutor, PartialUpdateError, build_adapter, sha_object
 from wikidebia_public_visibility import (
     VERIFIED as PUBLIC_VERIFIED, UNCONFIRMED as PUBLIC_UNCONFIRMED, PARTIAL as PUBLIC_PARTIAL,
     PublicVisibilityError, check_or_record,
@@ -1037,6 +1037,48 @@ def _completed_progressive_transactions(project_root, debate_id, work_id, *, bes
         yield root, path.parent, plans, receipt
 
 
+def _archived_progressive_english_lots(project_root, debate_id, work_id):
+    """Read successful EN writes from attempts interrupted before FR attestation.
+
+    These are EN facts only, never completed bilingual pairs. Their ordinary
+    inventory and write receipt remain authoritative after moving the attempt.
+    """
+    base = project_root / ".state/final-publication" / debate_id / work_id
+    for path in sorted((base / "progressive-attempts").glob("*/*/english-publication-receipt.json")):
+        directory = path.parent
+        root = base / "progressive-copies" / directory.parent.name
+        if directory.is_symlink() or root.is_symlink() or path.is_symlink():
+            raise FinalPublicationError("Tentative anglaise archivée invalide")
+        manifest = load_json(root / "manifest.json", "manifest de tentative")
+        prepared = load_json(directory / "publication-preparation.json", "préparation archivée")
+        authorization = load_json(directory / "authorization.json", "autorisation archivée")
+        plan = load_json(directory / "english-publication-plan.json", "plan anglais archivé")
+        scope = manifest.get("publication_scope") or {}
+        if (manifest.get("debate_id") != debate_id or scope.get("work_id") != work_id
+                or scope.get("kind") != "progressive_local_projection"
+                or prepared.get("debate_id") != debate_id or prepared.get("work_id") != work_id
+                or prepared.get("release_copy_tree_sha256") != root.name
+                or prepared.get("page_ids") != scope.get("page_ids")
+                or prepared.get("preparation_sha256") != _canonical(prepared, "preparation_sha256")
+                or authorization.get("authorization_sha256") != directory.name
+                or authorization.get("authorization_sha256") != _canonical(authorization, "authorization_sha256")
+                or authorization.get("status") != "authorized"
+                or authorization.get("remote_write_authorized") is not True
+                or any(authorization.get(key) != prepared.get(key)
+                       for key in ("baseline_sha256", "preflight_sha256"))
+                or plan.get("plan_sha256") != prepared.get("en_plan_sha256")
+                or plan.get("plan_sha256") != _canonical(plan, "plan_sha256")
+                or plan.get("publication_scope") != scope
+                or plan.get("package_fingerprints", {}).get("manifest_sha256") != sha256_file(root / "manifest.json")
+                or plan.get("package_fingerprints", {}).get("config_sha256") !=
+                    sha256_file(directory / "english-publication-config.json")
+                or (directory / "french-publication-receipt.json").exists()
+                or (directory / "publication-receipt.json").exists()):
+            raise FinalPublicationError("Écriture anglaise archivée divergente")
+        plans = {"en_plan": plan}
+        yield root, directory, plans, _progressive_write_receipt(directory, plans, "en")
+
+
 def _same_rendered_pair(before, after):
     """Planning metadata added later does not require republication."""
     if not before or set(before) != set(after):
@@ -1370,7 +1412,8 @@ def _load_progressive_transaction(project_root, root, state_dir):
         if "inherited_progressive_authorization" in authorization:
             grant = authorization["inherited_progressive_authorization"]
             if (not _covered_by_progressive_work_grant(plans)
-                    or not isinstance(grant, dict) or grant.get("lot_tree_sha256") == digest):
+                    or not isinstance(grant, dict)
+                    or grant.get("authorization_sha256") == authorization["authorization_sha256"]):
                 raise FinalPublicationError("Lot hors du consentement progressif")
             _progressive_work_grant(project_root, debate, work, reference=grant)
     return prepared, baseline, plans, preflight, authorization
@@ -1546,14 +1589,13 @@ def _assert_progressive_authorized_plan(project_root, root, config_path, plan, l
     return baseline["progressive_batch"]
 
 
-def _recover_progressive_english_conflicts(project_root, debate_id, work_id, state_dir,
-                                             prepared, baseline, plans, authorization, error):
-    """Release an unfinished create/skip attempt after definitive local conflicts.
+def _recover_progressive_conflicts(project_root, debate_id, work_id, state_dir,
+                                   prepared, baseline, plans, authorization, error, *, language):
+    """Release an unfinished ordinary attempt after definitive local conflicts.
 
-    The EN writer has not saved an inventory for this attempt. Replan only
-    the non-conflicting checked bytes; successful creations are verified
-    and reused by the ordinary planner. Preserve the old plan and consent
-    together in the archive, not in a second kind of receipt.
+    Reuse the checked bytes and the existing opt-in. If the English inventory
+    already exists, preserve its actual writes independently of the unfinished
+    French links. Never represent a deferred pair as completed.
     """
     from wikidebia_render import restrict_progressive_publication_batch
     from wikidebia_workflow_baseline import _load_signed_published_state
@@ -1566,19 +1608,33 @@ def _recover_progressive_english_conflicts(project_root, debate_id, work_id, sta
                 and not _progressive_work_grant(project_root, debate_id, work_id))):
         raise error
     latest = _load_signed_published_state(project_root, debate_id, "en")
-    if (latest and latest[1].get("plan_sha256") == plans["en_plan"]["plan_sha256"]
-            or any((state_dir / name).exists() for name in
-                   ("english-publication-receipt.json", "french-publication-receipt.json",
-                    "publication-receipt.json"))):
-        # A recorded inventory belongs to the existing completed-state
-        # reconciliation, not to this pre-inventory recovery.
+    en_attested = bool(latest and latest[1].get("plan_sha256") == plans["en_plan"]["plan_sha256"])
+    if any((state_dir / name).exists() for name in
+           ("french-publication-receipt.json", "publication-receipt.json")):
+        raise error
+    if language == "en":
+        if en_attested or (state_dir / "english-publication-receipt.json").exists():
+            raise error
+    elif language == "fr":
+        # The existing EN receipt and inventory are complete, but there must
+        # not yet be a French inventory for this interrupted plan.
+        if not en_attested:
+            raise error
+        _progressive_write_receipt(state_dir, plans, "en")
+        latest_fr = _load_signed_published_state(project_root, debate_id, "fr")
+        if latest_fr and latest_fr[1].get("plan_sha256") == plans["fr_plan"]["plan_sha256"]:
+            raise error
+        updates = {row["page_id"] for row in plans["fr_plan"]["operations"].get("update", [])}
+        if not failed <= updates:
+            raise error
+    else:
         raise error
     batch = baseline["progressive_batch"]
     already = set(batch.get("already_published_page_ids") or [])
     remaining = [pid for pid in prepared["page_ids"] if pid not in failed]
     deferred = list(prepared.get("deferred_pages") or [])
-    deferred.extend({"page_id": pid, "reason": "english_revision_conflict_during_write"}
-                    for pid in sorted(failed))
+    reason = "english_revision_conflict_during_write" if language == "en" else "french_revision_conflict_during_write"
+    deferred.extend({"page_id": pid, "reason": reason} for pid in sorted(failed))
     if debate_id in remaining and set(remaining) - already:
         batch = restrict_progressive_publication_batch(project_root, batch, remaining)
     else:
@@ -1591,8 +1647,8 @@ def _recover_progressive_english_conflicts(project_root, debate_id, work_id, sta
         raise FinalPublicationError("Tentative progressive déjà archivée")
     os.rename(state_dir, target)
     logging.getLogger(__name__).warning(
-        "Arguments anglais différés pendant l'écriture : %s ; tentative conservée dans %s",
-        ", ".join(sorted(failed)), target)
+        "Arguments différés pendant l'écriture %s : %s ; tentative conservée dans %s",
+        language, ", ".join(sorted(failed)), target)
     transactions = list(_completed_progressive_transactions(
         project_root, debate_id, work_id, best_effort=True))
     narrowed = _prepare_progressive_batch_locked(
@@ -1724,9 +1780,9 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
             try:
                 counts = publisher.publish(plan=plans["en_plan"], confirmation=plans["en_plan"]["plan_sha256"])
             except PartialPublicationError as error:
-                return _recover_progressive_english_conflicts(
+                return _recover_progressive_conflicts(
                     project_root, debate_id, work_id, state_dir,
-                    prepared, baseline, plans, authorization, error)
+                    prepared, baseline, plans, authorization, error, language="en")
             value = {"status": "published", "completed_at": now_iso(), "counts": counts,
                      "plan_sha256": plans["en_plan"]["plan_sha256"]}
             value["receipt_sha256"] = _canonical(value, "receipt_sha256")
@@ -1744,8 +1800,13 @@ def publish_progressive_publication(project_root: Path, debate_id: str, work_id:
                 underlying = executor.resume_latest_receipt(plan, plan["plan_sha256"],
                                                            expected_execution_mode=mode)
             if underlying is None:
-                underlying = (executor.execute(plan, plan["plan_sha256"]) if mutations
-                              else executor.attest_no_changes(plan, plan["plan_sha256"]))
+                try:
+                    underlying = (executor.execute(plan, plan["plan_sha256"]) if mutations
+                                  else executor.attest_no_changes(plan, plan["plan_sha256"]))
+                except PartialUpdateError as error:
+                    return _recover_progressive_conflicts(
+                        project_root, debate_id, work_id, state_dir,
+                        prepared, baseline, plans, authorization, error, language="fr")
             value = {"status": "published" if mutations else "verified_no_changes",
                      "completed_at": now_iso(), "plan_sha256": plan["plan_sha256"],
                      "underlying_receipt_sha256": underlying["receipt_sha256"],
