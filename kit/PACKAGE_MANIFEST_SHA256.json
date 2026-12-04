@@ -1848,8 +1848,8 @@
     },
     {
       "path": "scripts/wikidebia_final_publication.py",
-      "size_bytes": 179874,
-      "sha256": "4fae1b484e6474fa6beb1ab54ad036e85fe6941e17079450e14fdd69c2c6d5ba"
+      "size_bytes": 180823,
+      "sha256": "4f86daa014e5e40650781bd50309e5fc5edb54e63cb8516397cda4c602b697fc"
     },
     {
       "path": "scripts/wikidebia_fr_alias_pageids.py",
@@ -2258,8 +2258,8 @@
     },
     {
       "path": "tests/test_final_publication_explicit_preparation.py",
-      "size_bytes": 28790,
-      "sha256": "74a3550cb4d5b7c90a28c71184a385c96ff550301975ba6bc5694906487a10c8"
+      "size_bytes": 30292,
+      "sha256": "d77ae03bada24a4b1590565b5a4d84aa6358653cfe306e1abccfc9f4b1fcb767"
     },
     {
       "path": "tests/test_final_publication_late_reuse.py",

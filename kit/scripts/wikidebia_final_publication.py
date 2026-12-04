@@ -2754,6 +2754,15 @@ def _verify_prepared_publication(
     return baseline, plans, old, fresh
 
 
+def _final_write_receipt(path: Path, plan_sha256: str, statuses: set[str]) -> dict[str, Any]:
+    receipt = load_json(path, "reçu d’écriture finale")
+    if (receipt.get("receipt_sha256") != _canonical(receipt, "receipt_sha256")
+            or receipt.get("status") not in statuses or receipt.get("plan_sha256") != plan_sha256):
+        raise FinalPublicationError("Reçu d’écriture finale invalide ou lié à un autre plan",
+                                    remote_execution_started=True)
+    return receipt
+
+
 def completed_write_receipts(
     state_dir: Path, english_plan_sha256: str, french_plan_sha256: str,
 ) -> tuple[dict[str, Any], dict[str, Any]] | None:
@@ -2761,17 +2770,10 @@ def completed_write_receipts(
     french_path = state_dir / "french-publication-receipt.json"
     if not english_path.is_file() or not french_path.is_file():
         return None
-    english = load_json(english_path, "reçu anglais final")
-    french = load_json(french_path, "reçu français final")
-    for receipt, plan_sha256, statuses in (
-        (english, english_plan_sha256, {"published"}),
-        (french, french_plan_sha256, {"published", "verified_no_changes"}),
-    ):
-        if (receipt.get("receipt_sha256") != _canonical(receipt, "receipt_sha256")
-                or receipt.get("status") not in statuses or receipt.get("plan_sha256") != plan_sha256):
-            raise FinalPublicationError("Reçu d’écriture finale invalide ou lié à un autre plan",
-                                        remote_execution_started=True)
-    return english, french
+    return (
+        _final_write_receipt(english_path, english_plan_sha256, {"published"}),
+        _final_write_receipt(french_path, french_plan_sha256, {"published", "verified_no_changes"}),
+    )
 
 
 def _saved_resume_confirmation(state_dir: Path, release_copy: Path) -> str:
@@ -2872,6 +2874,8 @@ def publish_final_release(
     remote_started = authorization_path.is_file()
     resuming = remote_started
     verified_receipts = None
+    en_receipt = None
+    en_receipt_path = state_dir / "english-publication-receipt.json"
     portable_check = None
     progressive_noop = False
     try:
@@ -2895,14 +2899,10 @@ def publish_final_release(
                     if preflight.get(field) != plans[key + "_plan"].get("plan_sha256"):
                         raise FinalPublicationError("Plan de reprise différent du plan autorisé",
                                                     remote_execution_started=True)
-            # Both completed, plan-bound writes make the remainder read-only,
-            # regardless of whether the operator supplied a confirmation or
-            # explicitly requested verification. Validate the pair once before
-            # deciding whether any documentary authorization must be replayed.
-            if verify_only or (
-                (state_dir / "english-publication-receipt.json").is_file()
-                and (state_dir / "french-publication-receipt.json").is_file()
-            ):
+            # Once the English write is complete, the remaining French
+            # interlanguage edits cannot introduce English quotations. Reuse
+            # the plan-bound write receipt rather than reopening that audit.
+            if verify_only or en_receipt_path.is_file():
                 if (preflight.get("preflight_sha256") != _canonical(preflight, "preflight_sha256")
                         or preflight.get("english_plan_sha256") != plans["en_plan"]["plan_sha256"]
                         or preflight.get("french_plan_sha256") != plans["fr_plan"]["plan_sha256"]):
@@ -2910,14 +2910,29 @@ def publish_final_release(
                 verified_receipts = completed_write_receipts(
                     state_dir, plans["en_plan"]["plan_sha256"], plans["fr_plan"]["plan_sha256"],
                 )
-                if verified_receipts is None:
+                if verified_receipts is not None:
+                    en_receipt = verified_receipts[0]
+                    verify_only = True
+                elif verify_only:
                     raise FinalPublicationError("La reprise en lecture seule exige les deux reçus d’écriture finale",
                                                 remote_execution_started=True)
-                verify_only = True
+                else:
+                    en_receipt = _final_write_receipt(
+                        en_receipt_path, plans["en_plan"]["plan_sha256"], {"published"},
+                    )
                 if not automatic_resume:
                     expected_tree = (baseline.get("release") or {}).get("release_copy_tree_sha256")
                     if not expected_tree or full_tree_sha256(release_copy) != expected_tree:
                         raise FinalPublicationError("Release modifiée depuis l’autorisation",
+                                                    remote_execution_started=True)
+                    if verified_receipts is None and (
+                            preflight.get("status") != "ready"
+                            or authorization.get("schema") != AUTHORIZATION_SCHEMA
+                            or authorization.get("status") != "authorized"
+                            or authorization.get("remote_write_authorized") is not True
+                            or baseline.get("debate_id") != debate_id or baseline.get("work_id") != work_id
+                            or preflight.get("safety_plan_sha256") != plans["safety_plan"]["plan_sha256"]):
+                        raise FinalPublicationError("Autorisation de reprise française invalide",
                                                     remote_execution_started=True)
             inherited = authorization.get("inherited_progressive_authorization")
             if inherited:
@@ -2926,7 +2941,7 @@ def publish_final_release(
                     raise FinalPublicationError("La clôture sans écriture ne couvre plus exactement les pages publiées",
                                                 remote_execution_started=True)
                 progressive_noop = True
-            elif verified_receipts is None:
+            elif en_receipt is None:
                 _verify_quote_authorization(project_root,debate_id,work_id,release_copy,baseline,authorization)
         else:
             if verify_only:
@@ -2954,8 +2969,7 @@ def publish_final_release(
                                                quote_check=quote_check)
             remote_started = True
 
-        en_receipt_path = state_dir / "english-publication-receipt.json"
-        if verified_receipts is None and not en_receipt_path.is_file():
+        if en_receipt is None and not en_receipt_path.is_file():
             _assert_no_historical_dated_plan(plans["en_plan"])
             plans, preflight, authorization = _migrate_english_publication_order(
                 project_root, debate_id, release_copy, state_dir, baseline, plans, preflight, authorization
@@ -2971,10 +2985,12 @@ def publish_final_release(
                     project_root, release_copy, remote_execution_started=True, synchronize=True,
                     plan=plans["en_plan"])
                 _fresh_quote_resume(project_root,debate_id,work_id,release_copy,authorization,plans)
-        if verified_receipts is not None:
-            en_receipt = verified_receipts[0]
+        if en_receipt is not None:
+            pass  # The existing receipt was checked once on entry to the resume path.
         elif en_receipt_path.is_file():
-            en_receipt = load_json(en_receipt_path, "reçu anglais final")
+            en_receipt = _final_write_receipt(
+                en_receipt_path, plans["en_plan"]["plan_sha256"], {"published"},
+            )
         else:
             en_adapter = build_adapter(dict(plans["en_config"]), project_root)
             publisher = GenericPublisher(dict(plans["en_config"]), en_adapter, Path(plans["en_config_path"]))
