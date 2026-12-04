@@ -261,17 +261,20 @@ def _unique_link_parameter(masked: str, name: str):
 def _link_target_edit(text, masked, start, stop, replacements):
     a, b = _unique_link_parameter(masked[start:stop], "page")
     a, b = start + a, start + b
-    value = text[a:b]
+    value = masked[a:b]
     old = value.strip()
     if old not in replacements:
         return None
+    first, last = a + len(value) - len(value.lstrip()), a + len(value.rstrip())
+    if text[first:last] != old:
+        raise UpdateError("Balisage interne ambigu dans la cible de lien")
     new = replacements[old]
     if (not isinstance(new, str) or not new.strip() or new != new.strip()
             or any(char in new for char in "{}[]|<>\r\n#")):
         raise UpdateError("Cible de lien non admissible")
     if old == new:
         return None
-    return a + len(value) - len(value.lstrip()), a + len(value.rstrip()), new
+    return first, last, new
 
 
 def retarget_argument_links(text: str, language: str, page_type: str,
