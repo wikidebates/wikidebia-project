@@ -430,12 +430,26 @@ def _discover_late_existing_english_reuse(
     if not candidates:
         return None
 
+    # A single target claimed by different logical pages is ambiguous.
+    # Do not adopt it twice; unrelated candidates can still be resolved.
+    def title_key(candidate):
+        return " ".join(candidate["english_title"].replace("_", " ").split()).casefold()
+
+    claims: dict[str, set[str]] = {}
+    for candidate in candidates:
+        claims.setdefault(title_key(candidate), set()).add(str(candidate["row"].get("page_id") or ""))
+    candidates = [candidate for candidate in candidates if len(claims[title_key(candidate)]) == 1]
+    if not candidates:
+        return None
+
     adapter = build_adapter(dict(english_config), project_root)
     verified: list[dict[str, Any]] = []
     adapter.open_language_read_only("en")
     try:
+        observations = _read_preflight_pages(
+            adapter, list(dict.fromkeys(candidate["english_title"] for candidate in candidates)))
         for candidate in candidates:
-            exists, revision_id, text = adapter.read_page(candidate["english_title"])
+            exists, revision_id, text = observations[candidate["english_title"]]
             if not exists or revision_id is None:
                 continue
             row = candidate["row"]

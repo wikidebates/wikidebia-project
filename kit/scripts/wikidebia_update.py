@@ -303,19 +303,16 @@ def retarget_argument_links(text: str, language: str, page_type: str,
             continue
         a, b = (start + value for value in fields[0])
         value = masked[a:b]
-        end = 0
+        # Live pages may contain human annotations or extra templates. Only
+        # direct calls of the expected relation model are ours to retarget;
+        # all surrounding bytes and other template calls remain untouched.
         for first, last in _direct_link_templates(value):
-            if value[end:first].strip():
-                raise UpdateError(f"Contenu relationnel non canonique : {parameter}")
             name = value[first+2:last-2].split("|", 1)[0]
             if normalize_key(name.strip()) != normalize_key(template):
-                raise UpdateError(f"Modèle relationnel inattendu : {parameter}")
+                continue
             edit = _link_target_edit(text, masked, a+first, a+last, replacements)
             if edit is not None:
                 edits.append(edit)
-            end = last
-        if value[end:].strip():
-            raise UpdateError(f"Contenu relationnel non canonique : {parameter}")
     for a, b, target in sorted(edits, reverse=True):
         text = text[:a] + target + text[b:]
     return text

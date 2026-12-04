@@ -1848,8 +1848,8 @@
     },
     {
       "path": "scripts/wikidebia_final_publication.py",
-      "size_bytes": 189781,
-      "sha256": "6654d3cadc42e8785754f5e031e407c83b1d8e66b60577a020c0afce786133d5"
+      "size_bytes": 190500,
+      "sha256": "1c821e03a77ac3172cd851c9c94242fa632ee92200cb7ecc6a58ec48d628f8bf"
     },
     {
       "path": "scripts/wikidebia_fr_alias_pageids.py",
@@ -2133,8 +2133,8 @@
     },
     {
       "path": "scripts/wikidebia_update.py",
-      "size_bytes": 268848,
-      "sha256": "ca010758c674bc163a43e2c273e14e601b2b8ee71a95cf5500131bd5a8a8f67a"
+      "size_bytes": 268738,
+      "sha256": "74dec173e8996ccf24455ea51c587a6ef9eea7c58e24e733114caf75e410b7bb"
     },
     {
       "path": "scripts/wikidebia_validation_cache.py",
@@ -2263,8 +2263,8 @@
     },
     {
       "path": "tests/test_final_publication_late_reuse.py",
-      "size_bytes": 11794,
-      "sha256": "c7b4a652d43ea54df30a5c0759c2efbfc2145981587397c546f241b7349505d0"
+      "size_bytes": 12504,
+      "sha256": "b31478f3ec444b9ea717bbfa9fb60f9fd74e7bed63c0ab271ac93ea9303bdc38"
     },
     {
       "path": "tests/test_final_publication_migration_recovery.py",
@@ -2803,8 +2803,8 @@
     },
     {
       "path": "tests/test_wikidebia_remote_update.py",
-      "size_bytes": 111372,
-      "sha256": "e9f7045b04bdd2a7336f012e5fdadc58e0fbb7ae466f14bf15d27e3489118fef"
+      "size_bytes": 111469,
+      "sha256": "9c5e7179990ba17bdff6b1e254677361b6c3af394f93423bfa8f686a064dffd6"
     },
     {
       "path": "tests/test_wikidebia_render.py",

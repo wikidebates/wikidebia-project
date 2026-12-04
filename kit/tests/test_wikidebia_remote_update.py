@@ -73,9 +73,11 @@ def test_relation_retarget_preserves_current_wikitext():
     remote = (
         "{{Argument\n|summary=Human edit {{Objection|page=Old title}}\n"
         "|quotes={{Quote|quote=Old title|page=Old title}}\n"
-        "|justifications={{Justification |page= Old title  <!-- keep -->\n"
+        "|justifications=Human annotation {{Other model|page=Old title}}\n"
+        "{{Justification |page= Old title  <!-- keep -->\n"
         "|displayed-title=Old title}}<!-- {{Justification|page=Old title}} -->"
         "{{Justification|page=Other title|displayed-title=Other}}\n"
+        "Another human annotation\n"
         "|objections={{Objection|page=Second title|displayed-title=Unchanged}}\n"
         "|historical=keep\n}}\n[[Category:Old title]]\n"
     )
