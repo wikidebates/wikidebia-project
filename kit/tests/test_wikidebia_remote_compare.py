@@ -1125,6 +1125,7 @@ def test_reference_delta_corrects_only_reviewed_links_and_preserves_independent_
     assert output.read_text() == en.replace(old, new)
     assert not validate_package(projection, scopes=["editorial-delta"]).errors
     manifest = json.loads((projection / "manifest.json").read_text())
+    assert manifest["pages"][0]["edit_summary"].startswith("Corrected 1 reference URL")
     output.write_text(output.read_text().replace("Historical site", "Unreviewed site"))
     manifest["pages"][0]["sha256"] = remote.sha256_file(output)
     remote.write_json(projection / "manifest.json", manifest)
@@ -1166,3 +1167,15 @@ def test_reference_delta_defers_other_metadata_and_preserves_quotes(tmp_path):
     assert update.changed_top_level_parameters(en, (projection / "output/en/A0001.wiki").read_text(),
                                                "en", "argument") == ["keywords", "sections"]
     assert any("références-sitographiques" in item.get("fields", []) for item in result["deferred"])
+
+
+def test_reference_delta_debate_reference_layout_matches_active_models(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.wikicode import PARAM_TEMPLATE_ALLOWED, _editorial_reference_layout
+
+    for page_type in ("argument", "debate"):
+        layout = list(remote._reference_layout(page_type))
+        assert {en: fr for fr, en, _, _ in layout} == _editorial_reference_layout(page_type)
+        for fr, en, fr_model, en_model in layout:
+            assert fr_model in PARAM_TEMPLATE_ALLOWED[fr]
+            assert en_model in PARAM_TEMPLATE_ALLOWED[en]
