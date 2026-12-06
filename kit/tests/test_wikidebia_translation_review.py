@@ -1942,6 +1942,7 @@ def test_reconstructed_insertion_review_uses_locked_argument_fields_without_retr
 
 def test_reconstructed_insertion_validation_keeps_independent_ready_arguments(tmp_path):
     import copy
+    from wikidebia_render import preview_reconstructed_insertion_pages
 
     project, workspace, work_id = make_french_locked(tmp_path)
     mark_existing_english_argument(workspace)
@@ -1956,7 +1957,25 @@ def test_reconstructed_insertion_validation_keeps_independent_ready_arguments(tm
             for pid in ids
         ],
     }
+    graph = common.load_json(source / "data/registre_debat.json", "graph")["graph"]
+    contexts = {row["page_id"]: row for row in scope["arguments"]}
+    scope["known_child_titles"] = {"A0004": {"title": "Existing English argument"}}
+    for edge in graph["edges"]:
+        pid, child = edge["parent_node_id"], edge["child_node_id"]
+        if edge.get("status") != "active" or pid not in contexts or edge["relation"] not in {"justification", "objection"}:
+            continue
+        contexts[pid].setdefault("outgoing", []).append({
+            "child_id": child, "en_field": {"justification": "justifications", "objection": "objections"}[edge["relation"]],
+            "mode": "child_translation" if child in contexts else "existing_child",
+            "fr_label": "Contexte français distinct " + str(edge["id"]),
+        })
+    contexts["A0001"]["incoming"] = [{"mode": "existing_parent", "parent_id": "debat_test",
+        "en_field": "pro-arguments", "fr_label": "Contexte du débat existant"}]
     draft = translation.prepare_reconstructed_insertion_review(project, "debat_test", work_id, scope)
+    for row in draft["relation_labels"]:
+        if row["id"].startswith("edge:"):
+            row.update(translated_text="Reviewed contextual label " + row["id"].replace(":", " "),
+                       equivalent_to_french=True, review_note="Compared the exact French relation with its English label.")
     saved_meta = (workspace / "workspace.json").read_bytes()
     prepare_fixture_translation(project, "debat_test", work_id)
     complete_translation_review(workspace, stage_quote_index=False)
@@ -1974,6 +1993,22 @@ def test_reconstructed_insertion_validation_keeps_independent_ready_arguments(tm
     assert checked["blocked"] == []
     assert checked["final_values"]["debate"] is None
     assert checked["publication_authorized"] is False
+    assert common.full_tree_sha256(workspace) == before
+    assert any(row["page_id"] == "debate" for row in checked["relation_label_findings"])
+    assert checked["reviewed_relation_labels"]
+    titles = {"translated_titles": {row["id"]: row["canonical_title"] for row in checked["final_values"]["arguments"]}}
+    preview = preview_reconstructed_insertion_pages(project, "debat_test", work_id, scope, draft, checked, titles)
+    assert {row["page_id"] for row in preview["renderable_pages"]} == set(ids)
+    assert preview["publication_authorized"] is False
+    assert preview["deferred_pages"] == []
+    rendered = {row["page_id"]: row["rendered_text"] for row in preview["renderable_pages"]}
+    for label in checked["reviewed_relation_labels"]:
+        assert label["translated_text"] in rendered[label["source_page_id"]]
+    missing = copy.deepcopy(checked)
+    omitted = missing["reviewed_relation_labels"].pop()
+    preview = preview_reconstructed_insertion_pages(project, "debat_test", work_id, scope, draft, missing, titles)
+    assert {row["page_id"] for row in preview["renderable_pages"]} == set(ids) - {omitted["source_page_id"]}
+    assert [row["page_id"] for row in preview["deferred_pages"]] == [omitted["source_page_id"]]
     assert common.full_tree_sha256(workspace) == before
 
     damaged = copy.deepcopy(draft)
