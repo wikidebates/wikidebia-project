@@ -2974,3 +2974,101 @@ def test_editorial_delta_runtime_config_relocates_without_rewriting_plan_inputs(
     config["corpus_root"] = str(tmp_path / "unrelated")
     with pytest.raises(wf.WorkflowError, match="non portable"):
         wf._editorial_delta_runtime_config(config, restored, restored_dir)
+
+
+@pytest.mark.parametrize("reused", [False, True])
+def test_reconstructed_untranslated_debate_reuses_initial_translation_workflow(tmp_path, monkeypatch, reused):
+    import wikidebia_remote_compare
+
+    state = make_state(tmp_path, tmp_path, review_type="en_translation_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="both",
+                 french_graph_publication={"status": "published"},
+                 french_content_publication={"status": "published", "checkpoint_path": "checkpoint"})
+    wf._save_workflow(tmp_path, state)
+    workspace = wf._workspace_path(tmp_path, "debat_test", state["work_id"])
+    meta = {"schema": "wikidebia-editorial-workspace-1.0", "debate_id": "debat_test",
+            "work_id": state["work_id"], "status": "fr_content_applied"}
+    meta["workspace_sha256"] = wf.workspace_receipt_hash(meta)
+    common.write_json(workspace / "workspace.json", meta)
+    source = workspace / "content-reviewed-copy"
+    nodes = [{"id": "A0001", "status": "active", "en": {}, "pages": {}}]
+    imports = []
+    if reused:
+        nodes.append({"id": "A0002", "status": "active",
+                      "en": {"canonical_title": "Existing argument", "title_status": "locked"},
+                      "pages": {"en": {"wiki": {"check_status": "equivalent_existing",
+                                               "decision": "reuse_existing", "remote_revision_id": 42}}}})
+        imports.append({"kind": "argument", "page_id": "A0002",
+                        "canonical_title": "Existing argument", "revision_id": 42})
+    common.write_json(source / "data/registre_debat.json", {"graph": {"nodes": nodes}})
+    common.write_json(source / "data/import_provenance.json", {"existing_english_pages": imports})
+    report = {"debate_id": "debat_test", "unchanged_pages": int(reused),
+              "pages": [{"page_id": "debat_test", "page_type": "debate",
+                         "status": "translation_required", "en_title": None},
+                        {"page_id": "A0001", "page_type": "argument",
+                         "status": "translation_required", "en_title": None}]}
+    calls = []
+
+    def prepare_delta(checkpoint):
+        calls.append("delta")
+        assert checkpoint == tmp_path / "checkpoint"
+        return report
+
+    def prepare_translation(project, current):
+        calls.append("translation")
+        assert current["work_id"] == state["work_id"]
+        assert current["french_content_publication"] == state["french_content_publication"]
+
+    monkeypatch.setattr(wikidebia_remote_compare, "prepare_reconstructed_english_delta", prepare_delta)
+    monkeypatch.setattr(wf, "_prepare_translation_package", prepare_translation)
+    monkeypatch.setattr(wf, "publish_checkpoint", lambda *a, **k: pytest.fail("No new French checkpoint"))
+    result = wf._mechanical_advance(tmp_path, state)
+    assert result["phase"] == "en_translation_review"
+    assert result["editorial_translation_handoff"] == "initial_translation"
+    assert result["editorial_scope"] == "both"
+    assert calls == ["delta", "translation"]
+    assert (tmp_path / result["editorial_delta_path"]).is_file()
+    assert wf._load_workflow(tmp_path, "debat_test") == result
+    assert wf._mechanical_advance(tmp_path, result) == result
+    assert calls == ["delta", "translation", "translation"]
+
+
+@pytest.mark.parametrize("case", ["existing_debate", "unresolved_correction", "ambiguous", "unverified_reuse"])
+def test_reconstruction_does_not_route_existing_or_unresolved_pages_to_initial_translation(tmp_path, monkeypatch, case):
+    import wikidebia_remote_compare
+
+    state = make_state(tmp_path, tmp_path, review_type="en_translation_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="both",
+                 french_graph_publication={"status": "published"},
+                 french_content_publication={"status": "published", "checkpoint_path": "checkpoint"})
+    wf._save_workflow(tmp_path, state)
+    workspace = wf._workspace_path(tmp_path, "debat_test", state["work_id"])
+    common.write_json(workspace / "workspace.json", {"status": "fr_content_applied"})
+    source = workspace / "content-reviewed-copy"
+    nodes = [{"id": "A0001", "status": "active", "en": {}, "pages": {}}]
+    imports = []
+    rows = [{"page_id": "debat_test", "page_type": "debate", "status": "translation_required", "en_title": None},
+            {"page_id": "A0001", "page_type": "argument", "status": "translation_required", "en_title": None}]
+    unchanged = 0
+    if case == "existing_debate":
+        rows.pop(0)
+        unchanged = 1
+        imports.append({"kind": "debate", "canonical_title": "Existing debate"})
+    elif case == "unresolved_correction":
+        rows[1].update(status="existing_page_review", en_title="Existing argument")
+    elif case == "ambiguous":
+        rows[1].update(status="correspondence_review", en_title="Uncertain argument")
+    elif case == "unverified_reuse":
+        nodes.append({"id": "A0002", "status": "active", "en": {}, "pages": {}})
+        imports.append({"kind": "argument", "page_id": "A0002", "canonical_title": "Existing argument", "revision_id": 42})
+        unchanged = 1
+    common.write_json(source / "data/registre_debat.json", {"graph": {"nodes": nodes}})
+    common.write_json(source / "data/import_provenance.json", {"existing_english_pages": imports})
+    monkeypatch.setattr(wikidebia_remote_compare, "prepare_reconstructed_english_delta",
+                        lambda *a: {"debate_id": "debat_test", "unchanged_pages": unchanged, "pages": rows})
+    monkeypatch.setattr(wf, "_prepare_translation_package", lambda *a: pytest.fail("Initial translation would overwrite or omit existing content"))
+    monkeypatch.setattr(wf, "publish_checkpoint", lambda *a, **k: pytest.fail("No new French checkpoint"))
+    result = wf._mechanical_advance(tmp_path, state)
+    assert result["phase"] == "en_editorial_review"
+    assert not result.get("editorial_translation_handoff")
+    assert result["work_id"] == state["work_id"]
