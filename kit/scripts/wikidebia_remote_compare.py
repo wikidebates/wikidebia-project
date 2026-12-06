@@ -1717,6 +1717,8 @@ def preview_reconstructed_insertion_parents(checkpoint: Path, placements: Mappin
                 "revision_id": parent["revision_id"], "base_sha256": parent["sha256"],
                 "inserted_page_ids": sorted({pid for pid, _ in available.values()}),
                 "changed_parameters": changed, "rendered_text": proposed,
+                "relation_edits": {"fields": fields, "review": {"decision": "approved",
+                    "labels": decision_labels, "note": "Reviewed placement of the translated argument"}},
                 "render_sha256": hashlib.sha256(proposed.encode("utf-8")).hexdigest(),
             })
         except (RemoteComparisonError, UpdateError, PublicationError, OSError, KeyError, TypeError, ValueError) as exc:
@@ -1724,6 +1726,126 @@ def preview_reconstructed_insertion_parents(checkpoint: Path, placements: Mappin
                             for (field, _), (pid, _) in available.items())
     return {"status": "local_preview", "parents": parents, "deferred": deferred,
             "publication_authorized": False, "remote_write_performed": False}
+
+
+
+def overlay_published_translation_insertions(text: str, page_type: str, edits: Mapping[str, Any]) -> str:
+    """Append only missing reviewed links; never relabel a live occurrence.
+
+    Unlike a replacement of a relation field, an additive insertion does not
+    depend on the other links being identical to the imported snapshot.
+    """
+    from wikidebia_update import top_level_parameter_map
+    model = "Debate" if page_type == "debate" else "Argument"
+    name, positional, _ = top_level_parameter_map(text, "en", page_type)
+    if positional or name.casefold() != model.casefold() or not re.match(
+            r"\s*\{\{\s*" + model + r"\s*(?:\||\}\})", text, re.I):
+        raise RemoteComparisonError("Modèle principal du parent ambigu")
+    for field in edits["fields"]:
+        name = field["en_field"]
+        _, rows = _relation_rows(text, "en", page_type, name, field["model"], "displayed-title")
+        operations = []
+        for op in field["operations"]:
+            title = op["en_title"]
+            matches = [row for row in rows.values()
+                       if _editorial_title_key(row["title"]) == _editorial_title_key(title)]
+            if matches:
+                if len(matches) != 1 or _relation_title_key(matches[0]["title"]) != _relation_title_key(title):
+                    raise RemoteComparisonError("Cible anglaise existante ambiguë")
+                continue
+            if op["kind"] != "add":
+                raise RemoteComparisonError("Insertion non additive")
+            operations.append(op)
+        if operations:
+            text = _apply_reviewed_relation_edits(text, page_type,
+                {"fields": [{**field, "operations": operations}]},
+                {"labels": {name: {op["en_title"]: edits["review"]["labels"][name][op["en_title"]]
+                                   for op in operations}}})
+    return text
+
+
+def render_reconstructed_insertion_delta(checkpoint: Path, translated_titles: Mapping[str, str],
+                                         reviewed_labels, completed_pairs: Mapping[str, Any],
+                                         output: Path) -> dict[str, Any]:
+    """Materialize ordinary EN parent edits using completed bilingual pairs.
+
+    The caller supplies history read from the existing progressive journal,
+    not publication assertions entered in a translation draft. No new receipt
+    or authorization is created. Parents and original French placements are
+    obtained again from the authoritative checkpoint.
+    """
+    from wikidebia_publish import editorial_delta_edit_summary
+
+    if output.exists() or output.is_symlink():
+        raise RemoteComparisonError("La projection d'insertion existe déjà")
+    report = prepare_reconstructed_english_delta(checkpoint)
+    scope = report.get("missing_translation_scope")
+    if not scope:
+        raise RemoteComparisonError("Aucune insertion de traduction préparée")
+    placements = prepare_reconstructed_insertion_relations(checkpoint, translated_titles)
+    published, deferred = {}, list(placements["deferred"])
+    for item in scope["arguments"]:
+        pid = item["page_id"]
+        if pid not in placements["translated_titles"]:
+            deferred.append({"page_id": pid, "reason": "Titre anglais non revu ou ambigu"})
+            continue
+        pair = completed_pairs.get(pid) or {}
+        en, fr = pair.get("en") or {}, pair.get("fr") or {}
+        title = placements["translated_titles"][pid]
+        if (en.get("page_id") != pid or fr.get("page_id") != pid
+                or en.get("language") != "en" or fr.get("language") != "fr"
+                or en.get("page_type") != "argument" or fr.get("page_type") != "argument"
+                or en.get("canonical_title") != title or fr.get("canonical_title") != item["fr_title"]
+                or not re.fullmatch(r"[a-f0-9]{64}", str(en.get("sha256") or ""))):
+            deferred.append({"page_id": pid, "reason": "Couple FR/EN non publié au titre revu"})
+            continue
+        published[pid] = {"page_id": pid, "fr_title": item["fr_title"], "en_title": title,
+                          "sha256": en["sha256"]}
+
+    preview = preview_reconstructed_insertion_parents(checkpoint, placements, reviewed_labels, published)
+    deferred.extend(preview["deferred"])
+    manifest = load_corpus_json(checkpoint / "manifest.json", "manifest français")
+    fr_pages = {row["page_id"]: row for row in manifest["pages"] if row.get("language") == "fr"}
+    output.mkdir(parents=True)
+    pages = []
+    for row in preview["parents"]:
+        pid = row["page_id"]
+        try:
+            if not re.fullmatch(r"[a-zA-Z0-9_-]+", pid):
+                raise RemoteComparisonError("Identifiant de parent invalide")
+            parent = placements["parents"][pid]
+            original = _delta_text(checkpoint, parent["import_path"], parent["sha256"])
+            fr = fr_pages[pid]
+            source = _delta_text(checkpoint, fr["file_path"], fr["sha256"])
+            edits = row["relation_edits"]
+            edits["insertion_targets"] = {published[child]["en_title"]: published[child]
+                                          for child in row["inserted_page_ids"]}
+            entry = {"page_id": pid, "page_type": row["page_type"], "language": "en",
+                     "canonical_title": row["title"], "page_origin": "preexisting",
+                     "baseline_revision_id": row["revision_id"], "changed_fields": row["changed_parameters"],
+                     "review_note": edits["review"]["note"], "fr_title": fr["canonical_title"],
+                     "relation_edits": edits}
+            entry["edit_summary"] = editorial_delta_edit_summary(original, row["rendered_text"], entry)
+            for field, sha_field, rel, content in (
+                ("baseline_path", "baseline_sha256", f"imports/en/{pid}.wiki", original),
+                ("fr_source_path", "fr_source_sha256", f"imports/fr/{pid}.wiki", source),
+                ("file_path", "sha256", f"output/en/{pid}.wiki", row["rendered_text"]),
+            ):
+                target = output / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(content.encode("utf-8"))
+                entry[field], entry[sha_field] = rel, sha256_file(target)
+            # The French placement already exists; no synthetic earlier
+            # French revision or change of source is needed for an insertion.
+            entry["fr_baseline_path"] = entry["fr_source_path"]
+            entry["fr_baseline_sha256"] = entry["fr_source_sha256"]
+            pages.append(entry)
+        except (RemoteComparisonError, UpdateError, OSError, ValueError, KeyError, TypeError) as exc:
+            deferred.append({"page_id": pid, "reason": str(exc)})
+    write_json(output / "manifest.json", {"debate_id": report["debate_id"],
+        "global_status": "editorial_delta", "translation_status": {"en": "published"},
+        "publication_scope": {"kind": EDITORIAL_DELTA_KIND}, "pages": pages})
+    return {"pages": len(pages), "deferred": deferred, "published_page_ids": sorted(published)}
 
 
 def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool = False) -> dict[str, Any]:
