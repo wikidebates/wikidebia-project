@@ -524,6 +524,113 @@ def _apply_reference_metadata_edits(text, page_type, field, context, decision):
     return replace_parameter(text, field, "".join(fragments))
 
 
+def _reference_membership_context(old_fr, new_fr, en_rows):
+    """Pure additions or removals, identified by unique public URLs."""
+    from collections import Counter
+    from wikidebia_citation_documentary import _public_http_url
+
+    def indexed(rows):
+        result = {}
+        for _, params in rows:
+            link = params.get("lien")
+            if not _literal_reference_link(link) or not _public_http_url(link) or link in result:
+                raise RemoteComparisonError("Identité documentaire française non unique")
+            result[link] = params
+        return result
+
+    old, new = indexed(old_fr), indexed(new_fr)
+    added, removed = set(new) - set(old), set(old) - set(new)
+    if (not added and not removed or added and removed
+            or [link for link in old if link in new] != [link for link in new if link in old]
+            or any(old[link] != new[link] for link in old.keys() & new.keys())):
+        raise RemoteComparisonError("Changement documentaire mixte ou réorganisation à examiner séparément")
+    counts = Counter(params.get("link") for _, params in en_rows)
+    if any(counts[link] > 1 for link in added | removed):
+        raise RemoteComparisonError("Correspondance anglaise documentaire ambiguë")
+    return {
+        "added": [{"link": link, "fr_parameters": new[link], "already_present": bool(counts[link])}
+                  for link in new if link in added],
+        "removed": [{"link": link, "fr_parameters": old[link], "already_absent": not counts[link]}
+                    for link in old if link in removed],
+    }
+
+
+def _new_reference_wikicode(model, params):
+    from wikidebia_citation_documentary import _public_http_url
+
+    if "bibliographical reference" in model.casefold():
+        order = ["authors", "article", "work", "volume", "issue", "location", "page", "publisher", "place", "date", "link"]
+        required = {"authors", "link"}
+    elif "web reference" in model.casefold():
+        order = ["link", "page", "authors", "site", "date"]
+        required = {"link", "site"}
+    elif "video reference" in model.casefold():
+        order = ["title", "authors", "link"]
+        required = {"title", "link"}
+    else:
+        raise RemoteComparisonError("Modèle de référence hors portée")
+    if (not isinstance(params, dict) or set(params) - set(order) or required - set(params)
+            or not all(_plain_reference_metadata(value) for value in params.values())
+            or not _literal_reference_link(params["link"]) or not _public_http_url(params["link"])
+            or ("work" in order and not (params.get("work") or params.get("article")))):
+        raise RemoteComparisonError("Nouvelle référence incomplète ou non canonique")
+    for parameter, value in params.items():
+        _check_reviewed_reference_metadata(parameter, value, params, model)
+    if re.match(r"^(?:pages?|pp?\.)\s*[0-9]", params.get("location", ""), re.I):
+        raise RemoteComparisonError("Pagination bibliographique à placer dans page")
+    return "{{" + model + "".join("|" + key + "=" + params[key] for key in order if key in params) + "}}"
+
+
+def _apply_reference_membership_edits(text, page_type, field, context, decision):
+    from wikidebia_publish import replace_parameter, remove_parameter
+    from collections import Counter
+
+    if field == "quotes" or decision.get("replacements") or decision.get("metadata_replacements"):
+        raise RemoteComparisonError("Changement de liste documentaire hors portée")
+    additions, removals = decision.get("additions", []), decision.get("removals", [])
+    if not isinstance(additions, list) or not isinstance(removals, list) or (additions and removals):
+        raise RemoteComparisonError("Ajouts et retraits documentaires à examiner séparément")
+    membership = context.get("membership")
+    if membership is None and context["expected_replacements"] is not None:
+        raise RemoteComparisonError("Changement de liste non proposé")
+    value, rows = _reference_rows(text, "en", page_type, field, context["model"])
+    counts = Counter(params.get("link") for _, params in rows)
+    inserted, removed = {}, set()
+    for params in additions:
+        raw = _new_reference_wikicode(context["model"], params)
+        link = params["link"]
+        if counts[link] or link in inserted:
+            raise RemoteComparisonError("Nouvelle référence déjà présente ou dupliquée")
+        inserted[link] = raw
+    for item in removals:
+        if (not isinstance(item, dict) or set(item) != {"link", "instruction"}
+                or not isinstance(item["instruction"], str) or not item["instruction"].strip()):
+            raise RemoteComparisonError("Retrait : demande utilisateur spécifique attendue")
+        link = item["link"]
+        if not _literal_reference_link(link) or counts[link] != 1 or link in removed:
+            raise RemoteComparisonError("Référence à retirer non unique")
+        removed.add(link)
+    if membership is not None:
+        expected_add = {item["link"] for item in membership["added"] if not item["already_present"]}
+        expected_remove = {item["link"] for item in membership["removed"] if not item["already_absent"]}
+        if set(inserted) != expected_add or removed != expected_remove:
+            raise RemoteComparisonError("Ajouts ou retraits divergents de la revue française")
+    elif not inserted and not removed:
+        raise RemoteComparisonError("Aucun changement de liste documentaire")
+    fragments, cursor = [], 0
+    for raw, params in rows:
+        start = value.index(raw, cursor)
+        fragments.append(value[cursor:start])
+        cursor = start + len(raw)
+        if params.get("link") not in removed:
+            fragments.append(raw)
+    fragments.append(value[cursor:])
+    result = "".join(fragments).rstrip() + "".join(inserted.values())
+    if not result.strip():
+        return remove_parameter(text, field)
+    return replace_parameter(text, field, result, insert_if_missing=True)
+
+
 def _reference_delta_context(fr_before, fr_after, en_before, page_type, changed, *, english_only=False):
     from wikidebia_update import top_level_parameter_map
     from wikidebia_publish import PublicationError
@@ -543,6 +650,7 @@ def _reference_delta_context(fr_before, fr_after, en_before, page_type, changed,
             _, rows = _reference_rows(en_before, "en", page_type, en_field, en_model)
             links = [params["link"] for _, params in rows if "link" in params]
             metadata = []
+            membership = None
             if english_only:
                 if not links:
                     # No existing links to correct by this route.
@@ -559,12 +667,16 @@ def _reference_delta_context(fr_before, fr_after, en_before, page_type, changed,
                 except RemoteComparisonError:
                     if en_field == "quotes":
                         raise
-                    metadata = _reference_metadata_candidates(rows, old, new)
+                    try:
+                        metadata = _reference_metadata_candidates(rows, old, new)
+                    except RemoteComparisonError:
+                        membership = _reference_membership_context(old, new, rows)
                     replacements = []
             contexts[en_field] = {
                 "fr_field": fr_field, "model": en_model, "en_links": links,
                 "expected_replacements": None if english_only else replacements,
                 **({"metadata_candidates": metadata, "metadata_required": not english_only} if metadata else {}),
+                **({"membership": membership} if membership is not None else {}),
                 **({"optional": True} if optional_quote else {}),
                 "review": {"decision": "not_requested" if optional_quote else "pending",
                            "replacements": replacements, "note": ""},
@@ -1156,7 +1268,11 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
                     if decision.get("decision") == "approved":
                         from wikidebia_update import assert_citation_change_authorized
                         metadata = decision.get("metadata_replacements")
-                        if metadata:
+                        membership = (context.get("membership") is not None
+                                      or bool(decision.get("additions") or decision.get("removals")))
+                        if membership:
+                            candidate = _apply_reference_membership_edits(after, row["page_type"], field, context, decision)
+                        elif metadata:
                             candidate = _apply_reference_metadata_edits(after, row["page_type"], field, context, decision)
                         elif context.get("metadata_required"):
                             raise RemoteComparisonError("Décisions de métadonnées manquantes")
@@ -1176,11 +1292,18 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
                         if candidate != after:
                             allowed_fields.add(field)
                             reference_edits[field] = {"replacements": decision.get("replacements", []), "note": note.strip(),
-                                                      **({"metadata_replacements": metadata} if metadata else {})}
+                                                      **({"metadata_replacements": metadata} if metadata else {}),
+                                                      **({"additions": decision.get("additions", []),
+                                                          "removals": decision.get("removals", [])} if membership else {})}
                             notes.append(note.strip())
                         after = candidate
                     elif (decision.get("decision") != "keep" or decision.get("replacements")
                           or decision.get("metadata_replacements") or context.get("metadata_required")
+                          or decision.get("additions") or decision.get("removals")
+                          or (context.get("membership") is not None and
+                              any(not item["already_present"] for item in context["membership"]["added"]))
+                          or (context.get("membership") is not None and
+                              any(not item["already_absent"] for item in context["membership"]["removed"]))
                           or context["expected_replacements"] not in (None, [])):
                         raise RemoteComparisonError("Correction documentaire non approuvée")
                     resolved_fr.add(context["fr_field"])
