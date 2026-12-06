@@ -1056,7 +1056,8 @@ def preview_reconstructed_insertion_pages(project_root: Path, debate_id: str, wo
     from wikidebia_translation_review import (
         _assert_content_copy, _partition_documentary_sources,
         _merge_translated_sources_with_existing, _remap_final_source_ids,
-        TranslationReviewError,
+        TranslationReviewError, semantic_content_sha256, translation_review_sha256,
+        semantic_known_failures, read_optional_semantic_audit,
     )
     from wikidebia_remote_compare import RemoteComparisonError, _plain_editorial_prose
 
@@ -1094,7 +1095,7 @@ def preview_reconstructed_insertion_pages(project_root: Path, debate_id: str, wo
     for edge in registry["graph"].get("edges") or []:
         if edge.get("status") == "active" and edge.get("relation") in {"justification", "objection"}:
             edges_by_parent.setdefault(str(edge["parent_node_id"]), []).append(edge)
-    pages, deferred = [], []
+    pages, deferred, semantic_arguments = [], [], []
     for pid, row in ready.items():
         try:
             if pid not in contexts or pid not in nodes or titles.get(pid) != row["canonical_title"]:
@@ -1133,6 +1134,7 @@ def preview_reconstructed_insertion_pages(project_root: Path, debate_id: str, wo
         except (RenderError, TranslationReviewError, RemoteComparisonError, KeyError, TypeError, ValueError) as exc:
             deferred.append({"page_id": pid, "reason": str(exc)})
             continue
+        semantic_arguments.append(value)
         pages.append({
             "page_id": pid, "title": titles[pid],
             "linked_page_ids": sorted({str(edge["child_node_id"]) for edge in edges}),
@@ -1140,12 +1142,31 @@ def preview_reconstructed_insertion_pages(project_root: Path, debate_id: str, wo
             "citation_count": len(row.get("citations") or []),
             "citation_ids": [c["id"] for c in row.get("citations") or []],
         })
+    # Reuse the same semantic payload and ledger as ordinary progressive
+    # publication. An absent optional audit is not a content error; actual
+    # unresolved findings defer only the pages to which they belong.
+    semantic_ids = {row["id"] for row in semantic_arguments}
+    projection = {
+        "status": "partial_semantic_ready", "debate_id": debate_id, "work_id": work_id,
+        "prepared_content_reviewed_copy_sha256": checked["prepared_content_reviewed_copy_sha256"],
+        "argument_population": sorted(nodes),
+        "arguments": [item for item in draft["arguments"] if item["id"] in semantic_ids],
+        "final_values": {"debate": None, "arguments": semantic_arguments},
+        "publication_authorized": False,
+    }
+    projection["semantic_content_sha256"] = semantic_content_sha256(projection)
+    projection["review_sha256"] = translation_review_sha256(projection)
+    ledger = read_optional_semantic_audit(workspace / "reviews/en/semantic_convergence_review.json")
+    failures = semantic_known_failures(ledger, projection, allow_partial=True)
+    deferred.extend({"page_id": pid, "reason": "unresolved_semantic_finding"} for pid in sorted(failures))
+    pages = [row for row in pages if row["page_id"] not in failures]
     # Reuse the same quotation audit as initial progressive publication, with
     # no requirement that the existing Debate be present in the candidate lot.
     audit = _progressive_quote_preflight(workspace, source, draft, list(ready.values()),
                                          [row["page_id"] for row in pages])
     return {"status": "local_preview", "renderable_pages": pages, "deferred_pages": deferred,
-            "quote_preflight": audit, "publication_authorized": False, "remote_checks_performed": False}
+            "quote_preflight": audit, "publication_authorized": False, "remote_checks_performed": False,
+            "semantic_projection": projection}
 
 
 def preview_progressive_english_pages(project_root: Path, debate_id: str, work_id: str,
