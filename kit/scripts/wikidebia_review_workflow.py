@@ -2764,8 +2764,11 @@ def _prepare_insertion_draft_in_report(project_root: Path, state: Mapping[str, A
     corrections available even if the insertion source needs attention.
     """
     scope = report.get("missing_translation_scope") or {}
-    if (state.get("editorial_scope") != "both" or not scope.get("translation_candidate_ids")
-            or "insertion_translation" in report):
+    if state.get("editorial_scope") != "both" or not scope.get("translation_candidate_ids"):
+        return False
+    existing = report.get("insertion_translation")
+    if existing is not None and (not isinstance(existing, dict) or "relation_labels" in existing
+            or not any(row.get("incoming") or row.get("outgoing") for row in scope.get("arguments") or [])):
         return False
     from wikidebia_translation_review import prepare_reconstructed_insertion_review
     try:
@@ -2776,7 +2779,12 @@ def _prepare_insertion_draft_in_report(project_root: Path, state: Mapping[str, A
         changed = report.get("insertion_translation_error") != error
         report["insertion_translation_error"] = error
         return changed
-    report["insertion_translation"] = draft
+    if existing is None:
+        report["insertion_translation"] = draft
+    else:
+        # Upgrade older drafts only by adding the previously absent labels.
+        # Their argument texts, vocabulary, source decisions and units stay intact.
+        existing["relation_labels"] = draft.get("relation_labels", [])
     report.pop("insertion_translation_error", None)
     return True
 
@@ -4828,6 +4836,9 @@ def _insertion_translation_preview(project_root: Path, state: Mapping[str, Any])
         project_root, str(state["debate_id"]), str(state["work_id"]), scope, draft)
     titles = {row["id"]: row["canonical_title"] for row in checked["final_values"]["arguments"]}
     placements = prepare_reconstructed_insertion_relations(checkpoint, titles)
+    from wikidebia_render import preview_reconstructed_insertion_pages
+    rendered = preview_reconstructed_insertion_pages(
+        project_root, str(state["debate_id"]), str(state["work_id"]), scope, draft, checked, placements)
     # This preview contains reviewable values, not publication instructions.
     # Do not persist it in the editable report or change an authorized plan.
     return {
@@ -4837,6 +4848,8 @@ def _insertion_translation_preview(project_root: Path, state: Mapping[str, Any])
         "documentary_findings": checked["documentary_findings"],
         "pending_quotation_page_ids": [row["id"] for row in checked["deferred_quote_candidates"]],
         "placement_review": placements,
+        "relation_label_findings": checked.get("relation_label_findings", []),
+        "render_preview": rendered,
         "publication_authorized": False,
     }
 
@@ -4911,6 +4924,10 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
         if insertion.get("status") == "local_review_checked":
             print(f"{len(insertion['locally_ready'])} traduction(s) d'argument passent les contrôles locaux ; "
                   f"{len(insertion['blocked'])} constat(s) restent à traiter.")
+            rendered = insertion.get("render_preview") or {}
+            if rendered.get("status") == "local_preview":
+                print(f"{len(rendered['renderable_pages'])} nouvel(aux) argument(s) rendu(s) ; "
+                      f"{len(rendered['deferred_pages'])} rendu(s) différé(s).")
             print("Les insertions relationnelles sont proposées en lecture seule ; aucune publication autorisée.")
         elif insertion.get("status") == "unavailable":
             print("Aperçu des insertions indisponible : " + insertion["detail"])
