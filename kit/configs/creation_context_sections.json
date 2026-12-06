@@ -86,6 +86,11 @@
       "rationale": "Exact active text; applicable during the listed creation stages."
     },
     {
+      "heading": "### 3.2 Périmètre d'une reconstruction éditoriale",
+      "stages": [],
+      "rationale": "Existing-page reconstruction with an explicit editorial scope; not a from-scratch creation stage."
+    },
+    {
       "heading": "## 4. Titres canoniques et titres affichés",
       "stages": [
         "graphe",

@@ -10,6 +10,9 @@ class FakeContext:
     def manifest(self):
         return {"normative_versions": {"consolidated_norm": self._norm}}
 
+    def exists(self, path):
+        return False  # This template-only fixture has no imported corpus.
+
 
 def _debate(expanded_parameter: str) -> str:
     return f"""{{{{Debate

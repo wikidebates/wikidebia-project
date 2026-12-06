@@ -1148,8 +1148,8 @@
     },
     {
       "path": "normative_reference/01_normes/CHANGELOG_NORMATIF.md",
-      "size_bytes": 64258,
-      "sha256": "0325d1c0fff63cac7f0ed9d60091d76d45ce424c33b337f27a89b2c0e6d72a2f"
+      "size_bytes": 64731,
+      "sha256": "12a62fb2183f4e4c58e2f57a058c46382ef48e4b12baac68098b3d72be19e6a0"
     },
     {
       "path": "normative_reference/01_normes/MATRICE_TRACEABILITE_DESIDERATA.md",
@@ -1163,8 +1163,8 @@
     },
     {
       "path": "normative_reference/01_normes/WIKIDEBIA_NORME_CONSOLIDEE_1.2.96.md",
-      "size_bytes": 137203,
-      "sha256": "889e81da90d66885e97a06a5b0e1c34b50cf7d9d5c921825cf595c8205ec566d"
+      "size_bytes": 138789,
+      "sha256": "83e3d41495e5ddefd287fcd5d87e2fcb2ea512e62f1f05aef5c4f3f9cd5e984f"
     },
     {
       "path": "normative_reference/01_normes/cahier_des_charges_consolide_wikidebia.md",

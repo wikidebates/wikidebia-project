@@ -1916,6 +1916,7 @@ def corpus_workspace_semantic_convergence(
 def editorial_workflow(
     root: Path, debate_title: str, *, debate_id: str | None, short_code: str | None,
     snapshot: Path | None, force_refresh: bool, edit_scope: str | None = None,
+    editorial_scope_file: Path | None = None,
 ) -> int:
     script = root / "kit" / "scripts" / "wikidebia_review_workflow.py"
     if not script.is_file():
@@ -1930,6 +1931,8 @@ def editorial_workflow(
     if snapshot:
         selected = snapshot if snapshot.is_absolute() else (root / snapshot)
         command.extend(["--snapshot", str(selected.resolve())])
+    if editorial_scope_file is not None:
+        command.extend(["--editorial-scope-file", str((root / editorial_scope_file).resolve())])
     if force_refresh:
         command.append("--force-refresh")
     if edit_scope is not None:
@@ -2901,6 +2904,7 @@ def build_parser() -> argparse.ArgumentParser:
     workflow.add_argument("--debate-id", help="Identifiant stable; par défaut dérivé du titre")
     workflow.add_argument("--short-code", help="Code court du débat; par défaut dérivé automatiquement")
     workflow.add_argument("--snapshot", type=Path, help="Snapshot graph-extract existant; sinon extraction automatique")
+    workflow.add_argument("--editorial-scope-file", type=Path, help="Liste JSON des titres français canoniques à corriger, débat inclus")
     workflow.add_argument("--edit", dest="edit_scope", nargs="?", const="both", choices=("fr", "en", "both"),
                           help="Ouvrir une nouvelle intervention éditoriale sur les pages existantes")
     workflow.add_argument("--force-refresh", action="store_true", help="Actualiser l'extraction initiale ou reprendre les citations différées après achèvement éditorial")
@@ -3547,6 +3551,7 @@ def main(argv: list[str] | None = None) -> int:
             root, args.debate_title, debate_id=args.debate_id, short_code=args.short_code,
             snapshot=args.snapshot, force_refresh=args.force_refresh,
             **({"edit_scope": args.edit_scope} if args.edit_scope else {}),
+            **({"editorial_scope_file": args.editorial_scope_file} if args.editorial_scope_file else {}),
         )
     if args.command == "review-import":
         return review_import(

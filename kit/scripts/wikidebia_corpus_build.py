@@ -341,6 +341,8 @@ def prepare_placement_review(registry: Mapping[str, Any], debate_id: str) -> dic
     entries: list[dict[str, Any]] = []
     for occ in sorted(occurrences, key=lambda item: item["id"]):
         depth = occ.get("depth")
+        if depth == 1 and occ.get("branch") == "context":
+            continue
         if depth == 1:
             entry = {
                 "occurrence_id": occ.get("id"),
@@ -594,7 +596,8 @@ def placement_review_issues(
     if not isinstance(entries, list):
         return issues + [{"reason": "missing_entries"}]
     _, edges, occurrences = active_graph(registry)
-    occ_by_id = {o.get("id"): o for o in occurrences}
+    occ_by_id = {o.get("id"): o for o in occurrences
+                 if o.get("depth") != 1 or o.get("branch") != "context"}
     edge_by_id = {e.get("id"): e for e in edges}
     by_id: dict[str, dict[str, Any]] = {}
     for entry in entries:
