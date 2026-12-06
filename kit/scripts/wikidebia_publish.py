@@ -972,7 +972,9 @@ class GenericPublisher:
         )
 
     def _classification_delta(self) -> bool:
-        return (getattr(self, "manifest", {}).get("publication_scope") or {}).get("kind") == "existing_english_classification_delta"
+        return (getattr(self, "manifest", {}).get("publication_scope") or {}).get("kind") in {
+            "existing_english_classification_delta", "existing_english_editorial_delta",
+        }
 
     def _validate_configuration(self) -> None:
         # kit_version is producer provenance only. Compatibility is governed by
@@ -998,7 +1000,7 @@ class GenericPublisher:
                     or self.config.get("remote_title_overrides") or self.publication_url_replacements
                     or validator.get("scopes") != ["editorial-delta"]
                     or self._english_translation_status() != "published"):
-                raise PublicationError("La validation différentielle est réservée aux corrections de classification de pages anglaises existantes")
+                raise PublicationError("La validation différentielle est réservée aux corrections éditoriales de pages anglaises existantes")
         if self.publication_profile in DIRECT_PROFILES and not classification:
             scopes = {str(value) for value in (validator.get("scopes") or [])}
             missing_scopes = sorted(REQUIRED_DIRECT_SCOPES - scopes)
@@ -1714,7 +1716,7 @@ class GenericPublisher:
                 )
         if self._classification_delta():
             metrics = (report.get("metrics") or {}).get("editorial_delta") or {}
-            if (metrics.get("kind") != "existing_english_classification_delta"
+            if (metrics.get("kind") != (self.manifest.get("publication_scope") or {}).get("kind")
                     or metrics.get("pages") != len(self.manifest.get("pages") or [])):
                 raise PublicationError("Validation différentielle absente ou incomplète")
         cache.write(report)
