@@ -265,6 +265,50 @@ class CrawlTests(unittest.TestCase):
         self.assertEqual(set(result.parsed_arguments), {"A", "B"})
         self.assertEqual([(edge.source, edge.target) for edge in result.relations], [("A", "B")])
 
+    def test_full_crawl_keeps_english_revisions_and_dedicated_boundary(self):
+        pages = {
+            "Débat test": "{{Débat|arguments-pour={{Argument pour|page=A}}|interlangue={{Lien interlangue|langue=en|page=Existing debate}}}}",
+            "A": "{{Argument|justifications={{Justification|page=B}}|interlangue={{Lien interlangue|langue=en|page=Existing A}}}}",
+            "B": "{{Argument|débat-dédié=Débat spécialisé|justifications={{Justification|page=C}}}}",
+        }
+        english_pages = {
+            "Canonical debate": "{{Debate|topic=Example}}",
+            "Canonical A": "{{Argument|summary=Existing translation}}",
+        }
+        result = mod.crawl_graph(
+            FakeClient(pages),
+            debate_title="Débat test",
+            english_client=FakeClient(english_pages, aliases={
+                "Existing debate": "Canonical debate", "Existing A": "Canonical A",
+            }),
+            stop_on_existing_english_translation=False,
+            progress_every=0,
+        )
+        graph = mod.analyze_graph(result)
+        self.assertEqual(set(result.parsed_arguments), {"A", "B"})
+        self.assertEqual([(edge.source, edge.target) for edge in result.relations], [("A", "B")])
+        self.assertEqual(result.existing_english_debate_title, "Canonical debate")
+        self.assertFalse(graph["metadata"]["traduction_du_débat_requise"])
+        self.assertEqual(graph["metadata"]["pages_arguments_a_traduire"], 1)
+        self.assertEqual(set(result.existing_english_page_records), {"Débat test", "A"})
+        self.assertTrue(all(check["ok"] for check in mod.audit_graph(graph)))
+
+        with tempfile.TemporaryDirectory() as directory:
+            paths = mod.write_outputs(
+                graph, result, output_dir=Path(directory),
+                slug="debat_test", extraction_date="2026-12-06",
+            )
+            manifest_path = paths["snapshot_manifest"]
+            snapshot = json.loads(manifest_path.read_text(encoding="utf-8"))
+            rows = {row["fr_title"]: row for row in snapshot["existing_english_pages"]}
+            self.assertEqual(rows["A"]["canonical_title"], "Canonical A")
+            self.assertEqual(rows["A"]["revision_id"], 1)
+            self.assertEqual(
+                (manifest_path.parent / rows["A"]["relative_path"]).read_text(encoding="utf-8"),
+                english_pages["Canonical A"],
+            )
+            self.assertEqual(json.loads(paths["manifest"].read_text())["audit_status"], "passed")
+
     def test_max_depth_limits_traversal_and_counts_arguments_by_level(self):
         pages = {
             "Débat test": "{{Débat|arguments-pour={{Argument pour|page=A}}|arguments-contre=}}",

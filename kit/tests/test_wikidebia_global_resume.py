@@ -485,3 +485,91 @@ def test_tampered_publication_receipt_does_not_hide_active_workspace(tmp_path: P
 
     assert result["status"] == "ready"
     assert result["selected"]["status"] == "release_ready"
+
+
+def test_scoped_resume_finds_portable_checkpoint_without_opening_archive(tmp_path: Path):
+    project = tmp_path / "project"
+    debate_id, work_id = "debat_test", "EDIT-TEST-001"
+    digest = "a" * 64
+    directory = project / ".state/resume-checkpoints" / debate_id / work_id
+    archive = directory / f"{digest}.zip"
+    directory.mkdir(parents=True)
+    archive.write_bytes(b"not checked until restore")
+    pointer = {
+        "schema": "wikidebia-portable-translation-checkpoint-latest-1.0",
+        "debate_id": debate_id,
+        "work_id": work_id,
+        "checkpoint_sha256": digest,
+        "archive_path": archive.relative_to(project).as_posix(),
+    }
+    pointer["receipt_sha256"] = sha_object(pointer)
+    _write(directory / "latest.json", pointer)
+
+    result = resume.discover_resume(project, debate_id=debate_id, work_id=work_id,
+                                    record_history=False)
+    assert result["status"] == "no_active_work"
+    assert result["recovery"]["mode"] == "portable_checkpoint_candidate"
+    assert result["recovery"]["checkpoint_candidates"][0]["next_command"] == (
+        f"./wikidebia corpus-workspace-translation-checkpoint {debate_id} "
+        f"--work-id {work_id} --restore {pointer['archive_path']}"
+    )
+    assert result["remote_access_performed"] is False
+    assert not (project / ".state/resume/registry.json").exists()
+
+    # Missing backup and stale pointer do not constitute a GitHub diagnosis.
+    archive.unlink()
+    missing = resume.discover_resume(project, debate_id=debate_id, work_id=work_id,
+                                     record_history=False)["recovery"]
+    assert missing["mode"] == "public_wiki_reconstruction_required"
+    assert missing["github_access_checked"] is False
+
+    backup = project / "continuity" / debate_id / "latest"
+    backup.mkdir(parents=True)
+    assert resume.discover_resume(project, debate_id=debate_id, work_id=work_id,
+                                  record_history=False)["recovery"]["mode"] == "public_wiki_reconstruction_required"
+    _write(backup / "runtime/workflow/workflow.json", {
+        "schema": resume.WORKFLOW_SCHEMA, "debate_id": debate_id,
+        "work_id": work_id, "phase": "en_translation_review",
+    })
+    _write(backup / "runtime/editorial-workspace/workspace.json", {"work_id": work_id})
+    _write(backup / "runtime/editorial-workspace/content-reviewed-copy/manifest.json", {})
+    (backup / "SHA256SUMS").write_text("verification deferred until restore")
+    recovered = resume.discover_resume(project, debate_id=debate_id, work_id=work_id,
+                                       record_history=False)["recovery"]
+    assert recovered["mode"] == "continuity_snapshot_candidate"
+    assert recovered["next_command"] == (
+        "./wikidebia continuity-sync debat_test --restore --work-id EDIT-TEST-001"
+    )
+
+
+def test_terminal_work_is_not_reopened_as_old_translation_checkpoint(tmp_path: Path, monkeypatch):
+    project = tmp_path / "project"
+    _workflow(project, "debat_test", phase="already_translated",
+              status="completed_existing_translation")
+    def unexpected_checkpoints(*args, **kwargs):
+        raise AssertionError("terminal work must not restore a stale draft")
+    monkeypatch.setattr(resume, "_checkpoint_candidates", unexpected_checkpoints)
+    result = resume.discover_resume(project, debate_id="debat_test", record_history=False)
+    assert result["recovery"]["local_status"] == "terminal_work"
+    assert result["recovery"]["mode"] == "public_wiki_reconstruction_required"
+
+
+def test_surviving_workflow_without_workspace_is_not_a_resumable_work(tmp_path: Path):
+    project = tmp_path / "project"
+    _workflow(project, "debat_test", phase="fr_content_review",
+              status="awaiting_review", work_id="EDIT-TEST-001",
+              pending_review={"review_type": "fr_content_review",
+                              "package_path": "outgoing/old.zip"})
+    result = resume.discover_resume(project, debate_id="debat_test",
+                                    work_id="EDIT-TEST-001", record_history=False)
+    assert result["status"] == "no_active_work"
+    assert result["recovery"]["local_status"] == "workspace_missing"
+    assert result["recovery"]["mode"] == "public_wiki_reconstruction_required"
+    assert result["remote_write_performed"] is False
+
+
+def test_archived_workflow_does_not_make_old_published_workspace_active(tmp_path: Path, monkeypatch):
+    project = tmp_path / "project"
+    _workspace(project, "debat_test", "EDIT-TEST-001")
+    monkeypatch.setattr(resume, "summarize_workspace", lambda root, debate, work: _summary(debate, work, "published"))
+    assert resume.discover_resume(project, record_history=False)["active_count"] == 0

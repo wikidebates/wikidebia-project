@@ -104,12 +104,68 @@ L'option suivante suit les relations locales d'une page frontière, sans ouvrir 
 --follow-local-relations-at-dedicated-debate
 ```
 
-Le contrôle des traductions existantes est actif par défaut. L'option suivante
-est réservée au diagnostic et force le parcours sous ces frontières :
+Le contrôle des traductions existantes est actif par défaut. Pour reconstruire
+un débat déjà publié, l'option suivante poursuit le parcours français au-delà
+de ces frontières tout en vérifiant les cibles anglaises déclarées :
 
 ```text
 --follow-local-relations-at-existing-english-translation
 ```
+
+Exemple de reprise depuis les pages publiques :
+
+```bash
+./wikidebia graph-extract "Titre exact du débat" --follow-local-relations-at-existing-english-translation --force-refresh
+```
+
+Le dossier par défaut est alors `.state/graph-extract-bilingual/<slug>/`.
+Le snapshot conserve les pages françaises et, dans `snapshot/pages/english/`,
+le wikicode et la révision des pages anglaises liées et vérifiées. La liste
+`existing_english_pages` du manifeste associe ces pages à leur titre français
+canonique. Les cibles anglaises inexistantes restent des traductions manquantes ;
+une cible existante ne certifie pas l'achèvement de sa revue éditoriale.
+Les frontières des débats dédiés restent inchangées. Ce mode est en lecture
+seule ; il ne valide ni ne publie de corrections. Ne pas le confondre avec
+le snapshot ordinaire utilisé pour une première traduction.
+
+Pour préparer le contexte local à partir de cette extraction, utiliser le
+constructeur de corpus existant, sans écraser un build récupérable :
+
+```bash
+./wikidebia corpus-init-from-snapshot .state/graph-extract-bilingual/<slug>/ --debate-id <debate_id>
+```
+
+Le corpus est un `graph_draft`. Les sources FR et EN sont copiées dans
+`imports/fr/` et `imports/en/` avec le même identifiant de nœud lorsque
+les pages se correspondent. Le rapport `reports/import_report.md` relève les
+classifications absentes et les correspondances anglaises ambiguës ; il ne
+constitue pas une revue éditoriale complète. La provenance existante porte
+les révisions et les empreintes des imports, sans inventer d'ancien Work.
+Les sources restent des références historiques : ne pas les éditer comme
+des sorties ni assimiler cet import à une autorisation de publication.
+Si des identifiants historiques sont encore disponibles dans le registre du
+corpus installé ou les états publiés, le constructeur conserve ceux qui
+correspondent sans ambiguïté aux titres et redirections observés. Il réserve
+les anciens identifiants, même pour les pages hors du graphe reconstruit.
+Les correspondances contradictoires sont signalées dans le rapport d'import ;
+un nouvel identifiant est alors attribué. L'absence d'inventaire historique
+n'interdit pas la reconstruction. Un ancien état illisible ou dont
+l'empreinte est divergente ne constitue pas une preuve d'identité.
+
+Le moteur de comparaison d'une release validée exploite les imports
+reconstruits des pages sélectionnées. Dans ce cas, il utilise les révisions
+du snapshot courant plutôt que de rattacher les nouveaux identifiants à
+d'anciens reçus par leur seul numéro. Il ne planifie aucun retrait implicite ;
+les fichiers historiques ne sont pas modifiés par la comparaison. Les
+modifications humaines postérieures au snapshot restent examinées par
+les contrôles ordinaires du moteur de mise à jour.
+
+Le workflow `--edit fr` réutilise les revues et checkpoints français
+ordinaires à partir de cette extraction. Avec `--edit both`, le checkpoint
+français fournit aussi un rapport différentiel de préparation anglaise.
+La publication anglaise différentielle et l'isolation des conflits
+résiduels restent à raccorder. La commande de comparaison reste en lecture
+seule.
 
 ## Authentification
 
@@ -146,7 +202,8 @@ les occurrences réutilisées par plusieurs chemins restent présentées sépar�
 
 Chaque nœud expose aussi `traduction_anglaise_requise`. Le compteur
 `pages_arguments_a_traduire` exclut les frontières dont la cible anglaise a été
-vérifiée ; ces nœuds sont conservés uniquement pour maintenir le lien entrant.
+vérifiée. En mode ordinaire, ces nœuds servent à maintenir le lien entrant ;
+en mode reconstruction, leurs relations locales sont également parcourues.
 
 Une ligne de niveau contenant des occurrences mais aucune page unique est normale lorsque toutes ces occurrences réutilisent des pages déjà rencontrées à un niveau inférieur.
 

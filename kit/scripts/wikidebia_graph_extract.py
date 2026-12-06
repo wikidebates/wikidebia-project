@@ -835,7 +835,10 @@ def crawl_graph(
     existing_english_translation_frontiers: dict[str, str] = {}
     existing_english_page_records: dict[str, PageRecord] = {}
     depth_frontiers: dict[str, int] = {}
-    if parsed_debate.existing_english_title and stop_on_existing_english_translation:
+    # Following the French graph and verifying its English counterparts are
+    # independent decisions. The full crawl still records existing translations.
+    verify_english_links = stop_on_existing_english_translation or english_client is not None
+    if parsed_debate.existing_english_title and verify_english_links:
         if english_client is None:
             raise RuntimeError(
                 "La cible interlangue anglaise du débat doit être vérifiée avec un client anglais"
@@ -852,8 +855,11 @@ def crawl_graph(
             existing_english_page_records[debate_record.canonical_title] = english_debate_record
             frontier_information.append(
                 f"{debate_record.canonical_title}: débat déjà traduit en anglais: "
-                f"{existing_english_debate_title}; graphe argumentatif non parcouru"
+                f"{existing_english_debate_title}; "
+                + ("graphe argumentatif non parcouru" if stop_on_existing_english_translation
+                   else "parcours français intégral demandé")
             )
+    stop_at_debate = bool(existing_english_debate_title and stop_on_existing_english_translation)
     if (
         not existing_english_debate_title
         and not parsed_debate.pro
@@ -888,7 +894,7 @@ def crawl_graph(
         )
         warnings.append(f"Page manquante ({parent} -> {relation}, profondeur {depth}): {title}")
 
-    if not existing_english_debate_title:
+    if not stop_at_debate:
         root_specs = [
             (entry, "argument_pour", roots_pro) for entry in parsed_debate.pro
         ] + [
@@ -946,7 +952,7 @@ def crawl_graph(
             )
 
         english_records: dict[str, PageRecord] = {}
-        if stop_on_existing_english_translation:
+        if verify_english_links:
             declared = [parsed.existing_english_title for _, parsed in preliminary if parsed.existing_english_title]
             if declared and english_client is None:
                 raise RuntimeError(
@@ -958,7 +964,7 @@ def crawl_graph(
         child_specs: list[tuple[str, str, LinkEntry, int, int]] = []
         emit_progress = False
         for record, parsed in preliminary:
-            if parsed.existing_english_title and stop_on_existing_english_translation:
+            if parsed.existing_english_title and verify_english_links:
                 declared_english_title = parsed.existing_english_title
                 english_record = english_records.get(_strip_markup(declared_english_title))
                 if english_record is None:
@@ -1283,10 +1289,7 @@ def analyze_graph(result: CrawlResult) -> dict[str, Any]:
                 "traduction_anglaise_existante_vérifiée": (
                     existing_english_translation_verified
                 ),
-                "traduction_anglaise_requise": not (
-                    existing_english_translation_verified
-                    and result.crawl_options.get("stop_on_existing_english_translation")
-                ),
+                "traduction_anglaise_requise": not existing_english_translation_verified,
                 "url_traduction_anglaise_existante": (
                     existing_english_record.url if existing_english_record else ""
                 ),
@@ -1459,6 +1462,7 @@ def analyze_graph(result: CrawlResult) -> dict[str, Any]:
         "traduction_anglaise_débat_existante": result.existing_english_debate_title,
         "traduction_anglaise_débat_vérifiée": bool(result.existing_english_debate_title),
         "traduction_du_débat_requise": not bool(result.existing_english_debate_title),
+        "parcours_francais_integral": not result.crawl_options.get("stop_on_existing_english_translation", True),
         "url_traduction_anglaise_débat": (
             existing_english_debate_record.url if existing_english_debate_record else ""
         ),
@@ -1569,8 +1573,9 @@ def audit_graph(graph: Mapping[str, Any]) -> list[dict[str, Any]]:
     edge_keys = {(r["source"], r["relation"], r["cible"]) for r in relations}
     check("racines uniques", len(roots) == len(set(roots)), len(roots))
     check(
-        "débat déjà traduit sans parcours argumentatif",
-        not metadata.get("traduction_anglaise_débat_vérifiée")
+        "arrêt du parcours si le débat est déjà traduit en mode ordinaire",
+        metadata.get("parcours_francais_integral") is True
+        or not metadata.get("traduction_anglaise_débat_vérifiée")
         or (not roots and not nodes and not relations),
         metadata.get("traduction_anglaise_débat_existante"),
     )
@@ -1784,6 +1789,25 @@ def _write_snapshot(result: CrawlResult, snapshot_dir: Path, extraction_date: st
             "total_pages": len(argument_rows) + 1,
         },
     }
+    # Full traversal is the reconstruction input: keep the actual English
+    # text and revision, not just its name. Reuse the same snapshot manifest.
+    if not result.crawl_options.get("stop_on_existing_english_translation", True):
+        english_dir = pages_dir / "english"
+        english_rows = []
+        for index, (fr_title, record) in enumerate(
+            sorted(result.existing_english_page_records.items(), key=lambda pair: pair[0].casefold()),
+            start=1,
+        ):
+            english_dir.mkdir(parents=True, exist_ok=True)
+            path = english_dir / _safe_snapshot_filename(index, record.canonical_title)
+            payload = record.text.encode("utf-8")
+            path.write_bytes(payload)
+            english_rows.append({
+                "fr_title": fr_title,
+                **_record_manifest_row(record, path.relative_to(snapshot_dir).as_posix(), payload),
+            })
+        manifest["existing_english_pages"] = english_rows
+
     manifest_path = snapshot_dir / "snapshot_manifest.json"
     manifest_path.write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
@@ -1865,7 +1889,8 @@ def write_outputs(
         (
             "La page Débat est déjà traduite : "
             f"**{m['traduction_anglaise_débat_existante']}**. "
-            "Aucun argument n'a été programmé pour traduction."
+            + ("Graphe français non parcouru." if result.crawl_options.get("stop_on_existing_english_translation", True)
+               else "Graphe français parcouru ; les cibles anglaises vérifiées sont conservées.")
             if m["traduction_anglaise_débat_vérifiée"]
             else "Aucune traduction anglaise existante de la page Débat n'a été vérifiée."
         ),
@@ -2044,7 +2069,8 @@ def write_outputs(
 
     checks = audit_graph(graph)
     snapshot_data = json.loads(snapshot_manifest_path.read_text(encoding="utf-8"))
-    snapshot_rows = [snapshot_data["debate"], *snapshot_data["arguments"]]
+    snapshot_rows = [snapshot_data["debate"], *snapshot_data["arguments"],
+                     *snapshot_data.get("existing_english_pages", [])]
     snapshot_hashes_ok = all(
         hashlib.sha256((snapshot_dir / row["relative_path"]).read_bytes()).hexdigest() == row["sha256"]
         for row in snapshot_rows
@@ -2171,8 +2197,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--follow-local-relations-at-existing-english-translation",
         action="store_true",
         help=(
-            "Mode de diagnostic : suit les relations locales même lorsqu'une page "
-            "déclare déjà une traduction anglaise."
+            "Reconstruction en lecture seule : suit les relations locales et conserve "
+            "le texte et la révision des pages anglaises existantes vérifiées."
         ),
     )
     return parser

@@ -926,6 +926,9 @@ def _config(project_root: Path, debate_id: str, work_id: str, checkpoint: Path, 
     }
     if inventory_root is not None:
         config["state_inventory_root"] = str(inventory_root)
+        provenance_path = checkpoint / "data/import_provenance.json"
+        if provenance_path.is_file() and "reconstruction_identity" in load_json(provenance_path, "provenance d’import"):
+            config["reconstructed_snapshot_baseline"] = True
     write_json(config_path, config)
     return config_path
 
@@ -982,7 +985,7 @@ def publish_checkpoint(project_root: Path, debate_id: str, work_id: str, *, stag
             plan = load_json(plan_path, "plan de publication française")
         else:
             planner = RemoteUpdatePlanner(config, actual_adapter, config_path)
-            plan = planner.build_plan(mode="all")
+            plan = planner.build_plan(mode="no_delete" if config.get("reconstructed_snapshot_baseline") else "all")
             operations = plan.get("operations") or {}
             if operations.get("blocked") or operations.get("manual_review"):
                 write_json(plan_path, plan)
@@ -1005,7 +1008,7 @@ def publish_checkpoint(project_root: Path, debate_id: str, work_id: str, *, stag
     mutations = sum(len(operations.get(name) or []) for name in ("create", "update", "move", "redirect", "delete"))
     try:
         if mutations:
-            receipt = executor.execute(plan, str(plan.get("plan_sha256")))
+            receipt = executor.execute(plan, str(plan.get("plan_sha256")), **({"no_delete": True} if config.get("reconstructed_snapshot_baseline") else {}))
             status = "published"
         else:
             receipt = executor.attest_no_changes(plan, str(plan.get("plan_sha256")))

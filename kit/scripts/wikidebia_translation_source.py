@@ -418,6 +418,11 @@ def partition_relation_labels(
 ) -> tuple[list[dict[str, Any]], dict[str | None, list[str]]]:
     """Assign label errors to the parent from the authoritative French graph."""
     expected = relation_labels_from_source(source, exclude_target_node_ids=exclude_target_node_ids)
+    return partition_expected_relation_labels(rows, expected)
+
+
+def partition_expected_relation_labels(rows: Any, expected: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str | None, list[str]]]:
+    """Reuse the occurrence review contract for a checkpoint-derived subset."""
     by_id = collections.defaultdict(list)
     errors = collections.defaultdict(list)
     if not isinstance(rows, list):

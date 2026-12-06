@@ -370,6 +370,76 @@ def replace_parameter(
         + text[span.value_end:]
     )
 
+def remove_parameter(text: str, parameter: str) -> str:
+    """Omit one optional named parameter while preserving surrounding bytes."""
+    matches = [span for span in _main_template_parameter_spans(text) if span.name == parameter]
+    if not matches:
+        return text
+    if len(matches) != 1:
+        raise PublicationError(f"Paramètre {parameter} ambigu")
+    span = matches[0]
+    start = text.rfind("|", 0, span.value_start)
+    if start < 0:
+        raise PublicationError(f"Paramètre {parameter} illisible")
+    return text[:start] + text[span.value_end:]
+
+
+def editorial_title_move_summary(row: Mapping[str, Any]) -> str:
+    return "Canonical title correction: " + row["title_edit"]["note"]
+
+
+def editorial_delta_edit_summary(before: str, after: str, row: Mapping[str, Any]) -> str:
+    """Describe the actual live diff using the ordinary relation summary rules."""
+    from wikidebia_update import (
+        _removed_relation_targets, _relation_title_events, _title_event_key, _relation_target_key,
+        relation_diff_edit_summary, content_diff_edit_summary, changed_top_level_parameters,
+    )
+    page_type = row["page_type"]
+    if row.get("language") == "fr":
+        return "Actualisation du lien interlangue après renommage anglais"
+    changed = set(changed_top_level_parameters(before, after, "en", page_type))
+    reference_edits = row.get("reference_edits") or {}
+    reference_count = sum(len(edit["replacements"]) for field, edit in reference_edits.items()
+                          if field in changed and field != "quotes")
+    quote_count = len(reference_edits.get("quotes", {}).get("replacements", [])) if "quotes" in changed else 0
+    added_count = sum(len(edit.get("additions", [])) for field, edit in reference_edits.items() if field in changed)
+    removed_count = sum(len(edit.get("removals", [])) for field, edit in reference_edits.items() if field in changed)
+    metadata_fields = sorted({item["parameter"] for field, edit in reference_edits.items()
+                              if field in changed for item in edit.get("metadata_replacements", [])
+                              if item["old"] != item["new"]})
+    def with_reference_detail(summary):
+        parts = []
+        if reference_count:
+            parts.append(f"Corrected {reference_count} reference URL" + ("s" if reference_count != 1 else ""))
+        if quote_count:
+            parts.append(f"Corrected {quote_count} quotation source URL" + ("s" if quote_count != 1 else ""))
+        if metadata_fields:
+            parts.append("Corrected reference metadata (" + ", ".join(metadata_fields) + ")")
+        if added_count:
+            parts.append(f"Added {added_count} reviewed reference" + ("s" if added_count != 1 else ""))
+        if removed_count:
+            parts.append(f"Removed {removed_count} reference" + ("s" if removed_count != 1 else "") + " at explicit request")
+        return "; ".join([*parts, summary])
+
+    renames = {_relation_target_key(dep["old_title"]): _relation_target_key(dep["new_title"])
+               for dep in row.get("link_retargets") or []}
+    removed = _removed_relation_targets(before, after, "en", page_type, renames)
+    events = _relation_title_events(before, after, "en", page_type, renames)
+    if not removed and not events:
+        return with_reference_detail(content_diff_edit_summary(before, after, "en", page_type))
+    reason = str(((row.get("relation_edits") or {}).get("review") or {}).get("note") or "").strip()
+    if not reason and renames and not removed:
+        reason = "Reviewed canonical title correction"
+    if not reason:
+        raise PublicationError("Motif de correction relationnelle absent")
+    context = {
+        "renames": renames,
+        "reasons": {field: {title: reason for title in counts} for field, counts in removed.items()},
+        "title_reasons": {_title_event_key(event): reason for event in events},
+    }
+    return with_reference_detail(relation_diff_edit_summary(before, after, "en", page_type, context))
+
+
 def _same_work_relation_desired_text(decision, local_text, remote_text, page_type):
     from wikidebia_update import UpdateError, same_work_relation_overlay
     try:
@@ -885,6 +955,8 @@ class GenericPublisher:
         return self._english_translation_status() == "deferred"
 
     def _translation_scope_ready(self) -> bool:
+        if self._classification_delta():
+            return False
         return (self._english_translation_status() in {"ready", "published"}
                 or getattr(self, "_progressive_report", None) is not None)
 
@@ -969,6 +1041,11 @@ class GenericPublisher:
             and all(tag in (observed.get("tags") or []) for tag in tags)
         )
 
+    def _classification_delta(self) -> bool:
+        return (getattr(self, "manifest", {}).get("publication_scope") or {}).get("kind") in {
+            "existing_english_classification_delta", "existing_english_editorial_delta",
+        }
+
     def _validate_configuration(self) -> None:
         # kit_version is producer provenance only. Compatibility is governed by
         # the schemas/capabilities consumed below. Historical config value "2"
@@ -978,7 +1055,26 @@ class GenericPublisher:
         validator = self.config.get("validator") or {}
         # required_version is retained as provenance for historical configs;
         # the executed validator is accepted by report schema/capability.
-        if self.publication_profile in DIRECT_PROFILES:
+        classification = self._classification_delta()
+        if classification or "editorial-delta" in (validator.get("scopes") or []):
+            allowed = {"id", "kind", "languages", "page_types", "page_type_order",
+                       "source_path_field", "create_missing", "update_existing", "edit_summaries"}
+            french_retargets = any(row.get("language") == "fr" for row in self.manifest.get("pages") or [])
+            expected_languages = ("en", "fr") if french_retargets else ("en",)
+            if (not classification or self.manifest.get("global_status") != "editorial_delta"
+                    or self.languages != expected_languages or self.publication_profile not in DIRECT_PROFILES
+                    or (french_retargets and (self.manifest.get("publication_scope") or {}).get("editorial_scope") == "en")
+                    or self.operation.get("id") != "workflow_editorial_update_en"
+                    or self.operation.get("kind") != "full_page"
+                    or self.operation.get("source_path_field", "file_path") != "file_path"
+                    or self.operation.get("create_missing") is not False
+                    or self.operation.get("update_existing") is not True
+                    or set(self.operation) - allowed
+                    or self.config.get("remote_title_overrides") or self.publication_url_replacements
+                    or validator.get("scopes") != ["editorial-delta"]
+                    or self._english_translation_status() != "published"):
+                raise PublicationError("La validation différentielle est réservée aux corrections éditoriales de pages anglaises existantes")
+        if self.publication_profile in DIRECT_PROFILES and not classification:
             scopes = {str(value) for value in (validator.get("scopes") or [])}
             missing_scopes = sorted(REQUIRED_DIRECT_SCOPES - scopes)
             if missing_scopes:
@@ -1243,6 +1339,11 @@ class GenericPublisher:
         return title
 
     def _summary_for_page(self, language: str, page_id: str, page_type: str) -> str:
+        if self._classification_delta():
+            row = self._manifest_page(language, page_id)
+            before = (self.root / row["baseline_path"]).read_text(encoding="utf-8")
+            after = self._source_path(row).read_text(encoding="utf-8")
+            return editorial_title_move_summary(row) if row.get("title_edit") else editorial_delta_edit_summary(before, after, row)
         completion = (self.operation.get("approved_existing_updates") or {}).get(page_id) or {}
         if language == "en" and completion.get("decision") == "same_work_relation_retarget":
             return "Correction of argument link targets following title review"
@@ -1262,6 +1363,13 @@ class GenericPublisher:
         return self._summary(language)
 
     def _summary_for_action(self, action: dict[str, Any]) -> str:
+        if self._classification_delta():
+            # The live delta can be narrower than the original review. Its
+            # exact summary is checked again against the bytes before writing.
+            summary = str(action.get("edit_summary") or "")
+            if not summary.strip():
+                raise PublicationError("Résumé de correction différentielle absent")
+            return summary
         expected = self._summary_for_page(
             str(action.get("language") or ""),
             str(action.get("page_id") or ""),
@@ -1594,6 +1702,11 @@ class GenericPublisher:
 
 
     def _validate_local_files(self) -> None:
+        if self._classification_delta():
+            # The independent scoped validator checks the three source files,
+            # the page identity and every changed parameter. Historical titles
+            # and preserved parameters are not revalidated as new pages.
+            return
         parameter_kind = self.operation["kind"] == "parameter_update"
         for row in self._selected_pages():
             if self.operation["kind"] == "full_page":
@@ -1673,6 +1786,11 @@ class GenericPublisher:
                 raise PublicationError(
                     f"Métrique divergente pour {field} : {actual!r} au lieu de {expected!r}"
                 )
+        if self._classification_delta():
+            metrics = (report.get("metrics") or {}).get("editorial_delta") or {}
+            if (metrics.get("kind") != (self.manifest.get("publication_scope") or {}).get("kind")
+                    or metrics.get("pages") != len(self.manifest.get("pages") or [])):
+                raise PublicationError("Validation différentielle absente ou incomplète")
         cache.write(report)
         return report
 
@@ -1755,6 +1873,8 @@ class GenericPublisher:
         )
 
     def _publication_text(self, row: Mapping[str, Any], text: str) -> str:
+        if self._classification_delta():
+            return text
         if self.operation["kind"] == "full_page" and any(
             span.name in {"date-création", "creation-date"} for span in _main_template_parameter_spans(text)
         ):
@@ -1787,7 +1907,7 @@ class GenericPublisher:
                 self.adapter.assert_identity(user)
                 self._change_tag_gate(language)
                 progressive = getattr(self, "_progressive_report", None) is not None
-                if not progressive:
+                if not progressive and not self._classification_delta():
                     self._spam_blacklist_gate(rows)
                 # The adapter already supports 50-page MediaWiki batches.
                 # A planning pass can safely reuse this read-only snapshot:
@@ -1832,6 +1952,23 @@ class GenericPublisher:
                         )
             finally:
                 self.adapter.close_language()
+        deferred_actions = []
+        if self._classification_delta():
+            blocked_ids = {row["page_id"] for row in blockers if row["language"] == "en"}
+            for action in actions:
+                row = self._manifest_page(action["language"], action["page_id"])
+                if action["operation"] != "block" and any(
+                        dep["page_id"] in blocked_ids for dep in row.get("link_retargets") or []):
+                    action.update(operation="block", classification="rename_dependency",
+                                  note="Un renommage nécessaire au lien n'est pas prêt")
+                    blockers.append({key: action[key] for key in
+                                     ("language", "page_id", "page_type", "title", "classification", "note")})
+            deferred_actions = blockers
+            actions = [item for item in actions if item["operation"] != "block"]
+            # Moves and their exact skips precede any dependent link edit.
+            actions.sort(key=lambda action: (self.languages.index(action["language"]),
+                         not bool(self._manifest_page(action["language"], action["page_id"]).get("title_edit"))))
+            blockers = []
         counts: dict[str, dict[str, int]] = {}
         for language in self.languages:
             language_actions = [item for item in actions if item["language"] == language]
@@ -1839,6 +1976,9 @@ class GenericPublisher:
                 operation: sum(1 for item in language_actions if item["operation"] == operation)
                 for operation in ("create", "update", "skip", "block")
             }
+            moves = sum(item["operation"] == "move" for item in language_actions)
+            if moves:
+                counts[language]["move"] = moves
             counts[language]["total"] = len(language_actions)
         plan: dict[str, Any] = {
             "schema": PUBLICATION_PLAN_SCHEMA,
@@ -1862,8 +2002,141 @@ class GenericPublisher:
         if getattr(self, "_progressive_report", None) is not None:
             plan["publication_scope"] = self.manifest["publication_scope"]
             plan["remote_write_authorized"] = False
+        if self._classification_delta():
+            plan["publication_scope"] = self.manifest["publication_scope"]
+            plan["deferred_actions"] = deferred_actions
         plan["plan_sha256"] = sha_object(plan)
         return plan
+
+    def _editorial_delta_overlay(self, row: Mapping[str, Any], proposed: str, current: str) -> str:
+        """Apply reviewed fields to current bytes, keeping unrelated human edits.
+
+        A selected field may still equal its original value, or already equal
+        the reviewed target after an interrupted or earlier lot. Any other
+        value is a conflict, not a reason to overwrite that field.
+        """
+        from wikidebia_update import top_level_parameter_map, UpdateError, assert_citation_change_authorized
+
+        if row.get("language") == "fr":
+            from wikidebia_update import retarget_existing_french_interlanguage
+            dep = row["link_retargets"][0]
+            try:
+                return retarget_existing_french_interlanguage(current, row["page_type"],
+                                                              dep["old_title"], dep["new_title"])
+            except (UpdateError, ValueError) as exc:
+                raise PageRevisionConflict(str(exc)) from exc
+
+        edits = row.get("relation_edits") or {}
+        if "insertion_targets" in edits:
+            from wikidebia_remote_compare import RemoteComparisonError, overlay_published_translation_insertions
+            from wikidebia_update import is_redirect
+            try:
+                desired, additions = overlay_published_translation_insertions(current, row["page_type"], edits)
+                if additions:
+                    # The completed paired publication already establishes
+                    # the identity. Check only targets of actual new links.
+                    reader = getattr(self.adapter, "read_pages", None)
+                    observed = (reader(sorted(additions)) if callable(reader)
+                                else {title: self.adapter.read_page(title) for title in sorted(additions)})
+                    for title in additions:
+                        exists, revision, text = observed[title]
+                        if not exists or not revision or is_redirect(text):
+                            raise PageRevisionConflict("Traduction cible absente ou divergente : " + title)
+                        # The completed pair identifies the destination; a
+                        # subsequent editorial change does not change that
+                        # identity. Reject missing, redirected or non-Argument
+                        # pages, but do not require their original bytes.
+                        model, positional, _ = top_level_parameter_map(text, "en", "argument")
+                        if (positional or model.casefold() != "argument" or not re.match(
+                                r"\s*\{\{\s*Argument\s*(?:\||\}\})", text, re.I)):
+                            raise PageRevisionConflict("Traduction cible absente ou divergente : " + title)
+                return desired
+            except (RemoteComparisonError, UpdateError, KeyError, TypeError, ValueError) as exc:
+                raise PageRevisionConflict(str(exc)) from exc
+
+        original = (self.root / row["baseline_path"]).read_text(encoding="utf-8")
+        page_type = str(row["page_type"])
+        fields = row["changed_fields"]
+        expected_model = "Debate" if page_type == "debate" else "Argument"
+
+        def parameters(text):
+            try:
+                model, positional, _ = top_level_parameter_map(text, "en", page_type)
+                if (positional or model.casefold() != expected_model.casefold()
+                        or not re.match(r"\s*\{\{\s*" + expected_model + r"\s*(?:\||\}\})", text, re.I)):
+                    raise PublicationError("Modèle principal distant ambigu")
+                spans = _main_template_parameter_spans(text)
+                values = {}
+                for field in fields:
+                    matches = [span for span in spans if span.name.strip().casefold() == field.casefold()]
+                    if len(matches) > 1 or (matches and matches[0].name != field):
+                        raise PublicationError("Paramètre différentiel ambigu : " + field)
+                    values[field] = (text[matches[0].value_start:matches[0].value_end].rstrip(" \t\r\n")
+                                     if matches else None)
+                return values
+            except (UpdateError, PublicationError, ValueError) as exc:
+                raise PageRevisionConflict(str(exc)) from exc
+
+        before, after, live = parameters(original), parameters(proposed), parameters(current)
+        # Compare *all* selected fields before constructing the overlay. A
+        # conflict on one field defers only this page; no partial rewrite.
+        for field in fields:
+            reference_removal = bool((row.get("reference_edits") or {}).get(field, {}).get("removals"))
+            if ((after[field] is None and field not in {"pro-arguments", "con-arguments", "justifications", "objections"}
+                 and not reference_removal)
+                    or live[field] not in (before[field], after[field])):
+                raise PageRevisionConflict(f"Champ anglais modifié depuis la revue : {field}")
+        for field in fields:
+            if live[field] != after[field]:
+                candidate = (remove_parameter(current, field) if after[field] is None
+                             else replace_parameter(current, field, after[field], insert_if_missing=live[field] is None))
+                try:
+                    assert_citation_change_authorized(current, candidate,
+                        row.get("citation_change_authorization") if field == "quotes" else None)
+                except UpdateError as exc:
+                    raise PageRevisionConflict(str(exc)) from exc
+                current = candidate
+        return current
+
+    def _plan_editorial_move(self, row, proposed, common, destination):
+        from wikidebia_update import _move_redirect_matches, is_redirect
+
+        old = row["title_edit"]["old_title"]
+        source_exists, source_rev, source_text = self.adapter.read_page(old)
+        exists, revision, current = destination
+        try:
+            if canonical_title_structure_issues(row["canonical_title"]):
+                raise PageRevisionConflict("Titre canonique à revoir")
+            if exists:
+                if not source_exists or not _move_redirect_matches(source_text, row["canonical_title"]):
+                    raise PageRevisionConflict("La cible du renommage existe déjà")
+                if is_redirect(current):
+                    raise PageRevisionConflict("La destination du renommage est une redirection")
+                # A fresh comparison must not adopt a different page solely
+                # because the old address now redirects there. The exact
+                # imported or reviewed content is sufficient for a new plan;
+                # an interrupted authorized plan retains its live digest.
+                baseline = (self.root / row["baseline_path"]).read_text(encoding="utf-8")
+                if current not in (baseline, proposed):
+                    raise PageRevisionConflict("Identité du contenu déjà déplacé à examiner")
+            else:
+                if not source_exists or source_rev is None or is_redirect(source_text):
+                    raise PageRevisionConflict("Source du renommage absente ou redirigée")
+                revision, current = source_rev, source_text
+                if not callable(getattr(self.adapter, "move_page", None)):
+                    raise PageRevisionConflict("Déplacement MediaWiki indisponible")
+            if revision is None:
+                raise PageRevisionConflict("Révision de renommage absente")
+            desired = self._editorial_delta_overlay(row, proposed, current)
+            operation = "skip" if exists and desired == current else "move"
+            classification, note = ("already_equivalent" if operation == "skip" else "canonical_title_move"), None
+            current_sha, desired_sha = sha_text(current), sha_text(desired)
+        except PageRevisionConflict as exc:
+            operation, classification, note = "block", "revision_conflict", str(exc)
+            current_sha, desired_sha = None, None
+        return PageAction(**common, remote_revision_id=revision, remote_sha256=current_sha,
+                          remote_target_sha256=current_sha, desired_sha256=desired_sha,
+                          classification=classification, operation=operation, note=note)
 
     def _plan_row(
         self, row: dict[str, Any],
@@ -1899,6 +2172,26 @@ class GenericPublisher:
             edit_summary=page_summary,
             change_tags=page_tags,
         )
+        if GenericPublisher._classification_delta(self):
+            if row.get("title_edit"):
+                return self._plan_editorial_move(row, local_text, common, (exists, revision_id, remote_text))
+            current_sha = sha_text(remote_text) if exists else None
+            desired_sha = None
+            try:
+                if not exists or revision_id is None:
+                    raise PageRevisionConflict("Page anglaise absente ; aucune recréation implicite")
+                desired = self._editorial_delta_overlay(row, local_text, remote_text)
+                desired_sha = sha_text(desired)
+                operation, classification, note = (("skip", "already_equivalent", None)
+                    if current_sha == desired_sha else ("update", "content_differs", None))
+                if operation == "update":
+                    common["edit_summary"] = editorial_delta_edit_summary(remote_text, desired, row)
+            except PageRevisionConflict as exc:
+                operation, classification, note = "block", "revision_conflict", str(exc)
+            return PageAction(**common, remote_revision_id=revision_id,
+                              remote_sha256=current_sha, remote_target_sha256=current_sha,
+                              desired_sha256=desired_sha, classification=classification,
+                              operation=operation, note=note)
         approved = (self.operation.get("approved_existing_updates") or {}).get(page_id) or {}
         relation_overlay = language == "en" and bool(approved.get("canonical_proposed_sha256"))
         if not exists:
@@ -2172,6 +2465,40 @@ class GenericPublisher:
         resumed or page-filtered publication. A forged operation ID alone can
         never authorize an English edit.
         """
+        if self._classification_delta():
+            if plan.get("publication_scope") != self.manifest["publication_scope"]:
+                raise PublicationError("Périmètre de correction différentielle divergent")
+            rows = {(row["language"], row["page_id"]): row for row in self.manifest["pages"]}
+            actions = plan.get("actions") or []
+            deferred = plan.get("deferred_actions") or []
+            identities = [(a.get("language"), a.get("page_id")) for a in [*actions, *deferred]]
+            if len(identities) != len(set(identities)) or set(identities) != set(rows):
+                raise PublicationError("Sélection différentielle divergente")
+            verified_move_ids = set()
+            for action in actions:
+                row = rows[(action["language"], action["page_id"])]
+                if any(dep["page_id"] not in verified_move_ids for dep in row.get("link_retargets") or []):
+                    raise PublicationError("Ordre ou périmètre des dépendances de renommage divergent")
+                if row.get("title_edit"):
+                    verified_move_ids.add(row["page_id"])
+                after = self._source_path(row).read_text(encoding="utf-8")
+                expected = {"language": row["language"], "page_type": row["page_type"],
+                            "title": row["canonical_title"], "source_path": row["file_path"],
+                            "local_file_sha256": row["sha256"],
+                            "local_target_sha256": sha_text(after), "parameter": None,
+                            "kind": "full_page", "operation_id": "workflow_editorial_update_en"}
+                permitted = {"move", "skip"} if row.get("title_edit") else {"update", "skip"}
+                if (action.get("operation") not in permitted
+                        or (row.get("title_edit") and action.get("edit_summary") != editorial_title_move_summary(row))
+                        or any(action.get(k) != v for k, v in expected.items())
+                        or type(action.get("remote_revision_id")) is not int
+                        or action["remote_revision_id"] <= 0
+                        or any(not re.fullmatch(r"[a-f0-9]{64}", str(action.get(key) or ""))
+                               for key in ("remote_sha256", "desired_sha256"))
+                        or (action["operation"] == "skip"
+                            and action.get("remote_sha256") != action.get("desired_sha256"))):
+                    raise PublicationError("Action étrangère au différentiel de classification")
+            return
         if getattr(self, "_progressive_report", None) is not None:
             from wikidebia_final_publication import _assert_progressive_authorized_plan, FinalPublicationError
             try:
@@ -2359,6 +2686,8 @@ class GenericPublisher:
         local_target = local_text if not parameter else extract_parameter(local_text, str(parameter))
         if sha_text(local_target) != action["local_target_sha256"]:
             raise PublicationError(f"Cible locale modifiée depuis le plan : {action['page_id']}")
+        if GenericPublisher._classification_delta(self):
+            return self._editorial_delta_overlay(row, local_text, remote_text), local_target
         decision = (self.operation.get("approved_existing_updates") or {}).get(action.get("page_id")) or {}
         if action["language"] == "en" and decision.get("canonical_proposed_sha256"):
             return _same_work_relation_desired_text(decision, local_text, remote_text, action["page_type"]), local_target
@@ -2631,6 +2960,14 @@ class GenericPublisher:
         # incomplete API response or a concurrent wiki change cannot silently
         # become a signed, incomplete published state.
         titles = [str(action["title"]) for action in actions]
+        if self._classification_delta():
+            from wikidebia_update import _move_redirect_matches
+            for action in actions:
+                row = self._manifest_page(language, action["page_id"])
+                if row and row.get("title_edit"):
+                    exists, _, text = self.adapter.read_page(row["title_edit"]["old_title"])
+                    if not exists or not _move_redirect_matches(text, action["title"]):
+                        raise RevisionConflict("Redirection historique du renommage absente ou divergente")
         if len(titles) != len(set(titles)):
             raise PublicationError("Titres dupliqués dans l'attestation de publication")
         batch_reader = getattr(self.adapter, "read_pages", None)
@@ -2718,6 +3055,9 @@ class GenericPublisher:
         if getattr(self, "_progressive_report", None) is not None and any(
                 value is not None for value in (language, page_id, page_type)):
             raise PublicationError("Le périmètre progressif approuvé ne peut pas être filtré à l'exécution")
+        if self._classification_delta() and "fr" in self.languages and any(
+                value is not None for value in (language, page_id, page_type)):
+            raise PublicationError("Le différentiel bilingue ne peut être filtré à l'exécution")
         self._verify_debate_test_receipt(plan, debate_test_receipt)
         self._validate_local()
         self._prepare_logging()
@@ -2751,12 +3091,14 @@ class GenericPublisher:
         )
         heartbeat_handle = self._start_progress_heartbeat(plan)
         counts = {"created": 0, "updated": 0, "skipped": 0}
+        if any(action["operation"] == "move" for action in actions):
+            counts["moved"] = 0
         deferred: list[dict[str, Any]] = []
         deferred_reasons: dict[str, str] = {}
         # Start with the final English lot only. In this workflow each
         # Argument edit is independent once Debate has been established.
         # The paired French publication still requires a complete English lot.
-        allow_local_deferral = (
+        allow_local_deferral = self._classification_delta() or (
             self.operation.get("id") == "workflow_final_publish_en"
             and self.operation.get("kind") == "full_page"
             and self.languages == ("en",)
@@ -2766,6 +3108,21 @@ class GenericPublisher:
         execution_started = False
         emit_stride = max(1, int(self.config.get("progress_emit_every_operations", 25)))
         grouped_progress = getattr(self, "_progressive_report", None) is not None
+        completed_moves = set()
+
+        def raise_deferred():
+            ids = ", ".join(str(row["page_id"]) for row in deferred[:20])
+            if len(deferred) > 20:
+                ids += ", …"
+            scope = "bilingue" if "fr" in self.languages else "anglaise"
+            raise PartialPublicationError(
+                f"Publication {scope} partielle : {len(deferred)} argument(s) à reprendre "
+                f"({ids}). {len(progress)}/{total_count} pages traitées ; "
+                "les autres arguments autorisés ont été traités sans écraser les pages en conflit.",
+                deferred_page_ids=list(dict.fromkeys(row["page_id"] for row in deferred)),
+                deferred_reasons=deferred_reasons,
+            )
+
         try:
             for current_language in self.languages:
                 language_actions = [item for item in actions if item["language"] == current_language]
@@ -2788,9 +3145,15 @@ class GenericPublisher:
                         summary = self._summary_for_action(action)
                         key = (str(action["language"]), str(action["page_id"]))
                         try:
+                            row = self._manifest_page(current_language, action["page_id"]) if self._classification_delta() else None
+                            if row and any(dep["page_id"] not in completed_moves
+                                           for dep in row.get("link_retargets") or []):
+                                raise PageRevisionConflict("Renommage nécessaire au lien non effectué")
                             result = self._execute_action(action, user, summary)
+                            if row and row.get("title_edit"):
+                                completed_moves.add(row["page_id"])
                         except PageRevisionConflict as exc:
-                            if not allow_local_deferral or action.get("page_type") != "argument":
+                            if not allow_local_deferral or (action.get("page_type") != "argument" and not self._classification_delta()):
                                 raise
                             # Do not let a previous observation of this page
                             # count as completed after a conflicting revision.
@@ -2825,23 +3188,21 @@ class GenericPublisher:
                             )
                         counts[result] += 1
                         delay = max(0.0, float(self.config.get("write_delay_seconds", 0.5)))
-                        if result in {"created", "updated"} and delay:
+                        if result in {"created", "updated", "moved"} and delay:
                             time.sleep(delay)
-                    if deferred:
+                    if deferred and not self._classification_delta():
                         current_action = deferred[0]
-                        ids = ", ".join(str(row["page_id"]) for row in deferred[:20])
-                        if len(deferred) > 20:
-                            ids += ", …"
-                        raise PartialPublicationError(
-                            f"Publication anglaise partielle : {len(deferred)} argument(s) à reprendre "
-                            f"({ids}). {len(progress)}/{total_count} pages traitées ; "
-                            "les autres arguments autorisés ont été traités sans écraser les pages en conflit.",
-                            deferred_page_ids=[row["page_id"] for row in deferred],
-                            deferred_reasons=deferred_reasons,
-                        )
-                    self._save_published_state(current_language, language_actions, plan)
+                        raise_deferred()
+                    # Keep the existing per-language inventory only for a
+                    # complete language lot. Other languages may still advance
+                    # where their individual move dependencies succeeded.
+                    if not any(row["language"] == current_language for row in deferred):
+                        self._save_published_state(current_language, language_actions, plan)
                 finally:
                     self.adapter.close_language()
+            if deferred:
+                current_action = deferred[0]
+                raise_deferred()
             current_action = None
             phase = "completed"
             self._write_progress(
@@ -2867,11 +3228,78 @@ class GenericPublisher:
                 heartbeat_handle[0].set()
                 heartbeat_handle[1].join(timeout=2)
 
+    def _execute_editorial_move(self, action, row, user, summary):
+        """One reviewed plan; move the history and retain the original address.
+
+        If interrupted after the move, the exact redirect and target content
+        allow the already-authorized content correction to resume.
+        """
+        from wikidebia_update import _move_redirect_matches, is_redirect
+
+        old, new = row["title_edit"]["old_title"], action["title"]
+        source_exists, source_rev, source = self.adapter.read_page(old)
+        target_exists, target_rev, target = self.adapter.read_page(new)
+        moved_now = False
+        if target_exists:
+            if (not source_exists or not _move_redirect_matches(source, new)
+                    or target_rev is None or is_redirect(target)):
+                raise PageRevisionConflict("Destination du renommage occupée ou redirection divergente")
+        else:
+            if (action["operation"] != "move" or not source_exists or source_rev is None
+                    or is_redirect(source) or source_rev != action["remote_revision_id"]
+                    or sha_text(source) != action["remote_sha256"]):
+                raise PageRevisionConflict("Source du renommage modifiée ou absente")
+            desired, _ = self._desired_text(action, source)
+            if sha_text(desired) != action["desired_sha256"]:
+                raise PublicationError("Contenu du renommage divergent du plan")
+            rights = getattr(self.adapter, "user_rights", None)
+            if not callable(rights) or "move" not in rights():
+                raise PageRevisionConflict("Droit de déplacement MediaWiki absent")
+            try:
+                self.adapter.move_page(old_title=old, new_title=new, reason=summary,
+                                       expected_user=user, leave_redirect=True)
+            except Exception as exc:
+                code = str(getattr(exc, "code", ""))
+                if code in {"articleexists", "pagedeleted", "protectedpage", "protectedtitle", "permissiondenied",
+                            "cantmove", "cantmove-anon", "immobilenamespace", "selfmove"}:
+                    raise PageRevisionConflict("Déplacement MediaWiki refusé : " + code, api_code=code) from exc
+                raise
+            moved_now = True
+            source_exists, _, source = self.adapter.read_page(old)
+            target_exists, target_rev, target = self.adapter.read_page(new)
+            if (not source_exists or not _move_redirect_matches(source, new)
+                    or not target_exists or target_rev is None or sha_text(target) != action["remote_sha256"]):
+                raise PageRevisionConflict("Déplacement effectué mais contenu ou redirection à vérifier")
+            self._log({"event": "page_move_verified", **self._identity(action),
+                       "old_title": old, "revision_id": target_rev, "summary": summary})
+        current_sha = sha_text(target)
+        if current_sha == action["desired_sha256"]:
+            return "moved" if moved_now else "skipped"
+        if action["operation"] != "move" or current_sha != action["remote_sha256"]:
+            raise PageRevisionConflict("Contenu de la destination modifié depuis le plan")
+        desired, _ = self._desired_text(action, target)
+        if sha_text(desired) != action["desired_sha256"]:
+            raise PublicationError("Correction après renommage divergente du plan")
+        content_summary = editorial_delta_edit_summary(target, desired, row)
+        tags = self._tags_for_action(action)
+        revision = self.adapter.write_page(title=new, text=desired, summary=content_summary,
+                                           tags=tags, expected_user=user, create_only=False,
+                                           base_revision_id=target_rev)
+        self._verify_written_revision(title=new, revision_id=revision, desired_text=desired,
+                                      summary=content_summary, tags=tags)
+        self._log({"event": "page_update_verified", **self._identity(action),
+                   "old_revision_id": target_rev, "new_revision_id": revision, "summary": content_summary})
+        return "moved" if moved_now else "updated"
+
     def _execute_action(self, action: dict[str, Any], user: str, summary: str) -> str:
         if (self.manifest.get("publication_scope") or {}).get("kind") == "progressive_local_projection":
             if getattr(self, "_progressive_execution_actions", {}).get(action.get("page_id")) != sha_object(action):
                 raise PublicationError("Action progressive hors du plan bilingue autorisé")
         action_tags = self._tags_for_action(action)
+        if self._classification_delta():
+            row = self._manifest_page(action["language"], action["page_id"])
+            if row and row.get("title_edit"):
+                return self._execute_editorial_move(action, row, user, summary)
         exists, revision_id, remote_text = self.adapter.read_page(action["title"])
         if action["operation"] == "create":
             source_path = self.root / action["source_path"]
@@ -2952,6 +3380,10 @@ class GenericPublisher:
             raise PageRevisionConflict(f"Révision distante divergente depuis le plan : {action['title']}")
         if desired_sha != action["desired_sha256"]:
             raise PublicationError(f"Résultat local divergent du plan : {action['title']}")
+        if self._classification_delta():
+            row = self._manifest_page(action["language"], action["page_id"])
+            if summary != editorial_delta_edit_summary(remote_text, desired_text, row):
+                raise PublicationError("Résumé de correction différentielle divergent du contenu effectivement modifié")
         decision = (self.operation.get("approved_existing_updates") or {}).get(action.get("page_id")) or {}
         if decision.get("decision") == "same_work_relation_retarget":
             from wikidebia_update import retarget_argument_links

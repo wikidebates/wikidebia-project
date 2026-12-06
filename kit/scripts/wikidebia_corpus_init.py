@@ -342,7 +342,10 @@ def verify_extraction(inp: ExtractionInput) -> tuple[dict[str, Any], dict[str, A
     snapshot = json.loads(read_checked(inp.snapshot_manifest_path))
     if snapshot.get("schema") != "wikidebia-graph-snapshot-1.0":
         raise CorpusInitError("Schéma de snapshot non pris en charge")
-    rows = [snapshot.get("debate") or {}, *(snapshot.get("arguments") or [])]
+    english_rows = snapshot.get("existing_english_pages", [])
+    if not isinstance(english_rows, list):
+        raise CorpusInitError("Inventaire anglais du snapshot invalide")
+    rows = [snapshot.get("debate") or {}, *(snapshot.get("arguments") or []), *english_rows]
     snapshot_root = inp.snapshot_manifest_path.parent
     resolved_snapshot_root = snapshot_root.resolve()
     for row in rows:
@@ -394,7 +397,34 @@ def verify_extraction(inp: ExtractionInput) -> tuple[dict[str, Any], dict[str, A
             raise CorpusInitError("Le graphe récursif n'est pas couvert par le manifeste audité")
         if inp.snapshot_manifest_path.resolve() not in verified_package_files:
             raise CorpusInitError("Le manifeste de snapshot n'est pas couvert par le manifeste audité")
+    if "existing_english_pages" in snapshot:
+        _verify_bilingual_pairs(graph, snapshot)
     return graph, snapshot
+
+
+def _verify_bilingual_pairs(graph: Mapping[str, Any], snapshot: Mapping[str, Any]) -> None:
+    """Verify the correspondence recorded by the existing bilingual extraction."""
+    metadata = graph.get("metadata") or {}
+    expected: dict[str, tuple[str, Any]] = {}
+    if metadata.get("traduction_anglaise_débat_vérifiée") is True:
+        expected[str(snapshot["debate"]["canonical_title"])] = (
+            metadata.get("traduction_anglaise_débat_existante"),
+            metadata.get("revision_traduction_anglaise_débat"),
+        )
+    for row in graph.get("noeuds") or []:
+        if row.get("traduction_anglaise_existante_vérifiée") is True:
+            expected[str(row["titre"])] = (
+                row.get("traduction_anglaise_existante"),
+                row.get("revision_traduction_anglaise_existante"),
+            )
+    observed = {}
+    for row in snapshot["existing_english_pages"]:
+        fr_title = row.get("fr_title")
+        if not isinstance(fr_title, str) or fr_title in observed:
+            raise CorpusInitError("Correspondance française du snapshot anglais absente ou dupliquée")
+        observed[fr_title] = (row.get("canonical_title"), row.get("revision_id"))
+    if observed != expected:
+        raise CorpusInitError("Correspondances ou révisions anglaises divergentes du graphe")
 
 
 def source_fingerprint(
@@ -419,8 +449,127 @@ def source_fingerprint(
         "snapshot_manifest_sha256": sha256_file(inp.snapshot_manifest_path),
         "pages": page_fingerprints,
     }
+    if "existing_english_pages" in snapshot:
+        value["existing_english_pages"] = [
+            {key: row.get(key) for key in ("fr_title", "canonical_title", "relative_path", "revision_id", "sha256")}
+            for row in snapshot["existing_english_pages"]
+        ]
     value["sha256"] = canonical_json_sha256(value)
     return value
+
+
+def reconstruction_node_ids(
+    project_root: Path, debate_id: str, graph: Mapping[str, Any], snapshot: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Keep matching logical IDs without requiring a historical Work or receipts.
+
+    Old IDs are hints, not proof of present editorial or publication status.
+    Only exact titles and redirects observed in the new snapshot are matched.
+    Never recycle an old ID for a different title, even when its old page is
+    outside the newly extracted graph.
+    """
+    def key(value: Any) -> str:
+        return " ".join(unicodedata.normalize("NFC", str(value or "")).replace("_", " ").split())
+
+    hints: dict[tuple[str, str], set[str]] = defaultdict(set)
+    reserved: set[str] = set()
+    warnings: list[str] = []
+
+    def reserve(value: Any) -> str | None:
+        pid = str(value or "")
+        if re.fullmatch(r"A[0-9]{4}", pid) and pid != "A0000":
+            reserved.add(pid)
+            return pid
+        return None
+
+    def remember(language: str, title: Any, pid: str | None) -> None:
+        if pid and key(title):
+            hints[(language, key(title))].add(pid)
+
+    def optional_json(path: Path) -> dict[str, Any] | None:
+        if not path.exists():
+            return None
+        try:
+            if _first_symlink_component(path) is not None:
+                raise ValueError("lien symbolique")
+            value = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(value, dict):
+                raise ValueError("objet JSON attendu")
+            return value
+        except (OSError, ValueError):
+            warnings.append(f"Identités historiques illisibles : {path.relative_to(project_root).as_posix()}")
+            return None
+
+    def mapping(value: Any) -> Mapping[str, Any]:
+        return value if isinstance(value, dict) else {}
+
+    def rows(value: Any) -> list[Mapping[str, Any]]:
+        return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+    registry = optional_json(project_root / "corpus" / debate_id / "data/registre_debat.json")
+    if registry and mapping(registry.get("debate")).get("id") == debate_id:
+        for row in rows(mapping(registry.get("graph")).get("nodes")):
+            pid = reserve(row.get("id"))
+            if row.get("status") != "active":
+                continue
+            for language in ("fr", "en"):
+                remember(language, mapping(row.get(language)).get("canonical_title"), pid)
+                page = mapping(mapping(row.get("pages")).get(language))
+                remember(language, mapping(page.get("wiki")).get("remote_title"), pid)
+    for language in ("fr", "en"):
+        state = optional_json(project_root / ".state/published" / debate_id / language / "latest.json")
+        if not state or state.get("debate_id") != debate_id or state.get("language") != language:
+            continue
+        unsigned = dict(state)
+        signature = unsigned.pop("state_sha256", None)
+        trusted = signature == canonical_json_sha256(unsigned)
+        if not trusted:
+            warnings.append(f"État {language} historique non vérifié : identités réservées, non réutilisées.")
+        for row in rows(state.get("pages")):
+            if row.get("page_type") != "argument":
+                continue
+            pid = reserve(row.get("page_id"))
+            if trusted and row.get("status") not in {"retired_deleted", "retired_redirect", "pending_delete"}:
+                remember(language, row.get("canonical_title"), pid)
+
+    titles = ordered_titles(graph)
+    fr = {row["canonical_title"]: row for row in snapshot.get("arguments") or []}
+    en = {row["fr_title"]: row for row in snapshot.get("existing_english_pages") or []}
+    english_counts = Counter(key(row.get("canonical_title")) for row in en.values())
+
+    def candidates(language: str, row: Mapping[str, Any]) -> set[str]:
+        aliases = [row.get("canonical_title"), row.get("requested_title"), *(row.get("redirect_chain") or [])]
+        return set().union(*(hints.get((language, key(alias)), set()) for alias in aliases))
+
+    possible: dict[str, set[str]] = {}
+    for title in titles:
+        matches = candidates("fr", fr.get(title, {"canonical_title": title}))
+        english = en.get(title)
+        if english and english_counts[key(english.get("canonical_title"))] == 1:
+            matches |= candidates("en", english)
+        possible[title] = matches
+    usages = Counter(pid for matches in possible.values() for pid in matches)
+    selected: dict[str, str] = {}
+    conflicts: list[dict[str, Any]] = []
+    for title, matches in possible.items():
+        if len(matches) == 1 and usages[next(iter(matches))] == 1:
+            selected[title] = next(iter(matches))
+        elif matches:
+            conflicts.append({"title": title, "historical_ids": sorted(matches)})
+
+    allocated = set(reserved)
+    # Prefer new IDs above the historical range. If that range is exhausted,
+    # use never-reserved gaps rather than recycling an old logical identity.
+    highest = max((int(pid[1:]) for pid in allocated), default=0)
+    available = (f"A{number:04d}" for number in [*range(highest + 1, 10000), *range(1, highest + 1)]
+                 if f"A{number:04d}" not in allocated)
+    for title in titles:
+        if title not in selected:
+            try:
+                selected[title] = next(available)
+            except StopIteration as exc:
+                raise CorpusInitError("Aucun identifiant d'argument libre après reconstruction") from exc
+    return {"node_ids": selected, "reserved_ids": sorted(reserved), "conflicts": conflicts, "warnings": warnings}
 
 
 def make_build_contract(
@@ -431,8 +580,9 @@ def make_build_contract(
     debate_id: str,
     short_code: str,
     scope_summary: str,
+    project_root: Path | None = None,
 ) -> dict[str, Any]:
-    return {
+    result = {
         "schema": BUILD_CONTRACT_SCHEMA,
         "corpus_init_version": CORPUS_INIT_VERSION,
         "kit_version": KIT_VERSION,
@@ -443,6 +593,9 @@ def make_build_contract(
         "scope_summary": scope_summary,
         "source": source_fingerprint(inp, graph, snapshot),
     }
+    if project_root is not None and "existing_english_pages" in snapshot:
+        result["reconstruction_identity"] = reconstruction_node_ids(project_root, debate_id, graph, snapshot)
+    return result
 
 
 def compute_build_contract(
@@ -451,6 +604,7 @@ def compute_build_contract(
     debate_id: str | None,
     short_code: str | None,
     scope_summary: str | None,
+    project_root: Path | None = None,
 ) -> dict[str, Any]:
     """Verify an extraction and compute the contract without building output."""
     inp = resolve_extraction_input(source)
@@ -473,6 +627,7 @@ def compute_build_contract(
             debate_id=selected_id,
             short_code=selected_code,
             scope_summary=selected_scope,
+            project_root=project_root,
         )
     finally:
         if inp.cleanup:
@@ -592,7 +747,7 @@ def compute_derived(nodes: list[dict[str, Any]], edges: list[dict[str, Any]], oc
     return counts, per_node
 
 
-def build_graph_objects(graph: Mapping[str, Any], page_metadata: Mapping[str, dict[str, Any]], debate_metadata: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any], dict[str, str], list[dict[str, Any]]]:
+def build_graph_objects(graph: Mapping[str, Any], page_metadata: Mapping[str, dict[str, Any]], debate_metadata: dict[str, Any], *, node_ids: Mapping[str, str] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any], dict[str, str], list[dict[str, Any]]]:
     titles = ordered_titles(graph)
     canonical_sources: dict[str, list[str]] = defaultdict(list)
     for source_title in titles:
@@ -604,7 +759,9 @@ def build_graph_objects(graph: Mapping[str, Any], page_metadata: Mapping[str, di
             "Collision de titres après normalisation : "
             + "; ".join(" / ".join(values) for values in collisions[:5])
         )
-    title_to_id = {title: f"A{index:04d}" for index, title in enumerate(titles, start=1)}
+    title_to_id = dict(node_ids) if node_ids is not None else {title: f"A{index:04d}" for index, title in enumerate(titles, start=1)}
+    if set(title_to_id) != set(titles) or len(set(title_to_id.values())) != len(titles):
+        raise CorpusInitError("Identifiants reconstruits incomplets ou dupliqués")
     rows_by_title = {str(row["titre"]): row for row in graph.get("noeuds") or []}
     normalizations: list[dict[str, Any]] = []
 
@@ -846,7 +1003,7 @@ def copy_import_pages(inp: ExtractionInput, snapshot: Mapping[str, Any], output_
     imported: dict[str, dict[str, Any]] = {}
     provenance_rows: list[dict[str, Any]] = []
 
-    def copy_verified(row: Mapping[str, Any], target: Path, *, debate: bool) -> dict[str, Any]:
+    def copy_payload(row: Mapping[str, Any], target: Path) -> bytes:
         # verify_extraction checked the source earlier, but it may change
         # before the import is copied. Hash exactly the bytes that are written
         # and parsed here, rather than trusting a previous path-based check.
@@ -862,7 +1019,10 @@ def copy_import_pages(inp: ExtractionInput, snapshot: Mapping[str, Any], output_
         target.write_bytes(payload)
         # Keep metadata derived from the *same verified bytes* we just wrote.
         # This also removes a redundant read of the imported target page.
-        return extract_page_metadata(payload.decode("utf-8"), debate=debate)
+        return payload
+
+    def copy_verified(row: Mapping[str, Any], target: Path, *, debate: bool) -> dict[str, Any]:
+        return extract_page_metadata(copy_payload(row, target).decode("utf-8"), debate=debate)
 
     debate_row = snapshot["debate"]
     debate_target = output_root / "imports/fr/debate/debate.wiki"
@@ -912,6 +1072,49 @@ def copy_import_pages(inp: ExtractionInput, snapshot: Mapping[str, Any], output_
         "imported_at": now_iso(),
         "pages": provenance_rows,
     }
+    if "existing_english_pages" in snapshot:
+        english_imports = []
+        findings = []
+        for title, metadata in [(str(debate_row["canonical_title"]), debate_meta), *imported.items()]:
+            missing = [field for field in ("rubriques", "keywords") if not metadata.get(field)]
+            if missing:
+                findings.append({"language": "fr", "title": title, "fields": missing})
+        # Keep English imports separate from the historical FR-only pages list.
+        # Both language versions share the new corpus node ID, not an invented
+        # ID from a lost historical Work.
+        targets = Counter(row["canonical_title"] for row in snapshot["existing_english_pages"])
+        for row in snapshot["existing_english_pages"]:
+            fr_title = row["fr_title"]
+            is_debate = fr_title == debate_row["canonical_title"]
+            node_id = None if is_debate else title_to_id.get(fr_title)
+            if not is_debate and node_id is None:
+                raise CorpusInitError(f"Correspondance anglaise hors graphe : {fr_title}")
+            target = output_root / (
+                "imports/en/debate/debate.wiki" if is_debate
+                else f"imports/en/arguments/{node_id}.wiki"
+            )
+            text = copy_payload(row, target).decode("utf-8")
+            outer = _find_outer(iter_templates(text), DEBATE_TEMPLATE_KEYS if is_debate else ARGUMENT_TEMPLATE_KEYS)
+            fields = []
+            if outer is None:
+                fields.append("main_template")
+            else:
+                fields.extend(
+                    field for field in ("sections", "keywords")
+                    if not _split_metadata(outer.get(field))
+                )
+            if targets[row["canonical_title"]] > 1:
+                fields.append("ambiguous_correspondence")
+            if fields:
+                findings.append({"language": "en", "title": row["canonical_title"], "fields": fields})
+            english_imports.append({
+                **row, "page_id": node_id,
+                "kind": "debate" if is_debate else "argument",
+                "import_path": target.relative_to(output_root).as_posix(),
+                "source_graph_title": fr_title,
+            })
+        provenance["existing_english_pages"] = english_imports
+        provenance["reconstruction_findings"] = findings
     return imported, {"debate_metadata": debate_meta, "provenance": provenance}
 
 
@@ -1161,6 +1364,7 @@ def build_corpus(
     short_code: str | None,
     scope_summary: str | None,
     overwrite: bool,
+    project_root: Path | None = None,
 ) -> dict[str, Any]:
     output_dir = output_dir.expanduser().absolute()
     symlink = _first_symlink_component(output_dir)
@@ -1192,6 +1396,7 @@ def build_corpus(
             debate_id=debate_id,
             short_code=short_code,
             scope_summary=scope_summary,
+            project_root=project_root,
         )
         if output_dir.exists():
             shutil.rmtree(output_dir)
@@ -1199,10 +1404,14 @@ def build_corpus(
 
         # A first pass gives stable IDs, then source pages are copied and parsed.
         title_order = ordered_titles(graph)
-        provisional_ids = {title: f"A{index:04d}" for index, title in enumerate(title_order, start=1)}
+        identity = build_contract.get("reconstruction_identity")
+        provisional_ids = (identity["node_ids"] if identity is not None else
+                           {title: f"A{index:04d}" for index, title in enumerate(title_order, start=1)})
         page_metadata, import_data = copy_import_pages(inp, snapshot, output_dir, provisional_ids)
         debate_metadata = import_data["debate_metadata"]
-        nodes, edges, occurrences, counts, title_to_id, normalizations = build_graph_objects(graph, page_metadata, debate_metadata)
+        nodes, edges, occurrences, counts, title_to_id, normalizations = build_graph_objects(
+            graph, page_metadata, debate_metadata, node_ids=provisional_ids,
+        )
         if title_to_id != provisional_ids:
             raise CorpusInitError("Instabilité interne des identifiants de nœud")
 
@@ -1278,6 +1487,8 @@ def build_corpus(
         # Provenance is written first because scope.json references its hash.
         provenance = import_data["provenance"]
         provenance["debate_id"] = debate_id
+        if identity is not None:
+            provenance["reconstruction_identity"] = identity
         provenance["normalizations"] = ([{"source_title": debate_title_source, "registry_title": debate_title, "changes": debate_title_changes}] if debate_title_changes else []) + normalizations
         provenance["normative_occurrence_note"] = {
             "source_unfolded_occurrences": (
@@ -1316,7 +1527,22 @@ def build_corpus(
                 f"- Occurrences normatives : {counts['total_occurrences']}",
                 f"- Pages sources importées : {len(provenance['pages'])}",
                 f"- Normalisations ou replis consignés : {len(provenance['normalizations'])}", "",
+                *(["## Identités historiques", "",
+                   *[f"- {row['title']} : identifiants historiques ambigus ({', '.join(row['historical_ids'])}) ; nouvel ID attribué." for row in identity["conflicts"]],
+                   *[f"- {warning}" for warning in identity["warnings"]], ""] if identity else []),
                 "Les fichiers `imports/fr/` ne sont pas des pages de sortie validées.",
+                *(
+                    [
+                        "", "## Reconstruction bilingue", "",
+                        f"- Pages anglaises existantes conservées : {len(provenance['existing_english_pages'])}",
+                        "- Les imports anglais restent des sources historiques non validées.",
+                        "- Champs manquants ou correspondances à examiner (diagnostic mécanique, non revue complète) :",
+                        *[
+                            f"  - {row['language'].upper()} — {row['title']} : {', '.join(row['fields'])}"
+                            for row in provenance["reconstruction_findings"]
+                        ],
+                    ] if "existing_english_pages" in provenance else []
+                ),
             ]) + "\n", encoding="utf-8", newline="\n"
         )
 
@@ -1476,6 +1702,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         short_code=args.short_code,
         scope_summary=args.scope_summary,
         overwrite=args.overwrite,
+        project_root=args.project_root.resolve() if args.project_root else None,
     )
     if not args.skip_validation and args.project_root:
         validation = run_validator(args.project_root.resolve(), args.output_dir.resolve())

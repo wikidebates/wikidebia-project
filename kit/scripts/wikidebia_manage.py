@@ -1667,7 +1667,11 @@ def graph_extract_debate(
         raise ManagementError("Les options de reprise et de progression ne peuvent pas être négatives")
 
     selected_slug = slug or graph_output_slug(debate_title)
-    selected_output = output_dir or (root / ".state" / "graph-extract" / selected_slug)
+    # The full reconstruction snapshot must not replace the ordinary
+    # translation-preflight snapshot consumed by workflow.
+    output_family = ("graph-extract-bilingual" if follow_local_relations_at_existing_english_translation
+                     else "graph-extract")
+    selected_output = output_dir or (root / ".state" / output_family / selected_slug)
     if not selected_output.is_absolute():
         selected_output = root / selected_output
     selected_output = selected_output.resolve()
@@ -1911,7 +1915,7 @@ def corpus_workspace_semantic_convergence(
 
 def editorial_workflow(
     root: Path, debate_title: str, *, debate_id: str | None, short_code: str | None,
-    snapshot: Path | None, force_refresh: bool,
+    snapshot: Path | None, force_refresh: bool, edit_scope: str | None = None,
 ) -> int:
     script = root / "kit" / "scripts" / "wikidebia_review_workflow.py"
     if not script.is_file():
@@ -1928,6 +1932,8 @@ def editorial_workflow(
         command.extend(["--snapshot", str(selected.resolve())])
     if force_refresh:
         command.append("--force-refresh")
+    if edit_scope is not None:
+        command.extend(["--edit", edit_scope])
     return run(command, cwd=root, check=False).returncode
 
 
@@ -2895,6 +2901,8 @@ def build_parser() -> argparse.ArgumentParser:
     workflow.add_argument("--debate-id", help="Identifiant stable; par défaut dérivé du titre")
     workflow.add_argument("--short-code", help="Code court du débat; par défaut dérivé automatiquement")
     workflow.add_argument("--snapshot", type=Path, help="Snapshot graph-extract existant; sinon extraction automatique")
+    workflow.add_argument("--edit", dest="edit_scope", nargs="?", const="both", choices=("fr", "en", "both"),
+                          help="Ouvrir une nouvelle intervention éditoriale sur les pages existantes")
     workflow.add_argument("--force-refresh", action="store_true", help="Actualiser l'extraction initiale ou reprendre les citations différées après achèvement éditorial")
 
     review_import_parser = sub.add_parser(
@@ -3399,7 +3407,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     continuity_parser = sub.add_parser(
         "continuity-sync",
-        help="Projeter et vérifier la succession française signée dans la sauvegarde de continuité",
+        help="Projeter, vérifier ou restaurer une sauvegarde de continuité",
     )
     continuity_parser.add_argument("debate_id", help="Identifiant interne du débat")
     continuity_parser.add_argument("--work-id", help="Work attendu; par défaut, celui du workflow courant")
@@ -3407,9 +3415,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--snapshot-root", type=Path,
         help="Racine de la projection; défaut : continuity/<debate_id>/latest",
     )
-    continuity_parser.add_argument(
+    continuity_action = continuity_parser.add_mutually_exclusive_group()
+    continuity_action.add_argument(
         "--check", action="store_true",
         help="Vérifier la projection existante sans la modifier",
+    )
+    continuity_action.add_argument(
+        "--restore", action="store_true",
+        help="Restaurer les fichiers disponibles sans écraser un état local divergent",
+    )
+    continuity_action.add_argument(
+        "--save", action="store_true",
+        help="Sauvegarder le Work sur le stockage privé explicite --snapshot-root",
     )
 
     github = sub.add_parser("github-init", help="Initialiser le dépôt et pousser vers GitHub")
@@ -3529,6 +3546,7 @@ def main(argv: list[str] | None = None) -> int:
         return editorial_workflow(
             root, args.debate_title, debate_id=args.debate_id, short_code=args.short_code,
             snapshot=args.snapshot, force_refresh=args.force_refresh,
+            **({"edit_scope": args.edit_scope} if args.edit_scope else {}),
         )
     if args.command == "review-import":
         return review_import(
@@ -3842,16 +3860,29 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if args.command == "continuity-sync":
-        from wikidebia_continuity import ContinuityError, sync_signed_french_history
+        from wikidebia_continuity import (
+            ContinuityError, restore_editorial_snapshot, save_editorial_snapshot, sync_signed_french_history,
+        )
+        from wikidebia_corpus_build import CorpusBuildError
+        from wikidebia_editorial_workspace import WorkspaceError
         try:
-            result = sync_signed_french_history(
-                root,
-                args.debate_id,
-                work_id=args.work_id,
-                snapshot_root=args.snapshot_root,
-                check_only=args.check,
-            )
-        except ContinuityError as exc:
+            if args.save:
+                result = save_editorial_snapshot(
+                    root, args.debate_id, work_id=args.work_id, snapshot_root=args.snapshot_root,
+                )
+            elif args.restore:
+                result = restore_editorial_snapshot(
+                    root, args.debate_id, work_id=args.work_id, snapshot_root=args.snapshot_root,
+                )
+            else:
+                result = sync_signed_french_history(
+                    root,
+                    args.debate_id,
+                    work_id=args.work_id,
+                    snapshot_root=args.snapshot_root,
+                    check_only=args.check,
+                )
+        except (ContinuityError, CorpusBuildError, WorkspaceError, OSError, ValueError) as exc:
             raise ManagementError(f"Continuité bloquée : {exc}") from exc
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
         return 0

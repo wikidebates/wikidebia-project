@@ -32,6 +32,15 @@ Pour restaurer l’archive dans un environnement où le Work n’existe plus :
   --restore .state/resume-checkpoints/<debate_id>/<work_id>/<empreinte>.zip
 ```
 
+La restauration peut être découverte par `resume --debate-id ... --work-id ...`.
+Lorsque le débat et le Work sont fournis à la commande de restauration,
+l'identité du manifeste doit correspondre avant toute installation :
+
+```text
+./wikidebia corpus-workspace-translation-checkpoint <debate_id> \
+  --work-id <work_id> --restore <archive.zip>
+```
+
 La restauration contrôle les chemins, la taille décompressée, l’inventaire et
 chaque SHA-256 avant d’écrire. Un Work absent est installé par échange atomique.
 Sur un Work existant, seuls les fichiers manquants sont ajoutés et tout contenu

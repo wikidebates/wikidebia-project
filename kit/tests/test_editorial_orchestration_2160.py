@@ -2744,3 +2744,693 @@ def test_documentary_registry_configuration_failure_keeps_work_resumable(tmp_pat
     monkeypatch.setattr(auto, "_configured_registry", integrity_error)
     with pytest.raises(bridge.QuoteBridgeError, match="integrity_error"):
         wf._mechanical_advance(project, resumed)
+
+
+@pytest.mark.parametrize("phase", ["already_translated", "published", "fr_content_review"])
+def test_explicit_editorial_reconstruction_preserves_historical_work(tmp_path, monkeypatch, phase):
+    from test_wikidebia_corpus_init import _bilingual_extraction
+
+    project = tmp_path / "project"
+    source = _bilingual_extraction(tmp_path / "source")
+    old_work = "EDIT-20261206-001"
+    state = make_state(project, project, review_type=phase)
+    state.update(work_id=old_work, short_code="TEST", status="published" if phase == "published" else "running")
+    wf._save_workflow(project, state)
+    old_path = wf._workflow_path(project, "debat_test")
+    old_bytes = old_path.read_bytes()
+    corpus = project / "corpus/debat_test"
+    common.write_json(corpus / "data/registre_debat.json", {
+        "debate": {"id": "debat_test"}, "graph": {"nodes": [{
+            "id": "A0042", "status": "active", "fr": {"canonical_title": "Argument C"},
+        }]},
+    })
+    old_registry = (corpus / "data/registre_debat.json").read_bytes()
+    monkeypatch.setattr(wf, "run_initial_validator", lambda *a, **k: {"status": "passed"})
+    monkeypatch.setattr(wf, "publish_checkpoint", lambda *a, **k: pytest.fail("aucune publication à l'ouverture"))
+    opened = wf.start_workflow(project, "Débat test ?", debate_id="debat_test", snapshot=source, edit_scope="both")
+    assert opened["phase"] == "graph_review"
+    assert opened["pending_review"]["review_type"] == "graph_review"
+    assert opened["work_id"] != old_work
+    archive = wf._editorial_archive(project, opened)
+    assert (archive / "workflow/workflow.json").read_bytes() == old_bytes
+    assert (archive / "previous-corpus/data/registre_debat.json").read_bytes() == old_registry
+    assert not corpus.exists()
+    build = project / ".state/corpus-builds/debat_test"
+    provenance = json.loads((build / "data/import_provenance.json").read_text())
+    assert provenance["reconstruction_identity"]["node_ids"]["Argument C"] == "A0042"
+    assert (build / "imports/en/arguments/A0042.wiki").is_file()
+    repeated = wf.start_workflow(project, "Débat test ?", debate_id="debat_test", edit_scope="both")
+    assert repeated["work_id"] == opened["work_id"]
+    assert repeated["pending_review"]["package_id"] == opened["pending_review"]["package_id"]
+
+
+def test_explicit_editorial_reconstruction_preserves_usable_local_work(tmp_path):
+    project = tmp_path / "project"
+    state = make_state(project, project, review_type="fr_content_review")
+    state["work_id"] = "EDIT-20261206-001"
+    wf._save_workflow(project, state)
+    workspace = wf._workspace_path(project, "debat_test", state["work_id"])
+    common.write_json(workspace / "workspace.json", {"status": "fr_content_review_ready"})
+    old = wf._workflow_path(project, "debat_test").read_bytes()
+    with pytest.raises(wf.WorkflowError, match="encore exploitable"):
+        wf.start_workflow(project, "Débat test ?", debate_id="debat_test", edit_scope="fr")
+    assert wf._workflow_path(project, "debat_test").read_bytes() == old
+
+
+def test_explicit_editorial_reconstruction_rejects_translation_only_snapshot(tmp_path):
+    from test_wikidebia_corpus_init import make_extraction
+    project = tmp_path / "project"
+    state = make_state(project, project, review_type="already_translated")
+    old = wf._workflow_path(project, "debat_test").read_bytes()
+    with pytest.raises(wf.WorkflowError, match="snapshot intégral"):
+        wf.start_workflow(project, "Débat test ?", debate_id="debat_test",
+                          snapshot=make_extraction(tmp_path / "source"), edit_scope="both")
+    assert wf._workflow_path(project, "debat_test").read_bytes() == old
+
+
+def test_french_only_editorial_closure_does_not_prepare_english_translation(tmp_path, monkeypatch):
+    state = make_state(tmp_path, tmp_path, review_type="en_translation_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="fr",
+                 french_graph_publication={"status": "published"},
+                 french_content_publication={"status": "published"})
+    wf._save_workflow(tmp_path, state)
+    workspace = wf._workspace_path(tmp_path, "debat_test", state["work_id"])
+    meta = {"schema": "wikidebia-editorial-workspace-1.0", "debate_id": "debat_test", "work_id": state["work_id"], "status": "fr_content_applied"}
+    meta["workspace_sha256"] = wf.workspace_receipt_hash(meta)
+    common.write_json(workspace / "workspace.json", meta)
+    monkeypatch.setattr(wf, "_prepare_translation_package", lambda *a, **k: pytest.fail("pas de traduction"))
+    result = wf._mechanical_advance(tmp_path, state)
+    assert result["phase"] == "fr_editorial_complete" and result["status"] == "work_closed"
+    assert json.loads((workspace / "workspace.json").read_text())["status"] == "work_closed"
+    assert wf._mechanical_advance(tmp_path, result) == result
+
+
+def test_english_only_reconstruction_opens_review_without_french_checkpoints(tmp_path, monkeypatch):
+    from test_wikidebia_corpus_init import _bilingual_extraction
+    from wikidebia_global_resume import discover_resume
+
+    project = tmp_path / "project"
+    source = _bilingual_extraction(tmp_path / "source")
+    monkeypatch.setattr(wf, "run_initial_validator", lambda *a, **k: {"status": "passed"})
+    monkeypatch.setattr(wf, "publish_checkpoint", lambda *a, **k: pytest.fail("No French publication"))
+    monkeypatch.setattr(wf, "_prepare_graph_package", lambda *a, **k: pytest.fail("No French graph review"))
+    opened = wf.start_workflow(project, "Débat test ?", debate_id="debat_test", snapshot=source, edit_scope="en")
+    assert opened["phase"] == "en_editorial_review"
+    assert opened["editorial_scope"] == "en"
+    assert not opened.get("french_graph_publication")
+    assert not opened.get("french_content_publication")
+    assert not opened.get("pending_review")
+    assert not wf._workspace_path(project, "debat_test", opened["work_id"]).exists()
+    report_path = project / opened["editorial_delta_path"]
+    report = json.loads(report_path.read_text())
+    assert report["editorial_scope"] == "en"
+    assert all(not row["fr_changed_fields"] for row in report["pages"])
+    assert any(row["en_title"] == "Existing C" for row in report["pages"])
+    assert wf.start_workflow(project, "Débat test ?", debate_id="debat_test", edit_scope="en") == opened
+    discovery = discover_resume(project, debate_id="debat_test", work_id=opened["work_id"], record_history=False)
+    assert discovery["status"] == "ready"
+    assert discovery["selected"]["next_action"] == "review_bilingual_delta"
+    assert discovery["selected"]["edit_path"] == opened["editorial_delta_path"]
+
+
+def _english_editorial_state(project, tmp_path):
+    from test_wikidebia_remote_compare import _classification_checkpoint, remote
+
+    checkpoint = _classification_checkpoint(tmp_path)
+    provenance_path = checkpoint / "data/import_provenance.json"
+    provenance = json.loads(provenance_path.read_text())
+    for row in provenance["pages"]:
+        row["sha256"] = remote.sha256_file(checkpoint / row["import_path"])
+    remote.write_json(provenance_path, provenance)
+    build = project / ".state/corpus-builds/debat_test"
+    build.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(checkpoint), str(build))
+    state = make_state(project, project, review_type="en_editorial_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="en",
+                 status="editorial_delta_ready",
+                 editorial_delta_path=".state/workflows/debat_test/en_editorial_delta.json")
+    wf._save_workflow(project, state)
+    review = remote.prepare_reconstructed_english_delta(build, english_only=True)
+    for row in review["pages"]:
+        row["classification"]["review"] = {"decision": "approved",
+            "keywords": ["communism", "equality"], "note": "Reviewed concepts."}
+        row["text_corrections"]["summary"]["review"] = {"decision": "keep",
+            "replacements": [], "note": "Existing wording is adequate."}
+    report = project / state["editorial_delta_path"]
+    common.write_json(report, review)
+    return state, build, review, report
+
+
+def test_editorial_delta_closes_only_when_every_reviewed_field_is_resolved(tmp_path):
+    state = make_state(tmp_path, tmp_path, review_type="en_editorial_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="en",
+                 editorial_publication={"status": "classification_completed", "deferred": [{"page_id": "A0001"}]})
+    assert wf._finish_editorial_delta(tmp_path, state)["phase"] == "en_editorial_review"
+    state["editorial_publication"] = {"status": "partial", "deferred_page_ids": ["A0001"]}
+    assert wf._finish_editorial_delta(tmp_path, state)["phase"] == "en_editorial_review"
+    state["editorial_publication"] = {"status": "classification_completed", "deferred": []}
+    assert wf._finish_editorial_delta(tmp_path, state, review_current=False)["phase"] == "en_editorial_review"
+    result = wf._finish_editorial_delta(tmp_path, state)
+    assert result["phase"] == "en_editorial_complete" and result["status"] == "work_closed"
+    assert result["completion_scope"] == "reviewed_editorial_delta"
+    assert not result.get("final_publication") and not result.get("french_content_publication")
+    assert wf._mechanical_advance(tmp_path, result) == result
+
+
+def test_editorial_delta_resume_keeps_findings_and_original_partial_authorization(tmp_path, monkeypatch):
+    from wikidebia_publish import PartialPublicationError, sha_object
+    import wikidebia_publish
+    import wikidebia_final_publication
+
+    project = tmp_path / "project"
+    state, build, review, report = _english_editorial_state(project, tmp_path)
+    review["pages"][2]["classification"]["review"]["decision"] = "pending"
+    common.write_json(report, review)
+    calls = []
+
+    class Publisher:
+        def __init__(self, config, adapter, config_path):
+            self.config = config
+
+        def build_plan(self):
+            calls.append("plan")
+            plan = {"actions": [{"operation": "update", "page_id": "A0001"}],
+                    "counts": {"en": {"update": 1}}, "deferred_actions": []}
+            plan["plan_sha256"] = sha_object(plan)
+            return plan
+
+        def publish(self, *, plan, confirmation):
+            calls.append(confirmation)
+            if calls.count(confirmation) == 1:
+                raise PartialPublicationError("Conflict", deferred_page_ids=["A0001"])
+            return {"updated": 1, "skipped": 0, "created": 0}
+
+    monkeypatch.setattr(wikidebia_publish, "GenericPublisher", Publisher)
+    monkeypatch.setattr(wikidebia_final_publication, "_common_remote",
+                        lambda *a, **k: {"project_root": str(project), "validator": {}})
+    prepared = wf._publish_editorial_classification(project, state, adapter=object())
+    publication = prepared["editorial_publication"]
+    assert publication["status"] == "prepared"
+    assert any(row["page_id"] == "A0003" for row in publication["deferred"])
+    plan_sha = publication["plan_sha256"]
+    wf._save_workflow(project, state)
+    recovered = wf._publish_editorial_classification(project, state, adapter=object())
+    assert recovered["editorial_publication"]["plan_sha256"] == plan_sha
+    assert recovered["editorial_publication"]["deferred"] == publication["deferred"]
+    assert calls == ["plan"]
+    partial = wf._publish_editorial_classification(project, recovered, plan_sha, adapter=object())
+    assert partial["editorial_publication"]["status"] == "partial"
+    resumed = wf._publish_editorial_classification(project, partial, adapter=object())
+    assert calls == ["plan", plan_sha, plan_sha]
+    assert resumed["editorial_publication"]["status"] == "classification_completed"
+    assert not resumed["editorial_publication"].get("deferred_page_ids")
+    assert resumed["phase"] == "en_editorial_review"
+    assert resumed["editorial_publication"]["deferred"] == publication["deferred"]
+
+
+def test_editorial_delta_runtime_config_relocates_without_rewriting_plan_inputs(tmp_path):
+    original = tmp_path / "original"
+    restored = tmp_path / "restored"
+    original_dir = original / ".state/workflows/debat_test/editorial-classification/example"
+    restored_dir = restored / original_dir.relative_to(original)
+    config = {
+        "project_root": str(original),
+        "corpus_root": str(original_dir / "projection"),
+        "logs_dir": str(original_dir / "logs"),
+        "family_file": str(original / "kit/families/wikidebates_family.py"),
+        "pywikibot_dir": str(original / "private/pywikibot"),
+        "published_state_dir": str(original / ".state/published"),
+        "receipts_dir": str(original / ".state/receipts"),
+        "validator": {"fingerprint_path": str(original / "validator"),
+                      "command": [str(original / ".venv/bin/python"),
+                                  str(original / "validator/scripts/wikidebia_validate.py"), "validate"]},
+    }
+    config_bytes = json.dumps(config, sort_keys=True)
+    runtime = wf._editorial_delta_runtime_config(config, restored, restored_dir)
+    assert json.dumps(config, sort_keys=True) == config_bytes
+    assert runtime["project_root"] == str(restored)
+    assert runtime["corpus_root"] == str(restored_dir / "projection")
+    assert runtime["validator"]["command"][0] == str(restored / ".venv/bin/python")
+    config["corpus_root"] = str(tmp_path / "unrelated")
+    with pytest.raises(wf.WorkflowError, match="non portable"):
+        wf._editorial_delta_runtime_config(config, restored, restored_dir)
+
+
+@pytest.mark.parametrize("reused", [False, True])
+def test_reconstructed_untranslated_debate_reuses_initial_translation_workflow(tmp_path, monkeypatch, reused):
+    import wikidebia_remote_compare
+
+    state = make_state(tmp_path, tmp_path, review_type="en_translation_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="both",
+                 french_graph_publication={"status": "published"},
+                 french_content_publication={"status": "published", "checkpoint_path": "checkpoint"})
+    wf._save_workflow(tmp_path, state)
+    workspace = wf._workspace_path(tmp_path, "debat_test", state["work_id"])
+    meta = {"schema": "wikidebia-editorial-workspace-1.0", "debate_id": "debat_test",
+            "work_id": state["work_id"], "status": "fr_content_applied"}
+    meta["workspace_sha256"] = wf.workspace_receipt_hash(meta)
+    common.write_json(workspace / "workspace.json", meta)
+    source = workspace / "content-reviewed-copy"
+    nodes = [{"id": "A0001", "status": "active", "en": {}, "pages": {}}]
+    imports = []
+    if reused:
+        nodes.append({"id": "A0002", "status": "active",
+                      "en": {"canonical_title": "Existing argument", "title_status": "locked"},
+                      "pages": {"en": {"wiki": {"check_status": "equivalent_existing",
+                                               "decision": "reuse_existing", "remote_revision_id": 42}}}})
+        imports.append({"kind": "argument", "page_id": "A0002",
+                        "canonical_title": "Existing argument", "revision_id": 42})
+    common.write_json(source / "data/registre_debat.json", {"graph": {"nodes": nodes}})
+    common.write_json(source / "data/import_provenance.json", {"existing_english_pages": imports})
+    report = {"debate_id": "debat_test", "unchanged_pages": int(reused),
+              "pages": [{"page_id": "debat_test", "page_type": "debate",
+                         "status": "translation_required", "en_title": None},
+                        {"page_id": "A0001", "page_type": "argument",
+                         "status": "translation_required", "en_title": None}]}
+    calls = []
+
+    def prepare_delta(checkpoint):
+        calls.append("delta")
+        assert checkpoint == tmp_path / "checkpoint"
+        return report
+
+    def prepare_translation(project, current):
+        calls.append("translation")
+        assert current["work_id"] == state["work_id"]
+        assert current["french_content_publication"] == state["french_content_publication"]
+
+    monkeypatch.setattr(wikidebia_remote_compare, "prepare_reconstructed_english_delta", prepare_delta)
+    monkeypatch.setattr(wf, "_prepare_translation_package", prepare_translation)
+    monkeypatch.setattr(wf, "publish_checkpoint", lambda *a, **k: pytest.fail("No new French checkpoint"))
+    result = wf._mechanical_advance(tmp_path, state)
+    assert result["phase"] == "en_translation_review"
+    assert result["editorial_translation_handoff"] == "initial_translation"
+    assert result["editorial_scope"] == "both"
+    assert calls == ["delta", "translation"]
+    assert (tmp_path / result["editorial_delta_path"]).is_file()
+    assert wf._load_workflow(tmp_path, "debat_test") == result
+    assert wf._mechanical_advance(tmp_path, result) == result
+    assert calls == ["delta", "translation", "translation"]
+
+
+@pytest.mark.parametrize("case", ["existing_debate", "unresolved_correction", "ambiguous", "unverified_reuse"])
+def test_reconstruction_does_not_route_existing_or_unresolved_pages_to_initial_translation(tmp_path, monkeypatch, case):
+    import wikidebia_remote_compare
+
+    state = make_state(tmp_path, tmp_path, review_type="en_translation_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="both",
+                 french_graph_publication={"status": "published"},
+                 french_content_publication={"status": "published", "checkpoint_path": "checkpoint"})
+    wf._save_workflow(tmp_path, state)
+    workspace = wf._workspace_path(tmp_path, "debat_test", state["work_id"])
+    common.write_json(workspace / "workspace.json", {"status": "fr_content_applied"})
+    source = workspace / "content-reviewed-copy"
+    nodes = [{"id": "A0001", "status": "active", "en": {}, "pages": {}}]
+    imports = []
+    rows = [{"page_id": "debat_test", "page_type": "debate", "status": "translation_required", "en_title": None},
+            {"page_id": "A0001", "page_type": "argument", "status": "translation_required", "en_title": None}]
+    unchanged = 0
+    if case == "existing_debate":
+        rows.pop(0)
+        unchanged = 1
+        imports.append({"kind": "debate", "canonical_title": "Existing debate"})
+    elif case == "unresolved_correction":
+        rows[1].update(status="existing_page_review", en_title="Existing argument")
+    elif case == "ambiguous":
+        rows[1].update(status="correspondence_review", en_title="Uncertain argument")
+    elif case == "unverified_reuse":
+        nodes.append({"id": "A0002", "status": "active", "en": {}, "pages": {}})
+        imports.append({"kind": "argument", "page_id": "A0002", "canonical_title": "Existing argument", "revision_id": 42})
+        unchanged = 1
+    common.write_json(source / "data/registre_debat.json", {"graph": {"nodes": nodes}})
+    common.write_json(source / "data/import_provenance.json", {"existing_english_pages": imports})
+    monkeypatch.setattr(wikidebia_remote_compare, "prepare_reconstructed_english_delta",
+                        lambda *a: {"debate_id": "debat_test", "unchanged_pages": unchanged, "pages": rows})
+    monkeypatch.setattr(wf, "_prepare_translation_package", lambda *a: pytest.fail("Initial translation would overwrite or omit existing content"))
+    monkeypatch.setattr(wf, "publish_checkpoint", lambda *a, **k: pytest.fail("No new French checkpoint"))
+    result = wf._mechanical_advance(tmp_path, state)
+    assert result["phase"] == "en_editorial_review"
+    assert not result.get("editorial_translation_handoff")
+    assert result["work_id"] == state["work_id"]
+
+
+def test_reconstructed_existing_debate_prepares_insertion_review_without_reopening_translations(tmp_path, monkeypatch):
+    import wikidebia_remote_compare
+    import wikidebia_translation_review
+
+    state = make_state(tmp_path, tmp_path, review_type="en_translation_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="both",
+                 french_graph_publication={"status": "published"},
+                 french_content_publication={"status": "published", "checkpoint_path": "checkpoint"})
+    wf._save_workflow(tmp_path, state)
+    workspace = wf._workspace_path(tmp_path, "debat_test", state["work_id"])
+    common.write_json(workspace / "workspace.json", {"status": "fr_content_applied"})
+    scope = {"translation_candidate_ids": ["A0001"], "arguments": [
+        {"page_id": "A0001", "fr_title": "Argument français"}]}
+    report = {"debate_id": "debat_test", "unchanged_pages": 1,
+              "pages": [{"page_id": "A0001", "page_type": "argument",
+                         "status": "translation_required", "en_title": None}],
+              "missing_translation_scope": scope}
+    calls = []
+
+    def prepare_insertions(project, debate, work, context):
+        assert (project, debate, work, context) == (tmp_path, "debat_test", state["work_id"], scope)
+        calls.append("insertions")
+        return {"status": "draft", "arguments": [{"id": "A0001", "translation": {"summary": ""}}]}
+
+    monkeypatch.setattr(wikidebia_remote_compare, "prepare_reconstructed_english_delta", lambda *a: report)
+    monkeypatch.setattr(wikidebia_translation_review, "prepare_reconstructed_insertion_review", prepare_insertions)
+    monkeypatch.setattr(wf, "_prepare_translation_package", lambda *a: pytest.fail("No full debate translation"))
+    monkeypatch.setattr(wf, "publish_checkpoint", lambda *a, **k: pytest.fail("No new French checkpoint"))
+    result = wf._mechanical_advance(tmp_path, state)
+    assert result["phase"] == "en_editorial_review"
+    assert result["work_id"] == state["work_id"]
+    assert calls == ["insertions"]
+    path = tmp_path / result["editorial_delta_path"]
+    draft = common.load_json(path, "delta")
+    draft["insertion_translation"]["arguments"][0]["translation"]["summary"] = "Already reviewed"
+    common.write_json(path, draft)
+    assert wf._mechanical_advance(tmp_path, result) == result
+    assert common.load_json(path, "delta") == draft
+    assert calls == ["insertions"]
+
+    # Older open differentials lacking just the draft acquire it on resume.
+    draft.pop("insertion_translation")
+    common.write_json(path, draft)
+    assert wf._mechanical_advance(tmp_path, result) == result
+    assert calls == ["insertions", "insertions"]
+    assert "insertion_translation" in common.load_json(path, "delta")
+
+
+def test_insertion_status_uses_current_checkpoint_without_changing_review(tmp_path, monkeypatch):
+    import wikidebia_remote_compare
+    import wikidebia_translation_review
+    import wikidebia_render
+
+    state = make_state(tmp_path, tmp_path, review_type="en_editorial_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="both",
+                 french_content_publication={"status": "published", "checkpoint_path": "checkpoint"})
+    workspace = wf._workspace_path(tmp_path, "debat_test", state["work_id"])
+    path = workspace / "audits/en_editorial_delta.json"
+    state["editorial_delta_path"] = str(path.relative_to(tmp_path))
+    wf._save_workflow(tmp_path, state)
+    common.write_json(workspace / "workspace.json", {"status": "fr_content_applied"})
+    draft = {"status": "draft", "arguments": [{"id": "A0001"}]}
+    common.write_json(path, {"missing_translation_scope": {"translation_candidate_ids": ["FORGED"]},
+                             "insertion_translation": draft})
+    source_scope = {"translation_candidate_ids": ["A0001", "A0002"]}
+    calls = []
+
+    def compare(checkpoint):
+        assert checkpoint == tmp_path / "checkpoint"
+        calls.append("checkpoint")
+        return {"missing_translation_scope": source_scope}
+
+    def validate(project, debate, work, scope, provided):
+        assert (project, debate, work, scope, provided) == (
+            tmp_path, "debat_test", state["work_id"], source_scope, draft)
+        calls.append("validate")
+        return {"status": "local_review_checked", "locally_ready": ["A0001"],
+                "blocked": [{"page_id": "A0002", "error": "Pending"}],
+                "reviewed_link_titles": {"A0001": "Reviewed argument", "A0002": "Reviewed destination title"},
+                "title_findings": [],
+                "documentary_findings": [], "deferred_quote_candidates": [], "reviewed_relation_labels": [],
+                "final_values": {"arguments": [{"id": "A0001", "canonical_title": "Reviewed argument"}]}}
+
+    def relations(checkpoint, titles):
+        assert checkpoint == tmp_path / "checkpoint"
+        assert titles == {"A0001": "Reviewed argument", "A0002": "Reviewed destination title"}
+        calls.append("placements")
+        return {"parents": {"debat_test": {}}, "translated_titles": titles, "publication_authorized": False}
+
+    def render(project, debate, work, scope, provided, checked, placements):
+        calls.append("render")
+        assert checked["locally_ready"] == ["A0001"]
+        return {"status": "local_preview", "renderable_pages": [{"page_id": "A0001"}], "deferred_pages": []}
+
+    def parents(checkpoint, placements, labels, ids):
+        calls.append("parents")
+        assert labels == [] and ids == ["A0001"]
+        return {"status": "local_preview", "parents": [], "deferred": []}
+
+    monkeypatch.setattr(wikidebia_render, "preview_reconstructed_insertion_pages", render)
+    monkeypatch.setattr(wikidebia_remote_compare, "preview_reconstructed_insertion_parents", parents)
+    monkeypatch.setattr(wikidebia_remote_compare, "prepare_reconstructed_english_delta", compare)
+    monkeypatch.setattr(wikidebia_translation_review, "validate_reconstructed_insertion_review", validate)
+    monkeypatch.setattr(wikidebia_remote_compare, "prepare_reconstructed_insertion_relations", relations)
+    before = path.read_bytes()
+    result = wf.status_summary(tmp_path, "debat_test")
+    preview = result["insertion_translation_preview"]
+    assert calls == ["checkpoint", "validate", "placements", "render", "parents"]
+    assert preview["render_preview"]["renderable_pages"] == [{"page_id": "A0001"}]
+    assert preview["locally_ready"] == ["A0001"]
+    assert preview["blocked"] == [{"page_id": "A0002", "error": "Pending"}]
+    assert preview["publication_authorized"] is False
+    assert path.read_bytes() == before
+    assert "insertion_translation_preview" not in wf._load_workflow(tmp_path, "debat_test")
+
+    def fail(*args):
+        raise wikidebia_translation_review.TranslationReviewError("Local draft needs attention")
+
+    monkeypatch.setattr(wikidebia_translation_review, "validate_reconstructed_insertion_review", fail)
+    result = wf.status_summary(tmp_path, "debat_test")
+    assert result["insertion_translation_preview"]["status"] == "unavailable"
+    assert result["phase"] == "en_editorial_review"
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("mode", ["new_lot", "no_lot", "confirmed_correction", "english_only", "authorized_correction"])
+def test_workflow_publish_routes_insertions_without_discarding_ordinary_corrections(tmp_path, monkeypatch, mode):
+    state = make_state(tmp_path, tmp_path, review_type="en_editorial_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="en" if mode == "english_only" else "both")
+    workspace = wf._workspace_path(tmp_path, "debat_test", state["work_id"])
+    path = workspace / "audits/en_editorial_delta.json"
+    state["editorial_delta_path"] = str(path.relative_to(tmp_path))
+    confirmation = "a" * 64 if mode == "confirmed_correction" else None
+    if mode in {"confirmed_correction", "authorized_correction"}:
+        state["editorial_publication"] = {"status": "prepared" if confirmation else "authorized", "plan_sha256": "a" * 64}
+    common.write_json(path, {"insertion_translation": {"status": "draft"}})
+    wf._save_workflow(tmp_path, state)
+    calls = []
+
+    def progressive(project, current, confirmed, **kwargs):
+        calls.append("progressive")
+        assert confirmed is None
+        return {**current, "progressive_publication": {
+            "status": "no_progressive_publication_prepared" if mode == "no_lot" else "progressive_publication_prepared"}}
+
+    def correction(project, current, confirmed):
+        calls.append("correction")
+        assert confirmed == confirmation
+        return {**current, "editorial_publication": {"status": "prepared"}}
+
+    monkeypatch.setattr(wf, "_progressive_workflow_request", progressive)
+    monkeypatch.setattr(wf, "_publish_editorial_classification", correction)
+    result = wf.publish_prepared_workflow(tmp_path, "debat_test", confirmation)
+    expected = ["progressive"] if mode == "new_lot" else ["progressive", "correction"] if mode == "no_lot" else ["correction"]
+    assert calls == expected
+    assert result["phase"] == "en_editorial_review"
+
+
+def test_editorial_parent_insertions_reuse_completed_ordinary_plan_when_pair_appears(tmp_path, monkeypatch):
+    from test_wikidebia_remote_compare import _missing_translation_checkpoint, remote
+    import wikidebia_publish
+    import wikidebia_final_publication
+
+    root = _missing_translation_checkpoint(tmp_path)
+    state = make_state(tmp_path, tmp_path, review_type="en_editorial_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="both",
+                 french_content_publication={"status": "published", "checkpoint_path": "checkpoint"})
+    workspace = wf._workspace_path(tmp_path, "debat_test", state["work_id"])
+    path = workspace / "audits/en_editorial_delta.json"
+    state["editorial_delta_path"] = str(path.relative_to(tmp_path))
+    review = remote.prepare_reconstructed_english_delta(root)
+    next(row for row in review["pages"] if row["page_id"] == "A0002")["classification"]["review"] = {
+        "decision": "approved", "keywords": ["communism", "equality"], "note": "Reviewed equivalent concepts."}
+    review["insertion_translation"] = {"status": "draft"}
+    common.write_json(path, review)
+    wf._save_workflow(tmp_path, state)
+    monkeypatch.setattr(wf, "_current_workspace_meta", lambda *a: (workspace, {"status": "fr_content_applied"}))
+    context = None
+    monkeypatch.setattr(wf, "_insertion_editorial_inputs", lambda *a: context)
+    monkeypatch.setattr(wikidebia_final_publication, "_common_remote",
+                        lambda project, debate, projection, directory, languages: {
+                            "project_root": str(project), "corpus_root": str(projection), "validator": {}})
+    calls = []
+    published = {}
+
+    class Publisher:
+        def __init__(self, config, adapter, config_path):
+            self.manifest = common.load_json(Path(config["corpus_root"]) / "manifest.json")
+
+        def build_plan(self):
+            calls.append([row["page_id"] for row in self.manifest["pages"]])
+            actions = [{"language": "en",
+                        "operation": "skip" if published.get(row["page_id"]) == row["sha256"] else "update",
+                        "page_id": row["page_id"], "title": row["canonical_title"], "local_file_sha256": row["sha256"]}
+                       for row in self.manifest["pages"]]
+            plan = {"actions": actions, "counts": {"en": {
+                "update": sum(action["operation"] == "update" for action in actions),
+                "skip": sum(action["operation"] == "skip" for action in actions)}}, "deferred_actions": []}
+            plan["plan_sha256"] = wikidebia_publish.sha_object(plan)
+            return plan
+
+        def publish(self, *, plan, confirmation):
+            assert plan["plan_sha256"] == confirmation
+            calls.append(confirmation)
+            published.update({action["page_id"]: action["local_file_sha256"] for action in plan["actions"]})
+            return {"updated": plan["counts"]["en"]["update"], "skipped": plan["counts"]["en"]["skip"], "created": 0}
+
+    monkeypatch.setattr(wikidebia_publish, "GenericPublisher", Publisher)
+    first = wf._publish_editorial_classification(tmp_path, state, adapter=object())
+    assert first["editorial_publication"]["status"] == "prepared"
+    first_sha = first["editorial_publication"]["plan_sha256"]
+    first = wf._publish_editorial_classification(tmp_path, first, first_sha, adapter=object())
+    assert first["editorial_publication"]["status"] == "classification_completed"
+    title = "New English argument"
+    digest = wikidebia_publish.sha_text("{{Argument|summary=Reviewed translation.}}")
+    context = {"titles": {"A0001": title}, "labels": [
+        {"id": "insertion:debat_test:pro-arguments:A0001", "target_node_id": "A0001", "translated_text": "The debate context"},
+        {"id": "insertion:A0002:justifications:A0001", "target_node_id": "A0001", "translated_text": "The parent context"}],
+        "pairs": {"A0001": {
+            "fr": {"page_id": "A0001", "language": "fr", "page_type": "argument", "canonical_title": "Argument 1"},
+            "en": {"page_id": "A0001", "language": "en", "page_type": "argument", "canonical_title": title,
+                   "publication_sha256": digest}}},
+        "marker": {"A0001": {"title": title, "sha256": digest}}}
+    second = wf._publish_editorial_classification(tmp_path, first, adapter=object())
+    publication = second["editorial_publication"]
+    assert publication["status"] == "prepared" and publication["plan_sha256"] != first_sha
+    plan_path = tmp_path / publication["plan_path"]
+    manifest = common.load_json(plan_path.parent / "projection/manifest.json")
+    assert set(row["page_id"] for row in manifest["pages"]) == {"debat_test", "A0002"}
+    assert all("insertion_targets" in row["relation_edits"] for row in manifest["pages"])
+    assert common.load_json(plan_path)["insertion_pairs"] == context["marker"]
+    assert not any(row["reason"] == "insertion_after_ordinary_parent" for row in publication["deferred"])
+    assert calls == [["A0002"], first_sha, ["A0002", "debat_test"]]
+    # The new plan still needs its ordinary confirmation; the old grant did
+    # not authorize an edit to these preexisting English parents.
+    assert wf._publish_editorial_classification(tmp_path, second, adapter=object())["editorial_publication"]["status"] == "prepared"
+    assert len(calls) == 3
+
+
+    # The second lot resolves the parents but must not close while another
+    # missing translation remains unpublished.
+    second = wf._publish_editorial_classification(tmp_path, second, publication["plan_sha256"], adapter=object())
+    assert second["phase"] == "en_editorial_review"
+    assert second["editorial_publication"]["status"] == "classification_completed"
+    assert any(row["page_id"] == "A0003" for row in second["editorial_publication"]["deferred"])
+
+    # Once that final child has been published, the previous parent writes
+    # are reused as skips. No new confirmation or full bilingual release.
+    child_title = "Another new argument"
+    child_digest = wikidebia_publish.sha_text("{{Argument|summary=Another reviewed translation.}}")
+    context["titles"]["A0003"] = child_title
+    context["pairs"]["A0003"] = {
+        "fr": {"page_id": "A0003", "language": "fr", "page_type": "argument", "canonical_title": "Argument 3"},
+        "en": {"page_id": "A0003", "language": "en", "page_type": "argument",
+               "canonical_title": child_title, "publication_sha256": child_digest}}
+    context["marker"]["A0003"] = {"title": child_title, "sha256": child_digest}
+    finished = wf._publish_editorial_classification(tmp_path, second, adapter=object())
+    assert finished["editorial_publication"]["status"] == "no_changes_required"
+    assert finished["editorial_publication"]["deferred"] == []
+    assert finished["phase"] == "en_editorial_complete" and finished["status"] == "work_closed"
+    assert finished["completion_scope"] == "reviewed_editorial_delta"
+    assert common.load_json(workspace / "workspace.json")["status"] == "work_closed"
+    assert wf._mechanical_advance(tmp_path, finished) == finished
+
+
+@pytest.mark.parametrize("verify_only", [False, True])
+def test_completed_insertion_lot_prepares_ordinary_parent_plan_without_forwarding_confirmation(tmp_path, monkeypatch, verify_only):
+    state = make_state(tmp_path, tmp_path, review_type="en_editorial_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="both")
+    workspace = wf._workspace_path(tmp_path, "debat_test", state["work_id"])
+    path = workspace / "audits/en_editorial_delta.json"
+    state["editorial_delta_path"] = str(path.relative_to(tmp_path))
+    common.write_json(path, {"insertion_translation": {"status": "draft"}})
+    wf._save_workflow(tmp_path, state)
+    calls = []
+
+    def progressive(project, current, confirmed, **kwargs):
+        assert confirmed == "a" * 64
+        assert kwargs["verify_only"] == verify_only
+        calls.append("progressive")
+        return {**current, "progressive_publication": {
+            "status": "progressive_published", "page_ids": ["A0001"], "receipt_sha256": "b" * 64}}
+
+    def correction(project, current, confirmed=None):
+        calls.append("correction")
+        assert confirmed is None
+        return {**current, "editorial_publication": {"status": "prepared", "plan_sha256": "c" * 64}}
+
+    monkeypatch.setattr(wf, "_progressive_workflow_request", progressive)
+    monkeypatch.setattr(wf, "_publish_editorial_classification", correction)
+    result = wf.publish_prepared_workflow(tmp_path, "debat_test", "a" * 64, verify_only=verify_only)
+    assert calls == (["progressive"] if verify_only else ["progressive", "correction"])
+    assert result["progressive_publication"]["page_ids"] == ["A0001"]
+    if not verify_only:
+        assert result["editorial_publication"]["plan_sha256"] == "c" * 64
+
+
+def test_completed_ordinary_parent_outputs_survive_insertion_only_plan_and_json_resume(tmp_path):
+    import wikidebia_publish
+
+    workspace = tmp_path / "workspace"
+    plan_path = workspace / "editorial-classification" / ("a" * 64) / "english-publication-plan.json"
+    retained = {"A0002": ["Earlier corrected parent", "b" * 64]}
+    manifest = {"pages": [
+        {"page_id": "A0003", "language": "en", "canonical_title": "Another corrected parent", "sha256": "c" * 64},
+        {"page_id": "debat_test", "language": "en", "canonical_title": "Debate", "sha256": "d" * 64,
+         "relation_edits": {"insertion_targets": {"New argument": {}}}},
+    ]}
+    plan = {"actions": [
+        {"page_id": row["page_id"], "language": "en", "operation": "update",
+         "title": row["canonical_title"], "local_file_sha256": row["sha256"]}
+        for row in manifest["pages"]]}
+    plan["plan_sha256"] = wikidebia_publish.sha_object(plan)
+    common.write_json(plan_path, plan)
+    common.write_json(plan_path.parent / "projection/manifest.json", manifest)
+    prior = {"status": "classification_completed", "plan_path": str(plan_path.relative_to(tmp_path)),
+             "plan_sha256": plan["plan_sha256"], "completed_ordinary_parents": retained}
+    known = wf._completed_ordinary_parent_rows(tmp_path, workspace, prior)
+    assert known == {"A0002": ("Earlier corrected parent", "b" * 64),
+                     "A0003": ("Another corrected parent", "c" * 64)}
+    assert wf._completed_ordinary_parent_rows(tmp_path, workspace,
+        {"status": "nothing_prepared", "completed_ordinary_parents": json.loads(json.dumps(known))}) == known
+
+
+@pytest.mark.parametrize("interrupted_handoff", [False, True])
+def test_start_workflow_resumes_parent_plan_after_paired_publication(tmp_path, monkeypatch, interrupted_handoff):
+    state = make_state(tmp_path, tmp_path, review_type="en_editorial_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="both", short_code="TEST")
+    workspace = wf._workspace_path(tmp_path, "debat_test", state["work_id"])
+    path = workspace / "audits/en_editorial_delta.json"
+    state["editorial_delta_path"] = str(path.relative_to(tmp_path))
+    common.write_json(path, {"insertion_translation": {"status": "draft"}})
+    wf._save_workflow(tmp_path, state)
+    if interrupted_handoff:
+        # Only the existing journal's presence is a wake-up signal here.
+        # The real differential publisher independently loads its history.
+        receipt = tmp_path / ".state/final-publication/debat_test" / state["work_id"] / "progressive-plans/lot/publication-receipt.json"
+        common.write_json(receipt, {})
+    calls = []
+
+    def progressive(project, current, *, resume_only):
+        assert resume_only
+        calls.append("progressive")
+        if interrupted_handoff:
+            return None
+        return {**current, "progressive_publication": {
+            "status": "progressive_published", "page_ids": ["A0001"]}}
+
+    def correction(project, current, confirmed=None):
+        assert confirmed is None
+        calls.append("correction")
+        return {**current, "editorial_publication": {"status": "prepared", "plan_sha256": "c" * 64}}
+
+    monkeypatch.setattr(wf, "_progressive_workflow_request", progressive)
+    monkeypatch.setattr(wf, "_publish_editorial_classification", correction)
+    monkeypatch.setattr(wf, "_mechanical_advance", lambda *a, **k: pytest.fail("The completed lot must hand off to the parent plan"))
+    result = wf.start_workflow(tmp_path, "Débat test ?", debate_id="debat_test")
+    assert result["editorial_publication"]["status"] == "prepared"
+    assert calls == ["progressive", "correction"]
+    assert bool(result.get("progressive_publication")) == (not interrupted_handoff)

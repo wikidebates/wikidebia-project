@@ -2767,3 +2767,797 @@ def validate_aggregates(ctx: PackageContext, pages: list[dict[str, Any]]) -> Non
             individual = ctx.read_text(page.get('file_path'))
             if individual is not None and aggregate_content != individual:
                 ctx.report.error('WDV-MWK-013', f"Contenu agrégé différent du fichier individuel {page.get('page_id')}", path=aggregate)
+
+
+CLASSIFICATION_DELTA_KIND = "existing_english_classification_delta"
+EDITORIAL_DELTA_KIND = "existing_english_editorial_delta"
+
+
+def _editorial_relation_key(value: str) -> str:
+    return " ".join(value.replace("_", " ").split())
+
+
+def _editorial_relation_rows(tmpl, field, model, label):
+    rows = {}
+    for link in parse_template_sequence(tmpl.one(field) or ""):
+        names = [name for name, _ in link.params]
+        title = link.one("page")
+        if (link.name.casefold() != model.casefold() or not title
+                or re.search(r"[{}\[\]<>|#\r\n]", title)
+                or len(names) != len(set(names)) or set(names) - {"page", label, "warnings", "avertissements"}):
+            raise ValueError("Relation différentielle invalide ou ambiguë")
+        key = _editorial_relation_key(title)
+        if key in rows:
+            raise ValueError("Relation différentielle dupliquée")
+        rows[key] = (link, {"title": title, "label": link.one(label) or ""})
+    return rows
+
+
+def _validate_editorial_relation_delta(old, new, french_old, french, page_type, changed, edits):
+    """Independently verify the reviewed operations and retained occurrences."""
+    if not isinstance(edits, dict) or not isinstance(edits.get("fields"), list):
+        raise ValueError("Revue relationnelle absente")
+    review = edits.get("review") or {}
+    if (review.get("decision") != "approved" or not isinstance(review.get("note"), str)
+            or not review["note"].strip() or not isinstance(review.get("labels"), dict)):
+        raise ValueError("Revue relationnelle non approuvée")
+    layout = ({"pro-arguments": ("arguments-pour", "Argument pour", "Pro argument"),
+               "con-arguments": ("arguments-contre", "Argument contre", "Con argument")}
+              if page_type == "debate" else
+              {"justifications": ("justifications", "Justification", "Justification"),
+               "objections": ("objections", "Objection", "Objection")})
+    insertions = edits.get("insertion_targets")
+    if insertions is not None:
+        if (not isinstance(insertions, dict) or not insertions
+                or any(not isinstance(target, dict) or set(target) != {"page_id", "fr_title", "en_title", "sha256"}
+                       or not isinstance(title, str) or not title.strip() or target["en_title"] != title
+                       or not isinstance(target["page_id"], str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", target["page_id"])
+                       or not isinstance(target["fr_title"], str) or not target["fr_title"].strip()
+                       or not re.fullmatch(r"[0-9a-f]{64}", str(target["sha256"]))
+                       for title, target in insertions.items())
+                or len({target["page_id"] for target in insertions.values()}) != len(insertions)):
+            raise ValueError("Identités des traductions à insérer invalides")
+    inserted_titles = set()
+    transfers = {}
+    for field in edits["fields"]:
+        name = field["en_field"]
+        if name not in layout:
+            raise ValueError("Famille relationnelle inconnue")
+        en_model = layout[name][2]
+        source_rows = _editorial_relation_rows(old, name, en_model, "displayed-title")
+        for op in field.get("operations") or []:
+            key = _editorial_relation_key(op["en_title"])
+            if op.get("kind") == "remove" and key in source_rows:
+                transfers[key] = source_rows[key][0]
+    seen_fields = set()
+    for field in edits["fields"]:
+        name = field["en_field"]
+        if name not in layout or name in seen_fields:
+            raise ValueError("Champ de revue relationnelle étranger ou dupliqué")
+        seen_fields.add(name)
+        fr_field, fr_model, en_model = layout[name]
+        if field.get("fr_field") != fr_field or str(field.get("model", "")).casefold() != en_model.casefold():
+            raise ValueError("Famille relationnelle divergente")
+        fr_old = _editorial_relation_rows(french_old, fr_field, fr_model, "titre-affiché")
+        fr_new = _editorial_relation_rows(french, fr_field, fr_model, "titre-affiché")
+        en_old = _editorial_relation_rows(old, name, en_model, "displayed-title")
+        en_new = _editorial_relation_rows(new, name, en_model, "displayed-title")
+        operations = field.get("operations")
+        if not isinstance(operations, list) or not operations:
+            raise ValueError("Opérations relationnelles absentes")
+        labels = review["labels"].get(name, {})
+        if not isinstance(labels, dict):
+            raise ValueError("Titres affichés non renseignés")
+        expected = set(en_old)
+        touched, needed_labels, added, removed = set(), set(), [], set()
+        for op in operations:
+            kind, title = op["kind"], op["en_title"]
+            key = _editorial_relation_key(title)
+            if not key or key in touched or kind not in {"add", "remove", "relabel"}:
+                raise ValueError("Opération relationnelle ambiguë")
+            touched.add(key)
+            previous, proposed = op.get("fr_before"), op.get("fr_after")
+            for source, rows in ((previous, fr_old), (proposed, fr_new)):
+                if source is not None and (not isinstance(source, dict)
+                        or rows.get(_editorial_relation_key(source["title"]), (None, None))[1] != source):
+                    raise ValueError("Relation française de départ ou d'arrivée divergente")
+            if insertions is not None:
+                target = insertions.get(title)
+                if (kind != "add" or previous is not None or not proposed or not target
+                        or target["fr_title"] != proposed["title"] or key in en_old
+                        or op.get("en_before") is not None):
+                    raise ValueError("Insertion de traduction sans placement français ou cible correspondante")
+                inserted_titles.add(title)
+            elif kind == "add":
+                if previous is not None or not proposed or _editorial_relation_key(proposed["title"]) in fr_old:
+                    raise ValueError("Ajout sans modification française correspondante")
+            elif kind == "remove":
+                if proposed is not None or not previous or _editorial_relation_key(previous["title"]) in fr_new:
+                    raise ValueError("Retrait sans modification française correspondante")
+            elif not previous or not proposed or previous["label"] == proposed["label"]:
+                raise ValueError("Changement de titre affiché sans delta français")
+            prior = en_old.get(key)
+            after = en_new.get(key)
+            if op.get("en_before") != (prior[1] if prior else None):
+                raise ValueError("Occurrence anglaise historique divergente")
+            if kind == "remove":
+                expected.discard(key)
+                removed.add(key)
+                if after is not None:
+                    raise ValueError("Retrait relationnel non appliqué")
+                continue
+            needed_labels.add(title)
+            label = labels.get(title)
+            if (not isinstance(label, str) or label != label.strip()
+                    or re.search(r"[{}\[\]<>|]|''|https?://|[\r\n]|^\s*[*#;:=]", label, re.I)
+                    or (page_type == "debate" and not label) or not after or after[1]["label"] != label):
+                raise ValueError("Titre affiché anglais non conforme à la revue")
+            if not prior:
+                expected.add(key)
+                added.append(key)
+                transfer = transfers.get(key) if kind == "add" else None
+                if transfer:
+                    before_params = {k: v for k, v in transfer.params if k != "displayed-title"}
+                    after_params = {k: v for k, v in after[0].params if k != "displayed-title"}
+                    if before_params != after_params:
+                        raise ValueError("Paramètres historiques perdus lors du changement de placement")
+                elif after[1]["title"] != title or set(dict(after[0].params)) - {"page", "displayed-title"}:
+                    raise ValueError("Nouvelle relation contenant des paramètres non revus")
+            else:
+                transfer = transfers.get(key) if kind == "add" else None
+                if transfer and any(transfer.one(field) != prior[0].one(field) for field in ("warnings", "avertissements")):
+                    raise ValueError("Avertissements de relation divergents entre les placements")
+                before_params = {k: v for k, v in prior[0].params if k != "displayed-title"}
+                after_params = {k: v for k, v in after[0].params if k != "displayed-title"}
+                if before_params != after_params:
+                    raise ValueError("Changement étranger au titre affiché")
+        if set(labels) != needed_labels or set(en_new) != expected:
+            raise ValueError("Sélection relationnelle divergente")
+        if list(en_new) != [key for key in en_old if key not in removed] + added:
+            raise ValueError("Réordonnancement relationnel non examiné")
+        for key in set(en_old) - touched:
+            if en_old[key][0].raw != en_new[key][0].raw:
+                raise ValueError("Occurrence anglaise hors revue modifiée")
+        if not en_new and new.one(name) is not None:
+            raise ValueError("Un champ relationnel vide doit être omis")
+    if changed - seen_fields or set(review["labels"]) - seen_fields:
+        raise ValueError("Champ relationnel modifié hors revue")
+    if insertions is not None and inserted_titles != set(insertions):
+        raise ValueError("Cibles d'insertion hors des relations examinées")
+
+
+def _editorial_reference_layout(page_type):
+    # Independent mapping from the active model schema, not the producer.
+    if page_type == "argument":
+        return {"bibliography": "références-bibliographiques",
+                "webliography": "références-sitographiques",
+                "videography": "références-vidéographiques", "quotes": "citations"}
+    return {
+        prefix + en: fr + suffix
+        for en, fr in (("bibliography", "bibliographie"), ("webliography", "sitographie"),
+                       ("videography", "vidéographie"))
+        for prefix, suffix in (("pro-", "-pour"), ("con-", "-contre"), ("", "-ni-pour-ni-contre"))
+    }
+
+
+def _validate_editorial_reference_metadata(before, after, originals, proposed, french_old, french,
+                                          field, fr_field, edit, english_only):
+    """Independently match reviewed metadata to an unchanged resource URL."""
+    from .citation_documentary import _public_http_url, expected_place
+
+    mapping = {"auteurs": "authors", "date": "date", "lieu": "place",
+               "article": "article", "ouvrage": "work", "site": "site",
+               "page": "page", "numéro": "issue"}
+
+    def plain(value):
+        return (isinstance(value, str) and bool(value.strip()) and value == value.strip()
+                and not re.search(r"[\x00-\x1f\x7f{}\[\]<>|]", value))
+
+    links = Counter(sub.one("link") for sub in originals)
+    targets = {sub.one("link"): sub for sub in originals
+               if sub.one("link") and links[sub.one("link")] == 1
+               and _public_http_url(sub.one("link"))}
+    if field == "quotes" or edit.get("replacements"):
+        raise ValueError("Métadonnées de citation ou changement mixte hors portée")
+
+    required = set()
+    if not english_only:
+        previous = parse_template_sequence(french_old.one(fr_field) or "")
+        current = parse_template_sequence(french.one(fr_field) or "")
+        if len(previous) != len(current):
+            raise ValueError("Ajout ou retrait documentaire hors portée")
+        counts = Counter(sub.one("lien") for sub in previous)
+        for prior, target in zip(previous, current):
+            for sub in (prior, target):
+                names = [name.casefold() for name, _ in sub.params]
+                if sub.name not in PARAM_TEMPLATE_ALLOWED[fr_field] or len(names) != len(set(names)):
+                    raise ValueError("Modèle documentaire français ambigu")
+            a, b = dict(prior.params), dict(target.params)
+            changed = {key for key in set(a) | set(b) if a.get(key) != b.get(key)}
+            if prior.name != target.name:
+                raise ValueError("Modèle de référence modifié")
+            if not changed:
+                continue
+            link = a.get("lien")
+            if (link != b.get("lien") or link not in targets or counts[link] != 1
+                    or changed - set(mapping)):
+                raise ValueError("Identité documentaire ou métadonnée française hors portée")
+            for key in changed:
+                parameter = mapping[key]
+                if not all(plain(value) for value in (a.get(key), b.get(key), targets[link].one(parameter))):
+                    raise ValueError("Métadonnée source ou cible absente ou structurée")
+                required.add((link, parameter))
+        if not required:
+            raise ValueError("Aucune correction de métadonnée française")
+
+    decisions = edit["metadata_replacements"]
+    if not isinstance(decisions, list) or not decisions:
+        raise ValueError("Revue des métadonnées absente")
+    seen, changes = set(), {}
+    for item in decisions:
+        if not isinstance(item, dict) or set(item) != {"link", "parameter", "old", "new"}:
+            raise ValueError("Décision de métadonnée invalide")
+        link, parameter, a, b = (item[k] for k in ("link", "parameter", "old", "new"))
+        if not all(isinstance(value, str) for value in (link, parameter, a, b)):
+            raise ValueError("Décision de métadonnée non littérale")
+        key = (link, parameter)
+        if (key in seen or link not in targets or parameter not in mapping.values()
+                or not plain(a) or not plain(b) or targets[link].one(parameter) != a):
+            raise ValueError("Métadonnée divergente ou ambiguë")
+        seen.add(key)
+        if a != b:
+            changes.setdefault(link, {})[parameter] = b
+    if not english_only and seen != required:
+        raise ValueError("Décisions anglaises divergentes du différentiel de métadonnées français")
+    if not changes:
+        raise ValueError("Aucune métadonnée effectivement corrigée")
+
+    fragments, cursor = [], 0
+    for sub in originals:
+        start = before.index(sub.raw, cursor)
+        fragments.append(before[cursor:start])
+        cursor = start + len(sub.raw)
+        updates = changes.get(sub.one("link"), {})
+        if not updates:
+            fragments.append(sub.raw)
+            continue
+        params = {**dict(sub.params), **updates}
+        for parameter, value in updates.items():
+            if parameter == "authors" and (re.search(r";|，|\s+,|,(?! )|, {2,}|,$", value)
+                    or any(not name.strip() or author_entry_issues(name) for name in value.split(", "))):
+                raise ValueError("Liste d'auteurs non canonique")
+            if parameter == "date" and (re.search(r"\b(?:accessed|retrieved|consulté(?:e)?)\b", value, re.I)
+                    or any(re.search(r"\b" + re.escape(month) + r"\b", value, re.I) for month in FR_MONTHS)
+                    or re.match(r"^\d{4}-\d{2}", value)):
+                raise ValueError("Date documentaire anglaise invalide")
+            if parameter == "place" and expected_place(value) not in (None, value):
+                raise ValueError("Lieu documentaire anglais non localisé")
+            if parameter == "issue" and not value.isdigit():
+                raise ValueError("Numéro documentaire invalide")
+            if parameter == "page" and "bibliographical reference" in sub.name.casefold() and not re.fullmatch(r"[0-9]+(?:-[0-9]+)?", value):
+                raise ValueError("Pagination documentaire invalide")
+            if "web reference" in sub.name.casefold() and parameter in {"authors", "page", "site"}:
+                site = params.get("site", "").casefold()
+                for other in ("authors", "page"):
+                    if site and params.get(other, "").casefold() == site and (parameter == "site" or parameter == other):
+                        raise ValueError("Métadonnée sitographique dupliquant le site")
+        parts = _split_top_level(sub.raw[2:-2])
+        for i in range(1, len(parts)):
+            key, raw_value = parts[i].split("=", 1)
+            if key.strip() in updates:
+                suffix = raw_value[len(raw_value.rstrip(" \t\r\n")):]
+                parts[i] = key + "=" + updates[key.strip()] + suffix
+        fragments.append("{{" + "|".join(parts) + "}}")
+    fragments.append(before[cursor:])
+    if "".join(fragments) != after or len(originals) != len(proposed):
+        raise ValueError("Métadonnées proposées divergentes des seules corrections examinées")
+
+
+def _validate_editorial_reference_membership(before, after, originals, proposed, french_old, french,
+                                            field, fr_field, edit, english_only):
+    """Reconstruct additions/removals without changing independent references."""
+    from .citation_documentary import _public_http_url, expected_place
+
+    def plain(value):
+        return (isinstance(value, str) and bool(value.strip()) and value == value.strip()
+                and not re.search(r"[\x00-\x1f\x7f{}\[\]<>|]", value))
+
+    def public_link(value):
+        return plain(value) and not re.search(r"[\s\\]", value) and _public_http_url(value)
+
+    if field == "quotes" or edit.get("replacements") or edit.get("metadata_replacements"):
+        raise ValueError("Changement de liste documentaire hors portée")
+    additions, removals = edit.get("additions", []), edit.get("removals", [])
+    if (not isinstance(additions, list) or not isinstance(removals, list)
+            or (not additions and not removals) or (additions and removals)):
+        raise ValueError("Changement de liste documentaire invalide")
+    counts = Counter(sub.one("link") for sub in originals)
+    added, removed = {}, set()
+    model = next(iter(PARAM_TEMPLATE_ALLOWED[field]))
+    order, required = SUB[model]
+    for params in additions:
+        if (not isinstance(params, dict) or set(params) - (set(order) - {"warnings"})
+                or set(required) - set(params) or not all(plain(value) for value in params.values())
+                or not public_link(params.get("link"))
+                or ("work" in order and not (params.get("work") or params.get("article")))):
+            raise ValueError("Nouvelle référence non canonique")
+        link = params["link"]
+        if counts[link] or link in added:
+            raise ValueError("Nouvelle référence dupliquée")
+        authors = params.get("authors")
+        if authors and (re.search(r";|，|\s+,|,(?! )|, {2,}|,$", authors)
+                or any(not name.strip() or author_entry_issues(name) for name in authors.split(", "))):
+            raise ValueError("Liste d'auteurs non canonique")
+        date = params.get("date", "")
+        if (re.search(r"\b(?:accessed|retrieved|consulté(?:e)?)\b", date, re.I)
+                or any(re.search(r"\b" + re.escape(month) + r"\b", date, re.I) for month in FR_MONTHS)
+                or re.match(r"^\d{4}-\d{2}", date)):
+            raise ValueError("Date documentaire anglaise invalide")
+        if "place" in params and expected_place(params["place"]) not in (None, params["place"]):
+            raise ValueError("Lieu documentaire anglais non localisé")
+        if "issue" in params and not params["issue"].isdigit():
+            raise ValueError("Numéro documentaire invalide")
+        if "work" in order and "page" in params and not re.fullmatch(r"[0-9]+(?:-[0-9]+)?", params["page"]):
+            raise ValueError("Pagination bibliographique invalide")
+        if re.match(r"^(?:pages?|pp?\.)\s*[0-9]", params.get("location", ""), re.I):
+            raise ValueError("Pagination bibliographique mal placée")
+        if "site" in params and any(params.get(key, "").casefold() == params["site"].casefold()
+                                    for key in ("authors", "page")):
+            raise ValueError("Métadonnée sitographique dupliquant le site")
+        added[link] = "{{" + model + "".join("|" + key + "=" + params[key] for key in order if key in params) + "}}"
+    for item in removals:
+        if (not isinstance(item, dict) or set(item) != {"link", "instruction"}
+                or not isinstance(item["instruction"], str) or not item["instruction"].strip()
+                or not public_link(item["link"]) or counts[item["link"]] != 1 or item["link"] in removed):
+            raise ValueError("Retrait documentaire sans demande spécifique ou cible unique")
+        removed.add(item["link"])
+    if not english_only:
+        def index(parent):
+            result = {}
+            for sub in parse_template_sequence(parent.one(fr_field) or ""):
+                names = [name.casefold() for name, _ in sub.params]
+                link = sub.one("lien")
+                if (sub.name not in PARAM_TEMPLATE_ALLOWED[fr_field] or len(names) != len(set(names))
+                        or not public_link(link) or link in result):
+                    raise ValueError("Identité documentaire française ambiguë")
+                result[link] = dict(sub.params)
+            return result
+        old, new = index(french_old), index(french)
+        gained, lost = set(new) - set(old), set(old) - set(new)
+        if (not gained and not lost or gained and lost
+                or [link for link in old if link in new] != [link for link in new if link in old]
+                or any(old[link] != new[link] for link in old.keys() & new.keys())
+                or any(counts[link] > 1 for link in gained | lost)
+                or set(added) != {link for link in gained if not counts[link]}
+                or removed != {link for link in lost if counts[link]}):
+            raise ValueError("Changement de liste divergent de la source française")
+    fragments, cursor = [], 0
+    for sub in originals:
+        start = before.index(sub.raw, cursor)
+        fragments.append(before[cursor:start])
+        cursor = start + len(sub.raw)
+        if sub.one("link") not in removed:
+            fragments.append(sub.raw)
+    fragments.append(before[cursor:])
+    expected = "".join(fragments).rstrip() + "".join(added.values())
+    if (expected.strip() != after or len(proposed) != len(originals) + len(added) - len(removed)):
+        raise ValueError("Liste documentaire différente des seules modifications examinées")
+
+
+def _validate_editorial_reference_links(old, new, french_old, french, field, fr_field, edit, english_only):
+    from .citation_documentary import _public_http_url
+
+    def literal(value):
+        return (isinstance(value, str) and bool(value)
+                and not re.search(r"[\s{}\[\]<>|\\]", value)
+                and value.casefold().startswith(("http://", "https://", "file://")))
+
+    def sequence(parent, name):
+        value = parent.one(name) or ""
+        templates = parse_template_sequence(value)
+        for sub in templates:
+            names = [key.casefold() for key, _ in sub.params]
+            if sub.name not in PARAM_TEMPLATE_ALLOWED[name] or len(names) != len(set(names)):
+                raise ValueError("Référence documentaire non canonique ou ambiguë")
+        return value, templates
+
+    before, originals = sequence(old, field)
+    after, proposed = sequence(new, field)
+    links = [sub.one("link") for sub in originals]
+    if (not isinstance(edit, dict) or not isinstance(edit.get("note"), str)
+            or not edit["note"].strip() or not isinstance(edit.get("replacements"), list)):
+        raise ValueError("Revue documentaire absente")
+    if "additions" in edit or "removals" in edit:
+        _validate_editorial_reference_membership(before, after, originals, proposed, french_old, french,
+                                                 field, fr_field, edit, english_only)
+        return
+    if edit.get("metadata_replacements"):
+        _validate_editorial_reference_metadata(before, after, originals, proposed, french_old, french,
+                                               field, fr_field, edit, english_only)
+        return
+    if not edit["replacements"]:
+        raise ValueError("Revue de lien documentaire absente")
+
+    if not english_only:
+        _, fr_orig = sequence(french_old, fr_field)
+        _, fr_new = sequence(french, fr_field)
+        if len(fr_orig) != len(fr_new):
+            raise ValueError("Ajout ou retrait de référence non autorisé dans cette portée")
+        expected, seen = [], set()
+        for prior, target in zip(fr_orig, fr_new):
+            if prior.name == target.name and dict(prior.params) == dict(target.params):
+                continue
+            if (prior.name != target.name
+                    or {k: v for k, v in prior.params if k != "lien"} !=
+                       {k: v for k, v in target.params if k != "lien"}):
+                raise ValueError("Correction française hors liens documentaires")
+            a, b = prior.one("lien"), target.one("lien")
+            if (not literal(a) or not literal(b) or not _public_http_url(b)
+                    or a == b or a in seen or b in seen):
+                raise ValueError("Correction française de lien ambiguë")
+            seen.update((a, b))
+            if links.count(a) == 1 and b not in links:
+                expected.append({"old": a, "new": b})
+            elif a not in links and links.count(b) == 1:
+                continue
+            else:
+                raise ValueError("Correspondance anglaise de lien ambiguë")
+        if edit["replacements"] != expected:
+            raise ValueError("Liens anglais divergents des corrections françaises")
+
+    # Reconstruct the exact raw sequence, including all untouched submodels
+    # and spacing. Only the single named link value may be changed.
+    changes, seen = {}, set()
+    for substitution in edit["replacements"]:
+        if not isinstance(substitution, dict) or set(substitution) != {"old", "new"}:
+            raise ValueError("Substitution documentaire invalide")
+        a, b = substitution["old"], substitution["new"]
+        if (not literal(a) or not literal(b) or not _public_http_url(b)
+                or links.count(a) != 1 or b in links or a in seen or b in seen
+                or (field == "quotes" and not _public_http_url(a))):
+            raise ValueError("Lien documentaire non unique ou invalide")
+        seen.update((a, b))
+        changes[a] = b
+    fragments, cursor = [], 0
+    for original in originals:
+        start = before.index(original.raw, cursor)
+        fragments.append(before[cursor:start])
+        cursor = start + len(original.raw)
+        link = original.one("link")
+        if link not in changes:
+            fragments.append(original.raw)
+            continue
+        parts = _split_top_level(original.raw[2:-2])
+        for i in range(1, len(parts)):
+            key, raw_value = parts[i].split("=", 1)
+            if key.strip() == "link":
+                suffix = raw_value[len(raw_value.rstrip(" \t\r\n")):]
+                parts[i] = key + "=" + changes[link] + suffix
+                break
+        fragments.append("{{" + "|".join(parts) + "}}")
+    fragments.append(before[cursor:])
+    if "".join(fragments) != after or len(originals) != len(proposed):
+        raise ValueError("Références proposées divergentes des seules corrections de liens")
+
+
+def _validate_editorial_link_retargets(old, new, page_type, changed, dependencies, move_rows, pid):
+    """Independently reconstruct the exact direct-link substitution."""
+    if not isinstance(dependencies, list) or not dependencies:
+        raise ValueError("Dépendances de renommage absentes")
+    aliases, used, ids = {}, set(), set()
+    for dep in dependencies:
+        if not isinstance(dep, dict) or set(dep) != {"page_id", "old_title", "new_title", "note"}:
+            raise ValueError("Dépendance de renommage illisible")
+        target = dep["page_id"]
+        move = move_rows.get(target)
+        if (target == pid or target in ids or not move or move.get("page_type") != "argument"
+                or move.get("title_edit") != {key: value for key, value in dep.items() if key != "page_id"}
+                or move.get("canonical_title") != dep["new_title"]):
+            raise ValueError("Dépendance étrangère au renommage examiné")
+        ids.add(target)
+        previous = dep["old_title"]
+        for alias in {previous, previous.replace(" ", "_"), previous.replace("_", " ")}:
+            if alias in aliases and aliases[alias][0] != target:
+                raise ValueError("Ancienne cible ambiguë")
+            aliases[alias] = (target, dep["new_title"])
+    layout = ({"pro-arguments": "Pro argument", "con-arguments": "Con argument"}
+              if page_type == "debate" else {"justifications": "Justification", "objections": "Objection"})
+    actual_fields = set()
+    for field, model in layout.items():
+        before, after = old.one(field) or "", new.one(field) or ""
+        if field not in changed:
+            continue
+        _editorial_relation_rows(old, field, model, "displayed-title")
+        _editorial_relation_rows(new, field, model, "displayed-title")
+        fragments, cursor = [], 0
+        for link in parse_template_sequence(before):
+            start = before.index(link.raw, cursor)
+            fragments.append(before[cursor:start])
+            cursor = start + len(link.raw)
+            title = link.one("page")
+            if title not in aliases:
+                fragments.append(link.raw)
+                continue
+            target, replacement = aliases[title]
+            used.add(target)
+            parts = _split_top_level(link.raw[2:-2])
+            for i in range(1, len(parts)):
+                key, raw_value = parts[i].split("=", 1)
+                if key.strip() == "page":
+                    prefix = raw_value[:len(raw_value) - len(raw_value.lstrip())]
+                    suffix = raw_value[len(raw_value.rstrip()):]
+                    parts[i] = key + "=" + prefix + replacement + suffix
+                    break
+            fragments.append("{{" + "|".join(parts) + "}}")
+        fragments.append(before[cursor:])
+        rendered = "".join(fragments)
+        if rendered != after or rendered == before:
+            raise ValueError("Correction des liens différente des seuls renommages examinés")
+        actual_fields.add(field)
+    if actual_fields != changed or used != ids:
+        raise ValueError("Dépendance ou champ de renommage sans lien correspondant")
+
+
+def _validate_french_editorial_retarget(row, before, after, move_rows):
+    """Independently verify the exact existing French interlanguage overlay."""
+    pid = row["page_id"]
+    move = move_rows.get(pid)
+    if (not move or row["canonical_title"] != move.get("fr_title")
+            or row["page_type"] != move.get("page_type")
+            or row.get("changed_fields") != ["interlangue"]
+            or row.get("link_retargets") != [{"page_id": pid, **move["title_edit"]}]
+            or any(row.get(field) for field in ("title_edit", "relation_edits", "reference_edits", "text_edits"))):
+        raise ValueError("Lien interlangue français étranger au renommage examiné")
+    old, new = move["title_edit"]["old_title"], move["title_edit"]["new_title"]
+    main = parse_template(before)
+    model = "Débat" if row["page_type"] == "debate" else "Argument"
+    names = [name.casefold() for name, _ in main.params]
+    if main.name.casefold() != model.casefold() or len(names) != len(set(names)):
+        raise ValueError("Modèle français ambigu")
+    value = main.one("interlangue")
+    if not value:
+        raise ValueError("Lien interlangue de départ absent")
+    link = parse_template(value)
+    names = [name for name, _ in link.params]
+    if (link.name.casefold() != "lien interlangue" or sorted(names) != ["langue", "page"]
+            or link.one("langue") != "en"):
+        raise ValueError("Lien interlangue français non canonique")
+    def key(title):
+        return " ".join(title.replace("_", " ").split())
+    if not link.one("page") or key(link.one("page")) not in {key(old), key(new)}:
+        raise ValueError("Cible interlangue de départ divergente")
+
+    def rewrite(raw, name, transform):
+        parts = _split_top_level(raw[2:-2])
+        matches = []
+        for i in range(1, len(parts)):
+            k, val = parts[i].split("=", 1)
+            if k.strip() == name:
+                matches.append(i)
+                parts[i] = k + "=" + transform(val)
+        if len(matches) != 1:
+            raise ValueError("Paramètre de lien interlangue ambigu")
+        return "{{" + "|".join(parts) + "}}"
+
+    def rewrite_link(raw_value):
+        def rewrite_target(target):
+            prefix = target[:len(target) - len(target.lstrip())]
+            suffix = target[len(target.rstrip()):]
+            return prefix + new + suffix
+        corrected = rewrite(link.raw, "page", rewrite_target)
+        return raw_value.replace(link.raw, corrected, 1)
+
+    expected = before.replace(main.raw, rewrite(main.raw, "interlangue", rewrite_link), 1)
+    if expected != after or before == after:
+        raise ValueError("Correction française différente du seul lien interlangue")
+
+
+def validate_classification_delta(ctx: PackageContext) -> None:
+    """Validate reviewed existing-page edits, not a release or translation.
+
+    The writer must also bind the original text to the observed remote revision.
+    """
+    from .bilingual import SECTION_MAP
+
+    manifest = ctx.manifest() or {}
+    kind = (manifest.get("publication_scope") or {}).get("kind")
+    if (kind not in {CLASSIFICATION_DELTA_KIND, EDITORIAL_DELTA_KIND}
+            or manifest.get("global_status") != "editorial_delta"):
+        ctx.report.error("WDV-MWK-009", "Projection différentielle éditoriale attendue", path="manifest.json")
+        return
+    scope = (manifest.get("publication_scope") or {}).get("editorial_scope")
+    if scope is not None and (scope != "en" or kind != EDITORIAL_DELTA_KIND):
+        ctx.report.error("WDV-MWK-009", "Périmètre de correction inconnu", path="manifest.json")
+        return
+    english_only = scope == "en"
+    rows = manifest.get("pages")
+    if not isinstance(rows, list) or not rows:
+        ctx.report.error("WDV-MWK-009", "Aucune page de correction sélectionnée", path="manifest.json")
+        return
+    ids, titles, move_sources = set(), set(), set()
+    count = 0
+
+    def title_key(value):
+        return " ".join(unicodedata.normalize("NFC", value.replace("_", " ")).split()).casefold()
+
+    selected_titles = {title_key(row["canonical_title"]) for row in rows
+                       if isinstance(row, dict) and row.get("language") == "en"
+                       and isinstance(row.get("canonical_title"), str)}
+    move_rows = {row["page_id"]: row for row in rows
+                 if isinstance(row, dict) and row.get("language") == "en"
+                 and isinstance(row.get("page_id"), str) and row.get("title_edit")}
+
+    def read(row, field, digest_field):
+        rel = row[field]
+        if not isinstance(rel, str) or not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
+            raise ValueError("Chemin différentiel invalide")
+        path = ctx.root / rel
+        if (not path.resolve().is_relative_to(ctx.root.resolve()) or path.is_symlink()
+                or not path.is_file()):
+            raise ValueError("Source différentielle absente ou non régulière")
+        payload = path.read_bytes()
+        if hashlib.sha256(payload).hexdigest() != row.get(digest_field):
+            raise ValueError("Empreinte différentielle divergente")
+        return payload.decode("utf-8")
+
+    def parse(text, model):
+        parsed = parse_template(text)
+        names = [name.strip().casefold() for name, _ in parsed.params]
+        if parsed.name.casefold() != model.casefold() or len(names) != len(set(names)):
+            raise ValueError("Modèle principal ou paramètres ambigus")
+        return parsed
+
+    def untouched(tmpl, fields):
+        parts = _split_top_level(tmpl.raw[2:-2])
+        preserved = [parts[0], *(part for part in parts[1:] if part.split("=", 1)[0].strip() not in fields)]
+        # Inserting a parameter can add one separator newline to the end of
+        # the previous final segment. All other original bytes must match.
+        preserved[-1] = preserved[-1].rstrip(" \t\r\n")
+        return preserved
+
+    for row in rows:
+        try:
+            if not isinstance(row, dict):
+                raise ValueError("Page différentielle illisible")
+            pid, title = row["page_id"], row["canonical_title"]
+            language = row.get("language")
+            key = title_key(title)
+            identity = (language, pid)
+            title_identity = (language, key)
+            if (not isinstance(pid, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", pid) or not key
+                    or identity in ids or title_identity in titles or language not in {"en", "fr"}
+                    or (language == "fr" and (english_only or kind != EDITORIAL_DELTA_KIND))
+                    or row.get("page_origin") != "preexisting" or row.get("page_type") not in {"debate", "argument"}
+                    or type(row.get("baseline_revision_id")) is not int or row["baseline_revision_id"] <= 0
+                    or not isinstance(row.get("review_note"), str) or not row["review_note"].strip()):
+                raise ValueError("Identité, révision ou revue de page invalide")
+            ids.add(identity); titles.add(title_identity)
+            if language == "fr":
+                _validate_french_editorial_retarget(row, read(row, "baseline_path", "baseline_sha256"),
+                                                     read(row, "file_path", "sha256"), move_rows)
+                count += 1
+                continue
+            title_edit = row.get("title_edit")
+            if title_edit is not None:
+                if (kind != EDITORIAL_DELTA_KIND or not isinstance(title_edit, dict)
+                        or set(title_edit) != {"old_title", "new_title", "note"}
+                        or title_edit["new_title"] != title or not isinstance(title_edit["old_title"], str)
+                        or not title_edit["old_title"].strip()
+                        or not isinstance(title_edit["note"], str) or not title_edit["note"].strip()
+                        or len(title_edit["note"].encode("utf-8")) > 350
+                        or "\r" in title_edit["note"] or "\n" in title_edit["note"]
+                        or title != " ".join(title.split()) or len(title.encode("utf-8")) > 255
+                        or title in {".", ".."} or re.search(r"[\x00-\x1f\x7f{}\[\]<>|#:_\\]", title)
+                        or title != split_title_ligatures(title)):
+                    raise ValueError("Renommage canonique non admissible")
+                old_key = title_key(title_edit["old_title"])
+                if old_key in selected_titles or old_key in move_sources:
+                    raise ValueError("Source ou cible de renommage ambiguë")
+                move_sources.add(old_key)
+            before = read(row, "baseline_path", "baseline_sha256")
+            after = read(row, "file_path", "sha256")
+            source = read(row, "fr_source_path", "fr_source_sha256")
+            model = "Debate" if row["page_type"] == "debate" else "Argument"
+            old, new = parse(before, model), parse(after, model)
+            french = parse(source, "Débat" if row["page_type"] == "debate" else "Argument")
+            before_params, after_params = dict(old.params), dict(new.params)
+            changed = {key for key in set(before_params) | set(after_params) if before_params.get(key) != after_params.get(key)}
+            fields = row.get("changed_fields")
+            prose_field = "introduction" if row["page_type"] == "debate" else "summary"
+            allowed = {"sections", "keywords"}
+            relation_fields = ({"pro-arguments", "con-arguments"} if row["page_type"] == "debate"
+                               else {"justifications", "objections"})
+            references = _editorial_reference_layout(row["page_type"])
+            if kind == EDITORIAL_DELTA_KIND:
+                allowed.update({prose_field, *references})
+                if not english_only or row.get("link_retargets"):
+                    allowed.update(relation_fields)
+            if row.get("link_retargets") and (kind != EDITORIAL_DELTA_KIND or title_edit or row.get("relation_edits")):
+                raise ValueError("Actualisation des liens incompatible avec la correction structurelle du parent")
+            if (not isinstance(fields, list) or len(fields) != len(set(fields))
+                    or (not changed and (not title_edit or before != after))
+                    or changed != set(fields) or changed - allowed
+                    or untouched(old, changed) != untouched(new, changed)
+                    or before[:len(before) - len(before.lstrip())] != after[:len(after) - len(after.lstrip())]
+                    or before[len(before.rstrip()):] != after[len(after.rstrip()):]):
+                raise ValueError("Modification étrangère aux champs examinés")
+            edits = row.get("text_edits") or {}
+            if not isinstance(edits, dict) or set(edits) != (changed & {prose_field}):
+                raise ValueError("Correction de prose non justifiée ou étrangère au différentiel")
+            reference_edits = row.get("reference_edits") or {}
+            if not isinstance(reference_edits, dict) or set(reference_edits) != (changed & set(references)):
+                raise ValueError("Correction documentaire non justifiée ou étrangère au différentiel")
+            authorization = row.get("citation_change_authorization")
+            if "quotes" in changed:
+                if (not isinstance(authorization, dict)
+                        or authorization.get("decision") != "explicit_user_request"
+                        or authorization.get("action") != "edit"
+                        or not isinstance(authorization.get("instruction"), str)
+                        or not authorization["instruction"].strip()):
+                    raise ValueError("Demande utilisateur spécifique à la correction de citation absente")
+            elif authorization:
+                raise ValueError("Autorisation de citation sans correction correspondante")
+            if title_edit or changed & ({prose_field} | relation_fields | set(references)):
+                source_before = read(row, "fr_baseline_path", "fr_baseline_sha256")
+                french_old = parse(source_before, "Débat" if row["page_type"] == "debate" else "Argument")
+                if english_only and source_before != source:
+                    raise ValueError("Une intervention anglaise seule ne modifie pas sa source française")
+            for field in changed & set(references):
+                _validate_editorial_reference_links(old, new, french_old, french, field,
+                                                   references[field], reference_edits[field], english_only)
+            if row.get("link_retargets"):
+                _validate_editorial_link_retargets(old, new, row["page_type"], changed & relation_fields,
+                                                  row["link_retargets"], move_rows, pid)
+            elif changed & relation_fields:
+                if isinstance(row.get("relation_edits"), dict) and "insertion_targets" in row["relation_edits"]:
+                    if (english_only or kind != EDITORIAL_DELTA_KIND or title_edit
+                            or changed - relation_fields or source_before != source):
+                        raise ValueError("Insertion réservée à un parent inchangé hors des relations ajoutées")
+                _validate_editorial_relation_delta(old, new, french_old, french, row["page_type"],
+                                                   changed & relation_fields, row.get("relation_edits"))
+            elif row.get("relation_edits"):
+                raise ValueError("Revue relationnelle sans modification correspondante")
+            if prose_field in changed:
+                fr_field = "introduction" if row["page_type"] == "debate" else "résumé"
+                def plain(value):
+                    return (isinstance(value, str) and bool(value.strip())
+                            and not re.search(r"[{}\[\]<>|]|''|https?://|(^|\n)\s*[*#;:=]", value, re.I))
+                previous_fr, current_fr = french_old.one(fr_field), french.one(fr_field)
+                value, target = old.one(prose_field), new.one(prose_field)
+                if (not all(plain(item) for item in (previous_fr, current_fr, value, target))
+                        or (previous_fr == current_fr) != english_only):
+                    raise ValueError("Prose sans balisage : delta français requis hors intervention anglaise seule")
+                edit = edits[prose_field]
+                if (not isinstance(edit, dict) or not isinstance(edit.get("note"), str)
+                        or not edit["note"].strip() or not isinstance(edit.get("replacements"), list)
+                        or not edit["replacements"]):
+                    raise ValueError("Revue de prose absente")
+                for substitution in edit["replacements"]:
+                    if not isinstance(substitution, dict) or set(substitution) != {"old", "new"}:
+                        raise ValueError("Substitution de prose invalide")
+                    prior, replacement = substitution["old"], substitution["new"]
+                    if (not all(plain(item) and item == item.strip() and "\n" not in item and "\r" not in item
+                                for item in (prior, replacement))
+                            or prior == replacement or value.count(prior) != 1):
+                        raise ValueError("Substitution de prose non unique ou structurante")
+                    value = value.replace(prior, replacement, 1)
+                if value != target:
+                    raise ValueError("Le texte proposé ne correspond pas aux corrections revues")
+            if "sections" in changed:
+                fr = split_list(french.one("rubriques") or "")
+                if not fr or len(fr) != len(set(fr)) or any(value not in SECTION_MAP for value in fr):
+                    raise ValueError("Rubriques françaises non valides")
+                if split_list(new.one("sections") or "") != alphabetically_sorted([SECTION_MAP[value] for value in fr]):
+                    raise ValueError("Sections anglaises non conformes aux rubriques françaises")
+            if "keywords" in changed:
+                fr = split_list(french.one("mots-clés") or "")
+                en = split_list(new.one("keywords") or "")
+                if (not fr or len(en) != len(fr) or len({value.casefold() for value in en}) != len(en)
+                        or any(not any(c.isalpha() for c in value) or re.search(r"[,|{}\[\]<>\r\n]", value)
+                               or "://" in value or value.casefold() in {"aucun", "aucune", "none", "n/a"} for value in en)
+                        or new.one("keywords") != ", ".join(en)):
+                    raise ValueError("Mots-clés anglais : équivalents distincts et ordonnés attendus")
+            count += 1
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            ctx.report.error("WDV-MWK-009", str(exc), path=str(row.get("file_path", "manifest.json")) if isinstance(row, dict) else "manifest.json")
+    ctx.report.metrics["editorial_delta"] = {"kind": kind, "pages": count}

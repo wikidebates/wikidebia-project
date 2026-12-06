@@ -1901,3 +1901,160 @@ def test_deferred_quote_completion_preserves_all_existing_content():
             deferred_quote_additions(old, changed, ["C1", "C3"], ["C2"], ["C1", "C2", "C3"], [])
     with pytest.raises(ValueError):
         deferred_quote_additions(old, new, ["C1", "C3"], ["C4"], ["C1", "C2", "C3"], [])
+
+
+def test_reconstructed_insertion_review_uses_locked_argument_fields_without_retranslating_debate(tmp_path):
+    project, workspace, work_id = make_french_locked(tmp_path)
+    mark_existing_english_argument(workspace)
+    source = workspace / "content-reviewed-copy"
+    locked = common.load_json(source / "data/fr_page_metadata_lock.json", "metadata")
+    metadata = {row["entity_id"]: row for row in locked["arguments"]}
+    ids = ["A0001", "A0002", "A0004"]
+    scope = {
+        "translation_candidate_ids": ids,
+        "arguments": [
+            {"page_id": pid, "fr_title": (metadata[pid].get("canonical_title") or metadata[pid].get("titre_canonique"))}
+            for pid in ids
+        ],
+    }
+    # The second source title diverges, while A0004 is already translated.
+    scope["arguments"][1]["fr_title"] = "Divergent French title"
+    before = common.full_tree_sha256(workspace)
+    draft = translation.prepare_reconstructed_insertion_review(project, "debat_test", work_id, scope)
+    assert draft["status"] == "draft"
+    assert draft["publication_authorized"] is False
+    assert "debate" not in draft
+    assert [row["id"] for row in draft["arguments"]] == ["A0001"]
+    assert {row["page_id"] for row in draft["deferred"]} == {"A0002", "A0004"}
+    assert {row["fr"] for row in draft["vocabulary"]} == set(metadata["A0001"].get("keywords") or [])
+    assert [pid for unit in draft["review_units"] for pid in unit["page_ids"]] == ["A0001"]
+    assert draft["sources_en_working"]["schema"] == translation.EN_SOURCES_WORKING_SCHEMA
+    assert draft["sources_en_working"]["sources"] == []
+    assert common.full_tree_sha256(workspace) == before
+
+    prepare_fixture_translation(project, "debat_test", work_id)
+    normal = common.load_json(workspace / "reviews/en/translation_review.json", "review")
+    ordinary = next(row for row in normal["arguments"] if row["id"] == "A0001")
+    assert draft["arguments"][0]["translation"] == ordinary["translation"]
+    assert draft["arguments"][0]["review_risk"] == ordinary["review_risk"]
+    assert all(row in normal["vocabulary"] for row in draft["vocabulary"])
+
+
+def test_reconstructed_insertion_validation_keeps_independent_ready_arguments(tmp_path):
+    import copy
+    from wikidebia_render import preview_reconstructed_insertion_pages
+
+    project, workspace, work_id = make_french_locked(tmp_path)
+    mark_existing_english_argument(workspace)
+    source = workspace / "content-reviewed-copy"
+    locked = common.load_json(source / "data/fr_page_metadata_lock.json", "metadata")
+    metadata = {row["entity_id"]: row for row in locked["arguments"]}
+    ids = ["A0001", "A0002", "A0003"]
+    scope = {
+        "translation_candidate_ids": ids,
+        "arguments": [
+            {"page_id": pid, "fr_title": (metadata[pid].get("canonical_title") or metadata[pid].get("titre_canonique"))}
+            for pid in ids
+        ],
+    }
+    graph = common.load_json(source / "data/registre_debat.json", "graph")["graph"]
+    contexts = {row["page_id"]: row for row in scope["arguments"]}
+    scope["known_child_titles"] = {"A0004": {"title": "Existing English argument"}}
+    for edge in graph["edges"]:
+        pid, child = edge["parent_node_id"], edge["child_node_id"]
+        if edge.get("status") != "active" or pid not in contexts or edge["relation"] not in {"justification", "objection"}:
+            continue
+        contexts[pid].setdefault("outgoing", []).append({
+            "child_id": child, "en_field": {"justification": "justifications", "objection": "objections"}[edge["relation"]],
+            "mode": "child_translation" if child in contexts else "existing_child",
+            "fr_label": "Contexte français distinct " + str(edge["id"]),
+        })
+    contexts["A0001"]["incoming"] = [{"mode": "existing_parent", "parent_id": "debat_test",
+        "en_field": "pro-arguments", "fr_label": "Contexte du débat existant"}]
+    draft = translation.prepare_reconstructed_insertion_review(project, "debat_test", work_id, scope)
+    for row in draft["relation_labels"]:
+        if row["id"].startswith("edge:"):
+            row.update(translated_text="Reviewed contextual label " + row["id"].replace(":", " "),
+                       equivalent_to_french=True, review_note="Compared the exact French relation with its English label.")
+    saved_meta = (workspace / "workspace.json").read_bytes()
+    prepare_fixture_translation(project, "debat_test", work_id)
+    complete_translation_review(workspace, stage_quote_index=False)
+    ordinary = common.load_json(workspace / "reviews/en/translation_review.json", "review")
+    # Use the same reviewed rows as the ordinary translation path. Insertion
+    # never changes the French-applied state or opens a full translation.
+    (workspace / "workspace.json").write_bytes(saved_meta)
+    selected_keywords = {row["fr"] for row in draft["vocabulary"]}
+    draft["vocabulary"] = [row for row in ordinary["vocabulary"] if row["fr"] in selected_keywords]
+    draft["arguments"] = ordinary["arguments"]
+    draft["sources_en_working"] = common.load_json(workspace / "data/sources_en_working.json", "sources")
+    before = common.full_tree_sha256(workspace)
+    checked = translation.validate_reconstructed_insertion_review(project, "debat_test", work_id, scope, draft)
+    assert checked["locally_ready"] == ids
+    assert checked["blocked"] == []
+    assert checked["final_values"]["debate"] is None
+    assert checked["publication_authorized"] is False
+    assert common.full_tree_sha256(workspace) == before
+    assert any(row["page_id"] == "debate" for row in checked["relation_label_findings"])
+    assert checked["reviewed_relation_labels"]
+    titles = {"translated_titles": checked["reviewed_link_titles"]}
+    assert set(checked["reviewed_link_titles"]) == set(ids)
+    preview = preview_reconstructed_insertion_pages(project, "debat_test", work_id, scope, draft, checked, titles)
+    assert {row["page_id"] for row in preview["renderable_pages"]} == set(ids)
+    assert preview["publication_authorized"] is False
+    assert preview["deferred_pages"] == []
+    rendered = {row["page_id"]: row["rendered_text"] for row in preview["renderable_pages"]}
+    for label in checked["reviewed_relation_labels"]:
+        assert label["translated_text"] in rendered[label["source_page_id"]]
+    missing = copy.deepcopy(checked)
+    omitted = missing["reviewed_relation_labels"].pop()
+    preview = preview_reconstructed_insertion_pages(project, "debat_test", work_id, scope, draft, missing, titles)
+    assert {row["page_id"] for row in preview["renderable_pages"]} == set(ids) - {omitted["source_page_id"]}
+    assert [row["page_id"] for row in preview["deferred_pages"]] == [omitted["source_page_id"]]
+    assert common.full_tree_sha256(workspace) == before
+
+    # A title may already be reviewed while its body is still a draft.
+    # An otherwise complete parent can use that exact title.
+    outgoing = next((pid, link["child_id"]) for pid, context in contexts.items()
+                    for link in context.get("outgoing", []) if link["child_id"] in contexts)
+    parent_id, child_id = outgoing
+    title_only = copy.deepcopy(draft)
+    child_row = next(row["translation"] for row in title_only["arguments"] if row["id"] == child_id)
+    child_row.update(status="pending", summary="")
+    title_checked = translation.validate_reconstructed_insertion_review(project, "debat_test", work_id, scope, title_only)
+    assert child_id not in title_checked["locally_ready"]
+    assert title_checked["reviewed_link_titles"][child_id] == child_row["canonical_title"]
+    title_preview = preview_reconstructed_insertion_pages(project, "debat_test", work_id, scope,
+        title_only, title_checked, {"translated_titles": title_checked["reviewed_link_titles"]}, _include_working_context=True)
+    by_id = {row["page_id"]: row for row in title_preview["renderable_pages"]}
+    assert parent_id in by_id and child_id not in by_id
+    assert child_row["canonical_title"] in by_id[parent_id]["rendered_text"]
+    projection = title_preview["_working_review"]
+    assert projection["schema"] == "wikidebia-en-semantic-working-projection-1.0"
+    assert projection["final_values"]["debate"] is None
+    assert set(translation.semantic_page_hashes(projection)) == set(by_id)
+    assert translation.semantic_scope_coverage(None, projection, allow_partial=True) == {pid: [] for pid in by_id}
+    assert common.full_tree_sha256(workspace) == before
+
+    # An incomplete competing title claim cannot be used to disambiguate
+    # either new page; the other independent titles remain available.
+    colliding = copy.deepcopy(title_only)
+    other = next(row["translation"] for row in colliding["arguments"] if row["id"] == parent_id)
+    other["canonical_title"] = child_row["canonical_title"]
+    collision = translation.validate_reconstructed_insertion_review(project, "debat_test", work_id, scope, colliding)
+    assert parent_id not in collision["reviewed_link_titles"] and child_id not in collision["reviewed_link_titles"]
+
+    damaged = copy.deepcopy(draft)
+    rows = {row["id"]: row["translation"] for row in damaged["arguments"]}
+    rows["A0002"]["french"]["content"]["summary"] = "Source forged"
+    rows["A0003"]["page_origin"] = "preexisting"
+    checked = translation.validate_reconstructed_insertion_review(project, "debat_test", work_id, scope, damaged)
+    assert checked["locally_ready"] == ["A0001"]
+    assert {row["page_id"] for row in checked["blocked"]} == {"A0002", "A0003"}
+    assert common.full_tree_sha256(workspace) == before
+
+    damaged = copy.deepcopy(draft)
+    damaged["arguments"].append(copy.deepcopy(damaged["arguments"][1]))
+    checked = translation.validate_reconstructed_insertion_review(project, "debat_test", work_id, scope, damaged)
+    assert checked["locally_ready"] == ["A0001", "A0003"]
+    assert {row["page_id"] for row in checked["blocked"]} == {"A0002"}
+    assert common.full_tree_sha256(workspace) == before

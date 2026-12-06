@@ -271,12 +271,19 @@ def _read_archive(archive_path: Path) -> tuple[dict[str, Any], dict[str, bytes]]
     return manifest, payloads
 
 
-def restore_checkpoint(project_root: Path, archive_path: Path) -> dict[str, Any]:
+def restore_checkpoint(
+    project_root: Path, archive_path: Path, *,
+    expected_debate_id: str | None = None, expected_work_id: str | None = None,
+) -> dict[str, Any]:
     project_root = project_root.expanduser().resolve()
     archive_path = archive_path.expanduser().resolve()
     manifest, payloads = _read_archive(archive_path)
     debate_id = validate_debate_id(str(manifest.get("debate_id") or ""))
     work_id = validate_work_id(str(manifest.get("work_id") or ""))
+    if expected_debate_id is not None and validate_debate_id(expected_debate_id) != debate_id:
+        raise TranslationCheckpointError("Checkpoint rattaché à un autre débat")
+    if expected_work_id is not None and validate_work_id(expected_work_id) != work_id:
+        raise TranslationCheckpointError("Checkpoint rattaché à un autre Work")
     target = project_root / ".state/editorial-workspaces" / debate_id / work_id
     relative_payloads = {
         _safe_relative(name.removeprefix("workspace/")): raw
@@ -365,7 +372,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise TranslationCheckpointError("--export exige --debate-id et --work-id")
         result = export_checkpoint(args.project_root, args.debate_id, args.work_id)
     else:
-        result = restore_checkpoint(args.project_root, args.restore)
+        result = restore_checkpoint(
+            args.project_root, args.restore,
+            expected_debate_id=args.debate_id, expected_work_id=args.work_id,
+        )
     print(json.dumps(result, ensure_ascii=False, sort_keys=True) if args.machine_readable else json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 

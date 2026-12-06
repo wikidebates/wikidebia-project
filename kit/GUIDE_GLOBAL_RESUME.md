@@ -65,6 +65,50 @@ disponibles pour l'export complet avec `--machine-readable`. Les anciens
 
 Cette commande n’accède pas aux wikis, ne publie rien et ne copie aucun secret.
 
+### Si le Work actif n'est plus disponible
+
+Avec `--debate-id` (et `--work-id` si connu), en l'absence d'une sélection
+active, la reprise distingue un Work terminal d'un Work local introuvable
+ou inexploitable. Elle cherche d'abord les pointeurs des checkpoints
+portables existants sous `.state/resume-checkpoints/`. Elle propose la
+commande de restauration avec l'identité attendue ; le contrôle de l'archive
+et l'installation restent confiés au mécanisme de restauration existant.
+Le simple repérage d'une archive ne prouve ni son intégrité ni son actualité.
+
+Si aucun checkpoint portable n'est repéré, elle signale le répertoire
+`continuity/<debate_id>/latest/` lorsqu'il existe et propose
+`continuity-sync <debate_id> --restore` avec l'identité demandée. La restauration
+utilise les fichiers disponibles, sans rejouer toute la chaîne des anciennes
+publications et sans remplacer un état local divergent. Un snapshot incomplet
+reste une source éventuelle de données, non une preuve de reprise intégrale.
+
+Pour une sauvegarde privée hors du dépôt, utiliser le même parcours avec
+`--snapshot-root /stockage-prive/WORK/latest`. Le guide d'orchestration décrit
+l'option facultative `--save` de la même commande. Le stockage externe doit
+être réellement accessible dans le nouvel environnement.
+
+Sans copie locale exploitable, la reprise indique le parcours de reconstruction
+avec `./wikidebia workflow "TITRE DU DÉBAT" --edit` lorsqu'une nouvelle
+intervention est explicitement demandée. Utiliser `--edit fr` pour une
+correction française seule. Un ancien Work terminal n'est pas réexécuté.
+Utiliser `--edit` ou `--edit both` pour une correction bilingue :
+le Work reprend les checkpoints français, puis traite les corrections
+anglaises différentielles et les traductions manquantes dans les
+parcours existants. Un débat anglais déjà publié n'est pas retraduit
+pour insérer de nouveaux arguments.
+Utiliser `--edit en` pour une correction anglaise seule. Après import,
+ce parcours possède une revue différentielle et un build bilingue plutôt
+qu'un workspace français ; la découverte et la sauvegarde privée
+reconnaissent ces fichiers.
+L'extraction du graphe depuis les pages publiques est en lecture seule ;
+elle ne constitue pas encore une autorisation de modification.
+
+Un Work terminal ne doit pas être ramené à un ancien brouillon par la
+restauration automatique d'un checkpoint. Une nouvelle demande éditoriale
+peut viser des pages déjà publiées. L'état local ne permet pas de déduire
+l'état de la connexion GitHub, du serveur Cloud ou des API wiki. Ne pas
+répéter des demandes de reconnexion sur ce seul constat.
+
 Après une publication finale, le workflow et son reçu signé ne masquent plus un
 workspace resté à `release_ready`. La reprise propose alors la réconciliation locale :
 

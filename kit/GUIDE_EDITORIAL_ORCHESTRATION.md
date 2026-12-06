@@ -10,65 +10,311 @@ Pour lancer ou reprendre la préparation bilingue d'un débat existant :
 
 La commande réutilise un snapshot `graph-extract` compatible déjà présent lorsque c'est possible ; sinon elle effectue l'extraction en lecture seule. Elle initialise le corpus, lance les validations mécaniques et s'arrête au premier point où une décision éditoriale externe est requise.
 
-## Continuité obligatoire sur GitHub
+## Nouvelle intervention éditoriale
 
-Une production longue doit rester reprenable depuis un autre compte ou une autre
-session sans dépendre du contexte de conversation. Les règles suivantes font
-partie de la méthode de travail :
-
-1. Tout défaut reproductible rencontré dans le workflow est corrigé dans le code
-   générique, avec un test de régression ciblé. Il ne doit pas être contourné en
-   falsifiant un artefact du corpus ou en affaiblissant un contrôle de sécurité.
-2. Le correctif cohérent est validé, commité et poussé sur la branche GitHub de
-   travail dès qu'il est prêt. Les correctifs ne sont pas accumulés jusqu'à la
-   fin de la traduction.
-3. Après chaque phase ou checkpoint, une sauvegarde assainie est mise à jour sous
-   `continuity/<debate_id>/latest/`, puis commitée et poussée. L'historique Git
-   conserve les états antérieurs. Cette sauvegarde contient au minimum le corpus
-   de travail complet nécessaire à la reprise, l'état d'orchestration, les ZIP de
-   revue utiles, un handoff lisible et les pages wikicode créées ou modifiées sur
-   le wiki pendant la phase.
-   Après toute écriture distante, elle contient aussi obligatoirement les états
-   signés `.state/published/<debate_id>/<langue>/latest.json`, tous les états
-   historiques horodatés nécessaires pour relier le dernier checkpoint à cet
-   état courant, les reçus `.state/receipts/<debate_id>/` et les plans/reçus du
-   checkpoint et des corrections ultérieures. Un reçu de checkpoint sans toute
-   sa succession d’états publiés signés n’est pas un point de reprise complet.
-4. Le handoff indique le commit source, la phase atteinte, la prochaine commande,
-   les validations exécutées, les écritures MediaWiki déjà attestées et les
-   éventuels blocages. Un manifeste SHA-256 couvre tous les fichiers sauvegardés.
-5. `private/`, les jetons, mots de passe, cookies, configurations Pywikibot,
-   environnements virtuels, caches et autres secrets ne sont jamais copiés dans
-   `continuity/`. Avant chaque commit, contrôler la liste des fichiers suivis et
-   rechercher les chemins ou données privés accidentels.
-6. Une projection de continuité conserve octet pour octet tout fichier déjà
-   couvert par une empreinte de workflow ou de revue. Une amélioration de
-   portabilité (par exemple remplacer un ancien chemin absolu par un chemin
-   relatif) s'applique à la génération des nouveaux artefacts, jamais par
-   réécriture rétroactive d'une preuve scellée. Si un artefact contient une
-   donnée réellement sensible, la sauvegarde est bloquée et la reprise exige
-   une migration explicite et attestée ; le fichier n'est pas normalisé en
-   silence.
-
-Les répertoires d'exécution (`.state/`, `corpus/`, `incoming/`, `outgoing/`) restent
-ignorés et ne sont pas ajoutés de force. Seule leur projection assainie et
-explicitement contrôlée sous `continuity/` est versionnée. Chaque reprise commence
-par la lecture du handoff et la vérification de son manifeste avant de restaurer
-les données dans les zones locales ignorées.
-
-Après avoir actualisé les autres fichiers et le handoff d'un snapshot, projeter
-la succession française signée et régénérer son manifeste avec :
+Une traduction initiale conserve son comportement historique : si le débat
+est déjà traduit, elle ne relance pas le chantier. Pour demander explicitement
+une nouvelle intervention sur les pages existantes :
 
 ```bash
-./wikidebia continuity-sync <debate_id>
-./wikidebia continuity-sync <debate_id> --check
+./wikidebia workflow "Titre exact du débat" --edit fr
 ```
 
-La première commande copie octet pour octet les états horodatés, l'état courant
-et les reçus du même Work, puis régénère `SHA256SUMS`. La seconde est sans écriture
-et bloque si une pièce manque, si une révision régresse ou si un reçu sort du
-Work. Les tests du dépôt vérifient aussi chaque snapshot `latest` commité afin
-qu'une sauvegarde incomplète ne passe pas la validation GitHub.
+Cette option ouvre un nouveau Work de correction française, sans modifier
+les anciens reçus ni réutiliser leurs autorisations. Un Work local encore
+exploitable doit être repris en priorité. Si le Work précédent est terminal
+ou si sa base de revue a disparu, les fichiers de workflow et l'ancien build
+sont archivés dans `archives/debates/`. L'ancien corpus est conservé pendant
+l'initialisation pour réconcilier ses identifiants, puis archivé lorsque la
+nouvelle revue de graphe est préparée.
+
+L'extraction intégrale est isolée dans le dossier du nouveau Work ; une
+relance ordinaire conserve le cache et le paquet en cours. Les revues
+françaises et leurs checkpoints habituels restent applicables. Le premier
+checkpoint compare les pages au snapshot courant, sans retrait implicite.
+La clôture française n'atteste aucune nouvelle publication anglaise.
+
+`--edit` (ou `--edit both`) prépare
+également, après le checkpoint français de contenu, un différentiel des
+pages anglaises : champs français modifiés, classifications anglaises
+manquantes, traductions absentes et correspondances à examiner. Les
+traductions sans delta détecté ne sont pas remises en traduction initiale.
+Lorsque le débat lui-même n'a pas encore de traduction anglaise et que
+les seules tâches restantes sont des premières traductions, le même
+Work enchaîne directement sur la revue de traduction ordinaire et ses
+lots progressifs. Les arguments anglais déjà vérifiés et sans correction
+sont réutilisés si leur identité et leur révision correspondent au
+registre du corpus. Les checkpoints français acquis ne sont pas répétés.
+Une page anglaise du débat déjà publiée, une correspondance incertaine
+ou une autre correction anglaise encore nécessaire exclut cette
+réorientation automatique : le différentiel reste ouvert.
+
+Lorsqu'un débat anglais est déjà publié et que des arguments manquent,
+le même rapport contient maintenant `missing_translation_scope` :
+l'ancrage du débat anglais importé, les arguments à traduire, leurs
+placements français exacts, les parents anglais réutilisables et les
+titres des enfants déjà traduits. Un parent lui-même à traduire est une
+dépendance de traduction, non une correction d'une page existante.
+Les correspondances ambiguës ou les imports divergents sont différés
+localement ; ils ne changent pas les autres candidats. Ce contexte ne
+constitue pas une autorisation de publication. Les arguments manquants
+sont préparés avec les contrôles de traduction ordinaires, à partir de
+la source française verrouillée. Le brouillon de traduction est conservé
+dans le même rapport différentiel. Le débat anglais et les arguments
+déjà publiés ne sont pas remis en traduction. Les candidats prêts
+peuvent être rendus et publiés par les lots progressifs ordinaires,
+puis reliés aux parents anglais existants par le plan différentiel.
+Les titres, libellés, citations et constats sémantiques non résolus
+restent examinés au périmètre des pages concernées.
+Le rapport dérivé est dans `audits/en_editorial_delta.json` du Work.
+Pour les pages anglaises existantes, les rubriques et les mots-clés
+manquants ou divergents sont traités à partir du texte publié. Compléter
+uniquement `classification.review` (décision `approved`, équivalents des
+mots-clés dans l'ordre français, note de revue motivée). Les sections
+anglaises sont dérivées des rubriques françaises. La préparation conserve
+les autres paramètres et écarte les revues invalides ou ambiguës.
+
+Si un résumé français ou une introduction française a effectivement été
+corrigé au checkpoint français, le rapport propose aussi, lorsque les trois
+valeurs de départ et d'arrivée sont de la prose sans balisage, une entrée
+`text_corrections.summary.review` ou `text_corrections.introduction.review`.
+Choisir `approved`, fournir les substitutions littérales `old` / `new`
+(chacune doit viser un passage unique) et expliquer l'équivalence dans
+`note`. Si le texte anglais est déjà adéquat, choisir `keep` avec une
+justification et aucune substitution. Le plan de publication couvre
+uniquement les substitutions revues. Cette voie ne permet ni de contourner
+les décisions propriétaires relatives aux textes français historiques, ni
+de créer un résumé absent, ni d'introduire du wikicode documentaire.
+Les textes structurés et les sources sont différés pour leur revue propre.
+Une correction de prose prête peut avancer même si la classification de
+la même page reste à examiner.
+
+Pour une intervention exclusivement anglaise :
+
+```bash
+./wikidebia workflow "Titre exact du débat" --edit en
+```
+
+Le snapshot bilingue est importé en lecture seule, sans ouvrir de revue
+du graphe français, sans promotion du corpus français et sans checkpoint
+français. Le rapport `en_editorial_delta.json` est préparé dans le dossier
+du workflow et peut être retrouvé par `resume`. Il propose les classifications
+et corrections de prose anglaise simple en regard de la source française
+inchangée ; une décision explicite demeure nécessaire pour chaque correction.
+Les mots-clés anglais de même nombre peuvent aussi être revus dans ce mode.
+Le moteur de publication reste celui des corrections différentielles, limité
+aux pages anglaises existantes. Les traductions absentes, les réorganisations de relations
+à corriger uniquement en anglais et documents structurés restent à traiter
+par les extensions correspondantes ; la préparation ne clôt pas le Work.
+
+Les corrections de liens des références bibliographiques, sitographiques
+et vidéographiques existantes sont proposées dans
+`reference_corrections.<champ-anglais>.review`. En mode bilingue, seules
+les substitutions littérales d'URL françaises ayant une correspondance
+anglaise unique sont proposées ; les références indépendantes sont
+conservées. En mode `--edit en`, les liens anglais existants peuvent
+être examinés directement. Renseigner `decision: approved`,
+`replacements: [{"old": "...", "new": "..."}]` et une note documentaire
+précisant pourquoi l'URL corrigée est bien celle de la ressource examinée.
+Ne renseigner aucune preuve non consultée. Choisir `keep` avec une note
+et aucune substitution lorsque le lien est déjà adéquat (en bilingue,
+seulement lorsqu'aucune substitution n'est nécessaire).
+Le validateur indépendant vérifie la portée et la reconstruction exacte
+des références ; il ne prétend pas avoir consulté la ressource. Le
+nouveau lien doit être une URL publique HTTP(S). La même revue peut
+corriger les métadonnées simples de références existantes identifiées
+par une URL publique unique et inchangée. Les candidats
+`metadata_candidates` indiquent le champ anglais et sa valeur de départ.
+Pour les champs retenus, renseigner dans `review.metadata_replacements`
+des objets `{"link":"...","parameter":"authors","old":"...","new":"..."}`,
+avec la décision `approved`, la note documentaire et `replacements: []`.
+Les champs pris en charge sont authors, date, place, article, work, site,
+page et issue. Dans le parcours bilingue, examiner chaque changement
+français proposé ; old = new est possible lorsque la valeur anglaise
+est déjà adéquate. Une correction d'auteur doit reposer sur les crédits
+réellement examinés, jamais sur une suppression mécanique d'une mention
+de rôle. Les ajouts ou retraits simples de références ordinaires sont
+également examinables. En bilingue, `membership` présente les différences
+de liste françaises identifiées par des URL publiques uniques, ainsi que
+les références déjà présentes ou absentes en anglais. Dans la revue
+approuvée, `additions` contient les paramètres anglais vérifiés d'une
+nouvelle référence (dont `link`), et `removals` contient des objets
+`{"link":"...","instruction":"..."}` reproduisant la demande utilisateur
+spécifique et réelle de retrait. La note explique le changement ; aucune
+demande ni consultation ne doit être inventée. Les ajouts sont accolés
+aux références conservées, les retraits ne touchent que l'occurrence
+désignée et le champ facultatif est omis s'il devient vide. En anglais
+seul, cette décision peut être renseignée dans une revue de références
+existantes. Les citations, réorganisations, références sans URL unique,
+changements mixtes et métadonnées absentes restent hors de ce parcours.
+Une correction de lien de citation historique peut être incluse
+dans `reference_corrections.quotes.review` uniquement après une demande
+utilisateur explicite et spécifique. Recopier l'instruction réelle dans
+`citation_change_authorization: {"decision":"explicit_user_request",
+"action":"edit","instruction":"..."}` et consigner le motif documentaire
+établi après consultation de la ressource. Cette voie ne change que des
+URL publiques HTTP(S) existantes et non ambiguës : le texte cité, son
+attribution, ses avertissements et les autres métadonnées sont conservés.
+En mode anglais seul, cette revue est facultative (`not_requested`) ;
+elle ne retient pas les autres corrections. Les remplacements de fichiers
+locaux, les changements de passage ou de métadonnées et les nouvelles
+citations gardent le parcours documentaire dédié. Aucune instruction
+utilisateur ni vérification documentaire ne doit être inventée.
+
+Un changement du titre canonique français ouvre une revue du titre anglais
+(`title_correction`). En mode `--edit en`, cette revue est facultative :
+ne pas renseigner de décision si le titre n'est pas concerné. Pour un
+renommage, choisir `decision: approved`, `new_title` et une note
+éditoriale précise. Pour conserver le titre après examen, choisir
+`decision: keep` et une note. Le plan différentiel ordinaire contient
+le déplacement de la page existante, éventuellement suivi des corrections
+de contenu déjà examinées. Aucun nouveau circuit d'autorisation n'est
+nécessaire. La redirection directe conservée à l'ancien titre maintient
+les liens entrants fonctionnels, y compris les liens français en
+intervention anglaise seule. Les liens argumentatifs directs des parents
+anglais importés sont actualisés dans le même plan, y compris sur les
+parents qui n'ont pas d'autre correction à publier. Les libellés, les
+avertissements et les citations restent intacts. Le déplacement (ou sa
+réutilisation vérifiée) précède les mises à jour dépendantes ; un refus
+de déplacement diffère uniquement les pages qui en dépendent. Les
+parents simultanément renommés ou soumis à une autre réorganisation
+relationnelle, les occurrences ambiguës et les liens extérieurs au
+graphe importé ne sont pas automatiquement réécrits ; les redirections
+assurent la continuité. Avec `--edit both`, le même plan actualise
+aussi les liens interlangues français existants dont l'ancienne cible
+correspond au titre anglais renommé. Il conserve tous les autres
+champs français tels qu'ils existent au moment du plan, y compris les
+corrections du checkpoint français. Un lien absent n'est pas ajouté
+et une cible indépendante n'est pas écrasée. Les renommages anglais
+sont exécutés avant les écritures françaises qui en dépendent ; les
+conflits anglais indépendants n'empêchent pas les liens déjà prêts
+d'avancer. Avec `--edit en`, aucune actualisation française n'est
+préparée ni autorisée. Une collision de titre ou un conflit local est différé, sans
+suppression ni recréation de la page. Pour le moment, les titres de
+destination contenant un séparateur d'espace de noms (deux-points)
+sont différés par prudence.
+
+Lorsque la revue française change une relation, `relation_corrections`
+propose les ajouts, retraits et changements de titres affichés dont les
+cibles anglaises ont été retrouvées sans ambiguïté dans le snapshot.
+Compléter `relation_corrections.review` avec `decision: approved`,
+`note` (motif éditorial, en anglais pour le résumé de modification) et
+`labels`, un dictionnaire indexé par champ anglais puis titre anglais.
+Par exemple : `{"justifications":{"Existing argument":"Corrected label"}}`.
+Les retraits n'exigent pas de libellé. Une relation déplacée d'une famille
+à une autre conserve ses avertissements existants ; les deux côtés du
+placement sont préparés ensemble. Les liens indépendants déjà présents
+en anglais sont conservés. Une cible non résolue, une occurrence ambiguë,
+une relation historique non canonique ou un réordonnancement des liens
+retient le différentiel relationnel du seul parent concerné, sans retenir
+ses autres corrections prêtes. Aucun renommage de page ni création de
+page anglaise n'est déclenché par cette revue.
+
+```bash
+./wikidebia workflow-publish DEBAT
+./wikidebia workflow-publish DEBAT --confirm-preflight-sha256 EMPREINTE_DU_PLAN
+```
+
+Sans plan déjà autorisé, la première commande prépare le plan de
+publication ordinaire sans écrire sur le wiki. La seconde confirme une
+seule fois les corrections du lot. Une relance sans nouvelle empreinte
+réutilise une autorisation applicable déjà acquise. Le moteur existant reprend les champs déjà équivalents, conserve les
+modifications indépendantes présentes sur le wiki et diffère les pages
+absentes ou dont un champ sélectionné a divergé. Il ne les recrée pas.
+Le résumé de modification décrit uniquement le delta restant. La révision
+courante est vérifiée à l'écriture. Le même Work conserve le plan et ses
+journaux ; une interruption d'un plan autorisé ou partiellement exécuté
+n'exige pas une nouvelle autorisation lorsque le plan reste identique.
+Une nouvelle revue ou un nouveau périmètre d'écriture exige le plan
+ordinaire correspondant. Les champs différés restent dans le plan.
+En mode bilingue, les corrections différentielles et les créations
+d'arguments manquants peuvent coexister. Les plans différentiels déjà
+préparés ou autorisés restent prioritaires. Après la vérification d'un
+lot de créations anglaises et des liens interlangues français, le
+parcours prépare automatiquement les insertions dans les parents
+anglais existants, sans transférer l'autorisation de création aux
+écritures sur ces parents. Une reprise conserve les créations et
+corrections déjà exécutées. Les relations mixtes permettent de traiter
+les cibles connues indépendamment des nouvelles occurrences à traduire ;
+les retraits, déplacements et correspondances ambigus restent différés.
+Lorsque toutes les corrections examinées et les insertions nécessaires
+sont résolues, le Work se clôt sans créer de release bilingue fictive ;
+une revue sans changement à publier n'exige pas d'autorisation d'écriture.
+Restent hors de cette portée les liens extérieurs au graphe importé,
+certaines corrections combinant renommage et réorganisation d'un parent,
+les réorganisations complexes, la prose structurée, les modifications
+de passages cités historiques et les opérations documentaires non
+prises en charge ci-dessus. Ne pas assimiler le plan différentiel à une
+release bilingue complète.
+
+## Continuité proportionnée et sauvegarde privée
+
+Une production longue doit rester reprenable sans dépendre de la conversation.
+Les défauts reproductibles du kit sont corrigés dans le code générique et
+validés sur une branche de développement. Les données éditoriales d'un Work
+ne sont pas des correctifs du dépôt public.
+
+1. Reprendre en priorité le Work local avec `./wikidebia resume`.
+2. Si le Work manque, rechercher les sauvegardes disponibles. Ne pas restaurer
+   une sauvegarde ancienne par-dessus des données locales divergentes.
+3. En l'absence de données éditoriales récupérables, repartir des pages
+   publiques. Les anciens reçus manquants ne constituent pas une obligation de
+   reconstitution historique.
+
+Pour un Work possédant déjà son workspace, ou pour une intervention
+`--edit en` ayant importé le snapshot bilingue et ouvert sa revue,
+une sauvegarde facultative peut être conservée sur un stockage privé
+explicitement choisi, hors du dépôt :
+
+```bash
+./wikidebia continuity-sync DEBAT --save --snapshot-root /stockage-prive/WORK/latest
+```
+
+Le répertoire parent doit exister. Le stockage doit réellement être persistant
+et accessible depuis les sessions de reprise (volume monté ou dossier privé
+géré par le propriétaire). La commande ne fournit pas elle-même ce stockage
+et n'effectue aucun transfert GitHub. Elle conserve le workflow, le workspace,
+les décisions et copies de corpus utiles, les plans et preuves disponibles, et
+le paquet de revue en attente lorsqu'il correspond. Les copies transactionnelles
+obsolètes et les répertoires privés de configuration sont exclus. Les copies
+de corpus scellées restent intactes. Pour `--edit en`, la sauvegarde
+conserve le build bilingue et la revue différentielle, sans créer de
+workspace français. Lors de la reprise dans un autre répertoire, les
+chemins locaux standards du plan différentiel sont rebasés en mémoire,
+sans modifier la configuration conservée ni son empreinte. Les contrôles
+ordinaires du plan restent applicables.
+Le manifeste SHA256SUMS existant couvre
+les fichiers sauvegardés ; aucun certificat supplémentaire n'est créé.
+
+Pour récupérer les fichiers dans un nouvel environnement :
+
+```bash
+./wikidebia continuity-sync DEBAT --restore --work-id WORK --snapshot-root /stockage-prive/WORK/latest
+./wikidebia resume --debate-id DEBAT --work-id WORK
+```
+
+Sans chemin explicite, la restauration examine `continuity/DEBAT/latest/`.
+Elle vérifie l'intégrité de la copie et son identité, sans exiger de rejouer
+la succession des anciennes publications. Elle n'écrase aucun fichier local
+divergent et n'effectue aucune écriture wiki. La présence de fichiers restaurés
+ne constitue pas une attestation d'achèvement du Work ; les contrôles du
+workflow repris et les révisions distantes actuelles demeurent applicables.
+Une projection ne contenant que les preuves de publication n'est pas un
+workspace exploitable. Les snapshots historiques non reconnus doivent être
+examinés comme sources de données, pas adoptés comme états courants.
+
+La sauvegarde est recommandée aux moments où des décisions coûteuses viennent
+d'être acquises, mais n'est pas obligatoire pour poursuivre le chantier. Ne pas
+imposer un commit public après chaque phase, ni arrêter un Work simplement
+parce qu'aucun stockage durable n'est configuré. Ne jamais pousser les dossiers
+d'exécution, les secrets ou les données éditoriales privées dans le dépôt
+principal.
+
+Le parcours historique `continuity-sync DEBAT` et son option `--check`
+restent disponibles pour projeter et vérifier une succession de publications
+signées lorsqu'un audit ou une sauvegarde historique complète est explicitement
+nécessaire. Ils ne sont pas un préalable à la reprise ordinaire ni à la
+reconstruction depuis les wikis.
 
 Exemple :
 

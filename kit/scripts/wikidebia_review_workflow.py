@@ -14,6 +14,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -1582,6 +1583,7 @@ def _install_combined_graph_title_review(workspace: Path, promoted_corpus: Path)
 
 def _prepare_graph_package(project_root: Path, state: dict[str, Any]) -> dict[str, Any]:
     build = resolve_build(project_root, str(state["debate_id"]))
+    _archive_reconstructed_corpus(project_root, state)
     overwrite = bool(state.pop("overwrite_graph_review", False))
     work_id = _reserve_graph_review_work_id(project_root, state)
     title_review = _make_graph_title_review(
@@ -2698,6 +2700,147 @@ def _finalize_english_return(project_root: Path, state: dict[str, Any], workspac
         state["status"] = "running"
 
 
+def _finish_english_only_import(project_root: Path, state: dict[str, Any], build_dir: Path) -> None:
+    """Open an English correction review from the verified read-only import."""
+    from wikidebia_remote_compare import prepare_reconstructed_english_delta
+
+    report = prepare_reconstructed_english_delta(build_dir, english_only=True)
+    report_path = _workflow_root(project_root, str(state["debate_id"])) / "en_editorial_delta.json"
+    write_json(report_path, report)
+    state.update(phase="en_editorial_review", status="editorial_delta_ready",
+                 editorial_delta_path=_relative(report_path, project_root),
+                 updated_at=now_iso())
+    state.pop("last_block", None)
+    _save_workflow(project_root, state)
+
+
+def _reconstructed_initial_translation_ready(workspace: Path, report: Mapping[str, Any]) -> bool:
+    """Reuse the initial translation path if there is no English debate yet.
+
+    Its normal review already excludes verified reused arguments. Never
+    route an existing debate or an unresolved English correction through
+    that initial-publication path.
+    """
+    from wikidebia_translation_review import _reuses_existing_english_page
+
+    rows = report["pages"]
+    if (not rows or any(row["status"] != "translation_required" for row in rows)
+            or sum(row["page_type"] == "debate" for row in rows) != 1
+            or any(row.get("en_title") for row in rows)):
+        return False
+
+    source = workspace / "content-reviewed-copy"
+    registry = load_json(source / "data/registre_debat.json", "registre du débat")
+    provenance = load_json(source / "data/import_provenance.json", "provenance bilingue")
+    existing = provenance.get("existing_english_pages")
+    if not isinstance(existing, list) or any(row.get("kind") == "debate" for row in existing):
+        return False
+    active = {str(node["id"]): node for node in registry["graph"]["nodes"]
+              if node.get("status") == "active"}
+    reused = {pid for pid, node in active.items() if _reuses_existing_english_page(node)}
+    missing = {row["page_id"] for row in rows if row["page_type"] == "argument"}
+    if (missing != set(active) - reused or report["unchanged_pages"] != len(reused)
+            or len(missing) != len(rows) - 1):
+        return False
+    imports = [row for row in existing if str(row.get("page_id")) in active]
+    if len(imports) != len(reused) or {str(row["page_id"]) for row in imports} != reused:
+        return False
+    for row in imports:
+        node = active[str(row["page_id"])]
+        wiki = node["pages"]["en"]["wiki"]
+        if (row.get("canonical_title") != node["en"]["canonical_title"]
+                or type(row.get("revision_id")) is not int or row["revision_id"] <= 0
+                or wiki.get("remote_revision_id") != row["revision_id"]):
+            return False
+    return True
+
+
+
+def _prepare_insertion_draft_in_report(project_root: Path, state: Mapping[str, Any],
+                                       report: dict[str, Any]) -> bool:
+    """Add the ordinary scoped argument draft to the existing differential.
+
+    Preserve any work already entered in the draft and keep unrelated English
+    corrections available even if the insertion source needs attention.
+    """
+    scope = report.get("missing_translation_scope") or {}
+    if state.get("editorial_scope") != "both" or not scope.get("translation_candidate_ids"):
+        return False
+    existing = report.get("insertion_translation")
+    if existing is not None and (not isinstance(existing, dict) or "relation_labels" in existing
+            or not any(row.get("incoming") or row.get("outgoing") for row in scope.get("arguments") or [])):
+        return False
+    from wikidebia_translation_review import prepare_reconstructed_insertion_review
+    try:
+        draft = prepare_reconstructed_insertion_review(
+            project_root, str(state["debate_id"]), str(state["work_id"]), scope)
+    except (RuntimeError, ValueError, OSError, KeyError, TypeError) as exc:
+        error = str(exc)
+        changed = report.get("insertion_translation_error") != error
+        report["insertion_translation_error"] = error
+        return changed
+    if existing is None:
+        report["insertion_translation"] = draft
+    else:
+        # Upgrade older drafts only by adding the previously absent labels.
+        # Their argument texts, vocabulary, source decisions and units stay intact.
+        existing["relation_labels"] = draft.get("relation_labels", [])
+    report.pop("insertion_translation_error", None)
+    return True
+
+
+def _resume_insertion_draft(project_root: Path, state: Mapping[str, Any]) -> None:
+    """Upgrade an open differential in place, without invalidating a pending plan."""
+    if (state.get("editorial_scope") != "both" or not state.get("editorial_delta_path")
+            or (state.get("editorial_publication") or {}).get("status") in {"prepared", "authorized", "partial"}):
+        return
+    workspace, meta = _current_workspace_meta(project_root, state)
+    if meta.get("status") != "fr_content_applied":
+        return
+    path = (project_root / str(state["editorial_delta_path"])).resolve()
+    if not path.is_relative_to(workspace.resolve()) or not path.is_file():
+        return
+    report = load_json(path, "revue différentielle anglaise")
+    if _prepare_insertion_draft_in_report(project_root, state, report):
+        write_json(path, report)
+
+
+def _finish_reconstructed_french(project_root: Path, state: dict[str, Any]) -> dict[str, Any]:
+    workspace, meta = _current_workspace_meta(project_root, state)
+    if meta.get("status") not in {"fr_content_applied", "work_closed"}:
+        raise WorkflowError("La revue française de contenu doit être appliquée")
+    if state["editorial_scope"] == "fr":
+        # The existing French content receipt is the evidence of completion.
+        # No bilingual publication or synthetic release receipt is created.
+        if meta.get("status") != "work_closed":
+            meta["status"] = "work_closed"
+            meta["workspace_sha256"] = workspace_receipt_hash(meta)
+            write_json(workspace / "workspace.json", meta)
+        state.update(phase="fr_editorial_complete", status="work_closed")
+    else:
+        from wikidebia_remote_compare import prepare_reconstructed_english_delta
+        receipt = state["french_content_publication"]
+        checkpoint = project_root / str(receipt["checkpoint_path"])
+        report = prepare_reconstructed_english_delta(checkpoint)
+        report["checkpoint_path"] = receipt["checkpoint_path"]
+        report_path = workspace / "audits/en_editorial_delta.json"
+        _prepare_insertion_draft_in_report(project_root, state, report)
+        write_json(report_path, report)
+        state["editorial_delta_path"] = _relative(report_path, project_root)
+        if (state["editorial_scope"] == "both" and meta.get("status") == "fr_content_applied"
+                and _reconstructed_initial_translation_ready(workspace, report)):
+            # Route the same reviewed French source into the existing initial
+            # translation/progressive publication workflow. No new Work,
+            # French checkpoint, publication authorization or receipt.
+            state.update(phase="en_translation_review", status="running",
+                         editorial_translation_handoff="initial_translation")
+        else:
+            state.update(phase="en_editorial_review", status="editorial_delta_ready")
+    state["updated_at"] = now_iso()
+    _save_workflow(project_root, state)
+    return state
+
+
 def _mechanical_advance(
     project_root: Path, state: dict[str, Any], *,
     confirm_preflight_sha256: str | None = None,
@@ -2751,7 +2894,12 @@ def _mechanical_advance(
             state["pending_review"] = None
         if state.get("pending_review"):
             return state
-        if phase == "already_translated":
+        if phase == "en_editorial_review" and (state.get("editorial_publication") or {}).get("status") in {"authorized", "partial"}:
+            return _publish_editorial_classification(project_root, state)
+        if phase == "en_editorial_review":
+            _resume_insertion_draft(project_root, state)
+            return state
+        if phase in {"already_translated", "fr_editorial_complete", "en_editorial_complete"}:
             return state
         if phase == QUOTE_DOCUMENTARY_PHASE:
             if not state.get("french_graph_publication") or not state.get("french_content_publication"):
@@ -2840,7 +2988,9 @@ def _mechanical_advance(
             build = project_root / ".state" / "corpus-builds" / debate_id
             corpus = project_root / "corpus" / debate_id
             if build.is_dir() and corpus.exists():
-                raise WorkflowError("Le build et le corpus promu existent simultanément; une décision humaine est requise")
+                _archive_reconstructed_corpus(project_root, state)
+                if corpus.exists():
+                    raise WorkflowError("Le build et le corpus promu existent simultanément; une décision humaine est requise")
             source = build if build.is_dir() else corpus
             if not source.is_dir():
                 raise WorkflowError("Ni build validé ni corpus promu disponible pour reprendre le workflow")
@@ -2922,6 +3072,10 @@ def _mechanical_advance(
                 state["french_content_publication"] = copy.deepcopy(publication)
                 state["french_publication"] = copy.deepcopy(publication)  # legacy alias
                 state["updated_at"] = now_iso(); _save_workflow(project_root, state)
+            if state.get("editorial_scope") and state.get("editorial_translation_handoff") != "initial_translation":
+                state = _finish_reconstructed_french(project_root, state)
+                if state["phase"] != "en_translation_review":
+                    return state
             try:
                 _prepare_translation_package(project_root, state)
             except FrenchNormalizationError as exc:
@@ -3160,13 +3314,15 @@ def _mechanical_advance(
         raise WorkflowError(f"Phase d'orchestration inconnue : {phase}")
 
 
-def _run_graph_extract(project_root: Path, title: str, *, force_refresh: bool = False) -> Path:
+def _run_graph_extract(project_root: Path, title: str, *, force_refresh: bool = False, reconstruction: str | None = None) -> Path:
     from wikidebia_graph_extract import slugify
     slug = slugify(title)
-    output = project_root / ".state" / "graph-extract" / slug
+    output = project_root / ".state" / "graph-extract" / (slug + "-reconstruction" if reconstruction else slug)
+    if reconstruction:
+        output = output / validate_work_id(reconstruction)
     if not force_refresh and (output / "snapshot" / "snapshot_manifest.json").is_file():
         try:
-            metadata = _graph_translation_preflight(output)
+            metadata = _graph_translation_preflight(output, **({"reconstruction": True} if reconstruction else {}))
         except WorkflowError:
             metadata = None
         if metadata is not None and "traduction_du_débat_requise" in metadata:
@@ -3185,6 +3341,8 @@ def _run_graph_extract(project_root: Path, title: str, *, force_refresh: bool = 
     ]
     if force_refresh:
         command.append("--force-refresh")
+    if reconstruction:
+        command.append("--follow-local-relations-at-existing-english-translation")
     completed = subprocess.run(command, cwd=project_root, text=True, capture_output=True, check=False)
     if completed.returncode != 0:
         raise WorkflowError("graph-extract a échoué : " + (completed.stderr or completed.stdout)[-2000:])
@@ -3193,7 +3351,7 @@ def _run_graph_extract(project_root: Path, title: str, *, force_refresh: bool = 
     return output
 
 
-def _graph_translation_preflight(source: Path) -> dict[str, Any]:
+def _graph_translation_preflight(source: Path, *, reconstruction: bool = False) -> dict[str, Any]:
     """Read the graph metadata that proves the English-page preflight ran."""
     try:
         resolved = resolve_extraction_input(source)
@@ -3207,6 +3365,11 @@ def _graph_translation_preflight(source: Path) -> dict[str, Any]:
         metadata = graph.get("metadata")
         if not isinstance(metadata, dict):
             raise WorkflowError("Le graphe d'extraction ne contient pas de métadonnées valides")
+        if reconstruction:
+            snapshot = load_json(resolved.snapshot_manifest_path, "manifeste de reconstruction")
+            if (metadata.get("parcours_francais_integral") is not True
+                    or not isinstance(snapshot.get("existing_english_pages"), list)):
+                raise WorkflowError("Une correction exige un snapshot intégral de reconstruction bilingue")
         return dict(metadata)
     finally:
         if resolved.cleanup is not None:
@@ -3267,7 +3430,8 @@ def _initialize_graph_stage(project_root: Path, state: dict[str, Any]) -> None:
     if staged:
         source = project_root / str(staged)
     else:
-        source = _run_graph_extract(project_root, str(state["debate_title"]), force_refresh=bool(state.get("force_refresh")))
+        source = _run_graph_extract(project_root, str(state["debate_title"]), force_refresh=bool(state.get("force_refresh")),
+                                    **({"reconstruction": str(state["work_id"])} if state.get("editorial_scope") else {}))
         state["snapshot_path"] = _relative(source, project_root)
         state["updated_at"] = now_iso()
         _save_workflow(project_root, state)
@@ -3318,14 +3482,16 @@ def _initialize_graph_stage_from_source(
     project_root: Path, state: dict[str, Any], build_dir: Path, source: Path,
 ) -> None:
     debate_id = str(state["debate_id"])
-    graph_metadata = _graph_translation_preflight(source)
+    reconstruction = bool(state.get("editorial_scope"))
+    graph_metadata = _graph_translation_preflight(source, **({"reconstruction": True} if reconstruction else {}))
     if "traduction_du_débat_requise" not in graph_metadata:
         raise WorkflowError(
             "Ce snapshot est antérieur à la vérification automatique des traductions "
             "anglaises; relancez l'extraction du graphe"
         )
-    if _stop_for_existing_english_debate(project_root, state, graph_metadata):
+    if not reconstruction and _stop_for_existing_english_debate(project_root, state, graph_metadata):
         return
+    identity_options = {"project_root": project_root} if reconstruction else {}
     if build_dir.exists():
         # The verified contract is needed to decide whether an EXISTING build
         # can be reused. For a first build, build_corpus itself verifies the
@@ -3337,7 +3503,7 @@ def _initialize_graph_stage_from_source(
                 source,
                 debate_id=debate_id,
                 short_code=state.get("short_code"),
-                scope_summary=None,
+                scope_summary=None, **identity_options,
             )
         except Exception as exc:
             raise WorkflowError(f"Impossible de vérifier le contrat du snapshot : {exc}") from exc
@@ -3387,6 +3553,9 @@ def _initialize_graph_stage_from_source(
             "build_contract_sha256": expected_contract_sha,
             "receipt_sha256": receipt.get("receipt_sha256"),
         }
+        if state.get("editorial_scope") == "en":
+            _finish_english_only_import(project_root, state, build_dir)
+            return
         if manifest.get("global_status") == "graph_draft":
             state["phase"] = "graph_review"
             state["status"] = "running"
@@ -3398,7 +3567,7 @@ def _initialize_graph_stage_from_source(
         return
     result = build_corpus(
         source, build_dir, debate_id=debate_id, short_code=state.get("short_code"),
-        scope_summary=None, overwrite=False,
+        scope_summary=None, overwrite=False, **identity_options,
     )
     state["short_code"] = result.get("short_code")
     validation = run_initial_validator(project_root, build_dir)
@@ -3417,11 +3586,131 @@ def _initialize_graph_stage_from_source(
         "build_contract_sha256": result["build_contract_sha256"],
         "receipt_sha256": receipt["receipt_sha256"],
     }
+    if state.get("editorial_scope") == "en":
+        _finish_english_only_import(project_root, state, build_dir)
+        return
     state["phase"] = "graph_review"
     state["status"] = "running"
     state.pop("last_block", None)
     state["updated_at"] = now_iso()
     _save_workflow(project_root, state)
+
+
+def _editorial_terminal(state: Mapping[str, Any]) -> bool:
+    return state.get("phase") in {"already_translated", "published", "fr_editorial_complete", "en_editorial_complete"} or state.get("status") in {"published", "completed_existing_translation", "work_closed"}
+
+
+def _editorial_archive(project_root: Path, state: Mapping[str, Any]) -> Path:
+    return project_root / "archives/debates" / f"{validate_work_id(str(state['work_id']))}-{validate_debate_id(str(state['debate_id']))}"
+
+
+def _open_editorial_reconstruction(
+    project_root: Path, debate_title: str, debate_id: str, short_code: str | None,
+    snapshot: Path | None, scope: str,
+) -> None:
+    """Explicit new intervention, never a replay of a terminal translation.
+
+    Keep old files in the existing archive layout. Build the new corpus while
+    the old registry is still available for identity matching.
+    """
+    if scope not in {"fr", "en", "both"}:
+        raise WorkflowError("Périmètre éditorial inconnu")
+    from wikidebia_corpus_build import exclusive_lock
+    with _final_publication_lock(project_root, debate_id), exclusive_lock(project_root, debate_id, "editorial_reconstruction"):
+        path = _workflow_path(project_root, debate_id)
+        old = _load_workflow(project_root, debate_id) if path.is_file() else None
+        if old and old.get("debate_title") != debate_title:
+            raise WorkflowError("Le debate_id demandé appartient déjà à un autre titre")
+        if old and not _editorial_terminal(old):
+            if old.get("editorial_scope"):
+                if old["editorial_scope"] != scope:
+                    raise WorkflowError("Un Work éditorial de périmètre différent est déjà ouvert")
+                return
+            work = old.get("work_id")
+            build = project_root / ".state/corpus-builds" / debate_id
+            workspace = _workspace_path(project_root, debate_id, str(work)) if work else None
+            pending = old.get("pending_review") or {}
+            base = pending.get("base_path")
+            if (build.is_dir() or (workspace is not None and workspace.is_dir())
+                    or (base and (project_root / str(base)).is_dir())):
+                raise WorkflowError("Un Work local est encore exploitable : reprendre ce Work avant une nouvelle intervention")
+        if old is None:
+            # A surviving workspace can be useful even when its orchestration
+            # file disappeared. Do not silently displace that working corpus.
+            editorial = project_root / ".state/editorial-workspaces" / debate_id
+            for meta_path in editorial.glob("*/workspace.json"):
+                meta = load_json(meta_path, "workspace local")
+                if meta.get("status") not in {"published", "work_closed"}:
+                    raise WorkflowError("Un workspace local existe : le reprendre avec resume avant reconstruction")
+        if snapshot is not None:
+            _graph_translation_preflight(snapshot, reconstruction=True)
+        existing_code = str((old or {}).get("short_code") or "")
+        if existing_code:
+            try:
+                existing_code = validate_short_code(existing_code)
+            except Exception:
+                existing_code = ""
+        if short_code and existing_code and short_code != existing_code:
+            raise WorkflowError("Le short_code historique ne correspond pas au code demandé")
+        base = project_root / ".state/editorial-workspaces" / debate_id
+        work_id = next_work_id(base)
+        reserved = {str((old or {}).get("work_id") or "")}
+        roots = [project_root / ".state" / name / debate_id for name in (
+            "editorial-workspaces", "fr-publication", "final-publication", "corpus-releases",
+        )]
+        while (work_id in reserved or any((root / work_id).exists() for root in roots)
+               or (project_root / "archives/debates" / f"{work_id}-{debate_id}").exists()):
+            prefix, number = work_id.rsplit("-", 1)
+            work_id = f"{prefix}-{int(number)+1:03d}"
+        state = {
+            "schema": WORKFLOW_SCHEMA, "schema_version": "1.0",
+            "normative_revision": NORM_VERSION, "validator_version": VALIDATOR_VERSION,
+            "kit_version": KIT_VERSION, "debate_id": debate_id, "debate_title": debate_title,
+            "short_code": short_code or existing_code or derive_short_code(debate_id),
+            "phase": "initialize_graph", "status": "running", "work_id": work_id,
+            "editorial_scope": scope, "pending_review": None, "snapshot_path": None,
+            "force_refresh": False, "created_at": now_iso(), "updated_at": now_iso(),
+        }
+        archive = _editorial_archive(project_root, state)
+        assert_control_directory(archive.parent, project_root, create=True)
+        moved: list[tuple[Path, Path]] = []
+        source = snapshot.expanduser().resolve() if snapshot is not None else None
+        try:
+            for previous, name in ((path.parent, "workflow"),
+                    (project_root / ".state/corpus-builds" / debate_id, "previous-build")):
+                if previous.is_symlink():
+                    raise WorkflowError("Répertoire historique symbolique interdit")
+                if not previous.exists():
+                    continue
+                archive.mkdir(parents=True, exist_ok=True)
+                target = archive / name
+                os.replace(previous, target)
+                moved.append((previous, target))
+                if source is not None and source.is_relative_to(previous):
+                    source = target / source.relative_to(previous)
+            state["snapshot_path"] = _stage_snapshot_input(project_root, debate_id, source)
+            _save_workflow(project_root, state)
+        except Exception:
+            # Do not destroy old work on a failed local transition.
+            if moved and moved[0][0] == path.parent and path.parent.exists():
+                shutil.rmtree(path.parent)
+            for previous, target in reversed(moved):
+                os.replace(target, previous)
+            raise
+
+
+def _archive_reconstructed_corpus(project_root: Path, state: Mapping[str, Any]) -> None:
+    if not state.get("editorial_scope"):
+        return
+    debate_id = str(state["debate_id"])
+    corpus = project_root / "corpus" / debate_id
+    if not corpus.exists() and not corpus.is_symlink():
+        return
+    target = _editorial_archive(project_root, state) / "previous-corpus"
+    if corpus.is_symlink() or target.exists() or target.is_symlink():
+        raise WorkflowError("Le corpus antérieur ne peut pas être archivé sans écrasement")
+    assert_control_directory(target.parent, project_root, create=True)
+    os.replace(corpus, target)
 
 
 def start_workflow(
@@ -3431,6 +3720,7 @@ def start_workflow(
     short_code: str | None = None,
     snapshot: Path | None = None,
     force_refresh: bool = False,
+    edit_scope: str | None = None,
 ) -> dict[str, Any]:
     selected_id = validate_debate_id(debate_id or canonical_debate_id(debate_title))
     try:
@@ -3438,6 +3728,8 @@ def start_workflow(
         automatic_short_code = derive_short_code(selected_id)
     except Exception as exc:
         raise WorkflowError(str(exc)) from exc
+    if edit_scope is not None:
+        _open_editorial_reconstruction(project_root, debate_title, selected_id, requested_short_code, snapshot, edit_scope)
     state_path = _workflow_path(project_root, selected_id)
     if state_path.is_file():
         state = _load_workflow(project_root, selected_id)
@@ -3490,6 +3782,18 @@ def start_workflow(
                     if _documentary_only_completion(parked_summary):
                         return parked_summary
         resumed = _progressive_workflow_request(project_root, state, resume_only=True)
+        if _insertion_progressive_available(project_root, state):
+            # A crash can happen after a paired lot was completed and before
+            # the ordinary parent plan was prepared. Resume that handoff
+            # without demanding another command, even without a lot grant.
+            lot = (resumed or {}).get("progressive_publication") or {}
+            finished = lot.get("status") in {"progressive_published", "progressive_publication_already_published"}
+            history = project_root / ".state/final-publication" / selected_id / validate_work_id(str(state["work_id"])) / "progressive-plans"
+            if finished or (lot.get("status") in {None, "no_progressive_publication_prepared"}
+                            and any(history.glob("*/publication-receipt.json"))):
+                following = _publish_editorial_classification(project_root, state)
+                return {**following, **{key: resumed[key] for key in
+                    ("progressive_publication", "progressive_publication_run") if resumed and key in resumed}}
         completed_progressive = {}
         if resumed is not None:
             run = resumed.get("progressive_publication_run") or {}
@@ -4061,6 +4365,24 @@ def import_review(
         return advanced
 
 
+
+def _insertion_progressive_available(project_root, state):
+    """Recognize the same open Work; never start an insertion for an EN-only edit."""
+    if (state.get("phase") != "en_editorial_review" or state.get("editorial_scope") != "both"
+            or not state.get("work_id") or not state.get("editorial_delta_path")
+            or (state.get("editorial_publication") or {}).get("status") in {"prepared", "authorized", "partial"}):
+        return False
+    path = (project_root / str(state["editorial_delta_path"])).resolve()
+    workspace = _workspace_path(project_root, state["debate_id"], str(state["work_id"]))
+    if not path.is_relative_to(workspace.resolve()) or not path.is_file():
+        return False
+    try:
+        report = load_json(path, "revue différentielle anglaise")
+    except (RuntimeError, ValueError, OSError):
+        return False
+    return isinstance(report.get("insertion_translation"), dict)
+
+
 def _progressive_workflow_once(project_root, state, confirmation=None, *,
                                   verify_only=False, resume_only=False,
                                   authorize_remaining_lots=False, _excluded_page_ids=()):
@@ -4100,7 +4422,8 @@ def _progressive_workflow_once(project_root, state, confirmation=None, *,
         return {**state, "progressive_publication": result}
     if resume_only or final_started:
         return None
-    if (phase not in _EN_PENDING_REVIEW_TYPES | {QUOTE_DOCUMENTARY_PHASE, "en_translation_finalize"}
+    if not _insertion_progressive_available(project_root, state) and (
+            phase not in _EN_PENDING_REVIEW_TYPES | {QUOTE_DOCUMENTARY_PHASE, "en_translation_finalize"}
             or not (_workspace_path(project_root, debate, work) / PARTIAL_SEMANTIC_PATH).is_file()):
         return None
     if confirmation is None:
@@ -4158,7 +4481,8 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
 
     work = state.get("work_id")
     phase = state.get("phase")
-    if not work or phase not in _EN_PENDING_REVIEW_TYPES | {QUOTE_DOCUMENTARY_PHASE, "en_translation_finalize"}:
+    if not work or (phase not in _EN_PENDING_REVIEW_TYPES | {QUOTE_DOCUMENTARY_PHASE, "en_translation_finalize"}
+                    and not _insertion_progressive_available(project_root, state)):
         return result
     try:
         work = validate_work_id(str(work))
@@ -4238,6 +4562,340 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
     return result
 
 
+def _finish_editorial_delta(project_root: Path, state: dict[str, Any], *,
+                            review_current: bool = True) -> dict[str, Any]:
+    """Close the reviewed differential, not a new bilingual release."""
+    publication = state["editorial_publication"]
+    if (review_current and publication.get("status") in {"classification_completed", "no_changes_required"}
+            and not publication.get("deferred") and not publication.get("deferred_page_ids")):
+        if state.get("editorial_scope") != "en":
+            workspace, meta = _current_workspace_meta(project_root, state)
+            if meta.get("status") not in {"fr_content_applied", "work_closed"}:
+                raise WorkflowError("Le checkpoint français de contenu n'est pas appliqué")
+            if meta.get("status") != "work_closed":
+                meta["status"] = "work_closed"
+                meta["workspace_sha256"] = workspace_receipt_hash(meta)
+                write_json(workspace / "workspace.json", meta)
+        state.update(phase="en_editorial_complete", status="work_closed",
+                     completion_scope="reviewed_editorial_delta")
+    state["updated_at"] = now_iso()
+    _save_workflow(project_root, state)
+    return state
+
+
+def _editorial_delta_runtime_config(config: dict[str, Any], project_root: Path,
+                                    directory: Path) -> dict[str, Any]:
+    """Resolve the same saved plan in a relocated Work without changing its bytes."""
+    old_root = Path(config["project_root"])
+    project_root = project_root.resolve()
+    if old_root.resolve() == project_root:
+        return config
+    if not old_root.is_absolute():
+        raise WorkflowError("Racine historique du plan différentiel invalide")
+    result = copy.deepcopy(config)
+    result["project_root"] = str(project_root)
+    expected_paths = {
+        "corpus_root": directory / "projection",
+        "logs_dir": directory / "logs",
+        "family_file": project_root / "kit/families/wikidebates_family.py",
+        "pywikibot_dir": project_root / "private/pywikibot",
+        "published_state_dir": project_root / ".state/published",
+        "receipts_dir": project_root / ".state/receipts",
+    }
+
+    def relocate(value: str, expected: Path) -> str:
+        relative = expected.absolute().relative_to(project_root)
+        previous = Path(value)
+        if previous != old_root / relative:
+            raise WorkflowError("Chemin de publication non portable : " + relative.as_posix())
+        return str(expected.absolute())
+
+    for field, expected in expected_paths.items():
+        result[field] = relocate(config[field], expected)
+    validator = result["validator"]
+    validator["fingerprint_path"] = relocate(validator["fingerprint_path"], project_root / "validator")
+    command = validator["command"]
+    if len(command) != 3 or command[-1] != "validate":
+        raise WorkflowError("Commande de validation non portable")
+    command[0] = relocate(command[0], project_root / ".venv/bin/python")
+    command[1] = relocate(command[1], project_root / "validator/scripts/wikidebia_validate.py")
+    return result
+
+
+
+def _insertion_editorial_inputs(project_root, state, checkpoint, review):
+    """Reuse completed ordinary paired lots, not claims in an editable draft."""
+    draft = review.get("insertion_translation")
+    if state.get("editorial_scope") != "both" or not isinstance(draft, dict):
+        return None
+    from wikidebia_final_publication import _completed_progressive_pairs, _completed_progressive_transactions
+    from wikidebia_remote_compare import prepare_reconstructed_english_delta
+    from wikidebia_translation_review import validate_reconstructed_insertion_review
+
+    debate, work = str(state["debate_id"]), str(state["work_id"])
+    history = list(_completed_progressive_transactions(project_root, debate, work, best_effort=True))
+    if not history:
+        return None
+    scope = prepare_reconstructed_english_delta(checkpoint).get("missing_translation_scope")
+    if not scope:
+        return None
+    pairs = _completed_progressive_pairs(project_root, debate, work, history, include_publication_sha=True)
+    pairs = {pid: pair for pid, pair in pairs.items()
+             if pid in scope["translation_candidate_ids"] and (pair.get("en") or {}).get("publication_sha256")}
+    if not pairs:
+        return None
+    checked = validate_reconstructed_insertion_review(project_root, debate, work, scope, draft)
+    return {
+        "titles": checked["reviewed_link_titles"], "labels": checked["reviewed_relation_labels"], "pairs": pairs,
+        "review_deferred": [
+            {"page_id": row["page_id"], "reason": "insertion_translation_review_pending", "detail": row["error"]}
+            for row in checked["blocked"] if row["page_id"] in pairs
+        ],
+        "marker": {pid: {"title": pair["en"]["canonical_title"],
+                         "sha256": pair["en"]["publication_sha256"]}
+                   for pid, pair in sorted(pairs.items())},
+    }
+
+
+def _completed_ordinary_parent_rows(project_root, workspace, prior):
+    """Retain exact ordinary outputs across successive differential plans."""
+    retained = {}
+    for pid, row in (prior.get("completed_ordinary_parents") or {}).items():
+        if (isinstance(pid, str) and isinstance(row, (list, tuple)) and len(row) == 2
+                and isinstance(row[0], str) and re.fullmatch(r"[a-f0-9]{64}", str(row[1]))):
+            retained[pid] = tuple(row)
+    if prior.get("status") not in {"classification_completed", "no_changes_required"} or not prior.get("plan_path"):
+        return retained
+    from wikidebia_publish import sha_object
+    try:
+        path = (project_root / prior["plan_path"]).resolve()
+        if path.name != "english-publication-plan.json" or not path.is_relative_to(
+                (workspace / "editorial-classification").resolve()):
+            return retained
+        plan = load_json(path, "plan différentiel précédent")
+        unsigned = dict(plan)
+        if unsigned.pop("plan_sha256", None) != prior.get("plan_sha256") or sha_object(unsigned) != prior["plan_sha256"]:
+            return retained
+        manifest = load_json(path.parent / "projection/manifest.json", "projection précédente")
+        rows = {row["page_id"]: row for row in manifest["pages"] if row["language"] == "en"
+                and "insertion_targets" not in (row.get("relation_edits") or {})
+                and not row.get("title_edit") and not row.get("link_retargets")}
+        retained.update({action["page_id"]: (action["title"], action["local_file_sha256"])
+                for action in plan["actions"] if action["language"] == "en"
+                and action["operation"] in {"update", "skip"} and action["page_id"] in rows
+                and action["local_file_sha256"] == rows[action["page_id"]]["sha256"]
+                and action["title"] == rows[action["page_id"]]["canonical_title"]})
+        return retained
+    except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError):
+        return retained
+
+
+def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
+                                      confirmation: str | None = None, *, adapter=None) -> dict[str, Any]:
+    """Reuse the ordinary publication plan and progress for a reviewed EN delta."""
+    from wikidebia_final_publication import _common_remote
+    from wikidebia_publish import GenericPublisher, PartialPublicationError, DIRECT_INTERLANGUAGE_PROFILE, sha_object
+    from wikidebia_remote_compare import render_reconstructed_classification_delta, append_reconstructed_insertion_delta
+    from wikidebia_update import build_adapter
+
+    debate_id = validate_debate_id(state["debate_id"])
+    with _final_publication_lock(project_root, debate_id):
+        state = _load_workflow(project_root, debate_id)
+        if state.get("phase") != "en_editorial_review":
+            raise WorkflowError("Aucune revue différentielle anglaise ouverte")
+        english_only = state.get("editorial_scope") == "en"
+        if english_only:
+            # This Work has a verified graph import, not a French checkpoint
+            # or a promoted French editorial workspace.
+            workspace = _workflow_root(project_root, debate_id)
+            source = project_root / ".state/corpus-builds" / debate_id
+            if source.is_symlink() or workspace.is_symlink():
+                raise WorkflowError("Source du différentiel symbolique")
+            checkpoint = source.resolve()
+        else:
+            workspace, _ = _current_workspace_meta(project_root, state)
+            receipt = state.get("french_content_publication") or {}
+            checkpoint = (project_root / str(receipt["checkpoint_path"])).resolve()
+        report_path = (project_root / str(state["editorial_delta_path"])).resolve()
+        if not checkpoint.is_relative_to(project_root.resolve()) or not report_path.is_relative_to(workspace.resolve()):
+            raise WorkflowError("Sources du différentiel extérieures au Work")
+        review = load_json(report_path, "revue différentielle anglaise")
+        current_digest = canonical_json_sha256(review)
+        digest = current_digest
+        prior = state.get("editorial_publication") or {}
+        # An interrupted authorization keeps its exact inputs. A partially
+        # executed plan may be retried under the same authorization; a changed
+        # review after a completed partial attempt requires a new plan.
+        resume_authorized = (prior.get("status") == "authorized"
+                             or (prior.get("status") == "partial"
+                                 and prior.get("review_sha256") == digest))
+        if resume_authorized:
+            digest = prior["review_sha256"]
+        insertion = None
+        applied_ordinary = {}
+        if not confirmation and not resume_authorized and prior.get("status") != "prepared":
+            try:
+                insertion = _insertion_editorial_inputs(project_root, state, checkpoint, review)
+            except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
+                logging.getLogger(__name__).warning("Insertions différées : %s", exc)
+            if insertion or prior.get("completed_ordinary_parents"):
+                applied_ordinary = _completed_ordinary_parent_rows(project_root, workspace, prior)
+        if not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise WorkflowError("Identité du différentiel invalide")
+        directory = workspace / "editorial-classification" / digest
+        # Retain earlier attempts and their progress when a page that could
+        # not enter the previous plan is ready for another read-only preflight.
+        if prior.get("review_sha256") == digest and prior.get("plan_path"):
+            previous_plan = (project_root / prior["plan_path"]).resolve()
+            if (previous_plan.name != "english-publication-plan.json"
+                    or not previous_plan.is_relative_to(directory.resolve())):
+                raise WorkflowError("Plan différentiel hors de son dossier")
+            directory = previous_plan.parent
+            if (not confirmation and not resume_authorized
+                    and prior.get("status") in {"nothing_prepared", "classification_completed", "no_changes_required"}
+                    and previous_plan.is_file()):
+                previous = load_json(previous_plan, "plan différentiel précédent")
+                insertion_progress = bool(insertion and (
+                    insertion["marker"] != previous.get("insertion_pairs") or any(
+                        row.get("reason") == "insertion_after_ordinary_parent" and row.get("page_id") in applied_ordinary
+                        for row in previous.get("review_deferred") or [])))
+                retry = bool(previous.get("deferred_actions") or insertion_progress)
+            else:
+                retry = False
+            if retry:
+                base = workspace / "editorial-classification" / digest
+                attempt = 1
+                while (base / f"retry-{attempt:03d}").exists():
+                    attempt += 1
+                directory = base / f"retry-{attempt:03d}"
+        projection = directory / "projection"
+        config_path = directory / "english-publication-config.json"
+        plan_path = directory / "english-publication-plan.json"
+        if (confirmation or resume_authorized) and not plan_path.is_file():
+            raise WorkflowError("Plan différentiel autorisé ou demandé absent : restaurer le plan, sans le remplacer")
+        if not plan_path.is_file():
+            if directory.exists():
+                # No approved plan or remote execution exists here.
+                if directory.is_symlink():
+                    raise WorkflowError("Répertoire différentiel symbolique")
+                shutil.rmtree(directory)
+            result = render_reconstructed_classification_delta(checkpoint, review, projection,
+                        **({"english_only": True} if english_only else {}))
+            if insertion:
+                result = append_reconstructed_insertion_delta(
+                    checkpoint, projection, result, insertion["titles"], insertion["labels"], insertion["pairs"],
+                    applied_ordinary=applied_ordinary)
+                result["deferred"].extend(insertion.get("review_deferred", []))
+            if not result["pages"]:
+                state["editorial_publication"] = {
+                    "status": "nothing_prepared" if result["deferred"] else "no_changes_required",
+                    "review_sha256": digest, **result,
+                    **({"completed_ordinary_parents": applied_ordinary,
+                        "plan_path": _relative(plan_path, project_root)} if insertion else {}),
+                }
+                return _finish_editorial_delta(project_root, state)
+            projected = load_json(projection / "manifest.json", "projection différentielle")
+            french_retargets = any(row.get("language") == "fr" for row in projected["pages"])
+            if french_retargets and english_only:
+                raise WorkflowError("Écriture française hors périmètre anglais seul")
+            languages = ["en", "fr"] if french_retargets else ["en"]
+            config = _common_remote(project_root, debate_id, projection, directory, languages)
+            config["logs_dir"] = str(directory / "logs")
+            config["publication_profile"] = DIRECT_INTERLANGUAGE_PROFILE
+            config["validator"]["scopes"] = ["editorial-delta"]
+            config["operation"] = {
+                "id": "workflow_editorial_update_en", "kind": "full_page",
+                "languages": languages, "page_types": ["debate", "argument"],
+                "source_path_field": "file_path", "create_missing": False, "update_existing": True,
+                "edit_summaries": {"en": "Editorial correction",
+                                   **({"fr": "Actualisation du lien interlangue"} if french_retargets else {})},
+            }
+            write_json(config_path, config)
+            publisher = GenericPublisher(config, adapter if adapter is not None else build_adapter(config, project_root), config_path)
+            plan = publisher.build_plan()
+            # Preserve the review findings in the existing plan. Its ordinary
+            # digest binds them, so an interrupted save cannot silently drop
+            # deferred fields. No separate receipt is needed.
+            plan["review_deferred"] = result["deferred"]
+            if insertion:
+                plan["insertion_pairs"] = insertion["marker"]
+            if applied_ordinary:
+                plan["completed_ordinary_parents"] = applied_ordinary
+            plan.pop("plan_sha256")
+            plan["plan_sha256"] = sha_object(plan)
+            write_json(plan_path, plan)
+            has_updates = any(action["operation"] in {"update", "move"} for action in plan["actions"])
+            state["editorial_publication"] = {
+                "status": ("prepared" if has_updates else
+                           "nothing_prepared" if not plan["actions"] else "no_changes_required"),
+                "review_sha256": digest, "plan_sha256": plan["plan_sha256"],
+                "plan_path": _relative(plan_path, project_root),
+                "counts": plan["counts"],
+                **({"completed_ordinary_parents": applied_ordinary} if applied_ordinary else {}),
+                "deferred": [*result["deferred"], *plan.get("deferred_actions", [])],
+            }
+            return _finish_editorial_delta(project_root, state)
+        if (prior.get("review_sha256") != digest or prior.get("plan_path") != _relative(plan_path, project_root)
+                or not prior.get("plan_sha256")):
+            # Recover a locally written plan after interruption before the state
+            # was saved. No authorization can be inferred from its presence.
+            plan = load_json(plan_path, "plan différentiel")
+            unsigned = dict(plan)
+            if unsigned.pop("plan_sha256", None) != sha_object(unsigned):
+                raise WorkflowError("Plan différentiel modifié")
+            findings = plan.get("review_deferred")
+            if not isinstance(findings, list):
+                # Compatibility with plans written before this field existed.
+                # Recompute local findings once, without another network read.
+                with tempfile.TemporaryDirectory() as temporary:
+                    findings = render_reconstructed_classification_delta(
+                        checkpoint, review, Path(temporary) / "projection",
+                        **({"english_only": True} if english_only else {}))["deferred"]
+            has_updates = any(action["operation"] in {"update", "move"} for action in plan["actions"])
+            state["editorial_publication"] = {
+                "status": ("prepared" if has_updates else
+                           "nothing_prepared" if not plan["actions"] else "no_changes_required"),
+                "review_sha256": digest, "plan_sha256": plan["plan_sha256"],
+                "plan_path": _relative(plan_path, project_root), "counts": plan["counts"],
+                **({"completed_ordinary_parents": plan["completed_ordinary_parents"]}
+                   if plan.get("completed_ordinary_parents") else {}),
+                "deferred": [*findings, *plan.get("deferred_actions", [])],
+            }
+            _save_workflow(project_root, state)
+            prior = state["editorial_publication"]
+            if not has_updates and not confirmation:
+                return _finish_editorial_delta(project_root, state)
+        plan = load_json(plan_path, "plan différentiel")
+        config = load_json(config_path, "configuration différentielle")
+        if prior.get("plan_sha256") != plan.get("plan_sha256"):
+            raise WorkflowError("Plan différentiel modifié")
+        if not confirmation:
+            if not resume_authorized:
+                return _finish_editorial_delta(project_root, state, review_current=current_digest == digest)
+            confirmation = prior["plan_sha256"]
+        if confirmation != plan["plan_sha256"]:
+            raise WorkflowError("Empreinte du plan différentiel divergente")
+        if not plan["actions"]:
+            return state
+        # Rebind only the standard local paths; leave the saved configuration
+        # and its fingerprint intact. The ordinary publisher still checks the
+        # projection, current validator, authorization and live revisions.
+        runtime_config = _editorial_delta_runtime_config(config, project_root, directory)
+        publisher = GenericPublisher(runtime_config, adapter if adapter is not None else build_adapter(runtime_config, project_root), config_path)
+        state["editorial_publication"]["status"] = "authorized"
+        _save_workflow(project_root, state)
+        try:
+            counts = publisher.publish(plan=plan, confirmation=confirmation)
+        except PartialPublicationError as exc:
+            state["editorial_publication"].update(status="partial", deferred_page_ids=list(exc.deferred_page_ids))
+        else:
+            state["editorial_publication"].update(status="classification_completed", execution_counts=counts)
+            state["editorial_publication"].pop("deferred_page_ids", None)
+        # Do not close a newer review that was saved while this plan was
+        # authorized, or claim a full bilingual release from a partial delta.
+        return _finish_editorial_delta(project_root, state, review_current=current_digest == digest)
+
+
 def publish_prepared_workflow(
     project_root: Path, debate_id: str, preflight_sha256: str | None = None,
     *, verify_only: bool = False, authorize_remaining_lots: bool = False,
@@ -4247,6 +4905,36 @@ def publish_prepared_workflow(
         raise WorkflowError("--authorize-remaining-lots exige une confirmation explicite du préflight")
     if preflight_sha256 is not None and len(preflight_sha256) != 64:
         raise WorkflowError("Empreinte SHA-256 du préflight obligatoire pour la première autorisation")
+    if state.get("phase") == "en_editorial_review":
+        # A prepared or authorized existing-page correction retains priority.
+        # Otherwise the ordinary paired writer may create missing translations.
+        # Never route a correction-plan confirmation to another operation.
+        editorial = state.get("editorial_publication") or {}
+        if (editorial.get("status") in {"prepared", "authorized", "partial"}
+                or (preflight_sha256 is not None and preflight_sha256 == editorial.get("plan_sha256"))):
+            if verify_only or authorize_remaining_lots:
+                raise WorkflowError("Ces options ne concernent pas un plan de correction différentielle")
+            return _publish_editorial_classification(project_root, state, preflight_sha256)
+        if _insertion_progressive_available(project_root, state):
+            progressive = _progressive_workflow_request(
+                project_root, state, preflight_sha256, verify_only=verify_only,
+                **({"authorize_remaining_lots": True} if authorize_remaining_lots else {}))
+            if progressive is not None:
+                lot_status = progressive["progressive_publication"].get("status")
+                if not verify_only and lot_status in {"progressive_published", "progressive_publication_already_published"}:
+                    # Continue immediately with preparation of the ordinary
+                    # parent delta. The pair's authorization is not an
+                    # authorization to modify an existing English parent.
+                    following = _publish_editorial_classification(project_root, state)
+                    return {**following, **{key: progressive[key] for key in
+                        ("progressive_publication", "progressive_publication_run") if key in progressive}}
+                if lot_status != "no_progressive_publication_prepared":
+                    return progressive
+                if preflight_sha256 is not None:
+                    return progressive
+        if verify_only or authorize_remaining_lots:
+            raise WorkflowError("Aucun lot progressif d'insertion préparé ou autorisé")
+        return _publish_editorial_classification(project_root, state, preflight_sha256)
     progressive = _progressive_workflow_request(
         project_root, state, preflight_sha256, verify_only=verify_only,
         **({"authorize_remaining_lots": True} if authorize_remaining_lots else {}))
@@ -4277,8 +4965,76 @@ def publish_prepared_workflow(
     )
 
 
+
+def _insertion_translation_preview(project_root: Path, state: Mapping[str, Any], *,
+                                   _include_working_context=False,
+                                   _defer_quote_preflight=False) -> dict[str, Any] | None:
+    """Derive local readiness from the authoritative checkpoint on demand."""
+    if (state.get("phase") != "en_editorial_review" or state.get("editorial_scope") != "both"
+            or not state.get("work_id") or not state.get("editorial_delta_path")):
+        return None
+    from wikidebia_remote_compare import (
+        prepare_reconstructed_english_delta, prepare_reconstructed_insertion_relations,
+        preview_reconstructed_insertion_parents,
+    )
+    from wikidebia_translation_review import validate_reconstructed_insertion_review
+
+    workspace, meta = _current_workspace_meta(project_root, state)
+    if meta.get("status") != "fr_content_applied":
+        return None
+    report_path = (project_root / str(state["editorial_delta_path"])).resolve()
+    if not report_path.is_relative_to(workspace.resolve()) or not report_path.is_file():
+        return None
+    report = load_json(report_path, "revue différentielle anglaise")
+    draft = report.get("insertion_translation")
+    if draft is None:
+        return None
+    checkpoint = (project_root / str(state["french_content_publication"]["checkpoint_path"])).resolve()
+    if not checkpoint.is_relative_to(project_root.resolve()):
+        raise WorkflowError("Checkpoint français extérieur au projet")
+    scope = prepare_reconstructed_english_delta(checkpoint).get("missing_translation_scope")
+    if not scope:
+        raise WorkflowError("Contexte d'insertion absent du checkpoint")
+    checked = validate_reconstructed_insertion_review(
+        project_root, str(state["debate_id"]), str(state["work_id"]), scope, draft)
+    placements = prepare_reconstructed_insertion_relations(checkpoint, checked["reviewed_link_titles"])
+    from wikidebia_render import preview_reconstructed_insertion_pages
+    rendered = preview_reconstructed_insertion_pages(
+        project_root, str(state["debate_id"]), str(state["work_id"]), scope, draft, checked, placements,
+        **({"_include_working_context": True} if _include_working_context else {}),
+        **({"_defer_quote_preflight": True} if _defer_quote_preflight else {}))
+    parent_preview = (None if _include_working_context else preview_reconstructed_insertion_parents(
+        checkpoint, placements, checked["reviewed_relation_labels"],
+        [row["page_id"] for row in rendered["renderable_pages"]]))
+    # This preview contains reviewable values, not publication instructions.
+    # Do not persist it in the editable report or change an authorized plan.
+    return {
+        "status": checked["status"],
+        "locally_ready": checked["locally_ready"],
+        "reviewed_link_titles": placements["translated_titles"],
+        "title_findings": checked["title_findings"],
+        "blocked": checked["blocked"],
+        "documentary_findings": checked["documentary_findings"],
+        "pending_quotation_page_ids": [row["id"] for row in checked["deferred_quote_candidates"]],
+        "placement_review": placements,
+        "relation_label_findings": checked.get("relation_label_findings", []),
+        "render_preview": rendered,
+        "existing_debate_anchor": scope.get("debate_anchor"),
+        "parent_preview": parent_preview,
+        "publication_authorized": False,
+    }
+
+
 def status_summary(project_root: Path, debate_id: str) -> dict[str, Any]:
     state = _load_workflow(project_root, validate_debate_id(debate_id))
+    try:
+        insertion = _insertion_translation_preview(project_root, state)
+        if insertion is not None:
+            state["insertion_translation_preview"] = insertion
+    except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
+        # A diagnostic must never obstruct an independent correction or resume.
+        state["insertion_translation_preview"] = {
+            "status": "unavailable", "publication_authorized": False, "detail": str(exc)}
     if state.get("work_id"):
         workspace = _workspace_path(project_root, debate_id, str(state["work_id"]))
         if (workspace / PARTIAL_SEMANTIC_PATH).is_file():
@@ -4324,6 +5080,46 @@ def _documentary_only_completion(state: Mapping[str, Any]) -> Mapping[str, Any] 
 
 
 def _print_user_result(state: Mapping[str, Any]) -> None:
+    if state.get("phase") == "fr_editorial_complete":
+        print("Intervention française terminée ; aucune publication anglaise demandée.")
+        return
+    if state.get("phase") == "en_editorial_complete":
+        print("Corrections différentielles examinées terminées ; aucune nouvelle livraison bilingue intégrale attestée.")
+        return
+    if state.get("phase") == "en_editorial_review" and (
+            not state.get("progressive_publication")
+            or (state.get("editorial_publication") or {}).get("status") == "prepared"):
+        if (state.get("progressive_publication") or {}).get("status") in {
+                "progressive_published", "progressive_publication_already_published"}:
+            print("Lot bilingue attesté ; préparation des insertions relationnelles terminée.")
+        prefix = ("Source française importée en lecture seule. " if state.get("editorial_scope") == "en"
+                  else "Corrections françaises publiées. ")
+        print(prefix + "Différentiel anglais à examiner : " + str(state.get("editorial_delta_path")))
+        print("Les pages anglaises existantes ne sont pas remises en traduction initiale.")
+        insertion = state.get("insertion_translation_preview") or {}
+        if insertion.get("status") == "local_review_checked":
+            print(f"{len(insertion['locally_ready'])} traduction(s) d'argument passent les contrôles locaux ; "
+                  f"{len(insertion['blocked'])} constat(s) restent à traiter.")
+            rendered = insertion.get("render_preview") or {}
+            if rendered.get("status") == "local_preview":
+                print(f"{len(rendered['renderable_pages'])} nouvel(aux) argument(s) rendu(s) ; "
+                      f"{len(rendered['deferred_pages'])} rendu(s) différé(s).")
+            print("Les insertions relationnelles sont proposées en lecture seule ; aucune publication autorisée.")
+        elif insertion.get("status") == "unavailable":
+            print("Aperçu des insertions indisponible : " + insertion["detail"])
+        publication = state.get("editorial_publication") or {}
+        if publication.get("status") == "prepared":
+            print("Plan différentiel prêt : " + publication["plan_sha256"])
+            print("Confirmer ce plan avec workflow-publish --confirm-preflight-sha256.")
+        elif publication:
+            print("Publication différentielle : " + publication["status"])
+            print(f"{len(publication.get('deferred', []))} constat(s) et "
+                  f"{len(publication.get('deferred_page_ids', []))} conflit(s) d'écriture restent à traiter.")
+            if publication.get("status") in {"authorized", "partial"}:
+                print("Reprendre le plan déjà autorisé : ./wikidebia workflow-publish " + str(state["debate_id"]))
+        else:
+            print("Compléter les décisions de revue pertinentes dans le rapport, puis utiliser workflow-publish.")
+        return
     progressive = state.get("progressive_publication") or {}
     run = state.get("progressive_publication_run") or {}
     if run.get("completed_lots"):
@@ -4564,6 +5360,8 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--debate-id")
     start.add_argument("--short-code")
     start.add_argument("--snapshot", type=Path)
+    start.add_argument("--edit", dest="edit_scope", nargs="?", const="both", choices=("fr", "en", "both"),
+                       help="Ouvrir une nouvelle intervention éditoriale sur les pages existantes")
     start.add_argument("--force-refresh", action="store_true",
                        help="Actualiser l'extraction initiale ou reprendre les citations différées après achèvement éditorial")
     imp = sub.add_parser("review-import")
@@ -4596,7 +5394,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             snapshot = args.snapshot
             if snapshot is not None and not snapshot.is_absolute():
                 snapshot = (root / snapshot).resolve()
-            state = start_workflow(root, args.debate_title, debate_id=args.debate_id, short_code=args.short_code, snapshot=snapshot, force_refresh=args.force_refresh)
+            state = start_workflow(root, args.debate_title, debate_id=args.debate_id, short_code=args.short_code, snapshot=snapshot, force_refresh=args.force_refresh, edit_scope=args.edit_scope)
         elif args.command == "review-import":
             archive = args.archive if args.archive.is_absolute() else (root / args.archive)
             state = import_review(

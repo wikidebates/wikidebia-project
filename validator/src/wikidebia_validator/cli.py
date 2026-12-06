@@ -16,7 +16,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
     validate = sub.add_parser("validate", help="Valider un paquet")
     validate.add_argument("package", type=Path)
-    validate.add_argument("--scope", action="append", choices=["all", *ALL_SCOPES], help="Portée ciblée, répétable")
+    validate.add_argument("--scope", action="append", choices=["all", *ALL_SCOPES, "editorial-delta"], help="Portée ciblée, répétable")
     validate.add_argument("--previous-status", help="État précédent à contrôler pour la transition")
     validate.add_argument("--format", choices=["text", "json", "both"], default="text")
     validate.add_argument("--text-output", type=Path)

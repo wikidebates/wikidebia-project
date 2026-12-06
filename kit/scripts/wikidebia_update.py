@@ -367,6 +367,44 @@ def _retarget_french_interlanguage(text: str, page_type: str, old: str, new: str
     return text[:first] + target + text[last:]
 
 
+def retarget_existing_french_interlanguage(text: str, page_type: str, old: str, new: str) -> str:
+    """Retarget an existing direct French link; never create a missing link.
+
+    Accept the space/underscore aliases of the reviewed title, but no
+    independent target. Preserve all surrounding bytes.
+    """
+    masked = _link_edit_mask(text)
+    model = "debat" if page_type == "debate" else "argument"
+    main = [(a, b) for a, b in _direct_link_templates(masked)
+            if normalize_key(masked[a+2:b-2].split("|", 1)[0].strip()) == model]
+    if len(main) != 1:
+        raise UpdateError("Modèle principal absent ou ambigu pour le lien interlangue")
+    start, stop = main[0]
+    a, b = (start + value for value in _unique_link_parameter(masked[start:stop], "interlangue"))
+    value = masked[a:b]
+    links = list(_direct_link_templates(value))
+    if len(links) != 1:
+        raise UpdateError("Lien interlangue absent ou ambigu")
+    first, last = links[0]
+    if value[:first].strip() or value[last:].strip():
+        raise UpdateError("Contenu interlangue inattendu")
+    raw = value[first:last]
+    link = parse_template(raw)
+    if (link is None or normalize_key(link.name) != "lien interlangue" or link.positional
+            or set(link.params) != {"langue", "page"} or link.get("langue") != "en"):
+        raise UpdateError("Lien interlangue anglais non canonique")
+    _unique_link_parameter(raw, "langue")
+    _unique_link_parameter(raw, "page")
+    current = link.get("page")
+    def key(title):
+        return " ".join(title.replace("_", " ").split())
+    if key(current) not in {key(old), key(new)}:
+        raise UpdateError("Cible interlangue modifiée indépendamment")
+    if current == new:
+        return text
+    return _retarget_french_interlanguage(text, page_type, current, new)
+
+
 def _relation_displayed_titles(
     text: str, language: str, page_type: str, *, reject_empty: bool = True,
 ) -> dict[str, list[tuple[bool, str]]]:
@@ -1547,6 +1585,19 @@ def is_redirect(text: str) -> bool:
     return bool(re.match(r"^\s*#(?:REDIRECTION|REDIRECT)\s*\[\[", text, flags=re.I))
 
 
+def _move_redirect_matches(text: str, target: str) -> bool:
+    """Recognize only a direct, plain redirect left at the old title."""
+    match = re.fullmatch(r"\s*#(?:REDIRECTION|REDIRECT)\s*\[\[([^\[\]|#\r\n]+)\]\]\s*",
+                         text or "", flags=re.I)
+    if not match:
+        return False
+
+    def title_key(value):
+        return " ".join(value.replace("_", " ").split())
+
+    return title_key(match.group(1)) == title_key(target)
+
+
 def redirect_text(language: str, target: str) -> str:
     keyword = "REDIRECTION" if language == "fr" else "REDIRECT"
     return f"#{keyword} [[{target}]]\n"
@@ -1611,12 +1662,13 @@ class StateResolver:
     therefore had an intentionally empty baseline.
     """
 
-    def __init__(self, project_root: Path, debate_id: str, corpus_root: Path, inventory_root: Path | None = None, *, allow_preserved: bool = False) -> None:
+    def __init__(self, project_root: Path, debate_id: str, corpus_root: Path, inventory_root: Path | None = None, *, allow_preserved: bool = False, prefer_inventory: bool = False) -> None:
         self.project_root = project_root.resolve()
         self.debate_id = debate_id
         self.corpus_root = corpus_root.resolve()
         self.inventory_root = inventory_root.resolve() if inventory_root is not None else None
         self.allow_preserved = allow_preserved
+        self.prefer_inventory = prefer_inventory
 
     def resolve(self, languages: Iterable[str]) -> tuple[dict[tuple[str, str], StatePage], dict[str, Any]]:
         wanted = sorted(set(languages))
@@ -1625,6 +1677,18 @@ class StateResolver:
         missing: list[str] = []
 
         for language in wanted:
+            if self.prefer_inventory:
+                # Explicit current-snapshot inventory already contains the
+                # reconstructed logical IDs. Historical states can be stale
+                # or use a different assignment. Never rebind them by ID.
+                inventory = self._remote_inventory_language_state(language)
+                if inventory is None:
+                    missing.append(language)
+                else:
+                    pages, source = inventory
+                    result.update(pages)
+                    per_language[language] = source
+                continue
             explicit = self._latest_state_file(language)
             if explicit is not None:
                 pages, source = explicit
@@ -2084,6 +2148,9 @@ class RemoteUpdatePlanner:
         self.corpus_root = self._resolve(config["corpus_root"])
         self.manifest_path = self.corpus_root / str(config.get("manifest_file") or "manifest.json")
         self.manifest = load_json(self.manifest_path)
+        if ((self.manifest.get("publication_scope") or {}).get("kind") in {"existing_english_classification_delta", "existing_english_editorial_delta"}
+                or "editorial-delta" in ((config.get("validator") or {}).get("scopes") or [])):
+            raise UpdateError("Utiliser le moteur de publication de correction différentielle anglaise")
         self.debate_id = str(config["debate_id"])
         self.languages = tuple(config.get("languages") or ("fr", "en"))
         self.interlanguage_only = config.get("interlanguage_only") is True
@@ -2118,7 +2185,11 @@ class RemoteUpdatePlanner:
         resolved_inventory_root = self._resolve(inventory_root) if inventory_root else None
         resolver = StateResolver(
             self.project_root, self.debate_id, self.corpus_root, resolved_inventory_root,
-            allow_preserved=self.config.get("preserved_source_publication") is True)
+            allow_preserved=self.config.get("preserved_source_publication") is True,
+            prefer_inventory=(self.config.get("reconstructed_snapshot_baseline") is True
+                              and resolved_inventory_root is not None
+                              and (self.config.get("comparison_mode") == "read_only"
+                                   or self.languages == ("fr",))))
         if self._progressive_report is not None:
             # The actual selected remote pages are always read below. A missing
             # published-state file is not evidence that any remote page is absent.
@@ -3011,6 +3082,8 @@ class RemoteUpdatePlanner:
         return matches[0] if matches else None
 
     def build_plan(self, *, mode: str = "all") -> dict[str, Any]:
+        if self.config.get("reconstructed_snapshot_baseline") is True and mode != "no_delete":
+            raise UpdateError("Reconstruction : aucune opération de retrait implicite")
         if getattr(self, "_progressive_report", None) is not None and mode != "no_delete":
             raise UpdateError("Lot progressif : aucune opération de retrait")
         report = self._validate_new_corpus()
@@ -3487,8 +3560,10 @@ class RemoteUpdatePlanner:
                 "original_local_file_sha256": effective["original_file_sha256"],
                 "original_new_sha256": effective["original_content_sha256"],
             })
-        if not source_exists:
-            if target_exists and sha_text(target_text) == effective["content_sha256"]:
+        moved_redirect = (source_exists and op["leave_redirect"]
+                          and _move_redirect_matches(source_text, effective["title"]))
+        if not source_exists or moved_redirect:
+            if target_exists and target_rev is not None and sha_text(target_text) == effective["content_sha256"]:
                 op["title"] = effective["title"]
                 op["justification"] = "Déplacement déjà effectué et cible équivalente"
                 op["phase"] = 0
@@ -3653,6 +3728,9 @@ class PlanExecutor:
         self.project_root = Path(config.get("project_root") or Path.cwd()).resolve()
         self.corpus_root = self._resolve(config["corpus_root"])
         self.manifest = load_json(self.corpus_root / str(config.get("manifest_file") or "manifest.json"))
+        if ((self.manifest.get("publication_scope") or {}).get("kind") in {"existing_english_classification_delta", "existing_english_editorial_delta"}
+                or "editorial-delta" in ((config.get("validator") or {}).get("scopes") or [])):
+            raise UpdateError("Utiliser le moteur de publication de correction différentielle anglaise")
         self.debate_id = str(config["debate_id"])
         self.languages = tuple(config.get("languages") or ("fr", "en"))
         self.interlanguage_only = config.get("interlanguage_only") is True
@@ -4034,7 +4112,9 @@ class PlanExecutor:
                 for row in checked:
                     source = row.get("old_title", row["title"])
                     exists, revision, text = observed[str(source)]
-                    if row["operation"] == "move" and not exists:
+                    if row["operation"] == "move" and (not exists or (
+                            row.get("leave_redirect", True)
+                            and _move_redirect_matches(text, row["new_title"]))):
                         exists, revision, text = observed[str(row["new_title"])]
                     if exists:
                         desired = self._source_text(row)
@@ -4779,8 +4859,10 @@ class PlanExecutor:
             source_exists, source_rev, source_text = self.adapter.read_page(old_title)
             target_exists, target_rev, target_text = self.adapter.read_page(new_title)
             desired = self._source_text(row)
-            if not source_exists:
-                if target_exists and sha_text(target_text) == row["new_sha256"]:
+            moved_redirect = (source_exists and row.get("leave_redirect", True)
+                              and _move_redirect_matches(source_text, new_title))
+            if not source_exists or moved_redirect:
+                if target_exists and target_rev is not None and sha_text(target_text) == row["new_sha256"]:
                     result.update(status="already_done", title=new_title, revision_id=target_rev)
                     return result
                 if target_exists and sha_text(target_text) == row.get("old_sha256") and target_rev is not None:
@@ -5127,16 +5209,18 @@ class PlanExecutor:
             raise PlanConflict("Écriture de l’état publié interdite : aucune opération exécutable n’a été appliquée")
 
         previous_state: dict[tuple[str, str], StatePage] = {}
-        if preserve_pending_deletes:
-            inventory_root = self.config.get("state_inventory_root")
-            resolved_inventory_root = self._resolve(inventory_root) if inventory_root else None
-            previous_state, _ = StateResolver(
-                self.project_root, self.debate_id, self.corpus_root, resolved_inventory_root
-            ).resolve(self.languages)
         pending_delete_ids = {
             (str(row.get("language")), str(row.get("page_id")))
             for row in operations.get("delete") or []
         }
+        if preserve_pending_deletes and pending_delete_ids:
+            inventory_root = self.config.get("state_inventory_root")
+            resolved_inventory_root = self._resolve(inventory_root) if inventory_root else None
+            previous_state, _ = StateResolver(
+                self.project_root, self.debate_id, self.corpus_root, resolved_inventory_root,
+                prefer_inventory=(self.config.get("reconstructed_snapshot_baseline") is True
+                                  and resolved_inventory_root is not None and self.languages == ("fr",)),
+            ).resolve(self.languages)
 
         # Read and verify the final remote state in bounded API batches. This
         # captures exact revision IDs while avoiding one HTTP request per page.

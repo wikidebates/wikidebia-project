@@ -613,6 +613,10 @@ def test_parser_exposes_continuity_sync_check_command():
     assert args.command == "continuity-sync"
     assert args.debate_id == "debat_test"
     assert args.check is True
+    restored = parser.parse_args(["continuity-sync", "debat_test", "--restore"])
+    assert restored.restore is True and not restored.check
+    saved = parser.parse_args(["continuity-sync", "debat_test", "--save", "--snapshot-root", "/backup/work"])
+    assert saved.save is True and not saved.restore and not saved.check
 
 
 def test_git_push_disables_terminal_password_prompt(monkeypatch, tmp_path: Path):
@@ -959,7 +963,8 @@ def test_scope_without_selected_mutation_returns_no_changes_in_scope(monkeypatch
     assert modes == ["plan"]
 
 
-def test_graph_extract_command_is_routed_read_only(monkeypatch, tmp_path: Path):
+@pytest.mark.parametrize("full_crawl", [False, True])
+def test_graph_extract_command_is_routed_read_only(monkeypatch, tmp_path: Path, full_crawl):
     script = tmp_path / "kit" / "scripts" / "wikidebia_graph_extract.py"
     family = tmp_path / "kit" / "families" / "wikidebates_family.py"
     script.parent.mkdir(parents=True)
@@ -995,13 +1000,16 @@ def test_graph_extract_command_is_routed_read_only(monkeypatch, tmp_path: Path):
         retry_delay=1.5,
         progress_every=10,
         follow_local_relations_at_dedicated_debate=False,
+        follow_local_relations_at_existing_english_translation=full_crawl,
     )
     assert code == 0
     assert len(commands) == 1
     command = commands[0]
     assert command[1].endswith("kit/scripts/wikidebia_graph_extract.py")
     assert command[command.index("--debate") + 1] == "Dieu existe-t-il ?"
-    assert command[command.index("--output-dir") + 1].endswith(".state/graph-extract/dieu_existe_t_il")
+    output_family = "graph-extract-bilingual" if full_crawl else "graph-extract"
+    assert command[command.index("--output-dir") + 1].endswith(f".state/{output_family}/dieu_existe_t_il")
+    assert ("--follow-local-relations-at-existing-english-translation" in command) is full_crawl
     assert "--machine-readable" in command
     assert "--force-refresh" not in command
     assert command[command.index("--max-depth") + 1] == "4"

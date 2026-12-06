@@ -134,6 +134,20 @@ def _pretranslation_workflow_handoff(
         workflow = load_json(workflow_path, "workflow de handoff prétraduction")
     except (CorpusBuildError, OSError, ValueError, KeyError):
         return None
+    if (workflow.get("schema") == WORKFLOW_SCHEMA and workflow.get("debate_id") == debate_id
+            and workflow.get("work_id") == work_id and workflow.get("phase") == "en_editorial_review"):
+        publication = workflow.get("editorial_publication") or {}
+        if publication.get("status") in {"authorized", "partial"}:
+            return {"next_action": "resume_editorial_classification",
+                    "next_command": f"./wikidebia workflow-publish {debate_id}",
+                    "next_remote_read_possible": True, "next_remote_write_possible": True}
+        if publication.get("status") == "prepared":
+            return {"next_action": "confirm_editorial_classification",
+                    "next_command": f"./wikidebia workflow-publish {debate_id} --confirm-preflight-sha256 {publication['plan_sha256']}",
+                    "next_remote_read_possible": True, "next_remote_write_possible": True}
+        return {"next_action": "review_bilingual_delta", "next_command": None,
+                "edit_path": workflow.get("editorial_delta_path"),
+                "next_remote_read_possible": False, "next_remote_write_possible": False}
     pending = workflow.get("pending_review")
     pending_type = str(pending.get("review_type") or "") if isinstance(pending, Mapping) else ""
     if (
@@ -274,7 +288,7 @@ def _workspace_entry(
         "workspace_sha256": summary.get("workspace_sha256"),
         "status": summary.get("status"),
         "phase": summary.get("phase"),
-        "active": summary.get("status") != "work_closed",
+        "active": summary.get("status") not in {"published", "work_closed"},
         "next_action": next_action,
         "next_command": next_command,
         "next_remote_read_possible": (
@@ -331,12 +345,45 @@ def _workflow_entry(project_root: Path, workflow_path: Path) -> dict[str, Any]:
             raise FileExistsError("workspace_authoritative")
     phase = str(workflow.get("phase") or "unknown")
     status = str(workflow.get("status") or "unknown")
-    terminal = phase in {"published", "already_translated"} or status in {
-        "published", "completed_existing_translation",
+    terminal = phase in {"published", "already_translated", "fr_editorial_complete", "en_editorial_complete"} or status in {
+        "published", "completed_existing_translation", "work_closed",
     }
+    # The Work can be assigned before graph promotion completes. After
+    # promotion, however, these stages require its actual workspace, not just
+    # the surviving orchestration JSON.
+    missing_workspace = bool(not terminal and phase in {
+        "graph_publication_resume", "fr_metadata_review", "fr_content_review", "en_editorial_review",
+        "en_translation_review", "en_translation_correction", "en_documentation_correction",
+        "semantic_convergence_1", "semantic_convergence_2", "en_translation_finalize",
+        "quote_documentary_deferred", "apply_render_release",
+        "release_ready", "publication_prepared", "final_publication",
+        "final_publication_resume", "checkpoint_recovery",
+    })
+    english_only = phase == "en_editorial_review" and workflow.get("editorial_scope") == "en"
+    handoff = None
+    if english_only:
+        build = project_root / ".state/corpus-builds" / debate_id
+        report = workflow_path.parent / "en_editorial_delta.json"
+        missing_workspace = not (
+            build.is_dir() and not build.is_symlink()
+            and (build / "data/import_provenance.json").is_file()
+            and (build / "manifest.json").is_file()
+            and report.is_file() and not report.is_symlink()
+            and workflow.get("editorial_delta_path") == relative_to_project(report, project_root)
+        )
+        if not missing_workspace and work_id:
+            handoff = _pretranslation_workflow_handoff(project_root, debate_id, work_id, "")
     pending = workflow.get("pending_review")
     pending_type = str(pending.get("review_type") or "") if isinstance(pending, dict) else ""
-    if isinstance(pending, dict):
+    if missing_workspace:
+        next_action = "recover_missing_workspace"
+        next_command = None
+        edit_path = None
+    elif handoff:
+        next_action = handoff["next_action"]
+        next_command = handoff["next_command"]
+        edit_path = handoff.get("edit_path")
+    elif isinstance(pending, dict):
         next_action = "complete_pending_review"
         next_command = f"./wikidebia review-import {debate_id}"
         edit_path = str(pending.get("package_path") or "") or None
@@ -368,14 +415,16 @@ def _workflow_entry(project_root: Path, workflow_path: Path) -> dict[str, Any]:
         "workflow_sha256": sha256_bytes(canonical_json(workflow)),
         "status": status,
         "phase": phase,
-        "active": not terminal,
+        "active": not terminal and not missing_workspace,
+        **({"resume_warning": "workspace_missing"} if missing_workspace else {}),
         "next_action": next_action,
         "next_command": next_command,
         # Continuing orchestration may refresh the access preflight or graph
         # snapshot even though this discovery function itself stays local.
-        "next_remote_read_possible": not terminal,
+        "next_remote_read_possible": (handoff["next_remote_read_possible"] if handoff else not terminal and not missing_workspace),
         "next_remote_write_possible": bool(
-            not terminal and (
+            not terminal and not missing_workspace and (
+                (handoff and handoff["next_remote_write_possible"]) or
                 pending_type in {"graph_review", "fr_metadata_review", "fr_content_review"}
                 or phase in {
                     "promote_and_workspace", "graph_publication_resume",
@@ -472,6 +521,126 @@ def _record_events(
     return events, invalid
 
 
+def _checkpoint_candidates(
+    project_root: Path, debate_id: str, work_id: str | None,
+) -> list[dict[str, Any]]:
+    """Locate existing portable backups without replaying their proofs.
+
+    The existing restore command validates the archive before installation.
+    Discovery reads only the small latest pointer, never the archive payload.
+    """
+    base = project_root / ".state/resume-checkpoints" / debate_id
+    if any(path.is_symlink() for path in (project_root / ".state", base.parent, base)):
+        return []
+    candidates = []
+    for pointer in sorted(base.glob(f"{work_id or '*'}/latest.json")):
+        if pointer.is_symlink() or pointer.parent.is_symlink():
+            continue
+        try:
+            candidate_work = validate_work_id(pointer.parent.name)
+            value = load_json(pointer, "checkpoint portable")
+            if (
+                value.get("schema") != "wikidebia-portable-translation-checkpoint-latest-1.0"
+                or value.get("debate_id") != debate_id
+                or value.get("work_id") != candidate_work
+                or not _signed(value, "receipt_sha256")
+            ):
+                continue
+            digest = value.get("checkpoint_sha256")
+            if (
+                not isinstance(digest, str) or len(digest) != 64
+                or any(c not in "0123456789abcdef" for c in digest)
+            ):
+                continue
+            archive = pointer.parent / f"{digest}.zip"
+            relative = relative_to_project(archive, project_root)
+            if value.get("archive_path") != relative or archive.is_symlink() or not archive.is_file():
+                continue
+        except (WorkspaceError, CorpusBuildError, OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        candidates.append({
+            "debate_id": debate_id,
+            "work_id": candidate_work,
+            "archive_path": relative,
+            "next_command": (
+                f"./wikidebia corpus-workspace-translation-checkpoint {shlex.quote(debate_id)} "
+                f"--work-id {shlex.quote(candidate_work)} --restore {shlex.quote(relative)}"
+            ),
+        })
+    return candidates
+
+
+def _continuity_candidate(
+    project_root: Path, snapshot: Path, debate_id: str, work_id: str | None,
+) -> dict[str, Any] | None:
+    """Check only identity and available editorial context, not the full archive."""
+    if not snapshot.is_dir() or any(path.is_symlink() for path in (snapshot, *snapshot.parents)):
+        return None
+    if not (snapshot / "SHA256SUMS").is_file():
+        return None
+    runtime = snapshot / "runtime"
+    try:
+        workflow = load_json(runtime / "workflow/workflow.json", "workflow de sauvegarde")
+        archived_work = validate_work_id(str(workflow.get("work_id") or ""))
+        if (workflow.get("schema") != WORKFLOW_SCHEMA or workflow.get("debate_id") != debate_id
+                or (work_id is not None and work_id != archived_work)
+                or workflow.get("phase") in {"published", "already_translated"}
+                or workflow.get("status") in {"published", "completed_existing_translation", "work_closed"}):
+            return None
+        copies = ("working-copy", "reviewed-copy", "content-reviewed-copy", "translated-copy",
+                  "rendered-copy", "release-copy")
+        has_workspace = any((runtime / directory / "workspace.json").is_file()
+                            and (runtime / directory / copy / "manifest.json").is_file()
+                            for directory in ("editorial-workspace", "workspace") for copy in copies)
+        if not has_workspace:
+            from wikidebia_continuity import _english_editorial_files
+            if not _english_editorial_files(runtime / "corpus-build", runtime / "workflow", workflow):
+                return None
+    except (WorkspaceError, CorpusBuildError, OSError, ValueError, KeyError, TypeError):
+        return None
+    return {
+        "snapshot_path": relative_to_project(snapshot, project_root),
+        "work_id": archived_work,
+        "next_command": (f"./wikidebia continuity-sync {shlex.quote(debate_id)} --restore"
+                         f" --work-id {shlex.quote(archived_work)}"),
+    }
+
+
+def _recovery_options(
+    project_root: Path, debate_id: str, work_id: str | None,
+    entries: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    matching = [
+        row for row in entries
+        if row.get("debate_id") == debate_id
+        and (work_id is None or row.get("work_id") == work_id)
+    ]
+    terminal = any(row.get("phase") in {"published", "already_translated"}
+                   or row.get("status") in {"published", "completed_existing_translation", "work_closed"}
+                   for row in matching)
+    result: dict[str, Any] = {
+        "local_status": (
+            "terminal_work" if terminal else
+            "workspace_missing" if any(row.get("resume_warning") == "workspace_missing" for row in matching)
+            else "no_usable_active_work"
+        ),
+        "github_access_checked": False,
+        "wiki_access_checked": False,
+    }
+    # Never restore an older draft merely because its completed Work is not
+    # active. A new editorial request is independent of historical completion.
+    if not terminal:
+        candidates = _checkpoint_candidates(project_root, debate_id, work_id)
+        if candidates:
+            return {**result, "mode": "portable_checkpoint_candidate",
+                    "checkpoint_candidates": candidates}
+        snapshot = project_root / "continuity" / debate_id / "latest"
+        candidate = _continuity_candidate(project_root, snapshot, debate_id, work_id)
+        if candidate:
+            return {**result, "mode": "continuity_snapshot_candidate", **candidate}
+    return {**result, "mode": "public_wiki_reconstruction_required"}
+
+
 def discover_resume(
     project_root: Path,
     *,
@@ -562,6 +731,8 @@ def discover_resume(
         "matching_count": len(matches),
         **({"selected": selected} if selected else {"choices": choices}),
         **history,
+        **({"recovery": _recovery_options(project_root, debate_id, work_id, entries)}
+           if debate_id is not None and not matches else {}),
         "ignored_workspace_count": len(ignored_workspaces),
         "ignored_workflow_count": len(ignored_workflows),
         "remote_access_performed": False,
@@ -603,6 +774,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("Fichier à modifier : " + str(selected["edit_path"]))
     else:
         print(f"État : {result['status']}")
+        recovery = result.get("recovery")
+        if recovery:
+            print("Work local : " + (
+                "terminé ; une nouvelle demande éditoriale reste possible"
+                if recovery["local_status"] == "terminal_work"
+                else "workflow présent, mais workspace nécessaire absent"
+                if recovery["local_status"] == "workspace_missing"
+                else "aucun Work actif exploitable trouvé pour cette sélection"
+            ))
+            print("Ce constat local ne diagnostique pas une déconnexion GitHub ou une panne des wikis.")
+            if recovery["mode"] == "portable_checkpoint_candidate":
+                print("Checkpoint portable disponible ; vérifier et restaurer avec la commande existante :")
+                for candidate in recovery["checkpoint_candidates"]:
+                    print(f"- {candidate['work_id']} : {candidate['next_command']}")
+            elif recovery["mode"] == "continuity_snapshot_candidate":
+                print("Sauvegarde de continuité à examiner : " + recovery["snapshot_path"])
+                print("Commande de restauration locale : " + recovery["next_command"])
+                print("Ne pas écraser un Work plus récent ; une restauration complète n'est pas attestée.")
+            else:
+                print("Si une intervention est demandée, repartir des pages publiques ; "
+                      "les anciens reçus manquants ne constituent pas une preuve de défaut éditorial.")
+                print('Pour une nouvelle intervention explicitement demandée : ./wikidebia workflow "TITRE DU DÉBAT" --edit')
         for row in result.get("choices") or []:
             print(f"- {row['debate_id']} / {row['work_id']} : {row['resume_command']}")
     return 0

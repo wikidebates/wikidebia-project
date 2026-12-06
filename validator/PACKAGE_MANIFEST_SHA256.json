@@ -1813,8 +1813,8 @@
     },
     {
       "path": "src/wikidebia_validator/cli.py",
-      "size_bytes": 4742,
-      "sha256": "6338d5bc331d22d66467c09b4ad2f2616b3c29db9b8c32c15e0f6d4c3f43a8d7"
+      "size_bytes": 4761,
+      "sha256": "74140a56cb694a6e0b203387b9cb7324fa90125ed8fc23d93ac6087120ad3358"
     },
     {
       "path": "src/wikidebia_validator/codes.py",
@@ -2088,8 +2088,8 @@
     },
     {
       "path": "src/wikidebia_validator/validator.py",
-      "size_bytes": 2735,
-      "sha256": "89a78d479a7c581d2cb98575204a3dbf1b867087e5ed42156d8363a07422dd7e"
+      "size_bytes": 3068,
+      "sha256": "4c7cbb3b641da14847998a4efa2b51fb032ec2ffcb895a594baf6572c0ff7929"
     },
     {
       "path": "src/wikidebia_validator/versioning.py",
@@ -2098,8 +2098,8 @@
     },
     {
       "path": "src/wikidebia_validator/wikicode.py",
-      "size_bytes": 186021,
-      "sha256": "8665adb0bec69a4abc276071aea93c0ec95fd569b53c03cfd1958fb4755da993"
+      "size_bytes": 233855,
+      "sha256": "4651829257eecc406745bedf617a3a2a485dafd83f12ff63c01bc6c7b5646286"
     },
     {
       "path": "src/wikidebia_validator/workflow.py",

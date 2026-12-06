@@ -1661,7 +1661,8 @@ def _bind_live_relation_updates(project_root, debate_id, root, run_dir, approval
     return result
 
 
-def _completed_progressive_pairs(project_root, debate_id, work_id, transactions=None):
+def _completed_progressive_pairs(project_root, debate_id, work_id, transactions=None, *,
+                                 include_publication_sha=False):
     """Reuse completed same-Work transactions, not new remote observations."""
     pairs, ambiguous = {}, set()
     transactions = (list(_completed_progressive_transactions(project_root, debate_id, work_id))
@@ -1673,7 +1674,17 @@ def _completed_progressive_pairs(project_root, debate_id, work_id, transactions=
             manifest = load_json(root / "manifest.json")
         for row in manifest["pages"]:
             by_id.setdefault(row["page_id"], {})[row["language"]] = row
+        actions = ({row["page_id"]: row for row in plans["en_plan"]["actions"]}
+                   if include_publication_sha else {})
         for pid, pair in by_id.items():
+            if include_publication_sha and "en" in pair:
+                en = pair["en"]
+                action = actions.get(pid) or {}
+                if (action.get("operation") in {"create", "skip", "update"}
+                        and action.get("title") == en.get("canonical_title")
+                        and action.get("local_file_sha256") == en.get("sha256")
+                        and re.fullmatch(r"[a-f0-9]{64}", str(action.get("desired_sha256") or ""))):
+                    pair = {**pair, "en": {**en, "publication_sha256": action["desired_sha256"]}}
             if pid in pairs and not _same_rendered_pair(pairs[pid], pair):
                 approval = (plans["en_config"]["operation"].get("approved_existing_updates") or {}).get(pid) or {}
                 if approval.get("decision") in {
@@ -1801,7 +1812,7 @@ def _prepare_progressive_batch_locked(project_root, debate_id, work_id, batch, t
         deferred.extend(alternatives.get(pid, {"page_id": pid, "reason": reason})
                         for pid, reason in conflicts.items())
         remaining = [pid for pid in ids if pid not in conflicts]
-        if debate_id not in remaining or not (set(remaining) - already):
+        if (not batch.get("existing_debate_anchor") and debate_id not in remaining) or not (set(remaining) - already):
             break
         batch = restrict_progressive_publication_batch(project_root, batch, remaining)
     return {"status": "no_progressive_publication_prepared", "debate_id": debate_id,
@@ -2165,7 +2176,7 @@ def _recover_progressive_conflicts(project_root, debate_id, work_id, state_dir,
             item.update(title=actions[pid]["title"], language="en",
                         correction="canonical_title")
         deferred.append(item)
-    if debate_id in remaining and set(remaining) - already:
+    if (batch.get("existing_debate_anchor") or debate_id in remaining) and set(remaining) - already:
         batch = restrict_progressive_publication_batch(project_root, batch, remaining)
     else:
         batch = {**batch, "pages": []}
