@@ -652,3 +652,83 @@ def test_reconstructed_delta_keeps_unchanged_english_text_and_isolates_missing_c
     assert by_id["debat_test"]["en_title"] == "Existing debate"
     assert (release / "imports/en/arguments/A0001.wiki").read_bytes() == before
     assert result["remote_write_performed"] is False
+
+
+def _classification_checkpoint(tmp_path):
+    root = tmp_path / "checkpoint"
+    root.mkdir()
+    fr = "{{Argument\n|résumé=Un résumé français\n|rubriques=Politique, Société\n|mots-clés=communisme, égalité\n}}\n"
+    en = "{{Argument\n|summary=Historical English summary\n|quotes={{Quote|quote=Preserve this quotation}}\n|justifications={{Justification|page=Existing justification}}\n|sections=Politics\n}}\n"
+    provenance = {"pages": [], "existing_english_pages": []}
+    manifest = {"debate_id": "debat_test", "pages": []}
+    for i in range(1, 4):
+        pid = f"A{i:04d}"
+        for rel, text in ((f"imports/fr/{pid}.wiki", fr), (f"output/fr/{pid}.wiki", fr), (f"imports/en/{pid}.wiki", en)):
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(text.encode())
+        provenance["pages"].append({"page_id": pid, "kind": "argument", "canonical_title": f"Argument {i}", "import_path": f"imports/fr/{pid}.wiki"})
+        provenance["existing_english_pages"].append({"page_id": pid, "kind": "argument", "canonical_title": f"Existing argument {i}", "revision_id": 40+i, "import_path": f"imports/en/{pid}.wiki", "sha256": remote.sha256_file(root / f"imports/en/{pid}.wiki")})
+        manifest["pages"].append({"language": "fr", "page_id": pid, "page_type": "argument", "canonical_title": f"Argument {i}", "file_path": f"output/fr/{pid}.wiki", "sha256": remote.sha256_file(root / f"output/fr/{pid}.wiki")})
+    remote.write_json(root / "data/import_provenance.json", provenance)
+    remote.write_json(root / "manifest.json", manifest)
+    return root
+
+
+def test_classification_delta_render_preserves_published_text_and_defers_unreviewed_pages(tmp_path):
+    checkpoint = _classification_checkpoint(tmp_path)
+    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    assert len(review["pages"]) == 3
+    for row in review["pages"]:
+        assert row["classification"]["expected_sections"] == ["Politics", "Society"]
+        assert row["classification"]["fields"] == ["sections", "keywords"]
+    review["pages"][0]["classification"]["review"] = {"decision": "approved", "keywords": ["communism", "equality"], "note": "Equivalent concepts in source order."}
+    review["pages"][1]["classification"]["review"] = {"decision": "approved", "keywords": ["communism", "communism"], "note": "Invalid repeated term."}
+    projection = tmp_path / "projection"
+    result = remote.render_reconstructed_classification_delta(checkpoint, review, projection)
+    assert result["pages"] == 1
+    assert {row["page_id"] for row in result["deferred"]} == {"A0002", "A0003"}
+    before = (checkpoint / "imports/en/A0001.wiki").read_text()
+    after = (projection / "output/en/A0001.wiki").read_text()
+    assert update.changed_top_level_parameters(before, after, "en", "argument") == ["keywords", "sections"]
+    assert "|summary=Historical English summary\n|quotes={{Quote|quote=Preserve this quotation}}\n|justifications={{Justification|page=Existing justification}}\n" in after
+    assert (checkpoint / "imports/en/A0001.wiki").read_text() == before
+    assert not (projection / "output/en/A0002.wiki").exists()
+
+
+def test_classification_delta_does_not_accept_modified_context(tmp_path):
+    checkpoint = _classification_checkpoint(tmp_path)
+    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    item = review["pages"][0]["classification"]
+    item["expected_sections"] = ["Science"]
+    item["review"] = {"decision": "approved", "keywords": ["communism", "equality"], "note": "Reviewed."}
+    result = remote.render_reconstructed_classification_delta(checkpoint, review, tmp_path / "projection")
+    assert result["pages"] == 0
+    assert result["deferred"][0]["reason"] == "Contexte de classification divergent"
+
+
+def test_classification_delta_cannot_adopt_other_revision(tmp_path):
+    checkpoint = _classification_checkpoint(tmp_path)
+    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    review["pages"][0]["en_revision_id"] = 9999
+    review["pages"][0]["classification"]["review"] = {"decision": "approved", "keywords": ["communism", "equality"], "note": "Reviewed."}
+    result = remote.render_reconstructed_classification_delta(checkpoint, review, tmp_path / "projection")
+    assert result["pages"] == 0
+    assert result["deferred"][0]["reason"] == "Contexte de classification divergent"
+
+
+def test_classification_delta_independent_validator_checks_only_permitted_fields(tmp_path):
+    from wikidebia_validator.validator import validate_package
+    checkpoint = _classification_checkpoint(tmp_path)
+    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    review["pages"][0]["classification"]["review"] = {"decision": "approved", "keywords": ["communism", "equality"], "note": "Reviewed."}
+    projection = tmp_path / "projection"
+    remote.render_reconstructed_classification_delta(checkpoint, review, projection)
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
+    assert validate_package(projection, scopes=["editorial-delta", "all"]).errors
+    manifest = json.loads((projection / "manifest.json").read_text())
+    page = projection / manifest["pages"][0]["file_path"]
+    page.write_text(page.read_text().replace("Historical English summary", "Rewritten without review"), encoding="utf-8")
+    manifest["pages"][0]["sha256"] = remote.sha256_file(page)
+    remote.write_json(projection / "manifest.json", manifest)
+    assert validate_package(projection, scopes=["editorial-delta"]).errors
