@@ -1891,7 +1891,7 @@ def test_insertion_relations_reuse_ordinary_relation_editor(tmp_path):
         decision = {"labels": {field["en_field"]: {"New English argument": label}}}
         proposed = remote._apply_reviewed_relation_edits(text, parent["page_type"], context, decision)
         assert "page=New English argument|displayed-title=" + label in proposed
-        assert update.changed_top_level_parameters(text, proposed, "en", parent["page_type"]) == {field["en_field"]}
+        assert update.changed_top_level_parameters(text, proposed, "en", parent["page_type"]) == [field["en_field"]]
         if parent_id == "debat_test":
             assert "Independent argument|displayed-title=Independent wording" in proposed
         assert remote._apply_reviewed_relation_edits(proposed, parent["page_type"], context, decision) == proposed
