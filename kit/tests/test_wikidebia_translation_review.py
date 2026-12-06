@@ -1901,3 +1901,40 @@ def test_deferred_quote_completion_preserves_all_existing_content():
             deferred_quote_additions(old, changed, ["C1", "C3"], ["C2"], ["C1", "C2", "C3"], [])
     with pytest.raises(ValueError):
         deferred_quote_additions(old, new, ["C1", "C3"], ["C4"], ["C1", "C2", "C3"], [])
+
+
+def test_reconstructed_insertion_review_uses_locked_argument_fields_without_retranslating_debate(tmp_path):
+    project, workspace, work_id = make_french_locked(tmp_path)
+    mark_existing_english_argument(workspace)
+    source = workspace / "content-reviewed-copy"
+    locked = common.load_json(source / "data/fr_page_metadata_lock.json", "metadata")
+    metadata = {row["entity_id"]: row for row in locked["arguments"]}
+    ids = ["A0001", "A0002", "A0004"]
+    scope = {
+        "translation_candidate_ids": ids,
+        "arguments": [
+            {"page_id": pid, "fr_title": (metadata[pid].get("canonical_title") or metadata[pid].get("titre_canonique"))}
+            for pid in ids
+        ],
+    }
+    # The second source title diverges, while A0004 is already translated.
+    scope["arguments"][1]["fr_title"] = "Divergent French title"
+    before = common.full_tree_sha256(workspace)
+    draft = translation.prepare_reconstructed_insertion_review(project, "debat_test", work_id, scope)
+    assert draft["status"] == "draft"
+    assert draft["publication_authorized"] is False
+    assert "debate" not in draft
+    assert [row["id"] for row in draft["arguments"]] == ["A0001"]
+    assert {row["page_id"] for row in draft["deferred"]} == {"A0002", "A0004"}
+    assert {row["fr"] for row in draft["vocabulary"]} == set(metadata["A0001"].get("keywords") or [])
+    assert [pid for unit in draft["review_units"] for pid in unit["page_ids"]] == ["A0001"]
+    assert draft["sources_en_working"]["schema"] == translation.EN_SOURCES_WORKING_SCHEMA
+    assert draft["sources_en_working"]["sources"] == []
+    assert common.full_tree_sha256(workspace) == before
+
+    prepare_fixture_translation(project, "debat_test", work_id)
+    normal = common.load_json(workspace / "reviews/en/translation_review.json", "review")
+    ordinary = next(row for row in normal["arguments"] if row["id"] == "A0001")
+    assert draft["arguments"][0]["translation"] == ordinary["translation"]
+    assert draft["arguments"][0]["review_risk"] == ordinary["review_risk"]
+    assert all(row in normal["vocabulary"] for row in draft["vocabulary"])
