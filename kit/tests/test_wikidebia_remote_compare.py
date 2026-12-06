@@ -735,7 +735,7 @@ def test_classification_delta_independent_validator_checks_only_permitted_fields
     assert validate_package(projection, scopes=["editorial-delta"]).errors
 
 
-def _classification_writer(tmp_path, *, conflict=True, english_only=False, rename=False):
+def _classification_writer(tmp_path, *, conflict=True, english_only=False, rename=False, retarget=False):
     from test_wikidebia_publish import FakeAdapter, module as publisher_module
     checkpoint = _classification_checkpoint(tmp_path)
     if english_only:
@@ -743,6 +743,15 @@ def _classification_writer(tmp_path, *, conflict=True, english_only=False, renam
         provenance = json.loads(provenance_path.read_text())
         for row in provenance["pages"]:
             row["sha256"] = remote.sha256_file(checkpoint / row["import_path"])
+        remote.write_json(provenance_path, provenance)
+    if retarget:
+        assert rename
+        parent = checkpoint / "imports/en/A0002.wiki"
+        parent.write_text(parent.read_text().replace("page=Existing justification",
+            "page=Existing_argument_1|displayed-title=Preserved label|warnings=Preserved warning"), encoding="utf-8")
+        provenance_path = checkpoint / "data/import_provenance.json"
+        provenance = json.loads(provenance_path.read_text())
+        provenance["existing_english_pages"][1]["sha256"] = remote.sha256_file(parent)
         remote.write_json(provenance_path, provenance)
     review = remote.prepare_reconstructed_english_delta(checkpoint, english_only=english_only)
     for row in review["pages"]:
@@ -777,9 +786,10 @@ def _classification_writer(tmp_path, *, conflict=True, english_only=False, renam
     config_path = tmp_path / "config.json"
     remote.write_json(config_path, config)
     original = (checkpoint / "imports/en/A0001.wiki").read_text()
-    modified = original.replace("|sections=Politics", "|sections=Economy")
+    parent_original = (checkpoint / "imports/en/A0002.wiki").read_text()
+    modified = parent_original.replace("|sections=Politics", "|sections=Economy")
     adapter = FakeAdapter({("en", "Existing argument 1"): (41, original),
-                           ("en", "Existing argument 2"): (142, modified) if conflict else (42, original)})
+                           ("en", "Existing argument 2"): (142, modified) if conflict else (42, parent_original)})
     if rename:
         adapter.move_calls = []
         adapter.user_rights = lambda: {"move", "edit"}
@@ -1300,3 +1310,72 @@ def test_bilingual_rename_review_preserves_other_fields_and_defers_reserved_titl
     assert page["canonical_title"] == "Existing argument 1"
     assert not page.get("title_edit")
     assert page["changed_fields"] == ["keywords", "sections"]
+
+
+def test_rename_retargets_previously_unchanged_parent_without_rewriting_label(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.validator import validate_package
+    checkpoint = _classification_checkpoint(tmp_path)
+    parent = checkpoint / "imports/en/A0002.wiki"
+    original = parent.read_text().replace("page=Existing justification",
+        "page=Existing_argument_1|displayed-title=Preserve label|warnings=Preserve warning")
+    original = original.replace("|sections=Politics", "|sections=Politics, Society\n|keywords=communism, equality")
+    parent.write_text(original, encoding="utf-8")
+    provenance_path = checkpoint / "data/import_provenance.json"
+    provenance = json.loads(provenance_path.read_text())
+    provenance["existing_english_pages"][1]["sha256"] = remote.sha256_file(parent)
+    remote.write_json(provenance_path, provenance)
+    manifest_path = checkpoint / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["pages"][0]["canonical_title"] = "Titre français corrigé"
+    remote.write_json(manifest_path, manifest)
+    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    assert "A0002" not in {row["page_id"] for row in review["pages"]}
+    review["pages"][0]["title_correction"]["review"].update(
+        decision="approved", new_title="Corrected argument title", note="Clarify proposition.")
+    projection = tmp_path / "projection"
+    result = remote.render_reconstructed_classification_delta(checkpoint, review, projection)
+    assert result["pages"] == 2
+    package = json.loads((projection / "manifest.json").read_text())
+    row = next(row for row in package["pages"] if row["page_id"] == "A0002")
+    output = projection / row["file_path"]
+    assert row["changed_fields"] == ["justifications"]
+    assert row["link_retargets"][0]["page_id"] == "A0001"
+    assert output.read_text() == original.replace("Existing_argument_1", "Corrected argument title")
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
+    output.write_text(output.read_text().replace("Preserve label", "Unreviewed label"), encoding="utf-8")
+    row["sha256"] = remote.sha256_file(output)
+    remote.write_json(projection / "manifest.json", package)
+    assert validate_package(projection, scopes=["editorial-delta"]).errors
+
+
+def test_rename_link_dependencies_defer_and_resume_only_affected_pages(tmp_path):
+    import pytest
+    publisher, writer, adapter, original, _ = _classification_writer(
+        tmp_path, conflict=False, english_only=True, rename=True, retarget=True)
+    parent = adapter.pages[("en", "Existing argument 2")]
+    adapter.pages[("en", "Existing argument 3")] = (43, original)
+    plan = writer.build_plan()
+    assert [action["page_id"] for action in plan["actions"]] == ["A0001", "A0002", "A0003"]
+    target = (501, "{{Argument|summary=Independent human page}}")
+    adapter.pages[("en", "Corrected argument title")] = target
+    with pytest.raises(publisher.PartialPublicationError) as caught:
+        writer.publish(plan=plan, confirmation=plan["plan_sha256"])
+    assert set(caught.value.deferred_page_ids) == {"A0001", "A0002"}
+    assert adapter.pages[("en", "Existing argument 2")] == parent
+    assert adapter.pages[("en", "Corrected argument title")] == target
+    assert "Existing English summary" in adapter.pages[("en", "Existing argument 3")][1]
+    fresh = writer.build_plan()
+    assert [row["page_id"] for row in fresh["actions"]] == ["A0003"]
+    assert {row["page_id"] for row in fresh["deferred_actions"]} == {"A0001", "A0002"}
+    del adapter.pages[("en", "Corrected argument title")]
+    result = writer.publish(plan=plan, confirmation=plan["plan_sha256"])
+    assert result["moved"] == 1
+    assert result["updated"] == 1
+    assert result["skipped"] == 1
+    assert len(adapter.move_calls) == 1
+    text = adapter.pages[("en", "Existing argument 2")][1]
+    assert "|page=Corrected argument title|displayed-title=Preserved label|warnings=Preserved warning" in text
+    assert "Existing English summary" in text
+    assert writer.publish(plan=plan, confirmation=plan["plan_sha256"])["skipped"] == 3
+    assert len(adapter.move_calls) == 1
