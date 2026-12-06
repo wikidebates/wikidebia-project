@@ -10,65 +10,66 @@ Pour lancer ou reprendre la préparation bilingue d'un débat existant :
 
 La commande réutilise un snapshot `graph-extract` compatible déjà présent lorsque c'est possible ; sinon elle effectue l'extraction en lecture seule. Elle initialise le corpus, lance les validations mécaniques et s'arrête au premier point où une décision éditoriale externe est requise.
 
-## Continuité obligatoire sur GitHub
+## Continuité proportionnée et sauvegarde privée
 
-Une production longue doit rester reprenable depuis un autre compte ou une autre
-session sans dépendre du contexte de conversation. Les règles suivantes font
-partie de la méthode de travail :
+Une production longue doit rester reprenable sans dépendre de la conversation.
+Les défauts reproductibles du kit sont corrigés dans le code générique et
+validés sur une branche de développement. Les données éditoriales d'un Work
+ne sont pas des correctifs du dépôt public.
 
-1. Tout défaut reproductible rencontré dans le workflow est corrigé dans le code
-   générique, avec un test de régression ciblé. Il ne doit pas être contourné en
-   falsifiant un artefact du corpus ou en affaiblissant un contrôle de sécurité.
-2. Le correctif cohérent est validé, commité et poussé sur la branche GitHub de
-   travail dès qu'il est prêt. Les correctifs ne sont pas accumulés jusqu'à la
-   fin de la traduction.
-3. Après chaque phase ou checkpoint, une sauvegarde assainie est mise à jour sous
-   `continuity/<debate_id>/latest/`, puis commitée et poussée. L'historique Git
-   conserve les états antérieurs. Cette sauvegarde contient au minimum le corpus
-   de travail complet nécessaire à la reprise, l'état d'orchestration, les ZIP de
-   revue utiles, un handoff lisible et les pages wikicode créées ou modifiées sur
-   le wiki pendant la phase.
-   Après toute écriture distante, elle contient aussi obligatoirement les états
-   signés `.state/published/<debate_id>/<langue>/latest.json`, tous les états
-   historiques horodatés nécessaires pour relier le dernier checkpoint à cet
-   état courant, les reçus `.state/receipts/<debate_id>/` et les plans/reçus du
-   checkpoint et des corrections ultérieures. Un reçu de checkpoint sans toute
-   sa succession d’états publiés signés n’est pas un point de reprise complet.
-4. Le handoff indique le commit source, la phase atteinte, la prochaine commande,
-   les validations exécutées, les écritures MediaWiki déjà attestées et les
-   éventuels blocages. Un manifeste SHA-256 couvre tous les fichiers sauvegardés.
-5. `private/`, les jetons, mots de passe, cookies, configurations Pywikibot,
-   environnements virtuels, caches et autres secrets ne sont jamais copiés dans
-   `continuity/`. Avant chaque commit, contrôler la liste des fichiers suivis et
-   rechercher les chemins ou données privés accidentels.
-6. Une projection de continuité conserve octet pour octet tout fichier déjà
-   couvert par une empreinte de workflow ou de revue. Une amélioration de
-   portabilité (par exemple remplacer un ancien chemin absolu par un chemin
-   relatif) s'applique à la génération des nouveaux artefacts, jamais par
-   réécriture rétroactive d'une preuve scellée. Si un artefact contient une
-   donnée réellement sensible, la sauvegarde est bloquée et la reprise exige
-   une migration explicite et attestée ; le fichier n'est pas normalisé en
-   silence.
+1. Reprendre en priorité le Work local avec `./wikidebia resume`.
+2. Si le Work manque, rechercher les sauvegardes disponibles. Ne pas restaurer
+   une sauvegarde ancienne par-dessus des données locales divergentes.
+3. En l'absence de données éditoriales récupérables, repartir des pages
+   publiques. Les anciens reçus manquants ne constituent pas une obligation de
+   reconstitution historique.
 
-Les répertoires d'exécution (`.state/`, `corpus/`, `incoming/`, `outgoing/`) restent
-ignorés et ne sont pas ajoutés de force. Seule leur projection assainie et
-explicitement contrôlée sous `continuity/` est versionnée. Chaque reprise commence
-par la lecture du handoff et la vérification de son manifeste avant de restaurer
-les données dans les zones locales ignorées.
-
-Après avoir actualisé les autres fichiers et le handoff d'un snapshot, projeter
-la succession française signée et régénérer son manifeste avec :
+Pour un Work possédant déjà son workspace, une sauvegarde facultative peut
+être conservée sur un stockage privé explicitement choisi, hors du dépôt :
 
 ```bash
-./wikidebia continuity-sync <debate_id>
-./wikidebia continuity-sync <debate_id> --check
+./wikidebia continuity-sync DEBAT --save --snapshot-root /stockage-prive/WORK/latest
 ```
 
-La première commande copie octet pour octet les états horodatés, l'état courant
-et les reçus du même Work, puis régénère `SHA256SUMS`. La seconde est sans écriture
-et bloque si une pièce manque, si une révision régresse ou si un reçu sort du
-Work. Les tests du dépôt vérifient aussi chaque snapshot `latest` commité afin
-qu'une sauvegarde incomplète ne passe pas la validation GitHub.
+Le répertoire parent doit exister. Le stockage doit réellement être persistant
+et accessible depuis les sessions de reprise (volume monté ou dossier privé
+géré par le propriétaire). La commande ne fournit pas elle-même ce stockage
+et n'effectue aucun transfert GitHub. Elle conserve le workflow, le workspace,
+les décisions et copies de corpus utiles, les plans et preuves disponibles, et
+le paquet de revue en attente lorsqu'il correspond. Les copies transactionnelles
+obsolètes et les répertoires privés de configuration sont exclus. Les copies
+de corpus scellées restent intactes. Le manifeste SHA256SUMS existant couvre
+les fichiers sauvegardés ; aucun certificat supplémentaire n'est créé.
+
+Pour récupérer les fichiers dans un nouvel environnement :
+
+```bash
+./wikidebia continuity-sync DEBAT --restore --work-id WORK --snapshot-root /stockage-prive/WORK/latest
+./wikidebia resume --debate-id DEBAT --work-id WORK
+```
+
+Sans chemin explicite, la restauration examine `continuity/DEBAT/latest/`.
+Elle vérifie l'intégrité de la copie et son identité, sans exiger de rejouer
+la succession des anciennes publications. Elle n'écrase aucun fichier local
+divergent et n'effectue aucune écriture wiki. La présence de fichiers restaurés
+ne constitue pas une attestation d'achèvement du Work ; les contrôles du
+workflow repris et les révisions distantes actuelles demeurent applicables.
+Une projection ne contenant que les preuves de publication n'est pas un
+workspace exploitable. Les snapshots historiques non reconnus doivent être
+examinés comme sources de données, pas adoptés comme états courants.
+
+La sauvegarde est recommandée aux moments où des décisions coûteuses viennent
+d'être acquises, mais n'est pas obligatoire pour poursuivre le chantier. Ne pas
+imposer un commit public après chaque phase, ni arrêter un Work simplement
+parce qu'aucun stockage durable n'est configuré. Ne jamais pousser les dossiers
+d'exécution, les secrets ou les données éditoriales privées dans le dépôt
+principal.
+
+Le parcours historique `continuity-sync DEBAT` et son option `--check`
+restent disponibles pour projeter et vérifier une succession de publications
+signées lorsqu'un audit ou une sauvegarde historique complète est explicitement
+nécessaire. Ils ne sont pas un préalable à la reprise ordinaire ni à la
+reconstruction depuis les wikis.
 
 Exemple :
 
