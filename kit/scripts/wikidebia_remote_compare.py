@@ -210,6 +210,7 @@ def _import_baseline(
 
 
 CLASSIFICATION_DELTA_KIND = "existing_english_classification_delta"
+EDITORIAL_DELTA_KIND = "existing_english_editorial_delta"
 
 
 def _delta_text(root: Path, relative: str, expected_sha: str | None = None) -> str:
@@ -271,6 +272,47 @@ def _reviewed_keywords(value: Any, source: list[str]) -> list[str]:
     return value
 
 
+def _plain_editorial_prose(value: Any) -> bool:
+    # Structured introductions, links, citations and templates require their
+    # existing documentary/structural review, not a literal prose patch.
+    return (isinstance(value, str) and bool(value.strip())
+            and not re.search(r"[{}\[\]<>|]|''|https?://|(^|\n)\s*[*#;:=]", value, re.I))
+
+
+def _text_delta_context(fr_before: str, fr_after: str, en_before: str, page_type: str, changed: set[str]):
+    from wikidebia_update import top_level_parameter_map
+
+    source_field, target_field = ("introduction", "introduction") if page_type == "debate" else ("résumé", "summary")
+    if source_field not in changed:
+        return {}
+    _, _, old_fr = top_level_parameter_map(fr_before, "fr", page_type)
+    _, _, new_fr = top_level_parameter_map(fr_after, "fr", page_type)
+    _, _, old_en = top_level_parameter_map(en_before, "en", page_type)
+    values = (old_fr.get(source_field), new_fr.get(source_field), old_en.get(target_field))
+    if not all(_plain_editorial_prose(value) for value in values) or values[0] == values[1]:
+        return {}
+    return {target_field: {"fr_field": source_field, "fr_before": values[0],
+                           "fr_after": values[1], "en_before": values[2],
+                           "review": {"decision": "pending", "replacements": [], "note": ""}}}
+
+
+def _apply_reviewed_prose_edits(value: str, replacements: Any) -> str:
+    if not _plain_editorial_prose(value) or not isinstance(replacements, list) or not replacements:
+        raise RemoteComparisonError("Correction de prose littérale non renseignée")
+    original = value
+    for replacement in replacements:
+        if not isinstance(replacement, dict) or set(replacement) != {"old", "new"}:
+            raise RemoteComparisonError("Remplacement de prose : old et new attendus")
+        old, new = replacement["old"], replacement["new"]
+        if (not all(_plain_editorial_prose(item) and item == item.strip() and "\n" not in item and "\r" not in item
+                    for item in (old, new)) or old == new or value.count(old) != 1):
+            raise RemoteComparisonError("Correction de prose non unique, vide ou structurante")
+        value = value.replace(old, new, 1)
+    if value == original or not _plain_editorial_prose(value):
+        raise RemoteComparisonError("Correction de prose sans effet ou structurante")
+    return value
+
+
 def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[str, Any], output: Path) -> dict[str, Any]:
     """Materialize reviewed classification changes, not a new bilingual release.
 
@@ -297,37 +339,84 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
     pages, deferred = [], []
     for row in expected["pages"]:
         pid = row["page_id"]
-        context = row.get("classification")
+        classification = row.get("classification")
+        text_context = row.get("text_corrections") or {}
         provided_row = provided.get(pid, {})
-        given = provided_row.get("classification")
-        if not context:
-            deferred.append({"page_id": pid, "reason": row["status"]})
+        if not classification and not text_context:
+            deferred.append({"page_id": pid, "reason": row["status"],
+                             "fields": row["fr_changed_fields"]})
             continue
         try:
-            if (not isinstance(given, dict)
-                    or {k: v for k, v in given.items() if k != "review"} != {k: v for k, v in context.items() if k != "review"}
-                    or any(provided_row.get(key) != row.get(key) for key in
-                           ("en_title", "en_revision_id", "fr_after_sha256", "en_source_sha256", "page_type"))):
-                raise RemoteComparisonError("Contexte de classification divergent")
-            decision = given.get("review") or {}
-            if not isinstance(decision, dict) or decision.get("decision") != "approved" or not isinstance(decision.get("note"), str) or not decision["note"].strip():
-                raise RemoteComparisonError("Revue de classification non approuvée")
+            if any(provided_row.get(key) != row.get(key) for key in
+                   ("en_title", "en_revision_id", "fr_after_sha256", "en_source_sha256", "page_type")):
+                raise RemoteComparisonError("Contexte de classification divergent" if classification
+                                            else "Contexte de correction divergent")
             fr = _delta_text(checkpoint, row["fr_after"], row.get("fr_after_sha256"))
             before = _delta_text(checkpoint, row["en_source"], row.get("en_source_sha256"))
             after = before
-            fields = context["fields"]
-            if "sections" in fields:
-                after = replace_parameter(after, "sections", ", ".join(context["expected_sections"]), insert_if_missing=True)
-            if "keywords" in fields:
-                words = _reviewed_keywords(decision.get("keywords"), context["fr_keywords"])
-                if words != context["en_keywords"]:
-                    after = replace_parameter(after, "keywords", ", ".join(words), insert_if_missing=True)
+            resolved_fr = {"interlangue", "date-création"}
+            resolved_en = set()
+            allowed_fields = set()
+            notes = []
+            text_edits = {}
+            if classification:
+                try:
+                    given = provided_row.get("classification")
+                    if (not isinstance(given, dict)
+                            or {k: v for k, v in given.items() if k != "review"} !=
+                               {k: v for k, v in classification.items() if k != "review"}):
+                        raise RemoteComparisonError("Contexte de classification divergent")
+                    decision = given.get("review") or {}
+                    if (not isinstance(decision, dict) or decision.get("decision") != "approved"
+                            or not isinstance(decision.get("note"), str) or not decision["note"].strip()):
+                        raise RemoteComparisonError("Revue de classification non approuvée")
+                    fields = classification["fields"]
+                    candidate = after
+                    if "sections" in fields:
+                        candidate = replace_parameter(candidate, "sections", ", ".join(classification["expected_sections"]), insert_if_missing=True)
+                    if "keywords" in fields:
+                        words = _reviewed_keywords(decision.get("keywords"), classification["fr_keywords"])
+                        if words != classification["en_keywords"]:
+                            candidate = replace_parameter(candidate, "keywords", ", ".join(words), insert_if_missing=True)
+                    after = candidate
+                    allowed_fields.update(fields)
+                    resolved_en.update(fields)
+                    resolved_fr.update({"sections": "rubriques", "keywords": "mots-clés"}[field] for field in fields)
+                    notes.append(decision["note"].strip())
+                except (RemoteComparisonError, UpdateError, PublicationError, ValueError, KeyError, TypeError) as exc:
+                    deferred.append({"page_id": pid, "reason": str(exc), "fields": classification["fields"]})
+            for field, context in text_context.items():
+                try:
+                    given = (provided_row.get("text_corrections") or {}).get(field)
+                    if (not isinstance(given, dict)
+                            or {k: v for k, v in given.items() if k != "review"} !=
+                               {k: v for k, v in context.items() if k != "review"}
+                            or provided_row.get("fr_before_sha256") != row.get("fr_before_sha256")):
+                        raise RemoteComparisonError("Contexte de correction de prose divergent")
+                    decision = given.get("review") or {}
+                    note = decision.get("note") if isinstance(decision, dict) else None
+                    if not isinstance(note, str) or not note.strip():
+                        raise RemoteComparisonError("Justification de revue de prose absente")
+                    if decision.get("decision") == "approved":
+                        value = _apply_reviewed_prose_edits(context["en_before"], decision.get("replacements"))
+                        after = replace_parameter(after, field, value)
+                        allowed_fields.add(field)
+                        text_edits[field] = {"replacements": decision["replacements"], "note": note.strip()}
+                        notes.append(note.strip())
+                    elif decision.get("decision") != "keep" or decision.get("replacements"):
+                        raise RemoteComparisonError("Correction de prose non approuvée")
+                    resolved_fr.add(context["fr_field"])
+                    resolved_en.add(field)
+                except (RemoteComparisonError, UpdateError, PublicationError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                    deferred.append({"page_id": pid, "reason": str(exc), "fields": [field]})
             changed = changed_top_level_parameters(before, after, "en", row["page_type"])
-            if set(changed) - set(fields):
-                raise RemoteComparisonError("Le rendu dépasse les champs de classification examinés")
-            residual = sorted(set(row["fr_changed_fields"]) - {"rubriques", "mots-clés", "interlangue", "date-création"})
-            if residual or set(row["en_findings"]) - {"sections", "keywords"}:
-                deferred.append({"page_id": pid, "reason": "other_editorial_fields", "fields": residual})
+            if set(changed) - allowed_fields:
+                raise RemoteComparisonError("Le rendu dépasse les champs examinés")
+            residual = sorted(set(row["fr_changed_fields"]) - resolved_fr)
+            residual_en = sorted(set(row["en_findings"]) - resolved_en)
+            if residual or residual_en:
+                deferred.append({"page_id": pid, "reason": "other_editorial_fields",
+                                 "fields": residual, "en_fields": residual_en})
             if not changed:
                 continue
             if type(row["en_revision_id"]) is not int or row["en_revision_id"] <= 0:
@@ -337,13 +426,18 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
             entry = {"page_id": pid, "language": "en", "page_type": row["page_type"],
                      "canonical_title": row["en_title"], "page_origin": "preexisting",
                      "baseline_revision_id": row["en_revision_id"], "changed_fields": changed,
-                     "review_note": decision["note"].strip(), "fr_title": row["fr_title"],
+                     "review_note": "\n".join(notes), "fr_title": row["fr_title"],
                      "edit_summary": content_diff_edit_summary(before, after, "en", row["page_type"])}
-            for field, sha_field, rel, text in (
+            files = [
                 ("baseline_path", "baseline_sha256", f"imports/en/{pid}.wiki", before),
                 ("fr_source_path", "fr_source_sha256", f"imports/fr/{pid}.wiki", fr),
                 ("file_path", "sha256", f"output/en/{pid}.wiki", after),
-            ):
+            ]
+            if text_edits:
+                entry["text_edits"] = text_edits
+                fr_original = _delta_text(checkpoint, row["fr_before"], row["fr_before_sha256"])
+                files.append(("fr_baseline_path", "fr_baseline_sha256", f"imports/fr-before/{pid}.wiki", fr_original))
+            for field, sha_field, rel, text in files:
                 path = output / rel
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(text.encode("utf-8"))
@@ -353,7 +447,7 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
             deferred.append({"page_id": pid, "reason": str(exc)})
     manifest = {"debate_id": expected["debate_id"], "global_status": "editorial_delta",
                 "translation_status": {"en": "published"},
-                "publication_scope": {"kind": CLASSIFICATION_DELTA_KIND}, "pages": pages}
+                "publication_scope": {"kind": EDITORIAL_DELTA_KIND}, "pages": pages}
     write_json(output / "manifest.json", manifest)
     return {"pages": len(pages), "deferred": deferred}
 
@@ -392,6 +486,7 @@ def prepare_reconstructed_english_delta(checkpoint: Path) -> dict[str, Any]:
         before, target = original.get(pid), english.get(pid)
         changed: set[str] = set()
         reason = None
+        before_text = None
         declared_english = ""
         if before is None:
             changed.add("new_page")
@@ -409,7 +504,8 @@ def prepare_reconstructed_english_delta(checkpoint: Path) -> dict[str, Any]:
                 reason = str(exc)
         en_fields = sorted(findings.get(str((target or {}).get("canonical_title")), set()))
         classification = None
-        fr_sha = en_sha = None
+        text_context = {}
+        fr_sha = en_sha = fr_before_sha = None
         if target and target_counts[str(target.get("canonical_title") or "").replace("_", " ").casefold()] == 1 and not reason:
             try:
                 fr_text = _delta_text(checkpoint, proposed["file_path"], proposed.get("sha256"))
@@ -419,6 +515,10 @@ def prepare_reconstructed_english_delta(checkpoint: Path) -> dict[str, Any]:
                 classification = _classification_context(fr_text, en_text, proposed["page_type"], changed)
                 if classification:
                     en_fields = sorted(set(en_fields) | set(classification["fields"]))
+                if before_text is not None:
+                    text_context = _text_delta_context(before_text, fr_text, en_text, proposed["page_type"], changed)
+                    if text_context:
+                        fr_before_sha = sha256_file(checkpoint / before["import_path"])
             except (RemoteComparisonError, UpdateError, PublicationError, OSError, ValueError, KeyError, TypeError) as exc:
                 reason = str(exc)
         if target is None:
@@ -440,8 +540,11 @@ def prepare_reconstructed_english_delta(checkpoint: Path) -> dict[str, Any]:
             "en_title": (target or {}).get("canonical_title") or declared_english or None,
             "en_revision_id": (target or {}).get("revision_id"),
             "en_source": (target or {}).get("import_path"),
-            **({"classification": classification, "fr_after_sha256": fr_sha, "en_source_sha256": en_sha}
-               if classification and status == "existing_page_review" else {}),
+            **({"fr_after_sha256": fr_sha, "en_source_sha256": en_sha}
+               if (classification or text_context) and status == "existing_page_review" else {}),
+            **({"classification": classification} if classification and status == "existing_page_review" else {}),
+            **({"text_corrections": text_context, "fr_before_sha256": fr_before_sha}
+               if text_context and status == "existing_page_review" else {}),
             **({"detail": reason} if reason else {}),
         })
     return {"debate_id": debate_id,
