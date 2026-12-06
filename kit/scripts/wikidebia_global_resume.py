@@ -472,6 +472,88 @@ def _record_events(
     return events, invalid
 
 
+def _checkpoint_candidates(
+    project_root: Path, debate_id: str, work_id: str | None,
+) -> list[dict[str, Any]]:
+    """Locate existing portable backups without replaying their proofs.
+
+    The existing restore command validates the archive before installation.
+    Discovery reads only the small latest pointer, never the archive payload.
+    """
+    base = project_root / ".state/resume-checkpoints" / debate_id
+    if any(path.is_symlink() for path in (project_root / ".state", base.parent, base)):
+        return []
+    candidates = []
+    for pointer in sorted(base.glob(f"{work_id or '*'}/latest.json")):
+        if pointer.is_symlink() or pointer.parent.is_symlink():
+            continue
+        try:
+            candidate_work = validate_work_id(pointer.parent.name)
+            value = load_json(pointer, "checkpoint portable")
+            if (
+                value.get("schema") != "wikidebia-portable-translation-checkpoint-latest-1.0"
+                or value.get("debate_id") != debate_id
+                or value.get("work_id") != candidate_work
+                or not _signed(value, "receipt_sha256")
+            ):
+                continue
+            digest = value.get("checkpoint_sha256")
+            if (
+                not isinstance(digest, str) or len(digest) != 64
+                or any(c not in "0123456789abcdef" for c in digest)
+            ):
+                continue
+            archive = pointer.parent / f"{digest}.zip"
+            relative = relative_to_project(archive, project_root)
+            if value.get("archive_path") != relative or archive.is_symlink() or not archive.is_file():
+                continue
+        except (WorkspaceError, CorpusBuildError, OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        candidates.append({
+            "debate_id": debate_id,
+            "work_id": candidate_work,
+            "archive_path": relative,
+            "next_command": (
+                f"./wikidebia corpus-workspace-translation-checkpoint {shlex.quote(debate_id)} "
+                f"--work-id {shlex.quote(candidate_work)} --restore {shlex.quote(relative)}"
+            ),
+        })
+    return candidates
+
+
+def _recovery_options(
+    project_root: Path, debate_id: str, work_id: str | None,
+    entries: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    matching = [
+        row for row in entries
+        if row.get("debate_id") == debate_id
+        and (work_id is None or row.get("work_id") == work_id)
+    ]
+    terminal = any(row.get("phase") in {"published", "already_translated"}
+                   or row.get("status") in {"published", "completed_existing_translation", "work_closed"}
+                   for row in matching)
+    result: dict[str, Any] = {
+        "local_status": "terminal_work" if terminal else "no_usable_active_work",
+        "github_access_checked": False,
+        "wiki_access_checked": False,
+    }
+    # Never restore an older draft merely because its completed Work is not
+    # active. A new editorial request is independent of historical completion.
+    if not terminal:
+        candidates = _checkpoint_candidates(project_root, debate_id, work_id)
+        if candidates:
+            return {**result, "mode": "portable_checkpoint_candidate",
+                    "checkpoint_candidates": candidates}
+        snapshot = project_root / "continuity" / debate_id / "latest"
+        if snapshot.is_dir() and not any(
+            path.is_symlink() for path in (snapshot, snapshot.parent, snapshot.parent.parent)
+        ):
+            return {**result, "mode": "continuity_snapshot_candidate",
+                    "snapshot_path": relative_to_project(snapshot, project_root)}
+    return {**result, "mode": "public_wiki_reconstruction_required"}
+
+
 def discover_resume(
     project_root: Path,
     *,
@@ -562,6 +644,8 @@ def discover_resume(
         "matching_count": len(matches),
         **({"selected": selected} if selected else {"choices": choices}),
         **history,
+        **({"recovery": _recovery_options(project_root, debate_id, work_id, entries)}
+           if debate_id is not None and not matches else {}),
         "ignored_workspace_count": len(ignored_workspaces),
         "ignored_workflow_count": len(ignored_workflows),
         "remote_access_performed": False,
@@ -603,6 +687,26 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("Fichier à modifier : " + str(selected["edit_path"]))
     else:
         print(f"État : {result['status']}")
+        recovery = result.get("recovery")
+        if recovery:
+            print("Work local : " + (
+                "terminé ; une nouvelle demande éditoriale reste possible"
+                if recovery["local_status"] == "terminal_work"
+                else "aucun Work actif exploitable trouvé pour cette sélection"
+            ))
+            print("Ce constat local ne diagnostique pas une déconnexion GitHub ou une panne des wikis.")
+            if recovery["mode"] == "portable_checkpoint_candidate":
+                print("Checkpoint portable disponible ; vérifier et restaurer avec la commande existante :")
+                for candidate in recovery["checkpoint_candidates"]:
+                    print(f"- {candidate['work_id']} : {candidate['next_command']}")
+            elif recovery["mode"] == "continuity_snapshot_candidate":
+                print("Sauvegarde de continuité à examiner : " + recovery["snapshot_path"])
+                print("Ne pas écraser un Work plus récent ; une restauration complète n'est pas attestée.")
+            else:
+                print("Si une intervention est demandée, repartir des pages publiques ; "
+                      "les anciens reçus manquants ne constituent pas une preuve de défaut éditorial.")
+                print('Première étape en lecture seule : ./wikidebia graph-extract "TITRE DU DÉBAT" '
+                      '--follow-local-relations-at-existing-english-translation --force-refresh')
         for row in result.get("choices") or []:
             print(f"- {row['debate_id']} / {row['work_id']} : {row['resume_command']}")
     return 0
