@@ -3420,6 +3420,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--restore", action="store_true",
         help="Restaurer les fichiers disponibles sans écraser un état local divergent",
     )
+    continuity_action.add_argument(
+        "--save", action="store_true",
+        help="Sauvegarder le Work sur le stockage privé explicite --snapshot-root",
+    )
 
     github = sub.add_parser("github-init", help="Initialiser le dépôt et pousser vers GitHub")
     github.add_argument("remote", help="URL Git du dépôt, par exemple git@github.com:COMPTE/wikidebia.git")
@@ -3851,11 +3855,17 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if args.command == "continuity-sync":
-        from wikidebia_continuity import ContinuityError, restore_editorial_snapshot, sync_signed_french_history
+        from wikidebia_continuity import (
+            ContinuityError, restore_editorial_snapshot, save_editorial_snapshot, sync_signed_french_history,
+        )
         from wikidebia_corpus_build import CorpusBuildError
         from wikidebia_editorial_workspace import WorkspaceError
         try:
-            if args.restore:
+            if args.save:
+                result = save_editorial_snapshot(
+                    root, args.debate_id, work_id=args.work_id, snapshot_root=args.snapshot_root,
+                )
+            elif args.restore:
                 result = restore_editorial_snapshot(
                     root, args.debate_id, work_id=args.work_id, snapshot_root=args.snapshot_root,
                 )
