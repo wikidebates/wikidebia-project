@@ -314,7 +314,9 @@ def _apply_reviewed_prose_edits(value: str, replacements: Any) -> str:
 
 
 def _reference_layout(page_type: str):
-    """Existing reference templates only; quotes have their own review contract."""
+    """Documentary link fields; historical quotes need specific consent."""
+    if page_type == "argument":
+        yield "citations", "quotes", "Citation", "Quote"
     kinds = (
         ("bibliographiques", "bibliographie", "bibliography", "Référence bibliographique", "Bibliographical reference"),
         ("sitographiques", "sitographie", "webliography", "Référence sitographique", "Web reference"),
@@ -407,10 +409,12 @@ def _reference_delta_context(fr_before, fr_after, en_before, page_type, changed,
     _, _, en_params = top_level_parameter_map(en_before, "en", page_type)
     contexts, findings = {}, set()
     for fr_field, en_field, fr_model, en_model in _reference_layout(page_type):
+        optional_quote = english_only and en_field == "quotes"
         if english_only:
             if not en_params.get(en_field):
                 continue
-            findings.add(en_field)
+            if not optional_quote:
+                findings.add(en_field)
         elif fr_field not in changed:
             continue
         try:
@@ -429,9 +433,12 @@ def _reference_delta_context(fr_before, fr_after, en_before, page_type, changed,
             contexts[en_field] = {
                 "fr_field": fr_field, "model": en_model, "en_links": links,
                 "expected_replacements": None if english_only else replacements,
-                "review": {"decision": "pending", "replacements": replacements, "note": ""},
+                **({"optional": True} if optional_quote else {}),
+                "review": {"decision": "not_requested" if optional_quote else "pending",
+                           "replacements": replacements, "note": ""},
             }
-            findings.add(en_field)
+            if not optional_quote:
+                findings.add(en_field)
         except (RemoteComparisonError, UpdateError, PublicationError, ValueError, KeyError, TypeError):
             # Another field on the same page can still advance.
             continue
@@ -456,7 +463,8 @@ def _apply_reference_link_edits(text, page_type, field, context, decision):
         old, new = edit["old"], edit["new"]
         if (not _literal_reference_link(old) or not _literal_reference_link(new)
                 or not _public_http_url(new) or links.count(old) != 1
-                or new in links or old in seen or new in seen):
+                or new in links or old in seen or new in seen
+                or (field == "quotes" and not _public_http_url(old))):
             raise RemoteComparisonError("Lien documentaire non unique ou URL publique invalide")
         seen.update((old, new))
         changes[old] = new
@@ -908,6 +916,7 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
             notes = []
             text_edits = {}
             reference_edits = {}
+            citation_authorization = None
             relation_edits = None
             title_edit = None
             if title_context:
@@ -998,17 +1007,35 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
             for field, context in reference_context.items():
                 try:
                     given = (provided_row.get("reference_corrections") or {}).get(field)
+                    if given is None and context.get("optional"):
+                        continue
                     if (not isinstance(given, dict)
                             or {k: v for k, v in given.items() if k != "review"} !=
                                {k: v for k, v in context.items() if k != "review"}
                             or provided_row.get("fr_before_sha256") != row.get("fr_before_sha256")):
                         raise RemoteComparisonError("Contexte documentaire divergent")
                     decision = given.get("review") or {}
+                    if (context.get("optional") and decision.get("decision") == "not_requested"
+                            and not decision.get("replacements")):
+                        continue
                     note = decision.get("note")
                     if not isinstance(note, str) or not note.strip():
                         raise RemoteComparisonError("Justification de revue documentaire absente")
                     if decision.get("decision") == "approved":
-                        after = _apply_reference_link_edits(after, row["page_type"], field, context, decision)
+                        from wikidebia_update import assert_citation_change_authorized
+                        candidate = _apply_reference_link_edits(after, row["page_type"], field, context, decision)
+                        authorization = decision.get("citation_change_authorization") if field == "quotes" else None
+                        if field == "quotes" and (
+                                not isinstance(authorization, dict)
+                                or authorization.get("decision") != "explicit_user_request"
+                                or authorization.get("action") != "edit"
+                                or not isinstance(authorization.get("instruction"), str)
+                                or not authorization["instruction"].strip()):
+                            raise RemoteComparisonError("La correction d'une citation exige la demande spécifique du propriétaire")
+                        assert_citation_change_authorized(after, candidate, authorization)
+                        if field == "quotes":
+                            citation_authorization = authorization
+                        after = candidate
                         allowed_fields.add(field)
                         reference_edits[field] = {"replacements": decision["replacements"], "note": note.strip()}
                         notes.append(note.strip())
@@ -1073,6 +1100,8 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
                 entry["text_edits"] = text_edits
             if reference_edits:
                 entry["reference_edits"] = reference_edits
+            if citation_authorization:
+                entry["citation_change_authorization"] = citation_authorization
             if relation_edits:
                 entry["relation_edits"] = relation_edits
             if title_edit:
