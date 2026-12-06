@@ -10,6 +10,40 @@ Pour lancer ou reprendre la préparation bilingue d'un débat existant :
 
 La commande réutilise un snapshot `graph-extract` compatible déjà présent lorsque c'est possible ; sinon elle effectue l'extraction en lecture seule. Elle initialise le corpus, lance les validations mécaniques et s'arrête au premier point où une décision éditoriale externe est requise.
 
+## Nouvelle intervention éditoriale
+
+Une traduction initiale conserve son comportement historique : si le débat
+est déjà traduit, elle ne relance pas le chantier. Pour demander explicitement
+une nouvelle intervention sur les pages existantes :
+
+```bash
+./wikidebia workflow "Titre exact du débat" --edit fr
+```
+
+Cette option ouvre un nouveau Work de correction française, sans modifier
+les anciens reçus ni réutiliser leurs autorisations. Un Work local encore
+exploitable doit être repris en priorité. Si le Work précédent est terminal
+ou si sa base de revue a disparu, les fichiers de workflow et l'ancien build
+sont archivés dans `archives/debates/`. L'ancien corpus est conservé pendant
+l'initialisation pour réconcilier ses identifiants, puis archivé lorsque la
+nouvelle revue de graphe est préparée.
+
+L'extraction intégrale est isolée dans le dossier du nouveau Work ; une
+relance ordinaire conserve le cache et le paquet en cours. Les revues
+françaises et leurs checkpoints habituels restent applicables. Le premier
+checkpoint compare les pages au snapshot courant, sans retrait implicite.
+La clôture française n'atteste aucune nouvelle publication anglaise.
+
+Dans cette branche de développement, `--edit` (ou `--edit both`) prépare
+également, après le checkpoint français de contenu, un différentiel des
+pages anglaises : champs français modifiés, classifications anglaises
+manquantes, traductions absentes et correspondances à examiner. Les
+traductions sans delta détecté ne sont pas remises en traduction initiale.
+Le rapport dérivé est dans `audits/en_editorial_delta.json` du Work.
+La revue des modifications anglaises et leur publication différentielle ne
+sont pas encore raccordées ; ne pas assimiler ce rapport à une release
+bilingue prête à publier.
+
 ## Continuité proportionnée et sauvegarde privée
 
 Une production longue doit rester reprenable sans dépendre de la conversation.
