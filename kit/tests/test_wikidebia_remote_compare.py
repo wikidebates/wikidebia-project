@@ -1928,3 +1928,23 @@ def test_insertion_relations_preserve_existing_label_and_reject_title_collisions
     assert any(row["page_id"] == "A0001" and "ambigu" in row["reason"] for row in collision["deferred"])
     duplicate = remote.prepare_reconstructed_insertion_relations(root, {"A0001": "Same title", "A0003": "Same title"})
     assert duplicate["translated_titles"] == {}
+
+
+def test_reconstructed_parent_preview_only_adds_reviewed_renderable_placements(tmp_path):
+    root = _missing_translation_checkpoint(tmp_path)
+    before = remote.full_tree_sha256(root)
+    placements = remote.prepare_reconstructed_insertion_relations(root, {"A0001": "New English argument"})
+    labels = [{"id": "insertion:debat_test:pro-arguments:A0001", "target_node_id": "A0001",
+               "translated_text": "The reviewed debate context"}]
+    preview = remote.preview_reconstructed_insertion_parents(root, placements, labels, ["A0001"])
+    assert [row["page_id"] for row in preview["parents"]] == ["debat_test"]
+    parent = preview["parents"][0]
+    assert parent["changed_parameters"] == ["pro-arguments"]
+    assert parent["inserted_page_ids"] == ["A0001"]
+    assert "Preserve the historical debate" in parent["rendered_text"]
+    assert "Independent argument|displayed-title=Independent wording" in parent["rendered_text"]
+    assert "New English argument|displayed-title=The reviewed debate context" in parent["rendered_text"]
+    assert [(row["page_id"], row["parent_id"]) for row in preview["deferred"]] == [("A0001", "A0002")]
+    assert preview["publication_authorized"] is False
+    assert remote.preview_reconstructed_insertion_parents(root, placements, labels, [])["parents"] == []
+    assert remote.full_tree_sha256(root) == before
