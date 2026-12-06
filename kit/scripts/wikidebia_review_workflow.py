@@ -2714,6 +2714,47 @@ def _finish_english_only_import(project_root: Path, state: dict[str, Any], build
     _save_workflow(project_root, state)
 
 
+def _reconstructed_initial_translation_ready(workspace: Path, report: Mapping[str, Any]) -> bool:
+    """Reuse the initial translation path if there is no English debate yet.
+
+    Its normal review already excludes verified reused arguments. Never
+    route an existing debate or an unresolved English correction through
+    that initial-publication path.
+    """
+    from wikidebia_translation_review import _reuses_existing_english_page
+
+    rows = report["pages"]
+    if (not rows or any(row["status"] != "translation_required" for row in rows)
+            or sum(row["page_type"] == "debate" for row in rows) != 1
+            or any(row.get("en_title") for row in rows)):
+        return False
+
+    source = workspace / "content-reviewed-copy"
+    registry = load_json(source / "data/registre_debat.json", "registre du débat")
+    provenance = load_json(source / "data/import_provenance.json", "provenance bilingue")
+    existing = provenance.get("existing_english_pages")
+    if not isinstance(existing, list) or any(row.get("kind") == "debate" for row in existing):
+        return False
+    active = {str(node["id"]): node for node in registry["graph"]["nodes"]
+              if node.get("status") == "active"}
+    reused = {pid for pid, node in active.items() if _reuses_existing_english_page(node)}
+    missing = {row["page_id"] for row in rows if row["page_type"] == "argument"}
+    if (missing != set(active) - reused or report["unchanged_pages"] != len(reused)
+            or len(missing) != len(rows) - 1):
+        return False
+    imports = [row for row in existing if str(row.get("page_id")) in active]
+    if len(imports) != len(reused) or {str(row["page_id"]) for row in imports} != reused:
+        return False
+    for row in imports:
+        node = active[str(row["page_id"])]
+        wiki = node["pages"]["en"]["wiki"]
+        if (row.get("canonical_title") != node["en"]["canonical_title"]
+                or type(row.get("revision_id")) is not int or row["revision_id"] <= 0
+                or wiki.get("remote_revision_id") != row["revision_id"]):
+            return False
+    return True
+
+
 def _finish_reconstructed_french(project_root: Path, state: dict[str, Any]) -> dict[str, Any]:
     workspace, meta = _current_workspace_meta(project_root, state)
     if meta.get("status") not in {"fr_content_applied", "work_closed"}:
@@ -2734,8 +2775,16 @@ def _finish_reconstructed_french(project_root: Path, state: dict[str, Any]) -> d
         report["checkpoint_path"] = receipt["checkpoint_path"]
         report_path = workspace / "audits/en_editorial_delta.json"
         write_json(report_path, report)
-        state.update(phase="en_editorial_review", status="editorial_delta_ready",
-                     editorial_delta_path=_relative(report_path, project_root))
+        state["editorial_delta_path"] = _relative(report_path, project_root)
+        if (state["editorial_scope"] == "both" and meta.get("status") == "fr_content_applied"
+                and _reconstructed_initial_translation_ready(workspace, report)):
+            # Route the same reviewed French source into the existing initial
+            # translation/progressive publication workflow. No new Work,
+            # French checkpoint, publication authorization or receipt.
+            state.update(phase="en_translation_review", status="running",
+                         editorial_translation_handoff="initial_translation")
+        else:
+            state.update(phase="en_editorial_review", status="editorial_delta_ready")
     state["updated_at"] = now_iso()
     _save_workflow(project_root, state)
     return state
@@ -2969,8 +3018,10 @@ def _mechanical_advance(
                 state["french_content_publication"] = copy.deepcopy(publication)
                 state["french_publication"] = copy.deepcopy(publication)  # legacy alias
                 state["updated_at"] = now_iso(); _save_workflow(project_root, state)
-            if state.get("editorial_scope"):
-                return _finish_reconstructed_french(project_root, state)
+            if state.get("editorial_scope") and state.get("editorial_translation_handoff") != "initial_translation":
+                state = _finish_reconstructed_french(project_root, state)
+                if state["phase"] != "en_translation_review":
+                    return state
             try:
                 _prepare_translation_package(project_root, state)
             except FrenchNormalizationError as exc:
