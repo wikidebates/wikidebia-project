@@ -359,12 +359,30 @@ def _workflow_entry(project_root: Path, workflow_path: Path) -> dict[str, Any]:
         "release_ready", "publication_prepared", "final_publication",
         "final_publication_resume", "checkpoint_recovery",
     })
+    english_only = phase == "en_editorial_review" and workflow.get("editorial_scope") == "en"
+    handoff = None
+    if english_only:
+        build = project_root / ".state/corpus-builds" / debate_id
+        report = workflow_path.parent / "en_editorial_delta.json"
+        missing_workspace = not (
+            build.is_dir() and not build.is_symlink()
+            and (build / "data/import_provenance.json").is_file()
+            and (build / "manifest.json").is_file()
+            and report.is_file() and not report.is_symlink()
+            and workflow.get("editorial_delta_path") == relative_to_project(report, project_root)
+        )
+        if not missing_workspace and work_id:
+            handoff = _pretranslation_workflow_handoff(project_root, debate_id, work_id, "")
     pending = workflow.get("pending_review")
     pending_type = str(pending.get("review_type") or "") if isinstance(pending, dict) else ""
     if missing_workspace:
         next_action = "recover_missing_workspace"
         next_command = None
         edit_path = None
+    elif handoff:
+        next_action = handoff["next_action"]
+        next_command = handoff["next_command"]
+        edit_path = handoff.get("edit_path")
     elif isinstance(pending, dict):
         next_action = "complete_pending_review"
         next_command = f"./wikidebia review-import {debate_id}"
@@ -403,9 +421,10 @@ def _workflow_entry(project_root: Path, workflow_path: Path) -> dict[str, Any]:
         "next_command": next_command,
         # Continuing orchestration may refresh the access preflight or graph
         # snapshot even though this discovery function itself stays local.
-        "next_remote_read_possible": not terminal and not missing_workspace,
+        "next_remote_read_possible": (handoff["next_remote_read_possible"] if handoff else not terminal and not missing_workspace),
         "next_remote_write_possible": bool(
             not terminal and not missing_workspace and (
+                (handoff and handoff["next_remote_write_possible"]) or
                 pending_type in {"graph_review", "fr_metadata_review", "fr_content_review"}
                 or phase in {
                     "promote_and_workspace", "graph_publication_resume",
