@@ -528,6 +528,9 @@ def test_scoped_resume_finds_portable_checkpoint_without_opening_archive(tmp_pat
     recovered = resume.discover_resume(project, debate_id=debate_id, work_id=work_id,
                                        record_history=False)["recovery"]
     assert recovered["mode"] == "continuity_snapshot_candidate"
+    assert recovered["next_command"] == (
+        "./wikidebia continuity-sync debat_test --restore --work-id EDIT-TEST-001"
+    )
 
 
 def test_terminal_work_is_not_reopened_as_old_translation_checkpoint(tmp_path: Path, monkeypatch):
