@@ -2901,7 +2901,7 @@ def build_parser() -> argparse.ArgumentParser:
     workflow.add_argument("--debate-id", help="Identifiant stable; par défaut dérivé du titre")
     workflow.add_argument("--short-code", help="Code court du débat; par défaut dérivé automatiquement")
     workflow.add_argument("--snapshot", type=Path, help="Snapshot graph-extract existant; sinon extraction automatique")
-    workflow.add_argument("--edit", dest="edit_scope", nargs="?", const="both", choices=("fr", "both"),
+    workflow.add_argument("--edit", dest="edit_scope", nargs="?", const="both", choices=("fr", "en", "both"),
                           help="Ouvrir une nouvelle intervention éditoriale sur les pages existantes")
     workflow.add_argument("--force-refresh", action="store_true", help="Actualiser l'extraction initiale ou reprendre les citations différées après achèvement éditorial")
 
