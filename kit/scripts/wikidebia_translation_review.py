@@ -4061,7 +4061,8 @@ def build_parser() -> argparse.ArgumentParser:
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--prepare", action="store_true")
     action.add_argument("--prepare-normalization", action="store_true", help="Préparer la revue de la version française publiée")
-    action.add_argument("--freeze-imported-source", action="store_true", help="Geler les pages françaises publiées telles qu’importées, sans réécriture ni revérification documentaire revendiquée")
+    action.add_argument("--freeze-imported-source", action="store_true", help="Parcours exceptionnel de traduction seule, sans correction française (demande explicite du propriétaire)")
+    parser.add_argument("--translation-only", action="store_true", help="Confirmer le périmètre explicitement demandé de traduction seule, uniquement avec --freeze-imported-source")
     action.add_argument("--reopen-review", action="store_true", help="Archiver et rouvrir une revue finalisée avant rendu, en préservant toute copie appliquée")
     action.add_argument("--finalize", action="store_true")
     action.add_argument("--apply", action="store_true")
@@ -4078,6 +4079,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     project_root = args.project_root.expanduser().resolve()
     work_id = validate_work_id(args.work_id)
+    if args.translation_only and not args.freeze_imported_source:
+        raise TranslationReviewError("--translation-only est réservé à --freeze-imported-source")
     if args.apply and not args.confirm_review_sha256:
         raise TranslationReviewError("--confirm-review-sha256 est obligatoire avec --apply")
     with exclusive_lock(project_root, args.debate_id, "editorial_translation_review"):
@@ -4085,7 +4088,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = reopen_review(project_root, args.debate_id, work_id, reviewer=args.reviewer or "", note=args.note or "")
         elif args.freeze_imported_source:
             from wikidebia_translation_source import freeze_imported_source
-            result = freeze_imported_source(project_root, args.debate_id, work_id, reviewer=args.reviewer or "", note=args.note or "")
+            result = freeze_imported_source(project_root, args.debate_id, work_id, reviewer=args.reviewer or "", note=args.note or "",
+                                            translation_only=args.translation_only)
         elif args.prepare_normalization:
             result = prepare_french_normalization(project_root, args.debate_id, work_id, overwrite=args.overwrite_review)
         elif args.prepare:

@@ -1224,6 +1224,8 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
               "renderable_pages": pages, "deferred_pages": deferred,
               **({"remote_title_refusals": list(refusals.values())} if refusals else {}),
               "reused_english_page_ids": sorted(reused),
+              "french_editorial_status": ("preserved_not_reviewed" if fr_content.get("source_preservation_policy")
+                                         else "reviewed"),
               "first_batch_page_ids": page_ids if "debate" in page_ids else [],
               "debate_first_blocked": "debate" not in page_ids,
               "quote_preflight": quote_preflight,
@@ -1328,9 +1330,11 @@ def _editorial_publication_completion(debate_id, preview, by_id, already):
          "citation_ids": copy.deepcopy(row["deferred_citation_ids"])}
         for pid, row in by_id.items() if row.get("deferred_citation_ids")
     ]
+    preserved = preview.get("french_editorial_status") == "preserved_not_reviewed"
     return {
         "scope": "current_work_pairs",
-        "editorial_status": "complete",
+        "editorial_status": "translation_only_complete" if preserved else "complete",
+        **({"french_editorial_status": "preserved_not_reviewed"} if preserved else {}),
         "publication_status": "complete",
         "documentary_status": "pending" if pending else "complete",
         "published_page_ids": sorted(debate_id if pid == "debate" else pid for pid in already),

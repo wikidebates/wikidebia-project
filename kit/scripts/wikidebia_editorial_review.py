@@ -405,7 +405,11 @@ def _validate_item(item: Mapping[str, Any]) -> dict[str, Any]:
     # wiki pages preserve their existing keywords by default, even outside the target.
     minimum, maximum = (5, 8) if entity_type == "debate" else (2, 4)
     keyword_preservation = {"corrected": {}, "removed_as_irrelevant": []}
-    if page_origin == "new":
+    # A missing historical classification is not a classification to preserve.
+    # Only an actually existing set benefits from the historical count exception.
+    if not keywords:
+        raise EditorialReviewError(f"Mots-clés manquants pour {entity_id} : compléter la classification française")
+    if page_origin == "new" or not source.get("keywords"):
         if not minimum <= len(keywords) <= maximum:
             raise EditorialReviewError(f"Nombre de mots-clés non conforme pour {entity_id}: {len(keywords)} (attendu {minimum}-{maximum})")
     else:
