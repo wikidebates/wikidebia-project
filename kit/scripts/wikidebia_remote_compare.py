@@ -1400,6 +1400,173 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
     return {"pages": len(pages), "deferred": deferred}
 
 
+def _reconstructed_insertion_scope(checkpoint, manifest, provenance, report_rows):
+    """Reuse the reviewed graph and imported English pages as insertion inputs.
+
+    This is part of the ordinary differential, not a second plan or a claim
+    that a new translation or a parent edit has been reviewed. Parents
+    already in English are anchors, never translation candidates.
+    """
+    from collections import Counter, defaultdict
+    from wikidebia_update import RELATION_PARAMETER_LAYOUT, is_redirect, top_level_parameter_map
+    from wikidebia_publish import PublicationError
+
+    debate_id = manifest["debate_id"]
+    missing = {row["page_id"] for row in report_rows
+               if row["status"] == "translation_required" and row["page_type"] == "argument"}
+    imported = provenance.get("existing_english_pages") or []
+    if not missing or not any(row.get("kind") == "debate" for row in imported):
+        return None
+
+    result = {"status": "insertion_context_prepared", "debate_anchor": None,
+              "arguments": [], "existing_parents": {}, "known_child_titles": {},
+              "deferred": [], "publication_authorized": False}
+    reports = {row["page_id"]: row for row in report_rows}
+    fr = {row["page_id"]: row for row in manifest.get("pages") or [] if row.get("language") == "fr"}
+    en = defaultdict(list)
+    for row in imported:
+        pid = debate_id if row.get("kind") == "debate" else str(row.get("page_id") or "")
+        en[pid].append(row)
+    title_counts = Counter(_editorial_title_key(row["canonical_title"]) for row in imported
+                           if isinstance(row.get("canonical_title"), str))
+    anchors, source_texts, relation_cache = {}, {}, {}
+
+    def verified_text(path, digest):
+        if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise RemoteComparisonError("Empreinte de la source d'insertion absente")
+        return _delta_text(checkpoint, path, digest)
+
+    def anchor(pid):
+        if pid not in anchors:
+            if len(en[pid]) != 1 or pid not in fr:
+                raise RemoteComparisonError("Correspondance anglaise du parent ou de la cible ambiguë")
+            row = en[pid][0]
+            title = row["canonical_title"]
+            if (not isinstance(title, str) or not title.strip()
+                    or title_counts[_editorial_title_key(title)] != 1
+                    or row["kind"] != fr[pid]["page_type"]
+                    or type(row["revision_id"]) is not int or row["revision_id"] <= 0):
+                raise RemoteComparisonError("Identité ou révision anglaise d'insertion ambiguë")
+            text = verified_text(row["import_path"], row["sha256"])
+            if is_redirect(text):
+                raise RemoteComparisonError("L'ancrage anglais importé est une redirection")
+            _, positional, _ = top_level_parameter_map(text, "en", row["kind"])
+            if positional:
+                raise RemoteComparisonError("Modèle anglais d'insertion ambigu")
+            anchors[pid] = ({"page_id": pid, "page_type": row["kind"], "title": title,
+                             "revision_id": row["revision_id"], "import_path": row["import_path"],
+                             "sha256": row["sha256"]}, text)
+        return anchors[pid]
+
+    def source(pid):
+        if pid not in source_texts:
+            row = fr[pid]
+            source_texts[pid] = verified_text(row["file_path"], row["sha256"])
+        return source_texts[pid]
+
+    def relations(pid, family):
+        key = (pid, family)
+        if key not in relation_cache:
+            page_type = fr[pid]["page_type"]
+            layout = list(zip(RELATION_PARAMETER_LAYOUT[("fr", page_type)],
+                              RELATION_PARAMETER_LAYOUT[("en", page_type)]))
+            fr_layout, en_layout = next(pair for pair in layout if pair[0][0] == family)
+            _, rows = _relation_rows(source(pid), "fr", page_type, *fr_layout)
+            relation_cache[key] = (rows, en_layout)
+        return relation_cache[key]
+
+    errors = (RemoteComparisonError, UpdateError, PublicationError, OSError, ValueError,
+              KeyError, TypeError, StopIteration, AttributeError)
+    try:
+        result["debate_anchor"], _ = anchor(debate_id)
+    except errors as exc:
+        result["deferred"].append({"page_id": debate_id, "reason": str(exc)})
+
+    try:
+        graph = load_corpus_json(checkpoint / "data/registre_debat.json", "graphe d'insertion")["graph"]
+        active = {str(node["id"]) for node in graph["nodes"] if node.get("status") == "active"}
+        if not missing <= active or not active <= set(fr):
+            raise RemoteComparisonError("Population française d'insertion divergente")
+        incoming, outgoing = defaultdict(set), defaultdict(set)
+        for occurrence in graph.get("occurrences") or []:
+            if occurrence.get("depth") == 1:
+                child = str(occurrence["node_id"])
+                if child in missing:
+                    family = {"pro": "arguments-pour", "con": "arguments-contre"}[occurrence["branch"]]
+                    incoming[child].add((debate_id, family))
+        for edge in graph.get("edges") or []:
+            if edge.get("status") != "active":
+                continue
+            parent, child = str(edge["parent_node_id"]), str(edge["child_node_id"])
+            if parent not in missing and child not in missing:
+                continue
+            if parent not in active or child not in active:
+                raise RemoteComparisonError("Relation d'insertion hors des arguments actifs")
+            family = {"justification": "justifications", "objection": "objections"}.get(edge["relation"])
+            if family is None:
+                continue
+            if child in missing:
+                incoming[child].add((parent, family))
+            if parent in missing:
+                outgoing[parent].add((child, family))
+    except errors as exc:
+        result["status"] = "insertion_context_incomplete"
+        result["deferred"].append({"page_id": debate_id, "reason": str(exc)})
+        return result
+
+    for pid in sorted(missing):
+        row = fr[pid]
+        item = {"page_id": pid, "fr_title": row["canonical_title"], "fr_source": row["file_path"],
+                "fr_source_sha256": row["sha256"], "incoming": [], "outgoing": []}
+        result["arguments"].append(item)
+        try:
+            source(pid)
+        except errors as exc:
+            result["deferred"].append({"page_id": pid, "reason": str(exc)})
+            continue
+        if not incoming[pid]:
+            result["deferred"].append({"page_id": pid, "reason": "Aucun placement français identifié"})
+        for parent, family in sorted(incoming[pid]):
+            try:
+                rows, en_layout = relations(parent, family)
+                relation = rows[_relation_title_key(row["canonical_title"])]
+                placement = {"parent_id": parent, "fr_field": family, "en_field": en_layout[0],
+                             "fr_relation": relation["raw"], "fr_label": relation["label"]}
+                if parent in missing:
+                    placement["mode"] = "parent_translation"
+                else:
+                    existing, text = anchor(parent)
+                    # Preserve the exact existing parent field; a review of
+                    # the new title can later detect already present links.
+                    _relation_rows(text, "en", existing["page_type"], *en_layout)
+                    result["existing_parents"][parent] = existing
+                    placement["mode"] = "existing_parent"
+                    placement["parent_review_pending"] = parent in reports
+                item["incoming"].append(placement)
+            except errors as exc:
+                result["deferred"].append({"page_id": pid, "parent_id": parent,
+                                           "field": family, "reason": str(exc)})
+        for child, family in sorted(outgoing[pid]):
+            try:
+                rows, en_layout = relations(pid, family)
+                relation = rows[_relation_title_key(fr[child]["canonical_title"])]
+                dependency = {"child_id": child, "fr_field": family, "en_field": en_layout[0],
+                              "fr_relation": relation["raw"], "fr_label": relation["label"]}
+                if child in missing:
+                    dependency["mode"] = "child_translation"
+                else:
+                    existing, _ = anchor(child)
+                    result["known_child_titles"][child] = existing
+                    dependency["mode"] = "existing_child"
+                item["outgoing"].append(dependency)
+            except errors as exc:
+                result["deferred"].append({"page_id": pid, "child_id": child,
+                                           "field": family, "reason": str(exc)})
+    if result["deferred"]:
+        result["status"] = "insertion_context_partial"
+    return result
+
+
 def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool = False) -> dict[str, Any]:
     """List pages requiring English review, retaining the actual published prose.
 
@@ -1419,8 +1586,10 @@ def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool 
         return debate_id if row.get("kind") == "debate" else str(row.get("page_id") or "")
 
     original = {logical_id(row): row for row in provenance.get("pages") or [] if row.get("language", "fr") == "fr"}
-    english = {logical_id(row): row for row in provenance.get("existing_english_pages") or []}
-    target_counts = Counter(str(row.get("canonical_title") or "").replace("_", " ").casefold() for row in english.values())
+    english_rows = provenance.get("existing_english_pages") or []
+    english = {logical_id(row): row for row in english_rows}
+    english_id_counts = Counter(logical_id(row) for row in english_rows)
+    target_counts = Counter(str(row.get("canonical_title") or "").replace("_", " ").casefold() for row in english_rows)
     title_mapping = _relation_title_mapping(original, english, manifest, target_counts)
     # EN-only work uses verified imported French pages directly. No synthetic
     # checkpoint, French rendering or editorial change is needed.
@@ -1471,7 +1640,8 @@ def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool 
         relation_context = None
         title_context = None
         fr_sha = en_sha = fr_before_sha = None
-        if target and target_counts[str(target.get("canonical_title") or "").replace("_", " ").casefold()] == 1 and not reason:
+        if (target and english_id_counts[pid] == 1
+                and target_counts[str(target.get("canonical_title") or "").replace("_", " ").casefold()] == 1 and not reason):
             try:
                 fr_text = _delta_text(checkpoint, proposed["file_path"], proposed.get("sha256"))
                 en_text = _delta_text(checkpoint, target["import_path"], target.get("sha256"))
@@ -1510,7 +1680,8 @@ def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool 
                 reason = str(exc)
         if target is None:
             status = "correspondence_review" if declared_english or reason else "translation_required"
-        elif target_counts[str(target.get("canonical_title") or "").replace("_", " ").casefold()] != 1:
+        elif (english_id_counts[pid] != 1
+              or target_counts[str(target.get("canonical_title") or "").replace("_", " ").casefold()] != 1):
             status = "correspondence_review"
         elif reason:
             status = "source_review"
@@ -1538,8 +1709,11 @@ def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool 
             **({"title_correction": title_context} if title_context and status == "existing_page_review" else {}),
             **({"detail": reason} if reason else {}),
         })
+    insertion = None if english_only else _reconstructed_insertion_scope(
+        checkpoint, manifest, provenance, rows)
     return {"debate_id": debate_id,
             **({"editorial_scope": "en"} if english_only else {}),
+            **({"missing_translation_scope": insertion} if insertion is not None else {}),
             "unchanged_pages": unchanged, "counts": dict(Counter(row["status"] for row in rows)),
             "pages": rows, "remote_write_performed": False}
 
