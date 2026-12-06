@@ -1628,6 +1628,51 @@ def _draft_english_sources(debate_id, work_id, now):
     }
 
 
+
+def _insertion_relation_label_rows(scope, selected, graph, debate_id):
+    """Review only new placements, using the exact checkpoint label.
+
+    Outgoing occurrences use the renderer's normal edge identifiers; links
+    from published parents are separate editorial decisions. A missing or
+    ambiguous relation in the checkpoint must not become an invented label.
+    """
+    from collections import defaultdict
+    nodes = {str(node["id"]): node for node in graph["nodes"] if node.get("status") == "active"}
+    edges = defaultdict(list)
+    for edge in graph.get("edges") or []:
+        if edge.get("status") == "active":
+            field = {"justification": "justifications", "objection": "objections"}.get(edge.get("relation"))
+            if field:
+                edges[(str(edge["parent_node_id"]), str(edge["child_node_id"]), field)].append(edge)
+    rows = []
+    for item in scope.get("arguments") or []:
+        pid = item["page_id"]
+        if pid not in selected:
+            continue
+        for link in item.get("incoming") or []:
+            if link.get("mode") != "existing_parent":
+                continue
+            parent, field = link["parent_id"], link["en_field"]
+            rows.append({
+                "id": f"insertion:{parent}:{field}:{pid}",
+                "source_page_id": "debate" if parent == debate_id else parent,
+                "target_node_id": pid, "relation": field,
+                "source_text": link.get("fr_label") or item["fr_title"],
+            })
+        for link in item.get("outgoing") or []:
+            child, field = link["child_id"], link["en_field"]
+            matches = edges[(pid, child, field)]
+            if len(matches) != 1 or not matches[0].get("id") or child not in nodes:
+                continue
+            edge = matches[0]
+            rows.append({
+                "id": "edge:" + str(edge["id"]), "source_page_id": pid,
+                "target_node_id": child, "relation": edge["relation"],
+                "source_text": link.get("fr_label") or (nodes[child].get("fr") or {}).get("canonical_title"),
+            })
+    return rows
+
+
 def prepare_reconstructed_insertion_review(project_root: Path, debate_id: str, work_id: str,
                                            scope: Mapping[str, Any]) -> dict[str, Any]:
     """Prepare only the missing Argument rows inside the existing editorial delta.
@@ -1667,6 +1712,10 @@ def prepare_reconstructed_insertion_review(project_root: Path, debate_id: str, w
         "status": "draft", "source_language": "fr", "target_language": "en",
         "prepared_content_reviewed_copy_sha256": meta["content_reviewed_copy"]["tree_sha256"],
         **_draft_translation_fields(selected, fr_meta, fr_content, entries),
+        "relation_labels": [
+            {**row, "translated_text": "", "equivalent_to_french": False, "review_note": ""}
+            for row in _insertion_relation_label_rows(scope, set(selected), registry["graph"], debate_id)
+        ],
         "sources_en_working": _draft_english_sources(debate_id, work_id, now_iso()),
         "deferred": deferred, "publication_authorized": False,
     }
@@ -1744,6 +1793,11 @@ def validate_reconstructed_insertion_review(project_root: Path, debate_id: str, 
         blocked.extend(findings)
         pending_quotes.extend(candidates)
 
+    from wikidebia_translation_source import partition_expected_relation_labels
+    label_keys = ("id", "source_page_id", "target_node_id", "relation", "source_text")
+    expected_labels = [{key: row[key] for key in label_keys} for row in expected["relation_labels"]]
+    reviewed_labels, label_errors = partition_expected_relation_labels(
+        draft.get("relation_labels", []), expected_labels)
     return {
         "status": "local_review_checked",
         "debate_id": debate_id, "work_id": work_id,
@@ -1752,6 +1806,11 @@ def validate_reconstructed_insertion_review(project_root: Path, debate_id: str, 
         "locally_ready": [row["id"] for row in ready],
         "blocked": blocked, "deferred_quote_candidates": pending_quotes,
         "documentary_findings": documentary_findings,
+        "reviewed_relation_labels": reviewed_labels,
+        "relation_label_findings": [
+            {"page_id": owner, "error": error}
+            for owner, errors in label_errors.items() for error in errors
+        ],
         "publication_authorized": False,
     }
 
