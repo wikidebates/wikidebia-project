@@ -34,7 +34,7 @@ françaises et leurs checkpoints habituels restent applicables. Le premier
 checkpoint compare les pages au snapshot courant, sans retrait implicite.
 La clôture française n'atteste aucune nouvelle publication anglaise.
 
-Dans cette branche de développement, `--edit` (ou `--edit both`) prépare
+`--edit` (ou `--edit both`) prépare
 également, après le checkpoint français de contenu, un différentiel des
 pages anglaises : champs français modifiés, classifications anglaises
 manquantes, traductions absentes et correspondances à examiner. Les
@@ -57,9 +57,15 @@ titres des enfants déjà traduits. Un parent lui-même à traduire est une
 dépendance de traduction, non une correction d'une page existante.
 Les correspondances ambiguës ou les imports divergents sont différés
 localement ; ils ne changent pas les autres candidats. Ce contexte ne
-génère ni nouveau titre ni nouvelle page, et n'autorise aucune
-publication. Son raccordement à la revue de traduction et aux lots
-progressifs reste à terminer.
+constitue pas une autorisation de publication. Les arguments manquants
+sont préparés avec les contrôles de traduction ordinaires, à partir de
+la source française verrouillée. Le brouillon de traduction est conservé
+dans le même rapport différentiel. Le débat anglais et les arguments
+déjà publiés ne sont pas remis en traduction. Les candidats prêts
+peuvent être rendus et publiés par les lots progressifs ordinaires,
+puis reliés aux parents anglais existants par le plan différentiel.
+Les titres, libellés, citations et constats sémantiques non résolus
+restent examinés au périmètre des pages concernées.
 Le rapport dérivé est dans `audits/en_editorial_delta.json` du Work.
 Pour les pages anglaises existantes, les rubriques et les mots-clés
 manquants ou divergents sont traités à partir du texte publié. Compléter
@@ -209,9 +215,10 @@ page anglaise n'est déclenché par cette revue.
 ./wikidebia workflow-publish DEBAT --confirm-preflight-sha256 EMPREINTE_DU_PLAN
 ```
 
-La première commande prépare le plan de publication ordinaire ; elle
-n'écrit rien sur le wiki. La seconde confirme une seule fois les corrections
-du lot. Le moteur existant reprend les champs déjà équivalents, conserve les
+Sans plan déjà autorisé, la première commande prépare le plan de
+publication ordinaire sans écrire sur le wiki. La seconde confirme une
+seule fois les corrections du lot. Une relance sans nouvelle empreinte
+réutilise une autorisation applicable déjà acquise. Le moteur existant reprend les champs déjà équivalents, conserve les
 modifications indépendantes présentes sur le wiki et diffère les pages
 absentes ou dont un champ sélectionné a divergé. Il ne les recrée pas.
 Le résumé de modification décrit uniquement le delta restant. La révision
@@ -220,13 +227,25 @@ journaux ; une interruption d'un plan autorisé ou partiellement exécuté
 n'exige pas une nouvelle autorisation lorsque le plan reste identique.
 Une nouvelle revue ou un nouveau périmètre d'écriture exige le plan
 ordinaire correspondant. Les champs différés restent dans le plan.
-Lorsque toutes les corrections examinées sont résolues, le Work se clôt
-sans créer de release bilingue fictive ; une revue sans changement à
-publier n'exige pas d'autorisation d'écriture. L'actualisation des liens extérieurs au graphe importé ou des parents
-simultanément réorganisés, les relations nécessitant une correspondance nouvelle ou une réorganisation
-complexe, la prose structurée, les citations, les références et les
-traductions manquantes restent à raccorder.
-Ne pas assimiler le plan différentiel à une release bilingue complète.
+En mode bilingue, les corrections différentielles et les créations
+d'arguments manquants peuvent coexister. Les plans différentiels déjà
+préparés ou autorisés restent prioritaires. Après la vérification d'un
+lot de créations anglaises et des liens interlangues français, le
+parcours prépare automatiquement les insertions dans les parents
+anglais existants, sans transférer l'autorisation de création aux
+écritures sur ces parents. Une reprise conserve les créations et
+corrections déjà exécutées. Les relations mixtes permettent de traiter
+les cibles connues indépendamment des nouvelles occurrences à traduire ;
+les retraits, déplacements et correspondances ambigus restent différés.
+Lorsque toutes les corrections examinées et les insertions nécessaires
+sont résolues, le Work se clôt sans créer de release bilingue fictive ;
+une revue sans changement à publier n'exige pas d'autorisation d'écriture.
+Restent hors de cette portée les liens extérieurs au graphe importé,
+certaines corrections combinant renommage et réorganisation d'un parent,
+les réorganisations complexes, la prose structurée, les modifications
+de passages cités historiques et les opérations documentaires non
+prises en charge ci-dessus. Ne pas assimiler le plan différentiel à une
+release bilingue complète.
 
 ## Continuité proportionnée et sauvegarde privée
 

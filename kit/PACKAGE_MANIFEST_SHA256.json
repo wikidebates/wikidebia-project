@@ -308,8 +308,8 @@
     },
     {
       "path": "GUIDE_EDITORIAL_ORCHESTRATION.md",
-      "size_bytes": 36764,
-      "sha256": "fcc763f0434c6f29c6546a61963d666c4afcbf4317ddfc70d85ce9c28a7da1c1"
+      "size_bytes": 38065,
+      "sha256": "eddd111962ab47d97549ddaad8dcc8dcaca894bdcafb6e718560b36e711df318"
     },
     {
       "path": "GUIDE_EDITORIAL_REVIEW.md",
@@ -328,8 +328,8 @@
     },
     {
       "path": "GUIDE_GLOBAL_RESUME.md",
-      "size_bytes": 7578,
-      "sha256": "5442ab927375360ccd208ca4950b585b12db1f98b48a6d632a1a82855d682b5b"
+      "size_bytes": 7823,
+      "sha256": "9f89d4ab55cf481c5085a38bc99db28541851e4f5106991e197d2d1cf0e14abf"
     },
     {
       "path": "GUIDE_GRAPH_EXTRACT.md",

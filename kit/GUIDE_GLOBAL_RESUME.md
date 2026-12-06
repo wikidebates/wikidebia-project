@@ -91,7 +91,11 @@ Sans copie locale exploitable, la reprise indique le parcours de reconstruction
 avec `./wikidebia workflow "TITRE DU DÉBAT" --edit` lorsqu'une nouvelle
 intervention est explicitement demandée. Utiliser `--edit fr` pour une
 correction française seule. Un ancien Work terminal n'est pas réexécuté.
-La portée bilingue de reconstruction est encore en développement.
+Utiliser `--edit` ou `--edit both` pour une correction bilingue :
+le Work reprend les checkpoints français, puis traite les corrections
+anglaises différentielles et les traductions manquantes dans les
+parcours existants. Un débat anglais déjà publié n'est pas retraduit
+pour insérer de nouveaux arguments.
 Utiliser `--edit en` pour une correction anglaise seule. Après import,
 ce parcours possède une revue différentielle et un build bilingue plutôt
 qu'un workspace français ; la découverte et la sauvegarde privée
