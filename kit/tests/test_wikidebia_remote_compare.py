@@ -519,3 +519,77 @@ def test_remote_comparison_applies_signed_publication_url_replacement(tmp_path: 
     assert skipped["new_sha256"] == update.sha_text(remote_text)
     assert new_url in effective.read_text(encoding="utf-8")
     assert old_url not in effective.read_text(encoding="utf-8")
+
+
+def _with_reconstructed_english_import(project, workspace, work_id, pages):
+    release = workspace / "release-copy"
+    provenance_path = release / "data/import_provenance.json"
+    provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
+    rows = []
+    for page_id, title, revision, text in (
+        ("A0001", "Improved argument", 50, "{{Argument|summary=Revised argument}}\n"),
+        ("A0002", "A reused argument", 51, "{{Argument|summary=Retain this page}}\n"),
+    ):
+        rel = f"imports/en/arguments/{page_id}.wiki"
+        path = release / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        rows.append({"kind": "argument", "page_id": page_id, "canonical_title": title,
+                     "revision_id": revision, "import_path": rel, "sha256": remote.sha256_file(path)})
+        pages[("en", title)] = (revision, text)
+    provenance["existing_english_pages"] = rows
+    remote.write_json(provenance_path, provenance)
+    (release / "output/en/arguments/A0001.wiki").write_text(
+        "{{Argument|summary=Revised argument|keywords=example}}\n", encoding="utf-8")
+    release_sha = remote.full_tree_sha256(release)
+    meta_path = workspace / "workspace.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["release_copy"]["tree_sha256"] = release_sha
+    meta["workspace_sha256"] = remote.workspace_receipt_hash(meta)
+    remote.write_json(meta_path, meta)
+    receipt_path = project / ".state/corpus-releases/debat_test" / work_id / "release-receipt.json"
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    receipt["release_copy_tree_sha256"] = release_sha
+    receipt["receipt_sha256"] = remote._canonical_sha(receipt, "receipt_sha256")
+    remote.write_json(receipt_path, receipt)
+    return release_sha
+
+
+def test_reconstructed_english_import_is_compared_without_old_receipt(tmp_path, monkeypatch):
+    _stub_corpus_validation(monkeypatch)
+    project, workspace, work_id, _, pages = make_release(tmp_path)
+    release_sha = _with_reconstructed_english_import(project, workspace, work_id, pages)
+    adapter = FakeReadAdapter(pages)
+    result = remote.compare_workspace(
+        project, "debat_test", work_id, release_sha, scope="en",
+        comparison_id="REMOTE-20261206-001", adapter=adapter, validate_plan_fn=fake_validate_plan,
+    )
+    assert result["status"] == "plan_ready"
+    assert result["counts"]["update"] == 1
+    assert result["counts"]["create"] == 1
+    assert result["counts"]["delete"] == result["counts"]["redirect"] == 0
+    assert adapter.write_calls == 0
+    run = project / ".state/remote-comparisons/debat_test" / work_id / "REMOTE-20261206-001"
+    baseline = json.loads((run / "baseline/en.json").read_text())
+    assert baseline["source"]["kind"] == "bilingual_graph_extraction_snapshot"
+    assert [row["page_id"] for row in baseline["pages"]] == ["A0001"]
+    plan = json.loads((run / "update-plan.json").read_text())
+    operation = plan["operations"]["update"][0]
+    assert operation["expected_revision_id"] == 50
+    assert operation["title"] == "Improved argument"
+    assert operation["old_sha256"] == update.sha_text(pages[("en", "Improved argument")][1])
+
+
+def test_reconstructed_english_comparison_respects_human_changes(tmp_path, monkeypatch):
+    _stub_corpus_validation(monkeypatch)
+    project, workspace, work_id, _, pages = make_release(tmp_path)
+    release_sha = _with_reconstructed_english_import(project, workspace, work_id, pages)
+    pages[("en", "Improved argument")] = (52, "{{Argument|summary=Human edit}}\n")
+    adapter = FakeReadAdapter(pages)
+    result = remote.compare_workspace(
+        project, "debat_test", work_id, release_sha, scope="en",
+        comparison_id="REMOTE-20261206-002", adapter=adapter, validate_plan_fn=fake_validate_plan,
+    )
+    assert result["counts"]["update"] == 0
+    assert result["counts"]["blocked"] + result["counts"]["manual_review"] == 1
+    assert adapter.write_calls == 0
