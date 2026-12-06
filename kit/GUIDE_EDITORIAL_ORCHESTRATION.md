@@ -108,8 +108,13 @@ modifications indépendantes présentes sur le wiki et diffère les pages
 absentes ou dont un champ sélectionné a divergé. Il ne les recrée pas.
 Le résumé de modification décrit uniquement le delta restant. La révision
 courante est vérifiée à l'écriture. Le même Work conserve le plan et ses
-journaux ; une interruption d'un plan autorisé n'exige pas une nouvelle
-autorisation. Les renommages canoniques des pages anglaises, les
+journaux ; une interruption d'un plan autorisé ou partiellement exécuté
+n'exige pas une nouvelle autorisation lorsque le plan reste identique.
+Une nouvelle revue ou un nouveau périmètre d'écriture exige le plan
+ordinaire correspondant. Les champs différés restent dans le plan.
+Lorsque toutes les corrections examinées sont résolues, le Work se clôt
+sans créer de release bilingue fictive ; une revue sans changement à
+publier n'exige pas d'autorisation d'écriture. Les renommages canoniques des pages anglaises, les
 relations nécessitant une correspondance nouvelle ou une réorganisation
 complexe, la prose structurée, les citations, les références et les
 traductions manquantes restent à raccorder.
@@ -129,8 +134,10 @@ ne sont pas des correctifs du dépôt public.
    publiques. Les anciens reçus manquants ne constituent pas une obligation de
    reconstitution historique.
 
-Pour un Work possédant déjà son workspace, une sauvegarde facultative peut
-être conservée sur un stockage privé explicitement choisi, hors du dépôt :
+Pour un Work possédant déjà son workspace, ou pour une intervention
+`--edit en` ayant importé le snapshot bilingue et ouvert sa revue,
+une sauvegarde facultative peut être conservée sur un stockage privé
+explicitement choisi, hors du dépôt :
 
 ```bash
 ./wikidebia continuity-sync DEBAT --save --snapshot-root /stockage-prive/WORK/latest
@@ -143,7 +150,13 @@ et n'effectue aucun transfert GitHub. Elle conserve le workflow, le workspace,
 les décisions et copies de corpus utiles, les plans et preuves disponibles, et
 le paquet de revue en attente lorsqu'il correspond. Les copies transactionnelles
 obsolètes et les répertoires privés de configuration sont exclus. Les copies
-de corpus scellées restent intactes. Le manifeste SHA256SUMS existant couvre
+de corpus scellées restent intactes. Pour `--edit en`, la sauvegarde
+conserve le build bilingue et la revue différentielle, sans créer de
+workspace français. Lors de la reprise dans un autre répertoire, les
+chemins locaux standards du plan différentiel sont rebasés en mémoire,
+sans modifier la configuration conservée ni son empreinte. Les contrôles
+ordinaires du plan restent applicables.
+Le manifeste SHA256SUMS existant couvre
 les fichiers sauvegardés ; aucun certificat supplémentaire n'est créé.
 
 Pour récupérer les fichiers dans un nouvel environnement :
