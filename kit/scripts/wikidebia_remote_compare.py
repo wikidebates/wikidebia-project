@@ -224,7 +224,7 @@ def _delta_text(root: Path, relative: str, expected_sha: str | None = None) -> s
     return path.read_bytes().decode("utf-8")
 
 
-def _classification_context(fr: str, en: str, page_type: str, changed: set[str]):
+def _classification_context(fr: str, en: str, page_type: str, changed: set[str], *, english_only: bool = False):
     from wikidebia_corpus_init import _split_metadata
     from wikidebia_translation_review import SECTION_MAP
     from wikidebia_update import top_level_parameter_map
@@ -249,7 +249,7 @@ def _classification_context(fr: str, en: str, page_type: str, changed: set[str])
         expected_sections = sorted({SECTION_MAP[value] for value in fr_sections}, key=str.casefold)
         if en_sections != expected_sections:
             fields.append("sections")
-    if fr_keywords and ("mots-clés" in changed or not en_keywords
+    if fr_keywords and (english_only or "mots-clés" in changed or not en_keywords
                         or len(en_keywords) != len(fr_keywords)
                         or len({value.casefold() for value in en_keywords}) != len(en_keywords)):
         fields.append("keywords")
@@ -279,17 +279,17 @@ def _plain_editorial_prose(value: Any) -> bool:
             and not re.search(r"[{}\[\]<>|]|''|https?://|(^|\n)\s*[*#;:=]", value, re.I))
 
 
-def _text_delta_context(fr_before: str, fr_after: str, en_before: str, page_type: str, changed: set[str]):
+def _text_delta_context(fr_before: str, fr_after: str, en_before: str, page_type: str, changed: set[str], *, english_only: bool = False):
     from wikidebia_update import top_level_parameter_map
 
     source_field, target_field = ("introduction", "introduction") if page_type == "debate" else ("résumé", "summary")
-    if source_field not in changed:
+    if not english_only and source_field not in changed:
         return {}
     _, _, old_fr = top_level_parameter_map(fr_before, "fr", page_type)
     _, _, new_fr = top_level_parameter_map(fr_after, "fr", page_type)
     _, _, old_en = top_level_parameter_map(en_before, "en", page_type)
     values = (old_fr.get(source_field), new_fr.get(source_field), old_en.get(target_field))
-    if not all(_plain_editorial_prose(value) for value in values) or values[0] == values[1]:
+    if not all(_plain_editorial_prose(value) for value in values) or (values[0] == values[1]) != english_only:
         return {}
     return {target_field: {"fr_field": source_field, "fr_before": values[0],
                            "fr_after": values[1], "en_before": values[2],
@@ -507,7 +507,7 @@ def _relation_title_mapping(original: Mapping[str, Any], english: Mapping[str, A
     return {title: next(iter(targets)) for title, targets in candidates.items() if len(targets) == 1}
 
 
-def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[str, Any], output: Path) -> dict[str, Any]:
+def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[str, Any], output: Path, *, english_only: bool = False) -> dict[str, Any]:
     """Materialize reviewed editorial changes, not a new bilingual release.
 
     Only the review decisions are mutable. The page identities, revisions and
@@ -517,8 +517,9 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
     from wikidebia_publish import replace_parameter, PublicationError, editorial_delta_edit_summary
     from wikidebia_update import changed_top_level_parameters
 
-    expected = prepare_reconstructed_english_delta(checkpoint)
-    if review.get("debate_id") != expected["debate_id"] or not isinstance(review.get("pages"), list):
+    expected = prepare_reconstructed_english_delta(checkpoint, english_only=english_only)
+    if (review.get("debate_id") != expected["debate_id"] or not isinstance(review.get("pages"), list)
+            or review.get("editorial_scope") != expected.get("editorial_scope")):
         raise RemoteComparisonError("Revue différentielle d'un autre débat ou illisible")
     provided = {}
     for row in review["pages"]:
@@ -673,12 +674,13 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
             deferred.append({"page_id": pid, "reason": str(exc)})
     manifest = {"debate_id": expected["debate_id"], "global_status": "editorial_delta",
                 "translation_status": {"en": "published"},
-                "publication_scope": {"kind": EDITORIAL_DELTA_KIND}, "pages": pages}
+                "publication_scope": {"kind": EDITORIAL_DELTA_KIND,
+                                      **({"editorial_scope": "en"} if english_only else {})}, "pages": pages}
     write_json(output / "manifest.json", manifest)
     return {"pages": len(pages), "deferred": deferred}
 
 
-def prepare_reconstructed_english_delta(checkpoint: Path) -> dict[str, Any]:
+def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool = False) -> dict[str, Any]:
     """List pages requiring English review, retaining the actual published prose.
 
     Derived from the French checkpoint, not a publication plan or an
@@ -700,13 +702,21 @@ def prepare_reconstructed_english_delta(checkpoint: Path) -> dict[str, Any]:
     english = {logical_id(row): row for row in provenance.get("existing_english_pages") or []}
     target_counts = Counter(str(row.get("canonical_title") or "").replace("_", " ").casefold() for row in english.values())
     title_mapping = _relation_title_mapping(original, english, manifest, target_counts)
+    # EN-only work uses verified imported French pages directly. No synthetic
+    # checkpoint, French rendering or editorial change is needed.
+    if english_only and "existing_english_pages" not in provenance:
+        raise RemoteComparisonError("Un snapshot bilingue est nécessaire pour une intervention anglaise seule")
+    proposed_pages = ([{"language": "fr", "page_id": pid, "page_type": row["kind"],
+                        "canonical_title": row["canonical_title"], "file_path": row["import_path"],
+                        "sha256": row["sha256"]} for pid, row in original.items()]
+                      if english_only else manifest.get("pages") or [])
     findings: dict[str, set[str]] = {}
     for row in provenance.get("reconstruction_findings") or []:
         if row.get("language") == "en":
             findings.setdefault(str(row.get("title")), set()).update(row.get("fields") or [])
     rows = []
     unchanged = 0
-    for proposed in manifest.get("pages") or []:
+    for proposed in proposed_pages:
         if proposed.get("language") != "fr":
             continue
         pid = str(proposed["page_id"])
@@ -719,15 +729,20 @@ def prepare_reconstructed_english_delta(checkpoint: Path) -> dict[str, Any]:
             changed.add("new_page")
         else:
             try:
-                before_text = (checkpoint / before["import_path"]).read_text(encoding="utf-8")
-                after_text = (checkpoint / proposed["file_path"]).read_text(encoding="utf-8")
+                if english_only:
+                    if not re.fullmatch(r"[a-f0-9]{64}", str(before.get("sha256") or "")):
+                        raise RemoteComparisonError("Empreinte de la source française importée absente")
+                    before_text = after_text = _delta_text(checkpoint, before["import_path"], before["sha256"])
+                else:
+                    before_text = (checkpoint / before["import_path"]).read_text(encoding="utf-8")
+                    after_text = (checkpoint / proposed["file_path"]).read_text(encoding="utf-8")
                 parser = parse_debate_wikitext if proposed["page_type"] == "debate" else parse_argument_wikitext
                 declared_english = parser(before_text).existing_english_title
                 changed.update(changed_top_level_parameters(before_text, after_text, "fr", proposed["page_type"]))
                 changed.discard("date-création")
                 if before.get("canonical_title") != proposed.get("canonical_title"):
                     changed.add("canonical_title")
-            except (UpdateError, OSError, KeyError, ValueError) as exc:
+            except (RemoteComparisonError, UpdateError, OSError, KeyError, ValueError) as exc:
                 reason = str(exc)
         en_fields = sorted(findings.get(str((target or {}).get("canonical_title")), set()))
         classification = None
@@ -740,12 +755,17 @@ def prepare_reconstructed_english_delta(checkpoint: Path) -> dict[str, Any]:
                 en_text = _delta_text(checkpoint, target["import_path"], target.get("sha256"))
                 fr_sha = sha256_file(checkpoint / proposed["file_path"])
                 en_sha = sha256_file(checkpoint / target["import_path"])
-                classification = _classification_context(fr_text, en_text, proposed["page_type"], changed)
+                if english_only and not re.fullmatch(r"[a-f0-9]{64}", str(target.get("sha256") or "")):
+                    raise RemoteComparisonError("Empreinte de la source anglaise importée absente")
+                classification = _classification_context(fr_text, en_text, proposed["page_type"], changed, english_only=english_only)
                 if classification:
                     en_fields = sorted(set(en_fields) | set(classification["fields"]))
                 if before_text is not None:
-                    text_context = _text_delta_context(before_text, fr_text, en_text, proposed["page_type"], changed)
-                    relation_context = _relation_delta_context(before_text, fr_text, en_text, proposed["page_type"], changed, title_mapping)
+                    text_context = _text_delta_context(before_text, fr_text, en_text, proposed["page_type"], changed, english_only=english_only)
+                    if english_only:
+                        en_fields = sorted(set(en_fields) | set(text_context))
+                    else:
+                        relation_context = _relation_delta_context(before_text, fr_text, en_text, proposed["page_type"], changed, title_mapping)
                     if text_context or relation_context:
                         fr_before_sha = sha256_file(checkpoint / before["import_path"])
             except (RemoteComparisonError, UpdateError, PublicationError, OSError, ValueError, KeyError, TypeError) as exc:
@@ -779,6 +799,7 @@ def prepare_reconstructed_english_delta(checkpoint: Path) -> dict[str, Any]:
             **({"detail": reason} if reason else {}),
         })
     return {"debate_id": debate_id,
+            **({"editorial_scope": "en"} if english_only else {}),
             "unchanged_pages": unchanged, "counts": dict(Counter(row["status"] for row in rows)),
             "pages": rows, "remote_write_performed": False}
 
