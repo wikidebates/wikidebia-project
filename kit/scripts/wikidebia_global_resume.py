@@ -136,6 +136,15 @@ def _pretranslation_workflow_handoff(
         return None
     if (workflow.get("schema") == WORKFLOW_SCHEMA and workflow.get("debate_id") == debate_id
             and workflow.get("work_id") == work_id and workflow.get("phase") == "en_editorial_review"):
+        publication = workflow.get("editorial_publication") or {}
+        if publication.get("status") == "authorized":
+            return {"next_action": "resume_editorial_classification",
+                    "next_command": f"./wikidebia workflow-publish {debate_id}",
+                    "next_remote_read_possible": True, "next_remote_write_possible": True}
+        if publication.get("status") == "prepared":
+            return {"next_action": "confirm_editorial_classification",
+                    "next_command": f"./wikidebia workflow-publish {debate_id} --confirm-preflight-sha256 {publication['plan_sha256']}",
+                    "next_remote_read_possible": True, "next_remote_write_possible": True}
         return {"next_action": "review_bilingual_delta", "next_command": None,
                 "edit_path": workflow.get("editorial_delta_path"),
                 "next_remote_read_possible": False, "next_remote_write_possible": False}
