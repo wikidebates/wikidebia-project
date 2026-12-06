@@ -566,3 +566,10 @@ def test_surviving_workflow_without_workspace_is_not_a_resumable_work(tmp_path: 
     assert result["recovery"]["local_status"] == "workspace_missing"
     assert result["recovery"]["mode"] == "public_wiki_reconstruction_required"
     assert result["remote_write_performed"] is False
+
+
+def test_archived_workflow_does_not_make_old_published_workspace_active(tmp_path: Path, monkeypatch):
+    project = tmp_path / "project"
+    _workspace(project, "debat_test", "EDIT-TEST-001")
+    monkeypatch.setattr(resume, "summarize_workspace", lambda root, debate, work: _summary(debate, work, "published"))
+    assert resume.discover_resume(project, record_history=False)["active_count"] == 0
