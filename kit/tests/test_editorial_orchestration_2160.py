@@ -3125,6 +3125,7 @@ def test_reconstructed_existing_debate_prepares_insertion_review_without_reopeni
 def test_insertion_status_uses_current_checkpoint_without_changing_review(tmp_path, monkeypatch):
     import wikidebia_remote_compare
     import wikidebia_translation_review
+    import wikidebia_render
 
     state = make_state(tmp_path, tmp_path, review_type="en_editorial_review")
     state.update(work_id="EDIT-20261206-001", editorial_scope="both",
@@ -3151,7 +3152,7 @@ def test_insertion_status_uses_current_checkpoint_without_changing_review(tmp_pa
         calls.append("validate")
         return {"status": "local_review_checked", "locally_ready": ["A0001"],
                 "blocked": [{"page_id": "A0002", "error": "Pending"}],
-                "documentary_findings": [], "deferred_quote_candidates": [],
+                "documentary_findings": [], "deferred_quote_candidates": [], "reviewed_relation_labels": [],
                 "final_values": {"arguments": [{"id": "A0001", "canonical_title": "Reviewed argument"}]}}
 
     def relations(checkpoint, titles):
@@ -3160,13 +3161,26 @@ def test_insertion_status_uses_current_checkpoint_without_changing_review(tmp_pa
         calls.append("placements")
         return {"parents": {"debat_test": {}}, "publication_authorized": False}
 
+    def render(project, debate, work, scope, provided, checked, placements):
+        calls.append("render")
+        assert checked["locally_ready"] == ["A0001"]
+        return {"status": "local_preview", "renderable_pages": [{"page_id": "A0001"}], "deferred_pages": []}
+
+    def parents(checkpoint, placements, labels, ids):
+        calls.append("parents")
+        assert labels == [] and ids == ["A0001"]
+        return {"status": "local_preview", "parents": [], "deferred": []}
+
+    monkeypatch.setattr(wikidebia_render, "preview_reconstructed_insertion_pages", render)
+    monkeypatch.setattr(wikidebia_remote_compare, "preview_reconstructed_insertion_parents", parents)
     monkeypatch.setattr(wikidebia_remote_compare, "prepare_reconstructed_english_delta", compare)
     monkeypatch.setattr(wikidebia_translation_review, "validate_reconstructed_insertion_review", validate)
     monkeypatch.setattr(wikidebia_remote_compare, "prepare_reconstructed_insertion_relations", relations)
     before = path.read_bytes()
     result = wf.status_summary(tmp_path, "debat_test")
     preview = result["insertion_translation_preview"]
-    assert calls == ["checkpoint", "validate", "placements"]
+    assert calls == ["checkpoint", "validate", "placements", "render", "parents"]
+    assert preview["render_preview"]["renderable_pages"] == [{"page_id": "A0001"}]
     assert preview["locally_ready"] == ["A0001"]
     assert preview["blocked"] == [{"page_id": "A0002", "error": "Pending"}]
     assert preview["publication_authorized"] is False
