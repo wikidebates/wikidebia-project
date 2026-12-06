@@ -875,8 +875,7 @@ def _apply_reviewed_relation_edits(text: str, page_type: str, context: Mapping[s
             label = labels[name][title]
             if (not isinstance(label, str) or label != label.strip()
                     or (label and not _plain_editorial_prose(label))
-                    or "\r" in label or "\n" in label
-                    or (page_type == "debate" and not label)):
+                    or "\r" in label or "\n" in label):
                 raise RemoteComparisonError("Titre affiché anglais non admissible")
             transfer = removed_links.get(_relation_title_key(title)) if op["kind"] == "add" else None
             if row:
@@ -886,7 +885,7 @@ def _apply_reviewed_relation_edits(text: str, page_type: str, context: Mapping[s
                     destination = parse_template(row["raw"])
                     if any(source.get(field) != destination.get(field) for field in ("warnings", "avertissements")):
                         raise RemoteComparisonError("Avertissements de relation divergents entre les placements")
-                if label != row["label"]:
+                if label != row["label"] or not label:
                     raw = (replace_parameter(row["raw"], "displayed-title", label, insert_if_missing=True)
                            if label else remove_parameter(row["raw"], "displayed-title"))
                     value = value.replace(row["raw"], raw, 1)

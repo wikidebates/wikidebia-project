@@ -249,6 +249,18 @@ def title_from_template(call: TemplateCall) -> str:
     return _strip_markup(value)
 
 
+def literal_relation_title(value: Any) -> bool:
+    """Strict literal title subset; never infer equality from normalized wikitext."""
+    return (
+        isinstance(value, str) and bool(value) and value == value.strip()
+        and unicodedata.normalize("NFC", value) == value
+        and all(ch not in value for ch in "{}[]|<>#&_:⟬⟭")
+        and "''" not in value and "  " not in value
+        and all(not unicodedata.category(ch).startswith("C") and (not ch.isspace() or ch == " ") for ch in value)
+        and len(value.encode("utf-8")) <= 255
+    )
+
+
 def displayed_title_from_template(call: TemplateCall) -> str:
     value = call.get(
         "titre-affiché",

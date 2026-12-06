@@ -432,7 +432,17 @@ def _relation_displayed_titles(
                 normalize_key(name) == normalize_key(displayed_parameter)
                 for name in call.params
             )
-            rows.append((present, call.get(displayed_parameter) if present else ""))
+            label = call.get(displayed_parameter) if present else ""
+            if present and not label:
+                if reject_empty:
+                    raise UpdateError(f"Titre affiché vide interdit dans {parameter}; le paramètre doit être omis")
+                # With a nonempty page, an old empty label and an absent
+                # label both select the default. Do not conflate an absent
+                # page with an explicitly empty page or an explicit label.
+                from wikidebia_graph_extract import literal_relation_title
+                if literal_relation_title(call.get("page")):
+                    present = False
+            rows.append((present, label))
         result[parameter] = rows
     return result
 

@@ -307,6 +307,47 @@ def _sha_text(text: str) -> str:
 def _csv(value: str) -> list[str]:
     return [v.strip() for v in value.split(',') if v.strip()]
 
+def _verified_relation_import(source: Path, relative: Any, digest: Any) -> bool:
+    if not isinstance(relative, str) or not re.fullmatch(r'[0-9a-f]{64}', str(digest or '')):
+        return False
+    try:
+        path = source / relative
+        return (not path.is_symlink() and path.is_file()
+                and path.resolve().is_relative_to(source.resolve())
+                and hashlib.sha256(path.read_bytes()).hexdigest() == digest)
+    except (OSError, ValueError):
+        return False
+
+
+def _source_relation_label(call, canonical_by_alias: Mapping[str, set[str]]) -> tuple[str, bool]:
+    """Preserve explicit source labels; infer automatic mode only from a proved import."""
+    page = call.get('page').strip()
+    explicit = call.get('titre-affiché').strip()
+    if explicit:
+        return explicit, False
+    from wikidebia_graph_extract import _split_top_level, literal_relation_title
+    # The tolerant import parser collapses duplicate keys. Certify the mode
+    # only for literal, unambiguous original parameters.
+    raw_params = []
+    for segment in _split_top_level(call.raw[2:-2], '|')[1:]:
+        pair = _split_top_level(segment, '=', maxsplit=1)
+        if len(pair) == 2:
+            raw_params.append((pair[0].strip(), pair[1].strip()))
+    pages = [value for name, value in raw_params if normalize_key(name) == 'page']
+    labels = [(name, value) for name, value in raw_params if normalize_key(name) == 'titre affiche']
+    if pages != [page] or sum(name == 'page' for name, _ in raw_params) != 1:
+        return page, False
+    if labels and (len(labels) != 1 or labels[0] != ('titre-affiché', '')):
+        return page, False
+    destinations = canonical_by_alias.get(page, set())
+    if literal_relation_title(page) and len(destinations) == 1:
+        canonical = next(iter(destinations))
+        if literal_relation_title(canonical):
+            return canonical, True
+    # Do not claim a canonical target from a planned merge or a fuzzy alias.
+    return page, False
+
+
 def relation_labels_from_source(
     source: Path,
     *,
@@ -318,9 +359,19 @@ def relation_labels_from_source(
     provenance=load_json(source/'data/import_provenance.json','provenance française')
     nodes={str(node.get('id')):node for node in (registry.get('graph') or {}).get('nodes') or [] if node.get('status')=='active'}
     title_to_id={}
+    canonical_by_alias: dict[str, set[str]] = {}
     for row in provenance.get('pages') or []:
         if not isinstance(row,Mapping) or row.get('kind')!='argument' or not row.get('page_id'):
             continue
+        canonical = row.get('canonical_title')
+        if (str(row.get('page_id')) in nodes and row.get('status') not in
+                {'pending_redirect', 'pending_delete', 'retired_redirect', 'retired_deleted'}
+                and isinstance(canonical, str)
+                and type(row.get('revision_id')) is int and row['revision_id'] > 0
+                and _verified_relation_import(source, row.get('import_path'), row.get('sha256'))):
+            # Pywikibot's old redirect_chain discards section information.
+            # Only certify the actual imported canonical name, not aliases.
+            canonical_by_alias.setdefault(canonical, set()).add(canonical)
         node_id=str(row['page_id'])
         if row.get('status')=='pending_redirect' and row.get('pending_redirect_target_node_id') in nodes:
             node_id=str(row['pending_redirect_target_node_id'])
@@ -334,19 +385,21 @@ def relation_labels_from_source(
     # overwrite the first label when the same page appeared twice with two
     # contextual labels; the later render then rewrote both occurrences with
     # the last value.  Ordered queues preserve every imported occurrence.
-    historical_roots: dict[tuple[str, str], collections.deque[str]] = {}
+    historical_roots: dict[tuple[str, str], collections.deque[tuple[str, bool]]] = {}
     debate_template=_outer_template(source/debate['import_path'],{'debat'})
+    debate_aliases = canonical_by_alias if _verified_relation_import(source, debate.get('import_path'), debate.get('import_sha256')) else {}
     for branch,param,name in [('pro','arguments-pour','argument pour'),('con','arguments-contre','argument contre')]:
         calls=[c for c in iter_templates(debate_template.get(param)) if normalize_key(c.name)==name]
         for call in calls:
             page=call.get('page').strip();node_id=title_to_id.get(_strip_markup(page))
             if node_id:
                 historical_roots.setdefault((branch,node_id),collections.deque()).append(
-                    call.get('titre-affiché').strip() or page
+                    _source_relation_label(call, debate_aliases)
                 )
-    historical_edges: dict[tuple[str, str, str], collections.deque[str]] = {}
+    historical_edges: dict[tuple[str, str, str], collections.deque[tuple[str, bool]]] = {}
     for arg in arguments:
         template=_outer_template(source/arg['import_path'],{'argument'})
+        argument_aliases = canonical_by_alias if _verified_relation_import(source, arg.get('import_path'), arg.get('import_sha256')) else {}
         for relation,param in [('justification','justifications'),('objection','objections')]:
             calls=[c for c in iter_templates(template.get(param)) if normalize_key(c.name)==relation]
             for call in calls:
@@ -354,15 +407,16 @@ def relation_labels_from_source(
                 if child_id:
                     historical_edges.setdefault(
                         (arg['id'],relation,child_id),collections.deque()
-                    ).append(call.get('titre-affiché').strip() or page)
+                    ).append(_source_relation_label(call, argument_aliases))
     result=[]
     for branch in ('pro','con'):
         occs=sorted([o for o in registry['graph']['occurrences'] if o.get('depth')==1 and o.get('branch')==branch],key=lambda o:(int(o.get('order') or 0),str(o.get('id') or '')))
         for occ in occs:
             node_id=str(occ['node_id'])
             labels=historical_roots.get((branch,node_id))
+            automatic = False
             if labels:
-                source_text=labels.popleft()
+                source_text, automatic = labels.popleft()
             else:
                 # A reviewed graph edit may introduce a genuinely new
                 # occurrence that has no imported historical counterpart.
@@ -372,12 +426,15 @@ def relation_labels_from_source(
                 source_text=str((nodes.get(node_id,{}).get('fr') or {}).get('displayed_title') or '')
             if not source_text:raise TranslationReviewError('Titre affiché français principal absent : '+node_id)
             result.append(dict(id='root:'+occ['id'],source_page_id='debate',target_node_id=node_id,relation=branch,source_text=source_text))
+            if automatic:
+                result[-1]['source_title_automatic'] = True
     edges=sorted([e for e in registry['graph']['edges'] if e.get('status')=='active'],key=lambda e:(str(e.get('parent_node_id') or ''),str(e.get('relation') or ''),int(e.get('order') or 0),str(e.get('id') or '')))
     for edge in edges:
         parent_id=str(edge['parent_node_id']);child_id=str(edge['child_node_id']);relation=str(edge['relation'])
         labels=historical_edges.get((parent_id,relation,child_id))
+        automatic = False
         if labels:
-            source_text=labels.popleft()
+            source_text, automatic = labels.popleft()
         else:
             previous_labels={
                 label
@@ -385,13 +442,14 @@ def relation_labels_from_source(
                 if parent==parent_id and child==child_id
                 for label in values
             }
-            source_text=(
-                next(iter(previous_labels))
-                if len(previous_labels)==1
-                else str((nodes.get(child_id,{}).get('fr') or {}).get('displayed_title') or '')
-            )
+            if len(previous_labels) == 1:
+                source_text, automatic = next(iter(previous_labels))
+            else:
+                source_text = str((nodes.get(child_id,{}).get('fr') or {}).get('displayed_title') or '')
         if not source_text:raise TranslationReviewError('Titre affiché français relationnel absent : '+str(edge.get('id')))
         result.append(dict(id='edge:'+str(edge['id']),source_page_id=parent_id,target_node_id=child_id,relation=relation,source_text=source_text))
+        if automatic:
+            result[-1]['source_title_automatic'] = True
     if correct_title_ligatures:
         from wikidebia_title_structure import split_title_ligatures
         for row in result:
@@ -442,7 +500,8 @@ def partition_expected_relation_labels(rows: Any, expected: list[dict[str, Any]]
             errors[owner].append("Couverture des libellés contextuels incomplète ou dupliquée : " + label_id)
             continue
         row = matches[0]
-        if any(row.get(k) != v for k, v in original.items()):
+        if (any(row.get(k) != v for k, v in original.items())
+                or (row.get('source_title_automatic') is True) != (original.get('source_title_automatic') is True)):
             errors[owner].append("Source d’un libellé contextuel modifiée : " + label_id)
             continue
         if not str(row.get("translated_text") or "").strip() or row.get("equivalent_to_french") is not True or len(str(row.get("review_note") or "").strip()) < 12:

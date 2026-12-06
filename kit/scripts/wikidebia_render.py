@@ -491,6 +491,26 @@ def _contextual_label(
     return fallback
 
 
+def _relation_template(
+    name: str, page: Any, label: Any, lang: str,
+    contextual_labels: Sequence[Mapping[str, Any]], label_id: str,
+    *, require_contextual_labels: bool = False, preserve_target: bool = False,
+) -> str:
+    from wikidebia_graph_extract import literal_relation_title
+    matches = [row for row in contextual_labels if row.get("id") == label_id]
+    historical = lang == "fr" and (require_contextual_labels or bool(matches))
+    automatic = historical and len(matches) == 1 and matches[0].get("source_title_automatic") is True
+    equal = literal_relation_title(page) and page == label
+    if automatic and not equal:
+        # Do not silently pin a previously automatic title after a rename, or
+        # bypass a sealed editorial label. Refresh the source review instead.
+        raise RenderError(f"Titre automatique historique à revalider : {label_id}")
+    if equal and (automatic or (not historical and not preserve_target)):
+        label = None
+    display_param = "titre-affiché" if lang == "fr" else "displayed-title"
+    return _template(name, (("page", page), (display_param, label)))
+
+
 def _relations(
     registry: Mapping[str, Any],
     node_id: str,
@@ -512,7 +532,6 @@ def _relations(
         if child is None:
             raise RenderError(f"Nœud enfant absent : {edge.get('child_node_id')}")
         data = child.get(lang) or {}
-        display_param = "titre-affiché" if lang == "fr" else "displayed-title"
         label = _contextual_label(
             contextual_labels,
             "edge:" + str(edge.get("id")),
@@ -520,7 +539,12 @@ def _relations(
             fallback=data.get("displayed_title"),
             required=require_contextual_labels,
         )
-        rendered.append(_template(relation.title(), (("page", data.get("canonical_title")), (display_param, label))))
+        rendered.append(_relation_template(
+            relation.title(), data.get("canonical_title"), label, lang,
+            contextual_labels, "edge:" + str(edge.get("id")),
+            require_contextual_labels=require_contextual_labels,
+            preserve_target=lang == "en" and _reuses_existing_english_page(child),
+        ))
     return _sequence(rendered)
 
 
@@ -544,7 +568,6 @@ def _main_arguments(
         ("en", "pro"): "Pro argument",
         ("en", "con"): "Con argument",
     }
-    display_param = "titre-affiché" if lang == "fr" else "displayed-title"
     rows = []
     for occurrence in occurrences:
         node = nodes.get(str(occurrence.get("node_id")))
@@ -558,7 +581,12 @@ def _main_arguments(
             fallback=data.get("displayed_title"),
             required=require_contextual_labels,
         )
-        rows.append(_template(names[(lang, branch)], (("page", data.get("canonical_title")), (display_param, label))))
+        rows.append(_relation_template(
+            names[(lang, branch)], data.get("canonical_title"), label, lang,
+            contextual_labels, "root:" + str(occurrence.get("id")),
+            require_contextual_labels=require_contextual_labels,
+            preserve_target=lang == "en" and _reuses_existing_english_page(node),
+        ))
     return _sequence(rows)
 
 
