@@ -402,12 +402,17 @@ def editorial_delta_edit_summary(before: str, after: str, row: Mapping[str, Any]
     reference_count = sum(len(edit["replacements"]) for field, edit in reference_edits.items()
                           if field in changed and field != "quotes")
     quote_count = len(reference_edits.get("quotes", {}).get("replacements", [])) if "quotes" in changed else 0
+    metadata_fields = sorted({item["parameter"] for field, edit in reference_edits.items()
+                              if field in changed for item in edit.get("metadata_replacements", [])
+                              if item["old"] != item["new"]})
     def with_reference_detail(summary):
         parts = []
         if reference_count:
             parts.append(f"Corrected {reference_count} reference URL" + ("s" if reference_count != 1 else ""))
         if quote_count:
             parts.append(f"Corrected {quote_count} quotation source URL" + ("s" if quote_count != 1 else ""))
+        if metadata_fields:
+            parts.append("Corrected reference metadata (" + ", ".join(metadata_fields) + ")")
         return "; ".join([*parts, summary])
 
     renames = {_relation_target_key(dep["old_title"]): _relation_target_key(dep["new_title"])
