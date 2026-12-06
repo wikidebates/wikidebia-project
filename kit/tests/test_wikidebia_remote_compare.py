@@ -2133,3 +2133,72 @@ def test_completed_ordinary_correction_is_not_replayed_after_an_independent_inse
     assert result["pages"] == 0
     assert {row["page_id"] for row in result["deferred"]} >= {"A0001", "A0003"}
     assert json.loads((projection / "manifest.json").read_text())["pages"] == []
+
+
+def test_mixed_relation_review_can_finish_before_missing_translation_is_published(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.validator import validate_package
+    from wikidebia_publish import sha_text, replace_parameter
+
+    root = _missing_translation_checkpoint(tmp_path)
+    fr_before = root / "imports/fr/debate.wiki"
+    fr_after = root / "output/fr/debate.wiki"
+    en_before = root / "imports/en/debate.wiki"
+    fr_before.write_text(replace_parameter(fr_before.read_text(), "arguments-pour",
+        "{{Argument pour|page=Argument 2|titre-affiché=Ancien contexte}}"), encoding="utf-8")
+    fr_after.write_text(replace_parameter(fr_after.read_text(), "arguments-pour",
+        "{{Argument pour|page=Argument 2|titre-affiché=Nouveau contexte}}\n"
+        "{{Argument pour|page=Argument 1|titre-affiché=Premier contexte}}"), encoding="utf-8")
+    en_before.write_text(replace_parameter(en_before.read_text(), "pro-arguments",
+        "{{Pro argument|page=Existing argument 2|displayed-title=Old context}}\n"
+        "{{Pro argument|page=Independent argument|displayed-title=Independent wording}}"), encoding="utf-8")
+    provenance_path = root / "data/import_provenance.json"
+    provenance = json.loads(provenance_path.read_text())
+    for collection in ("pages", "existing_english_pages"):
+        for row in provenance[collection]:
+            row["sha256"] = remote.sha256_file(root / row["import_path"])
+    remote.write_json(provenance_path, provenance)
+    manifest_path = root / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    next(row for row in manifest["pages"] if row["page_type"] == "debate")["sha256"] = remote.sha256_file(fr_after)
+    remote.write_json(manifest_path, manifest)
+
+    review = remote.prepare_reconstructed_english_delta(root)
+    debate = next(row for row in review["pages"] if row["page_id"] == "debat_test")
+    context = debate["relation_corrections"]
+    operations = context["fields"][0]["operations"]
+    assert [(op["kind"], op["en_title"]) for op in operations] == [("relabel", "Existing argument 2")]
+    context["review"] = {"decision": "approved", "labels": {"pro-arguments": {
+        "Existing argument 2": "New reviewed context"}}, "note": "The existing placement was independently reviewed."}
+    first = tmp_path / "ordinary"
+    result = remote.render_reconstructed_classification_delta(root, review, first)
+    projected = json.loads((first / "manifest.json").read_text())
+    ordinary = next(row for row in projected["pages"] if row["page_id"] == "debat_test")
+    corrected = (first / ordinary["file_path"]).read_text()
+    assert "Existing argument 2|displayed-title=New reviewed context" in corrected
+    assert "New English argument" not in corrected
+    assert any(row["page_id"] == "A0001" for row in result["deferred"])
+    assert not validate_package(first, scopes=["editorial-delta"]).errors
+
+    titles = {"A0001": "New English argument"}
+    pairs = {"A0001": {
+        "fr": {"page_id": "A0001", "language": "fr", "page_type": "argument",
+               "canonical_title": "Argument 1"},
+        "en": {"page_id": "A0001", "language": "en", "page_type": "argument",
+               "canonical_title": titles["A0001"], "publication_sha256": sha_text(titles["A0001"])}}}
+    labels = [{"id": "insertion:debat_test:pro-arguments:A0001", "target_node_id": "A0001",
+               "translated_text": "The new placement"}]
+    second = tmp_path / "insertion"
+    result = remote.render_reconstructed_classification_delta(root, review, second)
+    combined = remote.append_reconstructed_insertion_delta(root, second, result, titles, labels, pairs,
+        applied_ordinary={"debat_test": (ordinary["canonical_title"], ordinary["sha256"])})
+    projected = json.loads((second / "manifest.json").read_text())
+    insertion = next(row for row in projected["pages"] if row["page_id"] == "debat_test")
+    live, added = remote.overlay_published_translation_insertions(corrected, "debate", insertion["relation_edits"])
+    assert added == {"New English argument"}
+    assert "Existing argument 2|displayed-title=New reviewed context" in live
+    assert "New English argument|displayed-title=The new placement" in live
+    assert "Independent argument|displayed-title=Independent wording" in live
+    assert not any(row["page_id"] == "debat_test" and row["reason"] == "insertion_after_ordinary_parent"
+                   for row in combined["deferred"])
+    assert not validate_package(second, scopes=["editorial-delta"]).errors
