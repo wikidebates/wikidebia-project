@@ -65,6 +65,29 @@ disponibles pour l'export complet avec `--machine-readable`. Les anciens
 
 Cette commande n’accède pas aux wikis, ne publie rien et ne copie aucun secret.
 
+### Si le Work actif n'est plus disponible
+
+Avec `--debate-id` (et `--work-id` si connu), en l'absence d'une sélection
+active, la reprise distingue un Work terminal d'un Work local introuvable
+ou inexploitable. Elle cherche d'abord les pointeurs des checkpoints
+portables existants sous `.state/resume-checkpoints/`. Elle propose la
+commande de restauration avec l'identité attendue ; le contrôle de l'archive
+et l'installation restent confiés au mécanisme de restauration existant.
+Le simple repérage d'une archive ne prouve ni son intégrité ni son actualité.
+
+Si aucun checkpoint portable n'est repéré, elle signale le répertoire
+`continuity/<debate_id>/latest/` lorsqu'il existe, sans prétendre qu'il
+appartient au Work demandé, ni qu'il suffit à restaurer le chantier.
+Sans copie locale exploitable, elle indique le parcours de reconstruction
+depuis les pages publiques. L'extraction du graphe est en lecture seule ;
+elle ne constitue pas encore une autorisation de modification.
+
+Un Work terminal ne doit pas être ramené à un ancien brouillon par la
+restauration automatique d'un checkpoint. Une nouvelle demande éditoriale
+peut viser des pages déjà publiées. L'état local ne permet pas de déduire
+l'état de la connexion GitHub, du serveur Cloud ou des API wiki. Ne pas
+répéter des demandes de reconnexion sur ce seul constat.
+
 Après une publication finale, le workflow et son reçu signé ne masquent plus un
 workspace resté à `release_ready`. La reprise propose alors la réconciliation locale :
 
