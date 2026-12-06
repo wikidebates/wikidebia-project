@@ -2504,7 +2504,7 @@ class GenericPublisher:
         local_target = local_text if not parameter else extract_parameter(local_text, str(parameter))
         if sha_text(local_target) != action["local_target_sha256"]:
             raise PublicationError(f"Cible locale modifiée depuis le plan : {action['page_id']}")
-        if self._classification_delta():
+        if GenericPublisher._classification_delta(self):
             return self._editorial_delta_overlay(row, local_text, remote_text), local_target
         decision = (self.operation.get("approved_existing_updates") or {}).get(action.get("page_id")) or {}
         if action["language"] == "en" and decision.get("canonical_proposed_sha256"):
