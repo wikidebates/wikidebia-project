@@ -667,6 +667,22 @@ def _relation_title_mapping(original: Mapping[str, Any], english: Mapping[str, A
     return {title: next(iter(targets)) for title, targets in candidates.items() if len(targets) == 1}
 
 
+def _editorial_title_key(title):
+    import unicodedata
+    return " ".join(unicodedata.normalize("NFC", title.replace("_", " ")).split()).casefold()
+
+
+def _reviewed_canonical_title(title):
+    from wikidebia_title_structure import canonical_title_structure_issues, split_title_ligatures
+
+    if (not isinstance(title, str) or not title or title != " ".join(title.split())
+            or len(title.encode("utf-8")) > 255 or title in {".", ".."}
+            or re.search(r"[\x00-\x1f\x7f{}\[\]<>|#:_\\]", title)
+            or title != split_title_ligatures(title) or canonical_title_structure_issues(title)):
+        raise RemoteComparisonError("Nouveau titre canonique non admissible")
+    return title
+
+
 def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[str, Any], output: Path, *, english_only: bool = False) -> dict[str, Any]:
     """Materialize reviewed editorial changes, not a new bilingual release.
 
@@ -688,6 +704,22 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
         provided[row.get("page_id")] = row
     if set(provided) - {row["page_id"] for row in expected["pages"]}:
         raise RemoteComparisonError("Page étrangère au différentiel")
+    # A rename may not consume another known page's title, even when that
+    # page is not part of this lot. Two proposed renames to one title defer
+    # independently of ordinary content corrections.
+    from collections import Counter
+    provenance = load_corpus_json(checkpoint / "data/import_provenance.json", "provenance d’import")
+    reserved_titles = {_editorial_title_key(row["canonical_title"])
+                       for row in provenance.get("existing_english_pages") or []
+                       if isinstance(row.get("canonical_title"), str)}
+    requested_titles = Counter(
+        _editorial_title_key(decision["new_title"])
+        for row in provided.values()
+        if isinstance(row.get("title_correction"), dict)
+        for decision in [row["title_correction"].get("review")]
+        if isinstance(decision, dict) and decision.get("decision") == "approved"
+        and isinstance(decision.get("new_title"), str)
+    )
     if output.exists() or output.is_symlink():
         raise RemoteComparisonError("La projection de correction existe déjà")
     output.mkdir(parents=True)
@@ -698,8 +730,9 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
         text_context = row.get("text_corrections") or {}
         relation_context = row.get("relation_corrections")
         reference_context = row.get("reference_corrections") or {}
+        title_context = row.get("title_correction")
         provided_row = provided.get(pid, {})
-        if not classification and not text_context and not relation_context and not reference_context:
+        if not classification and not text_context and not relation_context and not reference_context and not title_context:
             deferred.append({"page_id": pid, "reason": row["status"],
                              "fields": row["fr_changed_fields"]})
             continue
@@ -718,6 +751,41 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
             text_edits = {}
             reference_edits = {}
             relation_edits = None
+            title_edit = None
+            if title_context:
+                try:
+                    given = provided_row.get("title_correction")
+                    if given is None and not title_context["required"]:
+                        decision = {"decision": "not_requested"}
+                    else:
+                        if (not isinstance(given, dict)
+                                or {k: v for k, v in given.items() if k != "review"} !=
+                                   {k: v for k, v in title_context.items() if k != "review"}):
+                            raise RemoteComparisonError("Contexte de titre canonique divergent")
+                        decision = given.get("review") or {}
+                    mode = decision.get("decision")
+                    if mode == "approved":
+                        new_title = _reviewed_canonical_title(decision.get("new_title"))
+                        key = _editorial_title_key(new_title)
+                        note = decision.get("note")
+                        if (not isinstance(note, str) or not note.strip()
+                                or len(note.strip().encode("utf-8")) > 350 or "\r" in note or "\n" in note):
+                            raise RemoteComparisonError("Motif de renommage absent ou trop long")
+                        if key in reserved_titles or requested_titles[key] != 1:
+                            raise RemoteComparisonError("Cible de renommage déjà réservée ou ambiguë")
+                        title_edit = {"old_title": row["en_title"], "new_title": new_title, "note": note.strip()}
+                        notes.append(note.strip())
+                    elif mode == "keep":
+                        if (decision.get("new_title") not in (None, "", row["en_title"])
+                                or not isinstance(decision.get("note"), str) or not decision["note"].strip()):
+                            raise RemoteComparisonError("Conservation du titre non justifiée")
+                    elif mode != "not_requested" or title_context["required"]:
+                        raise RemoteComparisonError("Revue du titre canonique non terminée")
+                    if mode in {"keep", "approved"}:
+                        resolved_fr.add("canonical_title")
+                        resolved_en.add("canonical_title")
+                except (RemoteComparisonError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                    deferred.append({"page_id": pid, "reason": str(exc), "fields": ["canonical_title"]})
             if classification:
                 try:
                     given = provided_row.get("classification")
@@ -827,14 +895,14 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
             if residual or residual_en:
                 deferred.append({"page_id": pid, "reason": "other_editorial_fields",
                                  "fields": residual, "en_fields": residual_en})
-            if not changed:
+            if not changed and not title_edit:
                 continue
             if type(row["en_revision_id"]) is not int or row["en_revision_id"] <= 0:
                 raise RemoteComparisonError("Révision anglaise de départ absente")
             if not re.fullmatch(r"[a-zA-Z0-9_-]+", pid):
                 raise RemoteComparisonError("Identifiant de page invalide")
             entry = {"page_id": pid, "language": "en", "page_type": row["page_type"],
-                     "canonical_title": row["en_title"], "page_origin": "preexisting",
+                     "canonical_title": title_edit["new_title"] if title_edit else row["en_title"], "page_origin": "preexisting",
                      "baseline_revision_id": row["en_revision_id"], "changed_fields": changed,
                      "review_note": "\n".join(notes), "fr_title": row["fr_title"]}
             files = [
@@ -848,8 +916,13 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
                 entry["reference_edits"] = reference_edits
             if relation_edits:
                 entry["relation_edits"] = relation_edits
-            entry["edit_summary"] = editorial_delta_edit_summary(before, after, entry)
-            if text_edits or relation_edits or reference_edits:
+            if title_edit:
+                from wikidebia_publish import editorial_title_move_summary
+                entry["title_edit"] = title_edit
+                entry["edit_summary"] = editorial_title_move_summary(entry)
+            else:
+                entry["edit_summary"] = editorial_delta_edit_summary(before, after, entry)
+            if text_edits or relation_edits or reference_edits or title_edit:
                 fr_original = _delta_text(checkpoint, row["fr_before"], row["fr_before_sha256"])
                 files.append(("fr_baseline_path", "fr_baseline_sha256", f"imports/fr-before/{pid}.wiki", fr_original))
             for field, sha_field, rel, text in files:
@@ -937,6 +1010,7 @@ def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool 
         text_context = {}
         reference_context = {}
         relation_context = None
+        title_context = None
         fr_sha = en_sha = fr_before_sha = None
         if target and target_counts[str(target.get("canonical_title") or "").replace("_", " ").casefold()] == 1 and not reason:
             try:
@@ -961,7 +1035,17 @@ def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool 
                     reference_context, reference_findings = _reference_delta_context(
                         before_text, fr_text, en_text, proposed["page_type"], changed, english_only=english_only)
                     en_fields = sorted(set(en_fields) | reference_findings)
-                    if text_context or relation_context or reference_context:
+                    required_title_review = "canonical_title" in changed or "canonical_title" in en_fields
+                    if english_only or required_title_review:
+                        title_context = {
+                            "fr_before_title": before["canonical_title"],
+                            "fr_after_title": proposed["canonical_title"],
+                            "en_before": target["canonical_title"],
+                            "required": required_title_review,
+                            "review": {"decision": "pending" if required_title_review else "not_requested",
+                                       "new_title": "", "note": ""},
+                        }
+                    if text_context or relation_context or reference_context or title_context:
                         fr_before_sha = sha256_file(checkpoint / before["import_path"])
             except (RemoteComparisonError, UpdateError, PublicationError, OSError, ValueError, KeyError, TypeError) as exc:
                 reason = str(exc)
@@ -985,13 +1069,14 @@ def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool 
             "en_revision_id": (target or {}).get("revision_id"),
             "en_source": (target or {}).get("import_path"),
             **({"fr_after_sha256": fr_sha, "en_source_sha256": en_sha}
-               if (classification or text_context or relation_context or reference_context) and status == "existing_page_review" else {}),
+               if (classification or text_context or relation_context or reference_context or title_context) and status == "existing_page_review" else {}),
             **({"classification": classification} if classification and status == "existing_page_review" else {}),
             **({"fr_before_sha256": fr_before_sha}
-               if (text_context or relation_context or reference_context) and status == "existing_page_review" else {}),
+               if (text_context or relation_context or reference_context or title_context) and status == "existing_page_review" else {}),
             **({"text_corrections": text_context} if text_context and status == "existing_page_review" else {}),
             **({"relation_corrections": relation_context} if relation_context and status == "existing_page_review" else {}),
             **({"reference_corrections": reference_context} if reference_context and status == "existing_page_review" else {}),
+            **({"title_correction": title_context} if title_context and status == "existing_page_review" else {}),
             **({"detail": reason} if reason else {}),
         })
     return {"debate_id": debate_id,
