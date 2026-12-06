@@ -94,8 +94,20 @@ et aucune substitution lorsque le lien est déjà adéquat (en bilingue,
 seulement lorsqu'aucune substitution n'est nécessaire).
 Le validateur indépendant vérifie la portée et la reconstruction exacte
 des références ; il ne prétend pas avoir consulté la ressource. Le
-nouveau lien doit être une URL publique HTTP(S). Une URL ambiguë,
-un ajout, un retrait ou une modification d'autres métadonnées restent
+nouveau lien doit être une URL publique HTTP(S). La même revue peut
+corriger les métadonnées simples de références existantes identifiées
+par une URL publique unique et inchangée. Les candidats
+`metadata_candidates` indiquent le champ anglais et sa valeur de départ.
+Pour les champs retenus, renseigner dans `review.metadata_replacements`
+des objets `{"link":"...","parameter":"authors","old":"...","new":"..."}`,
+avec la décision `approved`, la note documentaire et `replacements: []`.
+Les champs pris en charge sont authors, date, place, article, work, site,
+page et issue. Dans le parcours bilingue, examiner chaque changement
+français proposé ; old = new est possible lorsque la valeur anglaise
+est déjà adéquate. Une correction d'auteur doit reposer sur les crédits
+réellement examinés, jamais sur une suppression mécanique d'une mention
+de rôle. Les références sans URL unique, les changements conjoints de lien
+et de métadonnées, les champs absents, les ajouts et les retraits restent
 différés. Une correction de lien de citation historique peut être incluse
 dans `reference_corrections.quotes.review` uniquement après une demande
 utilisateur explicite et spécifique. Recopier l'instruction réelle dans
