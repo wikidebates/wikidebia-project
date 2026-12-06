@@ -1872,3 +1872,59 @@ def test_reconstructed_insertion_does_not_reuse_ambiguous_or_changed_parent(tmp_
     scope = report["missing_translation_scope"]
     assert set(scope["existing_parents"]) == {"debat_test"}
     assert scope["arguments"][0]["incoming"][0]["parent_id"] == "debat_test"
+
+
+def test_insertion_relations_reuse_ordinary_relation_editor(tmp_path):
+    root = _missing_translation_checkpoint(tmp_path)
+    before = remote.full_tree_sha256(root)
+    prepared = remote.prepare_reconstructed_insertion_relations(root, {"A0001": "New English argument"})
+    assert set(prepared["parents"]) == {"debat_test", "A0002"}
+    assert prepared["translated_titles"] == {"A0001": "New English argument"}
+    assert prepared["publication_authorized"] is False
+    assert prepared["remote_write_performed"] is False
+    for parent_id, parent in prepared["parents"].items():
+        context = parent["relation_corrections"]
+        field = context["fields"][0]
+        label = "First context" if parent_id == "debat_test" else "Parent context"
+        assert field["operations"][0]["fr_after"]["label"] in ("Premier contexte", "Contexte du parent")
+        text = (root / parent["import_path"]).read_text()
+        decision = {"labels": {field["en_field"]: {"New English argument": label}}}
+        proposed = remote._apply_reviewed_relation_edits(text, parent["page_type"], context, decision)
+        assert "page=New English argument|displayed-title=" + label in proposed
+        assert update.changed_top_level_parameters(text, proposed, "en", parent["page_type"]) == {field["en_field"]}
+        if parent_id == "debat_test":
+            assert "Independent argument|displayed-title=Independent wording" in proposed
+        assert remote._apply_reviewed_relation_edits(proposed, parent["page_type"], context, decision) == proposed
+    assert remote.full_tree_sha256(root) == before
+
+
+def test_insertion_relations_defer_bad_parent_but_keep_translation_and_other_placement(tmp_path):
+    root = _missing_translation_checkpoint(tmp_path)
+    (root / "imports/en/A0002.wiki").write_text("Changed since extraction", encoding="utf-8")
+    scope = remote.prepare_reconstructed_english_delta(root)["missing_translation_scope"]
+    assert scope["translation_candidate_ids"] == ["A0001", "A0003"]
+    result = remote.prepare_reconstructed_insertion_relations(root, {"A0001": "New English argument"})
+    assert set(result["parents"]) == {"debat_test"}
+    assert result["translated_titles"] == {"A0001": "New English argument"}
+    assert any(row["page_id"] == "A0001" and row.get("parent_id") == "A0002"
+               for row in result["deferred"])
+
+
+def test_insertion_relations_preserve_existing_label_and_reject_title_collisions(tmp_path):
+    root = _missing_translation_checkpoint(tmp_path)
+    path = root / "imports/en/debate.wiki"
+    text = path.read_text().replace("Independent wording}}", "Independent wording}}{{Pro argument|page=New English argument|displayed-title=Historical contextual label}}")
+    path.write_text(text, encoding="utf-8")
+    provenance_path = root / "data/import_provenance.json"
+    provenance = json.loads(provenance_path.read_text())
+    next(row for row in provenance["existing_english_pages"] if row["kind"] == "debate")["sha256"] = remote.sha256_file(path)
+    remote.write_json(provenance_path, provenance)
+    result = remote.prepare_reconstructed_insertion_relations(root, {"A0001": "New English argument"})
+    assert set(result["parents"]) == {"A0002"}
+    assert result["already_linked"] == [{"page_id": "A0001", "parent_id": "debat_test", "en_field": "pro-arguments"}]
+    assert path.read_text() == text
+    collision = remote.prepare_reconstructed_insertion_relations(root, {"A0001": "Existing debate", "A0003": "Another new argument"})
+    assert collision["translated_titles"] == {"A0003": "Another new argument"}
+    assert any(row["page_id"] == "A0001" and "ambigu" in row["reason"] for row in collision["deferred"])
+    duplicate = remote.prepare_reconstructed_insertion_relations(root, {"A0001": "Same title", "A0003": "Same title"})
+    assert duplicate["translated_titles"] == {}
