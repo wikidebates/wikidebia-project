@@ -1912,6 +1912,49 @@ class GenericPublisher:
         plan["plan_sha256"] = sha_object(plan)
         return plan
 
+    def _editorial_delta_overlay(self, row: Mapping[str, Any], proposed: str, current: str) -> str:
+        """Apply reviewed fields to current bytes, keeping unrelated human edits.
+
+        A selected field may still equal its original value, or already equal
+        the reviewed target after an interrupted or earlier lot. Any other
+        value is a conflict, not a reason to overwrite that field.
+        """
+        from wikidebia_update import top_level_parameter_map, UpdateError
+
+        original = (self.root / row["baseline_path"]).read_text(encoding="utf-8")
+        page_type = str(row["page_type"])
+        fields = row["changed_fields"]
+        expected_model = "Debate" if page_type == "debate" else "Argument"
+
+        def parameters(text):
+            try:
+                model, positional, _ = top_level_parameter_map(text, "en", page_type)
+                if (positional or model.casefold() != expected_model.casefold()
+                        or not re.match(r"\s*\{\{\s*" + expected_model + r"\s*(?:\||\}\})", text, re.I)):
+                    raise PublicationError("Modèle principal distant ambigu")
+                spans = _main_template_parameter_spans(text)
+                values = {}
+                for field in fields:
+                    matches = [span for span in spans if span.name.strip().casefold() == field.casefold()]
+                    if len(matches) > 1 or (matches and matches[0].name != field):
+                        raise PublicationError("Paramètre différentiel ambigu : " + field)
+                    values[field] = (text[matches[0].value_start:matches[0].value_end].rstrip(" \t\r\n")
+                                     if matches else None)
+                return values
+            except (UpdateError, PublicationError, ValueError) as exc:
+                raise PageRevisionConflict(str(exc)) from exc
+
+        before, after, live = parameters(original), parameters(proposed), parameters(current)
+        # Compare *all* selected fields before constructing the overlay. A
+        # conflict on one field defers only this page; no partial rewrite.
+        for field in fields:
+            if after[field] is None or live[field] not in (before[field], after[field]):
+                raise PageRevisionConflict(f"Champ anglais modifié depuis la revue : {field}")
+        for field in fields:
+            if live[field] != after[field]:
+                current = replace_parameter(current, field, after[field], insert_if_missing=live[field] is None)
+        return current
+
     def _plan_row(
         self, row: dict[str, Any],
         *, remote_snapshot: tuple[bool, int | None, str] | None = None,
@@ -1947,16 +1990,17 @@ class GenericPublisher:
             change_tags=page_tags,
         )
         if self._classification_delta():
-            desired_sha = sha_text(local_text)
             current_sha = sha_text(remote_text) if exists else None
-            before = (self.root / row["baseline_path"]).read_text(encoding="utf-8")
-            if exists and revision_id is not None and current_sha == desired_sha:
-                operation, classification, note = "skip", "already_equivalent", None
-            elif (exists and revision_id == row["baseline_revision_id"]
-                    and current_sha == sha_text(before)):
-                operation, classification, note = "update", "content_differs", None
-            else:
-                operation, classification, note = "block", "revision_conflict", "Page absente ou modifiée depuis la revue ; réexaminer cette seule page."
+            desired_sha = None
+            try:
+                if not exists or revision_id is None:
+                    raise PageRevisionConflict("Page anglaise absente ; aucune recréation implicite")
+                desired = self._editorial_delta_overlay(row, local_text, remote_text)
+                desired_sha = sha_text(desired)
+                operation, classification, note = (("skip", "already_equivalent", None)
+                    if current_sha == desired_sha else ("update", "content_differs", None))
+            except PageRevisionConflict as exc:
+                operation, classification, note = "block", "revision_conflict", str(exc)
             return PageAction(**common, remote_revision_id=revision_id,
                               remote_sha256=current_sha, remote_target_sha256=current_sha,
                               desired_sha256=desired_sha, classification=classification,
@@ -2245,20 +2289,20 @@ class GenericPublisher:
                 raise PublicationError("Sélection différentielle divergente")
             for action in actions:
                 row = rows[action["page_id"]]
-                before = (self.root / row["baseline_path"]).read_text(encoding="utf-8")
                 after = self._source_path(row).read_text(encoding="utf-8")
                 expected = {"language": "en", "page_type": row["page_type"],
                             "title": row["canonical_title"], "source_path": row["file_path"],
-                            "local_file_sha256": row["sha256"], "desired_sha256": sha_text(after),
+                            "local_file_sha256": row["sha256"],
                             "local_target_sha256": sha_text(after), "parameter": None,
                             "kind": "full_page", "operation_id": "workflow_editorial_update_en"}
                 if (action.get("operation") not in {"update", "skip"}
                         or any(action.get(k) != v for k, v in expected.items())
-                        or (action["operation"] == "update"
-                            and (action.get("remote_revision_id") != row["baseline_revision_id"]
-                                 or action.get("remote_sha256") != sha_text(before)))
+                        or type(action.get("remote_revision_id")) is not int
+                        or action["remote_revision_id"] <= 0
+                        or any(not re.fullmatch(r"[a-f0-9]{64}", str(action.get(key) or ""))
+                               for key in ("remote_sha256", "desired_sha256"))
                         or (action["operation"] == "skip"
-                            and action.get("remote_sha256") != sha_text(after))):
+                            and action.get("remote_sha256") != action.get("desired_sha256"))):
                     raise PublicationError("Action étrangère au différentiel de classification")
             return
         if getattr(self, "_progressive_report", None) is not None:
@@ -2448,6 +2492,8 @@ class GenericPublisher:
         local_target = local_text if not parameter else extract_parameter(local_text, str(parameter))
         if sha_text(local_target) != action["local_target_sha256"]:
             raise PublicationError(f"Cible locale modifiée depuis le plan : {action['page_id']}")
+        if self._classification_delta():
+            return self._editorial_delta_overlay(row, local_text, remote_text), local_target
         decision = (self.operation.get("approved_existing_updates") or {}).get(action.get("page_id")) or {}
         if action["language"] == "en" and decision.get("canonical_proposed_sha256"):
             return _same_work_relation_desired_text(decision, local_text, remote_text, action["page_type"]), local_target
