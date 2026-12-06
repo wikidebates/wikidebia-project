@@ -1746,3 +1746,35 @@ def test_reference_membership_adds_missing_field_and_requires_specific_removal_r
     manifest["pages"][0]["reference_edits"]["webliography"]["removals"][0].pop("instruction")
     remote.write_json(projection / "manifest.json", manifest)
     assert validate_package(projection, scopes=["editorial-delta"]).errors
+
+
+def test_reference_membership_english_only_removes_last_reference_and_overlays_live_summary(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.validator import validate_package
+    from wikidebia_publish import GenericPublisher, remove_parameter
+    checkpoint, old, _, en = _reference_delta_fixture(tmp_path, english_only=True)
+    path = checkpoint / "imports/en/A0001.wiki"
+    en = en.replace("{{Web reference|link=https://example.net/independent|site=Independent}}", "")
+    path.write_text(en, encoding="utf-8")
+    provenance_path = checkpoint / "data/import_provenance.json"
+    provenance = json.loads(provenance_path.read_text())
+    provenance["existing_english_pages"][0]["sha256"] = remote.sha256_file(path)
+    remote.write_json(provenance_path, provenance)
+    review = remote.prepare_reconstructed_english_delta(checkpoint, english_only=True)
+    context = review["pages"][0]["reference_corrections"]["webliography"]
+    context["review"].update(decision="approved", note="Specific editorial removal request.",
+                             removals=[{"link": old, "instruction": "Test fixture: remove the named reference."}])
+    projection = tmp_path / "projection"
+    result = remote.render_reconstructed_classification_delta(checkpoint, review, projection, english_only=True)
+    assert result["pages"] == 1
+    manifest = json.loads((projection / "manifest.json").read_text())
+    row = manifest["pages"][0]
+    proposed = (projection / row["file_path"]).read_text()
+    assert proposed == remove_parameter(en, "webliography")
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
+    writer = object.__new__(GenericPublisher)
+    writer.root = projection
+    live = en.replace("Historical English summary", "Independent human wording")
+    desired = writer._editorial_delta_overlay(row, proposed, live)
+    assert desired == remove_parameter(live, "webliography")
+    assert writer._editorial_delta_overlay(row, proposed, desired) == desired
