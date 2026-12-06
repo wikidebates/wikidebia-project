@@ -569,8 +569,12 @@ def _recovery_options(
         if snapshot.is_dir() and not any(
             path.is_symlink() for path in (snapshot, snapshot.parent, snapshot.parent.parent)
         ):
+            command = f"./wikidebia continuity-sync {shlex.quote(debate_id)} --restore"
+            if work_id:
+                command += f" --work-id {shlex.quote(work_id)}"
             return {**result, "mode": "continuity_snapshot_candidate",
-                    "snapshot_path": relative_to_project(snapshot, project_root)}
+                    "snapshot_path": relative_to_project(snapshot, project_root),
+                    "next_command": command}
     return {**result, "mode": "public_wiki_reconstruction_required"}
 
 
@@ -723,6 +727,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     print(f"- {candidate['work_id']} : {candidate['next_command']}")
             elif recovery["mode"] == "continuity_snapshot_candidate":
                 print("Sauvegarde de continuité à examiner : " + recovery["snapshot_path"])
+                print("Commande de restauration locale : " + recovery["next_command"])
                 print("Ne pas écraser un Work plus récent ; une restauration complète n'est pas attestée.")
             else:
                 print("Si une intervention est demandée, repartir des pages publiques ; "
