@@ -391,7 +391,7 @@ def editorial_title_move_summary(row: Mapping[str, Any]) -> str:
 def editorial_delta_edit_summary(before: str, after: str, row: Mapping[str, Any]) -> str:
     """Describe the actual live diff using the ordinary relation summary rules."""
     from wikidebia_update import (
-        _removed_relation_targets, _relation_title_events, _title_event_key,
+        _removed_relation_targets, _relation_title_events, _title_event_key, _relation_target_key,
         relation_diff_edit_summary, content_diff_edit_summary, changed_top_level_parameters,
     )
     page_type = row["page_type"]
@@ -403,15 +403,19 @@ def editorial_delta_edit_summary(before: str, after: str, row: Mapping[str, Any]
             return summary
         return f"Corrected {reference_count} reference URL" + ("s" if reference_count != 1 else "") + "; " + summary
 
-    removed = _removed_relation_targets(before, after, "en", page_type, {})
-    events = _relation_title_events(before, after, "en", page_type, {})
+    renames = {_relation_target_key(dep["old_title"]): _relation_target_key(dep["new_title"])
+               for dep in row.get("link_retargets") or []}
+    removed = _removed_relation_targets(before, after, "en", page_type, renames)
+    events = _relation_title_events(before, after, "en", page_type, renames)
     if not removed and not events:
         return with_reference_detail(content_diff_edit_summary(before, after, "en", page_type))
     reason = str(((row.get("relation_edits") or {}).get("review") or {}).get("note") or "").strip()
+    if not reason and renames and not removed:
+        reason = "Reviewed canonical title correction"
     if not reason:
         raise PublicationError("Motif de correction relationnelle absent")
     context = {
-        "renames": {},
+        "renames": renames,
         "reasons": {field: {title: reason for title in counts} for field, counts in removed.items()},
         "title_reasons": {_title_event_key(event): reason for event in events},
     }
@@ -1929,8 +1933,19 @@ class GenericPublisher:
                 self.adapter.close_language()
         deferred_actions = []
         if self._classification_delta():
+            blocked_ids = {row["page_id"] for row in blockers}
+            for action in actions:
+                row = self._manifest_page("en", action["page_id"])
+                if action["operation"] != "block" and any(
+                        dep["page_id"] in blocked_ids for dep in row.get("link_retargets") or []):
+                    action.update(operation="block", classification="rename_dependency",
+                                  note="Un renommage nécessaire au lien n'est pas prêt")
+                    blockers.append({key: action[key] for key in
+                                     ("language", "page_id", "page_type", "title", "classification", "note")})
             deferred_actions = blockers
             actions = [item for item in actions if item["operation"] != "block"]
+            # Moves and their exact skips precede any dependent link edit.
+            actions.sort(key=lambda action: not bool(self._manifest_page("en", action["page_id"]).get("title_edit")))
             blockers = []
         counts: dict[str, dict[str, int]] = {}
         for language in self.languages:
@@ -2392,8 +2407,13 @@ class GenericPublisher:
             identities = [a.get("page_id") for a in [*actions, *deferred]]
             if len(identities) != len(set(identities)) or set(identities) != set(rows):
                 raise PublicationError("Sélection différentielle divergente")
+            verified_move_ids = set()
             for action in actions:
                 row = rows[action["page_id"]]
+                if any(dep["page_id"] not in verified_move_ids for dep in row.get("link_retargets") or []):
+                    raise PublicationError("Ordre ou périmètre des dépendances de renommage divergent")
+                if row.get("title_edit"):
+                    verified_move_ids.add(row["page_id"])
                 after = self._source_path(row).read_text(encoding="utf-8")
                 expected = {"language": "en", "page_type": row["page_type"],
                             "title": row["canonical_title"], "source_path": row["file_path"],
@@ -3028,6 +3048,7 @@ class GenericPublisher:
                 try:
                     self.adapter.assert_identity(user)
                     self._change_tag_gate(current_language)
+                    completed_moves = set()
                     for action in language_actions:
                         current_action = action
                         if not grouped_progress or not execution_started:
@@ -3040,7 +3061,13 @@ class GenericPublisher:
                         summary = self._summary_for_action(action)
                         key = (str(action["language"]), str(action["page_id"]))
                         try:
+                            row = self._manifest_page(current_language, action["page_id"]) if self._classification_delta() else None
+                            if row and any(dep["page_id"] not in completed_moves
+                                           for dep in row.get("link_retargets") or []):
+                                raise PageRevisionConflict("Renommage nécessaire au lien non effectué")
                             result = self._execute_action(action, user, summary)
+                            if row and row.get("title_edit"):
+                                completed_moves.add(row["page_id"])
                         except PageRevisionConflict as exc:
                             if not allow_local_deferral or (action.get("page_type") != "argument" and not self._classification_delta()):
                                 raise
