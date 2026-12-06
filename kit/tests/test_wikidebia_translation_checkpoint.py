@@ -194,3 +194,20 @@ def test_export_restores_every_valid_fragment_application_receipt(tmp_path: Path
     )
     review_by_id = {row["id"]: row for row in restored_review["arguments"]}
     assert set(verified_fragment_coverage(restored_workspace, review_by_id)) == {"A1", "A2"}
+
+
+@pytest.mark.parametrize("expected", [
+    {"expected_debate_id": "other_debate"},
+    {"expected_work_id": "EDIT-TEST-002"},
+])
+def test_restore_checks_requested_identity_before_installing(tmp_path: Path, monkeypatch, expected):
+    source = tmp_path / "source"
+    _fixture(source)
+    monkeypatch.setattr(checkpoint, "_load_workspace", _fake_load)
+    exported = checkpoint.export_checkpoint(source, "debat_test", "EDIT-TEST-001")
+    target = tmp_path / "target"
+
+    with pytest.raises(checkpoint.TranslationCheckpointError, match="autre"):
+        checkpoint.restore_checkpoint(target, source / exported["archive_path"], **expected)
+
+    assert not target.exists()
