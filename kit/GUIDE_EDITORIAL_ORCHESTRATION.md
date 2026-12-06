@@ -96,8 +96,19 @@ Le validateur indépendant vérifie la portée et la reconstruction exacte
 des références ; il ne prétend pas avoir consulté la ressource. Le
 nouveau lien doit être une URL publique HTTP(S). Une URL ambiguë,
 un ajout, un retrait ou une modification d'autres métadonnées restent
-différés. Les citations, y compris leurs liens et métadonnées historiques,
-gardent le parcours documentaire dédié.
+différés. Une correction de lien de citation historique peut être incluse
+dans `reference_corrections.quotes.review` uniquement après une demande
+utilisateur explicite et spécifique. Recopier l'instruction réelle dans
+`citation_change_authorization: {"decision":"explicit_user_request",
+"action":"edit","instruction":"..."}` et consigner le motif documentaire
+établi après consultation de la ressource. Cette voie ne change que des
+URL publiques HTTP(S) existantes et non ambiguës : le texte cité, son
+attribution, ses avertissements et les autres métadonnées sont conservés.
+En mode anglais seul, cette revue est facultative (`not_requested`) ;
+elle ne retient pas les autres corrections. Les remplacements de fichiers
+locaux, les changements de passage ou de métadonnées et les nouvelles
+citations gardent le parcours documentaire dédié. Aucune instruction
+utilisateur ni vérification documentaire ne doit être inventée.
 
 Un changement du titre canonique français ouvre une revue du titre anglais
 (`title_correction`). En mode `--edit en`, cette revue est facultative :
