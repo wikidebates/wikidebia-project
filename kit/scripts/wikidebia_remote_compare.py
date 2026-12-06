@@ -683,8 +683,8 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
 def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool = False) -> dict[str, Any]:
     """List pages requiring English review, retaining the actual published prose.
 
-    Derived from the French checkpoint, not a publication plan or an
-    assertion that the existing English text is equivalent.
+    Derived from the French checkpoint or the unchanged bilingual import,
+    not a publication plan or an assertion of editorial equivalence.
     """
     from collections import Counter
     from wikidebia_update import changed_top_level_parameters
@@ -708,7 +708,7 @@ def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool 
         raise RemoteComparisonError("Un snapshot bilingue est nécessaire pour une intervention anglaise seule")
     proposed_pages = ([{"language": "fr", "page_id": pid, "page_type": row["kind"],
                         "canonical_title": row["canonical_title"], "file_path": row["import_path"],
-                        "sha256": row["sha256"]} for pid, row in original.items()]
+                        "sha256": row.get("sha256")} for pid, row in original.items()]
                       if english_only else manifest.get("pages") or [])
     findings: dict[str, set[str]] = {}
     for row in provenance.get("reconstruction_findings") or []:
