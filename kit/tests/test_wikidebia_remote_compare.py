@@ -2016,3 +2016,47 @@ def test_published_insertions_use_existing_delta_and_preserve_live_relations(tmp
     remote.write_json(manifest_path, manifest)
     assert validate_package(projection, scopes=["editorial-delta"]).errors
     assert remote.full_tree_sha256(root) == before
+
+
+def test_append_insertions_preserves_pending_parent_correction_then_reuses_completed_output(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.validator import validate_package
+    from wikidebia_publish import sha_text
+
+    root = _missing_translation_checkpoint(tmp_path)
+    review = remote.prepare_reconstructed_english_delta(root)
+    parent_review = next(row for row in review["pages"] if row["page_id"] == "A0002")
+    parent_review["classification"]["review"] = {"decision": "approved",
+        "keywords": ["communism", "equality"], "note": "Reviewed equivalent keywords."}
+    title = "New English argument"
+    titles = {"A0001": title}
+    labels = [{"id": "insertion:debat_test:pro-arguments:A0001", "target_node_id": "A0001",
+               "translated_text": "The reviewed debate context"},
+              {"id": "insertion:A0002:justifications:A0001", "target_node_id": "A0001",
+               "translated_text": "The reviewed parent context"}]
+    pair = {"A0001": {
+        "fr": {"page_id": "A0001", "language": "fr", "page_type": "argument", "canonical_title": "Argument 1"},
+        "en": {"page_id": "A0001", "language": "en", "page_type": "argument", "canonical_title": title,
+               "publication_sha256": sha_text("{{Argument|summary=Reviewed translation.}}")}}}
+    projection = tmp_path / "ordinary"
+    ordinary = remote.render_reconstructed_classification_delta(root, review, projection)
+    first = remote.append_reconstructed_insertion_delta(root, projection, ordinary, titles, labels, pair)
+    manifest = json.loads((projection / "manifest.json").read_text())
+    rows = {row["page_id"]: row for row in manifest["pages"]}
+    assert set(rows) == {"A0002", "debat_test"}
+    assert "insertion_targets" not in (rows["A0002"].get("relation_edits") or {})
+    assert "insertion_targets" in rows["debat_test"]["relation_edits"]
+    assert any(row["page_id"] == "A0002" and row["reason"] == "insertion_after_ordinary_parent" for row in first["deferred"])
+    assert not any(row["page_id"] == "A0001" and row["reason"] == "translation_required" for row in first["deferred"])
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
+
+    corrected = rows["A0002"]
+    projection = tmp_path / "next"
+    ordinary = remote.render_reconstructed_classification_delta(root, review, projection)
+    second = remote.append_reconstructed_insertion_delta(root, projection, ordinary, titles, labels, pair,
+        applied_ordinary={"A0002": (corrected["canonical_title"], corrected["sha256"])})
+    manifest = json.loads((projection / "manifest.json").read_text())
+    rows = {row["page_id"]: row for row in manifest["pages"]}
+    assert all("insertion_targets" in row["relation_edits"] for row in rows.values())
+    assert not any(row["reason"] == "insertion_after_ordinary_parent" for row in second["deferred"])
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
