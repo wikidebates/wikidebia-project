@@ -313,6 +313,179 @@ def _apply_reviewed_prose_edits(value: str, replacements: Any) -> str:
     return value
 
 
+def _relation_title_key(title: str) -> str:
+    return " ".join(title.replace("_", " ").split())
+
+
+def _relation_rows(text: str, language: str, page_type: str, field: str, model: str, label: str):
+    """Read an unambiguous direct sequence, retaining the exact link templates."""
+    from wikidebia_update import top_level_parameter_map, _direct_link_templates, _link_edit_mask
+    from wikidebia_graph_extract import parse_template, normalize_key
+    from wikidebia_publish import _main_template_parameter_spans, extract_parameter
+
+    _, positional, params = top_level_parameter_map(text, language, page_type)
+    spans = [span for span in _main_template_parameter_spans(text) if normalize_key(span.name) == normalize_key(field)]
+    if positional or len(spans) > 1 or (spans and spans[0].name != field):
+        raise RemoteComparisonError("Champ relationnel ambigu")
+    if not spans:
+        return "", {}
+    value = extract_parameter(text, field)
+    rows = {}
+    cursor = 0
+    for start, stop in _direct_link_templates(_link_edit_mask(value)):
+        raw = value[start:stop]
+        call = parse_template(raw)
+        if (value[cursor:start].strip() or call is None or call.name.casefold() != model.casefold()
+                or call.positional or not call.get("page") or set(call.params) - {"page", label, "warnings", "avertissements"}):
+            raise RemoteComparisonError("Relation historique non canonique : revue structurelle nécessaire")
+        slots = _main_template_parameter_spans(raw)
+        names = [span.name for span in slots]
+        if len(names) != len(set(names)) or set(names) != set(call.params):
+            raise RemoteComparisonError("Paramètres de relation ambigus")
+        title = call.get("page")
+        if re.search(r"[{}\[\]<>|#\r\n]", title):
+            raise RemoteComparisonError("Cible de relation non littérale")
+        key = _relation_title_key(title)
+        if key in rows:
+            raise RemoteComparisonError("Occurrences relationnelles dupliquées")
+        rows[key] = {"title": title, "label": call.get(label), "raw": raw}
+        cursor = stop
+    if value[cursor:].strip():
+        raise RemoteComparisonError("Contenu relationnel non canonique")
+    return value, rows
+
+
+def _relation_delta_context(fr_before: str, fr_after: str, en_before: str, page_type: str,
+                            changed: set[str], title_mapping: Mapping[str, str]):
+    """Project French membership and label edits to known English counterparts.
+
+    All changed relation families of a parent are prepared together. If a
+    placement requires an unknown counterpart, do not apply half of a move.
+    Unchanged French links without a translation are not a blocker.
+    """
+    from wikidebia_update import RELATION_PARAMETER_LAYOUT, UpdateError
+    from wikidebia_publish import PublicationError
+
+    fields = []
+    try:
+        for (fr_field, fr_model, fr_label), (en_field, en_model, en_label) in zip(
+                RELATION_PARAMETER_LAYOUT[("fr", page_type)], RELATION_PARAMETER_LAYOUT[("en", page_type)]):
+            if fr_field not in changed:
+                continue
+            _, old_fr = _relation_rows(fr_before, "fr", page_type, fr_field, fr_model, fr_label)
+            _, new_fr = _relation_rows(fr_after, "fr", page_type, fr_field, fr_model, fr_label)
+            _, old_en = _relation_rows(en_before, "en", page_type, en_field, en_model, en_label)
+
+            def project(rows):
+                result = {}
+                for title, row in rows.items():
+                    target = title_mapping.get(title)
+                    key = ("en", _relation_title_key(target)) if target else ("fr", title)
+                    if key in result:
+                        raise RemoteComparisonError("Correspondance relationnelle ambiguë")
+                    result[key] = row
+                return result
+
+            old, new = project(old_fr), project(new_fr)
+            # Do not silently discard a French reordering. Its English
+            # placement needs an independent structural review.
+            if [key for key in old if key in new] != [key for key in new if key in old]:
+                return None
+            operations = []
+            for key in dict.fromkeys([*old, *new]):
+                previous, proposed = old.get(key), new.get(key)
+                if previous and proposed and previous["label"] == proposed["label"]:
+                    continue
+                if key[0] != "en":
+                    return None
+                en_title = title_mapping[_relation_title_key((proposed or previous)["title"])]
+                en = old_en.get(key[1])
+                operations.append({
+                    "kind": "add" if previous is None else ("remove" if proposed is None else "relabel"),
+                    "en_title": en_title,
+                    "fr_before": {k: previous[k] for k in ("title", "label")} if previous else None,
+                    "fr_after": {k: proposed[k] for k in ("title", "label")} if proposed else None,
+                    "en_before": {k: en[k] for k in ("title", "label")} if en else None,
+                })
+            if operations:
+                fields.append({"fr_field": fr_field, "en_field": en_field,
+                               "model": en_model, "operations": operations})
+    except (RemoteComparisonError, UpdateError, PublicationError, ValueError, KeyError, TypeError):
+        return None
+    if not fields:
+        return None
+    return {"fields": fields, "review": {"decision": "pending", "labels": {}, "note": ""}}
+
+
+def _apply_reviewed_relation_edits(text: str, page_type: str, context: Mapping[str, Any],
+                                   decision: Mapping[str, Any]) -> str:
+    from wikidebia_publish import replace_parameter, remove_parameter
+    labels = decision.get("labels")
+    if not isinstance(labels, dict):
+        raise RemoteComparisonError("Libellés relationnels revus attendus")
+    expected = {}
+    for field in context["fields"]:
+        name = field["en_field"]
+        expected[name] = {op["en_title"] for op in field["operations"] if op["kind"] != "remove"}
+    if set(labels) - set(expected) or any(
+            not isinstance(labels.get(name, {}), dict) or set(labels.get(name, {})) != targets
+            for name, targets in expected.items()):
+        raise RemoteComparisonError("Libellés relationnels manquants ou étrangers à la revue")
+
+    for field in context["fields"]:
+        name, model = field["en_field"], field["model"]
+        value, rows = _relation_rows(text, "en", page_type, name, model, "displayed-title")
+        for op in field["operations"]:
+            title = op["en_title"]
+            row = rows.get(_relation_title_key(title))
+            if op["kind"] == "remove":
+                if row:
+                    value = value.replace(row["raw"], "", 1)
+                continue
+            label = labels[name][title]
+            if (not isinstance(label, str) or label != label.strip()
+                    or (label and not _plain_editorial_prose(label))
+                    or "\r" in label or "\n" in label
+                    or (page_type == "debate" and not label)):
+                raise RemoteComparisonError("Titre affiché anglais non admissible")
+            if row:
+                if label != row["label"]:
+                    raw = (replace_parameter(row["raw"], "displayed-title", label, insert_if_missing=True)
+                           if label else remove_parameter(row["raw"], "displayed-title"))
+                    value = value.replace(row["raw"], raw, 1)
+            else:
+                if re.search(r"[{}\[\]<>|#\r\n]", title):
+                    raise RemoteComparisonError("Cible anglaise non admissible")
+                template_name = {"pro argument": "Pro argument", "con argument": "Con argument",
+                                 "justification": "Justification", "objection": "Objection"}[model]
+                raw = "{{" + template_name + "|page=" + title + ("|displayed-title=" + label if label else "") + "}}"
+                value = value.rstrip() + ("\n" if value.strip() else "") + raw
+        if value.strip():
+            text = replace_parameter(text, name, value.rstrip(), insert_if_missing=True)
+        else:
+            text = remove_parameter(text, name)
+    return text
+
+
+def _relation_title_mapping(original: Mapping[str, Any], english: Mapping[str, Any],
+                            manifest: Mapping[str, Any], target_counts: Mapping[str, int]) -> dict[str, str]:
+    from collections import defaultdict
+    candidates = defaultdict(set)
+    proposed = {str(row["page_id"]): row for row in manifest.get("pages") or [] if row.get("language") == "fr"}
+    for pid, row in original.items():
+        target = english.get(pid)
+        if row.get("kind") != "argument" or not target or target_counts[str(target.get("canonical_title") or "").replace("_", " ").casefold()] != 1:
+            continue
+        if type(target.get("revision_id")) is not int or target["revision_id"] <= 0:
+            continue
+        titles = [row.get("canonical_title"), row.get("requested_title"), *(row.get("redirect_chain") or []),
+                  proposed.get(pid, {}).get("canonical_title")]
+        for title in titles:
+            if isinstance(title, str) and title.strip():
+                candidates[_relation_title_key(title)].add(target["canonical_title"])
+    return {title: next(iter(targets)) for title, targets in candidates.items() if len(targets) == 1}
+
+
 def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[str, Any], output: Path) -> dict[str, Any]:
     """Materialize reviewed editorial changes, not a new bilingual release.
 
@@ -341,8 +514,9 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
         pid = row["page_id"]
         classification = row.get("classification")
         text_context = row.get("text_corrections") or {}
+        relation_context = row.get("relation_corrections")
         provided_row = provided.get(pid, {})
-        if not classification and not text_context:
+        if not classification and not text_context and not relation_context:
             deferred.append({"page_id": pid, "reason": row["status"],
                              "fields": row["fr_changed_fields"]})
             continue
@@ -359,6 +533,7 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
             allowed_fields = set()
             notes = []
             text_edits = {}
+            relation_edits = None
             if classification:
                 try:
                     given = provided_row.get("classification")
@@ -409,6 +584,33 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
                     resolved_en.add(field)
                 except (RemoteComparisonError, UpdateError, PublicationError, ValueError, KeyError, TypeError, AttributeError) as exc:
                     deferred.append({"page_id": pid, "reason": str(exc), "fields": [field]})
+            if relation_context:
+                try:
+                    given = provided_row.get("relation_corrections")
+                    if (not isinstance(given, dict)
+                            or {k: v for k, v in given.items() if k != "review"} !=
+                               {k: v for k, v in relation_context.items() if k != "review"}
+                            or provided_row.get("fr_before_sha256") != row.get("fr_before_sha256")):
+                        raise RemoteComparisonError("Contexte de correction relationnelle divergent")
+                    decision = given.get("review") or {}
+                    note = decision.get("note")
+                    if decision.get("decision") != "approved" or not isinstance(note, str) or not note.strip():
+                        raise RemoteComparisonError("Revue relationnelle non approuvée")
+                    candidate = _apply_reviewed_relation_edits(after, row["page_type"], relation_context, decision)
+                    relation_changed = set(changed_top_level_parameters(after, candidate, "en", row["page_type"]))
+                    relation_fields = {field["en_field"] for field in relation_context["fields"]}
+                    if relation_changed - relation_fields:
+                        raise RemoteComparisonError("Le rendu relationnel dépasse les champs examinés")
+                    after = candidate
+                    allowed_fields.update(relation_fields)
+                    resolved_en.update(relation_fields)
+                    resolved_fr.update(field["fr_field"] for field in relation_context["fields"])
+                    if relation_changed:
+                        relation_edits = {**relation_context, "review": decision}
+                        notes.append(note.strip())
+                except (RemoteComparisonError, UpdateError, PublicationError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                    deferred.append({"page_id": pid, "reason": str(exc),
+                                     "fields": [field["en_field"] for field in relation_context["fields"]]})
             changed = changed_top_level_parameters(before, after, "en", row["page_type"])
             if set(changed) - allowed_fields:
                 raise RemoteComparisonError("Le rendu dépasse les champs examinés")
@@ -435,6 +637,9 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
             ]
             if text_edits:
                 entry["text_edits"] = text_edits
+            if relation_edits:
+                entry["relation_edits"] = relation_edits
+            if text_edits or relation_edits:
                 fr_original = _delta_text(checkpoint, row["fr_before"], row["fr_before_sha256"])
                 files.append(("fr_baseline_path", "fr_baseline_sha256", f"imports/fr-before/{pid}.wiki", fr_original))
             for field, sha_field, rel, text in files:
@@ -473,6 +678,7 @@ def prepare_reconstructed_english_delta(checkpoint: Path) -> dict[str, Any]:
     original = {logical_id(row): row for row in provenance.get("pages") or [] if row.get("language", "fr") == "fr"}
     english = {logical_id(row): row for row in provenance.get("existing_english_pages") or []}
     target_counts = Counter(str(row.get("canonical_title") or "").replace("_", " ").casefold() for row in english.values())
+    title_mapping = _relation_title_mapping(original, english, manifest, target_counts)
     findings: dict[str, set[str]] = {}
     for row in provenance.get("reconstruction_findings") or []:
         if row.get("language") == "en":
@@ -505,6 +711,7 @@ def prepare_reconstructed_english_delta(checkpoint: Path) -> dict[str, Any]:
         en_fields = sorted(findings.get(str((target or {}).get("canonical_title")), set()))
         classification = None
         text_context = {}
+        relation_context = None
         fr_sha = en_sha = fr_before_sha = None
         if target and target_counts[str(target.get("canonical_title") or "").replace("_", " ").casefold()] == 1 and not reason:
             try:
@@ -517,7 +724,8 @@ def prepare_reconstructed_english_delta(checkpoint: Path) -> dict[str, Any]:
                     en_fields = sorted(set(en_fields) | set(classification["fields"]))
                 if before_text is not None:
                     text_context = _text_delta_context(before_text, fr_text, en_text, proposed["page_type"], changed)
-                    if text_context:
+                    relation_context = _relation_delta_context(before_text, fr_text, en_text, proposed["page_type"], changed, title_mapping)
+                    if text_context or relation_context:
                         fr_before_sha = sha256_file(checkpoint / before["import_path"])
             except (RemoteComparisonError, UpdateError, PublicationError, OSError, ValueError, KeyError, TypeError) as exc:
                 reason = str(exc)
@@ -541,10 +749,12 @@ def prepare_reconstructed_english_delta(checkpoint: Path) -> dict[str, Any]:
             "en_revision_id": (target or {}).get("revision_id"),
             "en_source": (target or {}).get("import_path"),
             **({"fr_after_sha256": fr_sha, "en_source_sha256": en_sha}
-               if (classification or text_context) and status == "existing_page_review" else {}),
+               if (classification or text_context or relation_context) and status == "existing_page_review" else {}),
             **({"classification": classification} if classification and status == "existing_page_review" else {}),
-            **({"text_corrections": text_context, "fr_before_sha256": fr_before_sha}
-               if text_context and status == "existing_page_review" else {}),
+            **({"fr_before_sha256": fr_before_sha}
+               if (text_context or relation_context) and status == "existing_page_review" else {}),
+            **({"text_corrections": text_context} if text_context and status == "existing_page_review" else {}),
+            **({"relation_corrections": relation_context} if relation_context and status == "existing_page_review" else {}),
             **({"detail": reason} if reason else {}),
         })
     return {"debate_id": debate_id,
