@@ -47,6 +47,21 @@ mots-clés dans l'ordre français, note de revue motivée). Les sections
 anglaises sont dérivées des rubriques françaises. La préparation conserve
 les autres paramètres et écarte les revues invalides ou ambiguës.
 
+Si un résumé français ou une introduction française a effectivement été
+corrigé au checkpoint français, le rapport propose aussi, lorsque les trois
+valeurs de départ et d'arrivée sont de la prose sans balisage, une entrée
+`text_corrections.summary.review` ou `text_corrections.introduction.review`.
+Choisir `approved`, fournir les substitutions littérales `old` / `new`
+(chacune doit viser un passage unique) et expliquer l'équivalence dans
+`note`. Si le texte anglais est déjà adéquat, choisir `keep` avec une
+justification et aucune substitution. Le plan de publication couvre
+uniquement les substitutions revues. Cette voie ne permet ni de contourner
+les décisions propriétaires relatives aux textes français historiques, ni
+de créer un résumé absent, ni d'introduire du wikicode documentaire.
+Les textes structurés et les sources sont différés pour leur revue propre.
+Une correction de prose prête peut avancer même si la classification de
+la même page reste à examiner.
+
 ```bash
 ./wikidebia workflow-publish DEBAT
 ./wikidebia workflow-publish DEBAT --confirm-preflight-sha256 EMPREINTE_DU_PLAN
@@ -54,13 +69,15 @@ les autres paramètres et écarte les revues invalides ou ambiguës.
 
 La première commande prépare le plan de publication ordinaire ; elle
 n'écrit rien sur le wiki. La seconde confirme une seule fois les corrections
-du lot. Le moteur existant reprend les révisions déjà équivalentes et
-diffère les pages absentes ou modifiées depuis la revue, sans les recréer.
-Le même Work conserve le plan et ses journaux ; une interruption d'un plan
-autorisé n'exige pas une nouvelle autorisation. Les modifications de
-titres, relations, résumés, citations, références et les traductions
-manquantes restent à traiter. Ne pas assimiler ce plan de classification
-à une release bilingue complète.
+du lot. Le moteur existant reprend les champs déjà équivalents, conserve les
+modifications indépendantes présentes sur le wiki et diffère les pages
+absentes ou dont un champ sélectionné a divergé. Il ne les recrée pas.
+Le résumé de modification décrit uniquement le delta restant. La révision
+courante est vérifiée à l'écriture. Le même Work conserve le plan et ses
+journaux ; une interruption d'un plan autorisé n'exige pas une nouvelle
+autorisation. Les titres, les relations, la prose structurée, les citations,
+les références et les traductions manquantes restent à raccorder.
+Ne pas assimiler le plan différentiel à une release bilingue complète.
 
 ## Continuité proportionnée et sauvegarde privée
 
