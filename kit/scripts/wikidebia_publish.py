@@ -885,6 +885,8 @@ class GenericPublisher:
         return self._english_translation_status() == "deferred"
 
     def _translation_scope_ready(self) -> bool:
+        if self._classification_delta():
+            return False
         return (self._english_translation_status() in {"ready", "published"}
                 or getattr(self, "_progressive_report", None) is not None)
 
@@ -969,6 +971,9 @@ class GenericPublisher:
             and all(tag in (observed.get("tags") or []) for tag in tags)
         )
 
+    def _classification_delta(self) -> bool:
+        return (self.manifest.get("publication_scope") or {}).get("kind") == "existing_english_classification_delta"
+
     def _validate_configuration(self) -> None:
         # kit_version is producer provenance only. Compatibility is governed by
         # the schemas/capabilities consumed below. Historical config value "2"
@@ -978,7 +983,23 @@ class GenericPublisher:
         validator = self.config.get("validator") or {}
         # required_version is retained as provenance for historical configs;
         # the executed validator is accepted by report schema/capability.
-        if self.publication_profile in DIRECT_PROFILES:
+        classification = self._classification_delta()
+        if classification or "editorial-delta" in (validator.get("scopes") or []):
+            allowed = {"id", "kind", "languages", "page_types", "page_type_order",
+                       "source_path_field", "create_missing", "update_existing", "edit_summaries"}
+            if (not classification or self.manifest.get("global_status") != "editorial_delta"
+                    or self.languages != ("en",) or self.publication_profile not in DIRECT_PROFILES
+                    or self.operation.get("id") != "workflow_editorial_update_en"
+                    or self.operation.get("kind") != "full_page"
+                    or self.operation.get("source_path_field", "file_path") != "file_path"
+                    or self.operation.get("create_missing") is not False
+                    or self.operation.get("update_existing") is not True
+                    or set(self.operation) - allowed
+                    or self.config.get("remote_title_overrides") or self.publication_url_replacements
+                    or validator.get("scopes") != ["editorial-delta"]
+                    or self._english_translation_status() != "published"):
+                raise PublicationError("La validation différentielle est réservée aux corrections de classification de pages anglaises existantes")
+        if self.publication_profile in DIRECT_PROFILES and not classification:
             scopes = {str(value) for value in (validator.get("scopes") or [])}
             missing_scopes = sorted(REQUIRED_DIRECT_SCOPES - scopes)
             if missing_scopes:
@@ -1243,6 +1264,12 @@ class GenericPublisher:
         return title
 
     def _summary_for_page(self, language: str, page_id: str, page_type: str) -> str:
+        if self._classification_delta():
+            from wikidebia_update import content_diff_edit_summary
+            row = self._manifest_page(language, page_id)
+            before = (self.root / row["baseline_path"]).read_text(encoding="utf-8")
+            after = self._source_path(row).read_text(encoding="utf-8")
+            return content_diff_edit_summary(before, after, language, page_type)
         completion = (self.operation.get("approved_existing_updates") or {}).get(page_id) or {}
         if language == "en" and completion.get("decision") == "same_work_relation_retarget":
             return "Correction of argument link targets following title review"
@@ -1594,6 +1621,11 @@ class GenericPublisher:
 
 
     def _validate_local_files(self) -> None:
+        if self._classification_delta():
+            # The independent scoped validator checks the three source files,
+            # the page identity and every changed parameter. Historical titles
+            # and preserved parameters are not revalidated as new pages.
+            return
         parameter_kind = self.operation["kind"] == "parameter_update"
         for row in self._selected_pages():
             if self.operation["kind"] == "full_page":
@@ -1673,6 +1705,11 @@ class GenericPublisher:
                 raise PublicationError(
                     f"Métrique divergente pour {field} : {actual!r} au lieu de {expected!r}"
                 )
+        if self._classification_delta():
+            metrics = (report.get("metrics") or {}).get("editorial_delta") or {}
+            if (metrics.get("kind") != "existing_english_classification_delta"
+                    or metrics.get("pages") != len(self.manifest.get("pages") or [])):
+                raise PublicationError("Validation différentielle absente ou incomplète")
         cache.write(report)
         return report
 
@@ -1755,6 +1792,8 @@ class GenericPublisher:
         )
 
     def _publication_text(self, row: Mapping[str, Any], text: str) -> str:
+        if self._classification_delta():
+            return text
         if self.operation["kind"] == "full_page" and any(
             span.name in {"date-création", "creation-date"} for span in _main_template_parameter_spans(text)
         ):
@@ -1787,7 +1826,7 @@ class GenericPublisher:
                 self.adapter.assert_identity(user)
                 self._change_tag_gate(language)
                 progressive = getattr(self, "_progressive_report", None) is not None
-                if not progressive:
+                if not progressive and not self._classification_delta():
                     self._spam_blacklist_gate(rows)
                 # The adapter already supports 50-page MediaWiki batches.
                 # A planning pass can safely reuse this read-only snapshot:
@@ -1832,6 +1871,11 @@ class GenericPublisher:
                         )
             finally:
                 self.adapter.close_language()
+        deferred_actions = []
+        if self._classification_delta():
+            deferred_actions = blockers
+            actions = [item for item in actions if item["operation"] != "block"]
+            blockers = []
         counts: dict[str, dict[str, int]] = {}
         for language in self.languages:
             language_actions = [item for item in actions if item["language"] == language]
@@ -1862,6 +1906,9 @@ class GenericPublisher:
         if getattr(self, "_progressive_report", None) is not None:
             plan["publication_scope"] = self.manifest["publication_scope"]
             plan["remote_write_authorized"] = False
+        if self._classification_delta():
+            plan["publication_scope"] = self.manifest["publication_scope"]
+            plan["deferred_actions"] = deferred_actions
         plan["plan_sha256"] = sha_object(plan)
         return plan
 
@@ -1899,6 +1946,21 @@ class GenericPublisher:
             edit_summary=page_summary,
             change_tags=page_tags,
         )
+        if self._classification_delta():
+            desired_sha = sha_text(local_text)
+            current_sha = sha_text(remote_text) if exists else None
+            before = (self.root / row["baseline_path"]).read_text(encoding="utf-8")
+            if exists and revision_id is not None and current_sha == desired_sha:
+                operation, classification, note = "skip", "already_equivalent", None
+            elif (exists and revision_id == row["baseline_revision_id"]
+                    and current_sha == sha_text(before)):
+                operation, classification, note = "update", "content_differs", None
+            else:
+                operation, classification, note = "block", "revision_conflict", "Page absente ou modifiée depuis la revue ; réexaminer cette seule page."
+            return PageAction(**common, remote_revision_id=revision_id,
+                              remote_sha256=current_sha, remote_target_sha256=current_sha,
+                              desired_sha256=desired_sha, classification=classification,
+                              operation=operation, note=note)
         approved = (self.operation.get("approved_existing_updates") or {}).get(page_id) or {}
         relation_overlay = language == "en" and bool(approved.get("canonical_proposed_sha256"))
         if not exists:
@@ -2172,6 +2234,33 @@ class GenericPublisher:
         resumed or page-filtered publication. A forged operation ID alone can
         never authorize an English edit.
         """
+        if self._classification_delta():
+            if plan.get("publication_scope") != self.manifest["publication_scope"]:
+                raise PublicationError("Périmètre de correction différentielle divergent")
+            rows = {row["page_id"]: row for row in self.manifest["pages"]}
+            actions = plan.get("actions") or []
+            deferred = plan.get("deferred_actions") or []
+            identities = [a.get("page_id") for a in [*actions, *deferred]]
+            if len(identities) != len(set(identities)) or set(identities) != set(rows):
+                raise PublicationError("Sélection différentielle divergente")
+            for action in actions:
+                row = rows[action["page_id"]]
+                before = (self.root / row["baseline_path"]).read_text(encoding="utf-8")
+                after = self._source_path(row).read_text(encoding="utf-8")
+                expected = {"language": "en", "page_type": row["page_type"],
+                            "title": row["canonical_title"], "source_path": row["file_path"],
+                            "local_file_sha256": row["sha256"], "desired_sha256": sha_text(after),
+                            "local_target_sha256": sha_text(after), "parameter": None,
+                            "kind": "full_page", "operation_id": "workflow_editorial_update_en"}
+                if (action.get("operation") not in {"update", "skip"}
+                        or any(action.get(k) != v for k, v in expected.items())
+                        or (action["operation"] == "update"
+                            and (action.get("remote_revision_id") != row["baseline_revision_id"]
+                                 or action.get("remote_sha256") != sha_text(before)))
+                        or (action["operation"] == "skip"
+                            and action.get("remote_sha256") != sha_text(after))):
+                    raise PublicationError("Action étrangère au différentiel de classification")
+            return
         if getattr(self, "_progressive_report", None) is not None:
             from wikidebia_final_publication import _assert_progressive_authorized_plan, FinalPublicationError
             try:
@@ -2756,7 +2845,7 @@ class GenericPublisher:
         # Start with the final English lot only. In this workflow each
         # Argument edit is independent once Debate has been established.
         # The paired French publication still requires a complete English lot.
-        allow_local_deferral = (
+        allow_local_deferral = self._classification_delta() or (
             self.operation.get("id") == "workflow_final_publish_en"
             and self.operation.get("kind") == "full_page"
             and self.languages == ("en",)
@@ -2790,7 +2879,7 @@ class GenericPublisher:
                         try:
                             result = self._execute_action(action, user, summary)
                         except PageRevisionConflict as exc:
-                            if not allow_local_deferral or action.get("page_type") != "argument":
+                            if not allow_local_deferral or (action.get("page_type") != "argument" and not self._classification_delta()):
                                 raise
                             # Do not let a previous observation of this page
                             # count as completed after a conflicting revision.
