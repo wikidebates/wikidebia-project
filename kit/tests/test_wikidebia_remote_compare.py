@@ -972,7 +972,7 @@ def test_reconstructed_relation_delta_moves_between_families_and_omits_empty_par
     assert remote.render_reconstructed_classification_delta(checkpoint, review, projection)["pages"] == 1
     actual = (projection / "output/en/A0001.wiki").read_text()
     assert "|justifications=" not in actual
-    assert "{{Objection|page=Existing argument 2|displayed-title=New objection}}" in actual
+    assert "{{Objection|page=Existing argument 2|displayed-title=New objection|warnings=Keep warning}}" in actual
     manifest = json.loads((projection / "manifest.json").read_text())
     assert "Removal of the justification" in manifest["pages"][0]["edit_summary"]
     assert "Apply the reviewed French placement" in manifest["pages"][0]["edit_summary"]
