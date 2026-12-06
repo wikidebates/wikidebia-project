@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from wikidebia_corpus_build import (
+    CorpusBuildError,
     assert_control_directory,
     assert_no_symlinks,
     exclusive_lock,
@@ -1475,8 +1476,8 @@ def _reconstructed_insertion_scope(checkpoint, manifest, provenance, report_rows
             relation_cache[key] = (rows, en_layout)
         return relation_cache[key]
 
-    errors = (RemoteComparisonError, UpdateError, PublicationError, OSError, ValueError,
-              KeyError, TypeError, StopIteration, AttributeError)
+    errors = (RemoteComparisonError, UpdateError, PublicationError, CorpusBuildError,
+              OSError, ValueError, KeyError, TypeError, StopIteration, AttributeError)
     try:
         result["debate_anchor"], _ = anchor(debate_id)
     except errors as exc:
@@ -1590,7 +1591,9 @@ def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool 
     english = {logical_id(row): row for row in english_rows}
     english_id_counts = Counter(logical_id(row) for row in english_rows)
     target_counts = Counter(str(row.get("canonical_title") or "").replace("_", " ").casefold() for row in english_rows)
-    title_mapping = _relation_title_mapping(original, english, manifest, target_counts)
+    title_mapping = _relation_title_mapping(
+        original, {pid: row for pid, row in english.items() if english_id_counts[pid] == 1},
+        manifest, target_counts)
     # EN-only work uses verified imported French pages directly. No synthetic
     # checkpoint, French rendering or editorial change is needed.
     if english_only and "existing_english_pages" not in provenance:
