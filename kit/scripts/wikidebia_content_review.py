@@ -960,13 +960,16 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
             lock = load_json(reviewed / "data/fr_page_metadata_lock.json", "verrou français des métadonnées")
             final_values = [copy.deepcopy(lock.get("debate") or {})] + [copy.deepcopy(row) for row in (lock.get("arguments") or [])]
             vocabulary_doc = load_json(reviewed / "data/keyword_vocabulary.json", "vocabulaire français")
-            classification_doc.update({
-                "status": "approved", "finalized_at": now,
-                "summary": {"pages": len(final_values), "arguments": max(0, len(final_values)-1), "legacy_metadata_lock_reused": True},
-                "final_values": final_values, "finalized_vocabulary": copy.deepcopy(vocabulary_doc.get("entries") or []),
-                "review_sha256": None,
-            })
-            classification_doc["review_sha256"] = metadata_review_sha256(classification_doc)
+            # Do not mistake an old lock containing empty classifications for
+            # an approved editorial result. The ordinary review can fill them.
+            if all(row.get("rubriques") and row.get("keywords") for row in final_values):
+                classification_doc.update({
+                    "status": "approved", "finalized_at": now,
+                    "summary": {"pages": len(final_values), "arguments": max(0, len(final_values)-1), "legacy_metadata_lock_reused": True},
+                    "final_values": final_values, "finalized_vocabulary": copy.deepcopy(vocabulary_doc.get("entries") or []),
+                    "review_sha256": None,
+                })
+                classification_doc["review_sha256"] = metadata_review_sha256(classification_doc)
         write_json(classification_path, classification_doc)
     if not vocabulary_path.is_file():
         raise ContentReviewError("data/keyword_vocabulary_working.json absent du workspace")
@@ -1787,6 +1790,12 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str) -> dict[st
         if classification.get("review_sha256") != metadata_review_sha256(classification):
             raise ContentReviewError("Empreinte de la classification française invalide")
         final_classification_items = copy.deepcopy(classification.get("final_values") or [])
+        missing = [row.get("entity_id") for row in final_classification_items
+                   if not row.get("rubriques") or not row.get("keywords")]
+        if missing:
+            raise ContentReviewError(
+                "Classification française historique incomplète : reprendre uniquement la revue "
+                "des rubriques et mots-clés des pages " + ", ".join(map(str, missing)))
         finalized_vocabulary = copy.deepcopy(classification.get("finalized_vocabulary") or [])
         classification_summary = copy.deepcopy(classification.get("summary") or {})
         _metadata_coverage_against_registry(reviewed, final_classification_items)

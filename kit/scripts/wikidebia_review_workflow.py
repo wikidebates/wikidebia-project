@@ -266,8 +266,8 @@ def _local_review_resume(project_root: Path, state: Mapping[str, Any]) -> bool:
     if review_type == "fr_content_review":
         _, meta = _current_workspace_meta(project_root, state)
         if meta.get("status") == "fr_source_preserved":
-            # The mechanical advance can supersede this review and proceed
-            # towards English preparation; that is not a read-only resume.
+            # Restore the pending French content review before resuming.
+            # This changes the local workspace, not the editorial scope.
             return False
     return True
 
@@ -2721,25 +2721,12 @@ def _mechanical_advance(
             if pending_type == "fr_content_review" and state.get("work_id"):
                 workspace, workspace_meta = _current_workspace_meta(project_root, state)
                 if workspace_meta.get("status") == "fr_source_preserved":
-                    receipt = load_json(
-                        workspace / "content-reviewed-copy/data/source_preservation_receipt.json",
-                        "reçu de préservation de la source française",
-                    )
-                    preservation = workspace_meta.get("source_preservation") or {}
-                    if receipt.get("receipt_sha256") != preservation.get("receipt_sha256"):
-                        raise WorkflowError("Le reçu de préservation française diverge du workspace")
-                    state.setdefault("superseded_reviews", []).append({
-                        "reason": "published_french_source_frozen_for_translation",
-                        "pending_review": copy.deepcopy(pending),
-                        "recorded_at": now_iso(),
-                    })
-                    state["french_source_preservation"] = copy.deepcopy(preservation)
-                    state["pending_review"] = None
-                    state["phase"] = "en_translation_review"
-                    state["status"] = "running"
-                    state["updated_at"] = now_iso()
-                    _save_workflow(project_root, state)
-                    continue
+                    # A freeze is not an editorial approval. Recover an old
+                    # ordinary Work before English preparation by restoring its
+                    # still-pending content review, without discarding the freeze.
+                    from wikidebia_translation_source import restore_pending_content_review
+                    restore_pending_content_review(workspace, workspace_meta)
+                    return state
             if pending_type in _EN_PENDING_REVIEW_TYPES and state.get("work_id"):
                 if not state.get("french_graph_publication"):
                     publication = publish_checkpoint(project_root, debate_id, str(state["work_id"]), stage="graph")
@@ -4329,7 +4316,7 @@ def _documentary_only_completion(state: Mapping[str, Any]) -> Mapping[str, Any] 
             and state.get("status") == QUOTE_DOCUMENTARY_STATUS
             and not state.get("pending_review")
             and not state.get("quote_documentary_semantic_findings")
-            and completion and completion.get("editorial_status") == "complete"
+            and completion and completion.get("editorial_status") in {"complete", "translation_only_complete"}
             and completion.get("publication_status") == "complete"
             and completion.get("documentary_status") == "pending"):
         return completion
@@ -4353,7 +4340,9 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
     parked = _documentary_only_completion(state)
     if parked:
         missing = sum(len(row["citation_ids"]) for row in parked["deferred_citations"])
-        print(f"Chantier éditorial terminé : {len(parked['published_page_ids'])} "
+        label = ("Traduction seule terminée (source française préservée, corrections françaises non effectuées)"
+                 if parked.get("french_editorial_status") == "preserved_not_reviewed" else "Chantier éditorial terminé")
+        print(f"{label} : {len(parked['published_page_ids'])} "
               "couples FR/EN publiés d’après les lots existants.")
         print(f"Compléments facultatifs : {missing} citations différées ; "
               "la livraison globale complète n’est pas encore scellée.")
@@ -4391,8 +4380,12 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
     completion = (progressive.get("editorial_publication_completion")
                   or preview.get("editorial_publication_completion") or {})
     if completion.get("publication_status") == "complete":
-        print(f"Travail éditorial et publication des {len(completion['published_page_ids'])} "
+        label = ("Traduction seule et publication" if completion.get("french_editorial_status") == "preserved_not_reviewed"
+                 else "Travail éditorial et publication")
+        print(f"{label} des {len(completion['published_page_ids'])} "
               "couples du Work achevés d’après les lots existants.")
+        if completion.get("french_editorial_status") == "preserved_not_reviewed":
+            print("Source française préservée : la revue et les corrections françaises ne sont pas attestées.")
         if completion.get("documentary_status") == "pending":
             missing = sum(len(row["citation_ids"]) for row in completion["deferred_citations"])
             print(f"Complément documentaire indépendant : {missing} citations encore à intégrer.")
@@ -4422,7 +4415,10 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
         print("Ne pas relancer en boucle la synchronisation d’un registre inchangé ni refaire les revues acquises. "
               "Reprendre après un apport de preuve ou une correction ciblée.")
         if completion.get("publication_status") == "complete":
-            print("Chantier éditorial et publication terminés ; seules les citations différées et la livraison finale restent ouvertes.")
+            if completion.get("editorial_status") == "translation_only_complete":
+                print("Traduction seule publiée ; corrections françaises non attestées. Les citations différées et la livraison finale restent ouvertes.")
+            else:
+                print("Chantier éditorial et publication terminés ; seules les citations différées et la livraison finale restent ouvertes.")
             print("Ne pas relancer la publication. Après de nouvelles preuves documentaires, reprendre avec "
                   "./wikidebia workflow et le même titre, suivi de --force-refresh, "
                   "ou importer directement les preuves admissibles.")
@@ -4511,6 +4507,9 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
         print("Après rétablissement de l'accès distant, relancez ./wikidebia workflow avec le même débat.")
         return
     if state.get("status") == "published":
+        if state.get("preserved_publication_release_sha256") or state.get("french_source_preservation"):
+            print("Traduction seule : pages françaises préservées, hors ajout de liens interlangues. "
+                  "Les corrections éditoriales françaises ne sont pas attestées.")
         release = state.get("release") or {}
         final = state.get("final_publication") or {}
         if final.get("public_visibility_status") == "publié et vérifié":

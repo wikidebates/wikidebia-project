@@ -680,6 +680,17 @@ def test_preexisting_rubriques_above_creation_count_are_preserved_without_count_
     assert result["rubriques"] == ["Droit", "Économie", "Éthique", "Politique", "Société"]
     assert result["preexisting_rubrique_preservation"]["changed"] is False
 
+    # A count exception preserves a real historical set, never its absence.
+    with pytest.raises(review_tool.EditorialReviewError, match="Mots-clés manquants"):
+        review_tool._validate_item(_preexisting_item(rubriques=["Économie"], keywords=[]))
+    with pytest.raises(review_tool.EditorialReviewError, match="Rubriques non conformes"):
+        review_tool._validate_item(_preexisting_item(rubriques=[], keywords=["revenu"]))
+    repaired = _preexisting_item(rubriques=["Économie"], keywords=[],
+                                 final_keywords=["revenu", "travail"])
+    assert review_tool._validate_item(repaired)["keywords"] == ["revenu", "travail"]
+    assert review_tool._validate_item(_preexisting_item(
+        rubriques=["Économie"], keywords=["revenu"]))["keywords"] == ["revenu"]
+
 
 def test_canonical_rename_preserves_short_historical_displayed_title_in_both_reviews():
     item = _preexisting_item(rubriques=["Économie"], keywords=["revenu", "travail"])

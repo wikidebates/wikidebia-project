@@ -2,6 +2,7 @@
 
 Ce mode de reprise distingue la fidélité à une source publiée de sa validation
 documentaire actuelle. Il ne s'applique pas à la création de pages françaises.
+**N’utiliser ce parcours que si le propriétaire demande explicitement une traduction seule, sans correction française.** Ce n’est ni une optimisation ni une solution de repli du workflow éditorial ordinaire : une demande d’édition-traduction doit terminer et publier la revue française de contenu, y compris les classifications absentes.
 
 Lorsque le propriétaire demande de conserver le graphe publié malgré des
 réserves de placement, documenter chacune d’elles dans la revue. Marquer les
@@ -21,7 +22,7 @@ revoir les formes lexicales du vocabulaire de travail puis exécuter :
 
 ```bash
 python kit/scripts/wikidebia_translation_review.py DEBAT --work-id WORK \
-  --project-root . --freeze-imported-source --reviewer "Nom du relecteur" \
+  --project-root . --freeze-imported-source --translation-only --reviewer "Nom du relecteur" \
   --note "Justification explicite de la conservation de cet import publié."
 ```
 
@@ -46,7 +47,7 @@ Les constats sémantiques non corrigés restent bloquants sur leur périmètre.
 Les incertitudes historiques sont consignées séparément et ne justifient aucune
 suppression de citation ni ajout de résumé.
 
-Le rendu français ajoute seulement le lien interlangue. Le validateur le compare
+Le rendu français ajoute seulement le lien interlangue. Le bilan signale que les corrections éditoriales françaises n'ont pas été attestées ; il ne s'agit pas d'une édition bilingue achevée. Le validateur le compare
 exactement au fichier importé, puis vérifie la cible du lien. Les règles de
 création ne réécrivent donc pas les paramètres historiques. Les rares répétitions
 de mots-clés et absences de classement ne sont acceptées que si elles reproduisent

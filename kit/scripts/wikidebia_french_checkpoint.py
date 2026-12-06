@@ -220,6 +220,18 @@ def _build_content_checkpoint_copy(project_root: Path, source: Path, target: Pat
     fr_args = {str(row.get("id")): row for row in fr_content.get("arguments") or []}
     if set(fr_args) != {str(node.get("id")) for node in nodes}:
         raise FrenchCheckpointError("Le verrou français ne couvre pas exactement les arguments actifs")
+    # Empty historical metadata is not a completed classification review.
+    # This applies to the actual output source, not to the graph-only stage
+    # or the explicitly separate translation-only preservation builder.
+    missing = []
+    for pid, row in [("debate", fr_meta.get("debate") or {}),
+                     *((str(node.get("id")), node.get("fr") or {}) for node in nodes)]:
+        fields = [field for field in ("rubriques", "keywords") if not row.get(field)]
+        if fields:
+            missing.append(f"{pid}: {', '.join(fields)}")
+    if missing:
+        raise FrenchCheckpointError(
+            "Classification française incomplète : terminer la revue des pages " + "; ".join(missing))
     french_pages = [fr_content.get("debate") or {}, *fr_args.values()]
     if french_pages and all(page.get("page_origin") == "preexisting" for page in french_pages):
         from wikidebia_translation_source import relation_labels_from_source

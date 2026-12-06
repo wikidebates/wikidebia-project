@@ -43,12 +43,22 @@ def prepared(tmp_path, *, adjust_corpus=None):
     return project,workspace,work_id
 
 def freeze(project,work_id):
-    return preservation.freeze_imported_source(project,'debat_test',work_id,reviewer='Test reviewer',note='Preserve the complete published French snapshot without rewriting its content or claiming documentary re-verification.')
+    return preservation.freeze_imported_source(project,'debat_test',work_id,reviewer='Test reviewer',note='Preserve the complete published French snapshot without rewriting its content or claiming documentary re-verification.',translation_only=True)
 
 def test_source_freeze_is_not_a_documentary_approval_and_cannot_overwrite(tmp_path):
     project,workspace,work_id=prepared(tmp_path)
     before=content.full_tree_sha256(workspace/'reviewed-copy')
     original={str(p.relative_to(workspace/'reviewed-copy')):p.read_bytes() for p in (workspace/'reviewed-copy/imports').rglob('*.wiki')}
+    with pytest.raises(translation.TranslationReviewError, match="traduction seule"):
+        preservation.freeze_imported_source(project, 'debat_test', work_id,
+            reviewer="Test reviewer", note="An ordinary content review must not be bypassed.")
+    workflow_path = project / ".state/workflows/debat_test/workflow.json"
+    workflow_path.parent.mkdir(parents=True, exist_ok=True)
+    workflow_path.write_text(json.dumps({"work_id": work_id, "phase": "fr_content_review"}))
+    with pytest.raises(translation.TranslationReviewError, match="workflow éditorial ordinaire"):
+        freeze(project, work_id)
+    assert not (workspace / "content-reviewed-copy").exists()
+    workflow_path.unlink()
     result=freeze(project,work_id)
     assert result['french_pages_changed'] is False
     assert result['documentary_reverification_claimed'] is False
@@ -93,6 +103,26 @@ def test_preserved_source_content_checkpoint_reuses_graph_output_exactly(tmp_pat
     assert record['stage'] == 'content'
     assert record['source_preservation_policy'] == preservation.POLICY
     assert record['source_content_review_sha256'] == lock['review_sha256']
+
+    # An old ordinary Work must restore its original pending review, even
+    # after interruption between moving the frozen tree and updating metadata.
+    meta = json.loads((workspace / 'workspace.json').read_text())
+    review_path = workspace / 'reviews/fr/content_review.json'
+    review_bytes = review_path.read_bytes()
+    source = workspace / 'content-reviewed-copy'
+    expected = meta['content_reviewed_copy']['tree_sha256']
+    archive = workspace / 'reviews/fr/history' / ('content-reviewed-copy.preserved.' + expected)
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    source.rename(archive)
+    preservation.restore_pending_content_review(workspace, meta)
+    assert not source.exists()
+    assert preservation.full_tree_sha256(archive) == expected
+    assert review_path.read_bytes() == review_bytes
+    restored = json.loads((workspace / 'workspace.json').read_text())
+    assert restored['status'] == 'fr_content_review_ready'
+    assert 'source_preservation' not in restored
+    readiness = json.loads((workspace / 'reviews/en/translation_readiness.json').read_text())
+    assert readiness['status'] == 'blocked_by_french_content_review'
 
 
 @pytest.mark.parametrize('legacy_receipt', [False, True])

@@ -449,11 +449,28 @@ def partition_relation_labels(
     return result, dict(errors)
 
 
-def freeze_imported_source(project_root: Path, debate_id: str, work_id: str, *, reviewer: str, note: str) -> dict[str, Any]:
+def freeze_imported_source(project_root: Path, debate_id: str, work_id: str, *, reviewer: str, note: str,
+                           translation_only: bool = False) -> dict[str, Any]:
     from wikidebia_translation_review import TranslationReviewError
+    if not translation_only:
+        raise TranslationReviewError(
+            "Le gel français est réservé à une demande explicite du propriétaire de traduction seule "
+            "(--translation-only). Pour une édition-traduction ordinaire, terminer la revue de contenu français "
+            "et publier ses corrections, notamment les rubriques et mots-clés.")
     if len(reviewer.strip()) < 3 or len(note.strip()) < 30:
         raise TranslationReviewError("Le gel de source exige un relecteur et une justification explicite de préservation")
     workspace, meta = _load_workspace(project_root, debate_id, work_id)
+    # The dedicated translation-only route is not an escape hatch from a
+    # standard orchestrated editorial Work. The latter must finish its review.
+    workflow_path = project_root / ".state/workflows" / debate_id / "workflow.json"
+    if workflow_path.is_file():
+        workflow = load_json(workflow_path, "workflow éditorial")
+        if (workflow.get("work_id") == work_id
+                and workflow.get("phase") not in {"published", "already_translated"}
+                and not workflow.get("preserved_publication_release_sha256")):
+            raise TranslationReviewError(
+                "Un workflow éditorial ordinaire est déjà ouvert : conserver et terminer la revue "
+                "française existante. Le gel ne peut pas la remplacer.")
     if meta.get('status') not in {'fr_titles_applied', 'fr_metadata_applied', 'fr_content_review_ready'}:
         raise TranslationReviewError("Le gel historique exige des titres français déjà revus et appliqués")
     _assert_source_unchanged(project_root, debate_id, meta)
@@ -594,6 +611,56 @@ def freeze_imported_source(project_root: Path, debate_id: str, work_id: str, *, 
     readiness.update(status='ready_for_translation',source_preservation_policy=POLICY)
     write_json(workspace/'reviews/en/translation_readiness.json',readiness)
     return dict(status='fr_source_preserved',pages=len(imported),receipt_sha256=receipt['receipt_sha256'],french_pages_changed=False,documentary_reverification_claimed=False)
+
+def restore_pending_content_review(workspace: Path, meta: Mapping[str, Any]) -> None:
+    """Recover a legacy freeze before translation, retaining its exact copy."""
+    from wikidebia_translation_review import TranslationReviewError
+    source = workspace / "content-reviewed-copy"
+    review_path = workspace / "reviews/fr/content_review.json"
+    readiness_path = workspace / "reviews/en/translation_readiness.json"
+    meta_path = workspace / "workspace.json"
+    expected = (meta.get("content_reviewed_copy") or {}).get("tree_sha256")
+    if (meta.get("status") != "fr_source_preserved"
+            or (meta.get("french_content_review") or {}).get("status") != "prepared"
+            or not review_path.is_file()
+            or (workspace / "reviews/en/translation_review.json").exists()
+            or any((workspace / name).exists() for name in ("translated-copy", "rendered-copy", "release-copy"))
+            or not expected):
+        raise TranslationReviewError(
+            "Source française gelée sans revue de contenu : conserver les traductions et publications "
+            "déjà acquises et reprendre la correction française sur un périmètre éditorial distinct.")
+    archive = workspace / "reviews/fr/history" / ("content-reviewed-copy.preserved." + expected)
+    # The immutable copy may already have been archived before an interruption.
+    if source.is_dir():
+        if archive.exists() or full_tree_sha256(source) != expected:
+            raise TranslationReviewError("La copie française gelée diverge ou son archive est déjà occupée")
+    elif not archive.is_dir() or full_tree_sha256(archive) != expected:
+        raise TranslationReviewError("Copie française gelée introuvable pour la reprise de la revue")
+    frozen = source if source.is_dir() else archive
+    receipt = load_json(frozen / "data/source_preservation_receipt.json", "reçu de préservation")
+    if (receipt.get("receipt_sha256") != (meta.get("source_preservation") or {}).get("receipt_sha256")
+            or receipt.get("receipt_sha256") != _signed_object_sha(receipt, "receipt_sha256")
+            or receipt.get("policy") != POLICY
+            or receipt.get("debate_id") != meta.get("debate_id")
+            or receipt.get("work_id") != meta.get("work_id")):
+        raise TranslationReviewError("Le reçu de préservation française diverge du workspace")
+    readiness = load_json(readiness_path, "préparation anglaise")
+    readiness.pop("source_preservation_policy", None)
+    readiness["status"] = "blocked_by_french_content_review"
+    for item in readiness.get("items") or []:
+        item["translation_status"] = "blocked_by_french_content_review"
+    updated = copy.deepcopy(meta)
+    updated.pop("source_preservation", None)
+    updated.pop("content_reviewed_copy", None)
+    updated["status"] = "fr_content_review_ready"
+    updated["workspace_sha256"] = None
+    updated["workspace_sha256"] = workspace_receipt_hash(updated)
+    if source.is_dir():
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(source, archive)
+    write_json(readiness_path, readiness)
+    write_json(meta_path, updated)
+
 
 def verify_frozen_source(source: Path, metadata: Mapping[str, Any], content: Mapping[str, Any]) -> None:
     from wikidebia_translation_review import TranslationReviewError
