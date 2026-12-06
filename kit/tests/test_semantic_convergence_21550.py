@@ -830,6 +830,12 @@ def test_progressive_batch_checks_exact_quotes_without_blocking_quote_free_pages
 
     stage_fixture_quote_index(workspace)
     before = common.full_tree_sha256(workspace)
+    import wikidebia_render as progressive_render
+    with monkeypatch.context() as scoped:
+        scoped.setattr(progressive_render, "_published_content_checkpoint", lambda *args: None)
+        with pytest.raises(progressive_render.RenderError, match="Checkpoint français de contenu non publié"):
+            prepare_progressive_english_batch(project, "debat_test", work_id, _stage_copy=True)
+    assert common.full_tree_sha256(workspace) == before
     batch = prepare_progressive_english_batch(project, "debat_test", work_id, _stage_copy=True)
     assert {row["page_id"] for row in batch["pages"]} == set(rendered), batch["page_wikicode_validation"]
     assert batch["pages"][0]["page_id"] == "debate"

@@ -1225,7 +1225,7 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
               **({"remote_title_refusals": list(refusals.values())} if refusals else {}),
               "reused_english_page_ids": sorted(reused),
               "french_editorial_status": ("preserved_not_reviewed" if fr_content.get("source_preservation_policy")
-                                         else "reviewed"),
+                                         else "locked_editorial_source"),
               "first_batch_page_ids": page_ids if "debate" in page_ids else [],
               "debate_first_blocked": "debate" not in page_ids,
               "quote_preflight": quote_preflight,
@@ -1244,7 +1244,7 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
     return result
 
 
-def _progressive_french_validation_sources(project_root, debate_id, work_id, registry, ids):
+def _progressive_french_validation_sources(project_root, debate_id, work_id, registry, ids, *, require_published=False):
     """Use the ordinary French source hierarchy for page-local shape checks."""
     workspace, _ = _load_workspace(project_root, debate_id, work_id)
     source = workspace / "content-reviewed-copy"
@@ -1266,6 +1266,8 @@ def _progressive_french_validation_sources(project_root, debate_id, work_id, reg
         return source, {pid: (published / ("debate/debate.wiki" if pid == "debate"
                                           else f"arguments/{pid}.wiki")).read_bytes().decode("utf-8")
                         for pid in ids}
+    if require_published:
+        raise RenderError("Checkpoint français de contenu non publié : terminer les corrections françaises avant la publication bilingue")
     rows = {row["id"]: row for row in fr_content["arguments"]}
     rows["debate"] = fr_content["debate"]
     provenance = load_json(source / "data/import_provenance.json", "provenance française")
@@ -1300,7 +1302,7 @@ def _match_completed_progressive_pairs(project_root, debate_id, work_id, registr
     from wikidebia_final_publication import _same_rendered_pair
     already = set()
     source, french_texts = _progressive_french_validation_sources(
-        project_root, debate_id, work_id, registry, ids)
+        project_root, debate_id, work_id, registry, ids, require_published=True)
     nodes = {node["id"]: node for node in registry["graph"]["nodes"]}
     for pid in ids:
         logical = debate_id if pid == "debate" else pid
@@ -1445,7 +1447,7 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
         # Import only the exact installed validator, independently of the kit.
         if source is None:
             source, french_texts = _progressive_french_validation_sources(
-                project_root, debate_id, work_id, registry, ids)
+                project_root, debate_id, work_id, registry, ids, require_published=_stage_copy)
         else:
             french_texts = {pid: french_texts[pid] for pid in ids}
         code = ("import json,sys; sys.path.insert(0,sys.argv[1]); "

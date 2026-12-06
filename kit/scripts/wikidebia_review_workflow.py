@@ -266,8 +266,8 @@ def _local_review_resume(project_root: Path, state: Mapping[str, Any]) -> bool:
     if review_type == "fr_content_review":
         _, meta = _current_workspace_meta(project_root, state)
         if meta.get("status") == "fr_source_preserved":
-            # The mechanical advance can supersede this review and proceed
-            # towards English preparation; that is not a read-only resume.
+            # Restore the pending French content review before resuming.
+            # This changes the local workspace, not the editorial scope.
             return False
     return True
 
@@ -2721,13 +2721,6 @@ def _mechanical_advance(
             if pending_type == "fr_content_review" and state.get("work_id"):
                 workspace, workspace_meta = _current_workspace_meta(project_root, state)
                 if workspace_meta.get("status") == "fr_source_preserved":
-                    receipt = load_json(
-                        workspace / "content-reviewed-copy/data/source_preservation_receipt.json",
-                        "reçu de préservation de la source française",
-                    )
-                    preservation = workspace_meta.get("source_preservation") or {}
-                    if receipt.get("receipt_sha256") != preservation.get("receipt_sha256"):
-                        raise WorkflowError("Le reçu de préservation française diverge du workspace")
                     # A freeze is not an editorial approval. Recover an old
                     # ordinary Work before English preparation by restoring its
                     # still-pending content review, without discarding the freeze.
@@ -4422,7 +4415,10 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
         print("Ne pas relancer en boucle la synchronisation d’un registre inchangé ni refaire les revues acquises. "
               "Reprendre après un apport de preuve ou une correction ciblée.")
         if completion.get("publication_status") == "complete":
-            print("Chantier éditorial et publication terminés ; seules les citations différées et la livraison finale restent ouvertes.")
+            if completion.get("editorial_status") == "translation_only_complete":
+                print("Traduction seule publiée ; corrections françaises non attestées. Les citations différées et la livraison finale restent ouvertes.")
+            else:
+                print("Chantier éditorial et publication terminés ; seules les citations différées et la livraison finale restent ouvertes.")
             print("Ne pas relancer la publication. Après de nouvelles preuves documentaires, reprendre avec "
                   "./wikidebia workflow et le même titre, suivi de --force-refresh, "
                   "ou importer directement les preuves admissibles.")

@@ -636,6 +636,14 @@ def restore_pending_content_review(workspace: Path, meta: Mapping[str, Any]) -> 
             raise TranslationReviewError("La copie française gelée diverge ou son archive est déjà occupée")
     elif not archive.is_dir() or full_tree_sha256(archive) != expected:
         raise TranslationReviewError("Copie française gelée introuvable pour la reprise de la revue")
+    frozen = source if source.is_dir() else archive
+    receipt = load_json(frozen / "data/source_preservation_receipt.json", "reçu de préservation")
+    if (receipt.get("receipt_sha256") != (meta.get("source_preservation") or {}).get("receipt_sha256")
+            or receipt.get("receipt_sha256") != _signed_object_sha(receipt, "receipt_sha256")
+            or receipt.get("policy") != POLICY
+            or receipt.get("debate_id") != meta.get("debate_id")
+            or receipt.get("work_id") != meta.get("work_id")):
+        raise TranslationReviewError("Le reçu de préservation française diverge du workspace")
     readiness = load_json(readiness_path, "préparation anglaise")
     readiness.pop("source_preservation_policy", None)
     readiness["status"] = "blocked_by_french_content_review"

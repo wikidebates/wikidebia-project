@@ -1863,8 +1863,8 @@
     },
     {
       "path": "scripts/wikidebia_french_checkpoint.py",
-      "size_bytes": 53398,
-      "sha256": "0573679bd9c0d769f3cb4b059dfe97becada3e2daa7df0d74396d6accf77796b"
+      "size_bytes": 54108,
+      "sha256": "4a15d793f429736bc1ed2e599036523e0a88f312fba21f912de1acbdf0182b1b"
     },
     {
       "path": "scripts/wikidebia_french_normalization.py",
@@ -2033,8 +2033,8 @@
     },
     {
       "path": "scripts/wikidebia_render.py",
-      "size_bytes": 159436,
-      "sha256": "ec768ae3357e18b54c7e18d9a9e1484470628ee2ff1eb484e2e7758cb484d28e"
+      "size_bytes": 159702,
+      "sha256": "89477e49e9d924582b52df2b022d12be1c281b1a44a88d3a5b17f9dd640145d3"
     },
     {
       "path": "scripts/wikidebia_retro_tag.py",
@@ -2043,8 +2043,8 @@
     },
     {
       "path": "scripts/wikidebia_review_workflow.py",
-      "size_bytes": 271051,
-      "sha256": "753748114d73ee0e70888bd3f6782e4fae7093dbe2bf4908683d5a4c996dbf13"
+      "size_bytes": 270795,
+      "sha256": "9651619ccaa64d8acdbed70cb1df7637f3aa04129bac5898849c42799c123588"
     },
     {
       "path": "scripts/wikidebia_semantic_convergence.py",
@@ -2123,8 +2123,8 @@
     },
     {
       "path": "scripts/wikidebia_translation_source.py",
-      "size_bytes": 40847,
-      "sha256": "74ad88eb37ea6e7aaf0ff7c6f333259db8484b9a89834098da547292c52fce50"
+      "size_bytes": 41469,
+      "sha256": "4b2c5f5869d942c6cd7237c4a9bab9e75894db15633697b7d9013463c1533b6b"
     },
     {
       "path": "scripts/wikidebia_translation_worklist.py",
@@ -2473,8 +2473,8 @@
     },
     {
       "path": "tests/test_semantic_convergence_21550.py",
-      "size_bytes": 99469,
-      "sha256": "4ccf3c86d66660542559413dc4ed4ebb2e245620fb29abf7dd7e03a6366535f6"
+      "size_bytes": 99922,
+      "sha256": "b7a7743db1dd4c56a933f193e74b1dba315652c716789f1338931c873b3f43c8"
     },
     {
       "path": "tests/test_semantic_regression_corpus_21551.py",
@@ -2498,8 +2498,8 @@
     },
     {
       "path": "tests/test_translation_source_preservation.py",
-      "size_bytes": 23854,
-      "sha256": "1064aeeea26f15a0fc374375487eb1656e7b4ad5368cae79b2ed7e6d7dac9156"
+      "size_bytes": 25029,
+      "sha256": "a9ee6d2fbb1535ea3eeaee0118529a7c0e897adc61c7983fd5454eee7ce1a22b"
     },
     {
       "path": "tests/test_two_french_checkpoints_21614.py",
