@@ -2755,6 +2755,48 @@ def _reconstructed_initial_translation_ready(workspace: Path, report: Mapping[st
     return True
 
 
+
+def _prepare_insertion_draft_in_report(project_root: Path, state: Mapping[str, Any],
+                                       report: dict[str, Any]) -> bool:
+    """Add the ordinary scoped argument draft to the existing differential.
+
+    Preserve any work already entered in the draft and keep unrelated English
+    corrections available even if the insertion source needs attention.
+    """
+    scope = report.get("missing_translation_scope") or {}
+    if (state.get("editorial_scope") != "both" or not scope.get("translation_candidate_ids")
+            or "insertion_translation" in report):
+        return False
+    from wikidebia_translation_review import prepare_reconstructed_insertion_review
+    try:
+        draft = prepare_reconstructed_insertion_review(
+            project_root, str(state["debate_id"]), str(state["work_id"]), scope)
+    except (RuntimeError, ValueError, OSError, KeyError, TypeError) as exc:
+        error = str(exc)
+        changed = report.get("insertion_translation_error") != error
+        report["insertion_translation_error"] = error
+        return changed
+    report["insertion_translation"] = draft
+    report.pop("insertion_translation_error", None)
+    return True
+
+
+def _resume_insertion_draft(project_root: Path, state: Mapping[str, Any]) -> None:
+    """Upgrade an open differential in place, without invalidating a pending plan."""
+    if (state.get("editorial_scope") != "both" or not state.get("editorial_delta_path")
+            or (state.get("editorial_publication") or {}).get("status") in {"prepared", "authorized", "partial"}):
+        return
+    workspace, meta = _current_workspace_meta(project_root, state)
+    if meta.get("status") != "fr_content_applied":
+        return
+    path = (project_root / str(state["editorial_delta_path"])).resolve()
+    if not path.is_relative_to(workspace.resolve()) or not path.is_file():
+        return
+    report = load_json(path, "revue différentielle anglaise")
+    if _prepare_insertion_draft_in_report(project_root, state, report):
+        write_json(path, report)
+
+
 def _finish_reconstructed_french(project_root: Path, state: dict[str, Any]) -> dict[str, Any]:
     workspace, meta = _current_workspace_meta(project_root, state)
     if meta.get("status") not in {"fr_content_applied", "work_closed"}:
@@ -2774,6 +2816,7 @@ def _finish_reconstructed_french(project_root: Path, state: dict[str, Any]) -> d
         report = prepare_reconstructed_english_delta(checkpoint)
         report["checkpoint_path"] = receipt["checkpoint_path"]
         report_path = workspace / "audits/en_editorial_delta.json"
+        _prepare_insertion_draft_in_report(project_root, state, report)
         write_json(report_path, report)
         state["editorial_delta_path"] = _relative(report_path, project_root)
         if (state["editorial_scope"] == "both" and meta.get("status") == "fr_content_applied"
@@ -2845,7 +2888,10 @@ def _mechanical_advance(
             return state
         if phase == "en_editorial_review" and (state.get("editorial_publication") or {}).get("status") in {"authorized", "partial"}:
             return _publish_editorial_classification(project_root, state)
-        if phase in {"already_translated", "fr_editorial_complete", "en_editorial_review", "en_editorial_complete"}:
+        if phase == "en_editorial_review":
+            _resume_insertion_draft(project_root, state)
+            return state
+        if phase in {"already_translated", "fr_editorial_complete", "en_editorial_complete"}:
             return state
         if phase == QUOTE_DOCUMENTARY_PHASE:
             if not state.get("french_graph_publication") or not state.get("french_content_publication"):
