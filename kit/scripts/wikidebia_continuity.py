@@ -565,6 +565,29 @@ def _editorial_sections(project_root: Path, debate_id: str, work_id: str) -> dic
     }
 
 
+def _english_editorial_files(build: Path, workflow_root: Path, workflow: Mapping[str, Any]) -> bool:
+    """Recognize the read-only bilingual import used instead of a workspace."""
+    from wikidebia_corpus_build import load_json
+
+    if workflow.get("editorial_scope") != "en" or workflow.get("phase") not in {
+        "en_editorial_review", "en_editorial_complete",
+    }:
+        return False
+    debate_id = workflow.get("debate_id")
+    report = workflow_root / "en_editorial_delta.json"
+    if workflow.get("editorial_delta_path") != f".state/workflows/{debate_id}/en_editorial_delta.json":
+        return False
+    paths = (build / "manifest.json", build / "data/import_provenance.json", report)
+    if any(not path.is_file() or path.is_symlink() for path in paths):
+        return False
+    manifest, provenance, review = (load_json(path) for path in paths)
+    return (manifest.get("debate_id") == debate_id
+            and isinstance(provenance.get("existing_english_pages"), list)
+            and review.get("debate_id") == debate_id
+            and review.get("editorial_scope") == "en"
+            and isinstance(review.get("pages"), list))
+
+
 def restore_editorial_snapshot(
     project_root: Path,
     debate_id: str,
@@ -626,7 +649,8 @@ def restore_editorial_snapshot(
               "rendered-copy", "release-copy")
     has_editorial_data = any((source / name / "manifest.json").is_file()
                              for source in workspace_sources for name in copies)
-    if not has_editorial_data:
+    english_only = _english_editorial_files(runtime / "corpus-build", runtime / "workflow", workflow)
+    if not has_editorial_data and not english_only:
         return {**result, "status": "snapshot_without_editorial_workspace",
                 "next_action": "use_local_work_or_reconstruct_from_wikis"}
 
@@ -648,6 +672,8 @@ def restore_editorial_snapshot(
     for section, target in _editorial_sections(project_root, debate_id, work_id).items():
         if section != "editorial-workspace":
             add(runtime / section, target)
+    if english_only:
+        add(runtime / "corpus-build", state / "corpus-builds" / debate_id)
     # Only the pending package, not arbitrary historical ZIPs, is restored to
     # outgoing. It remains a review package, never an approved incoming result.
     pending = workflow.get("pending_review") or {}
@@ -741,11 +767,22 @@ def save_editorial_snapshot(
     sections = _editorial_sections(project_root, debate_id, work_id)
     workspace = sections["editorial-workspace"]
     meta_path = workspace / "workspace.json"
-    meta = load_json(meta_path, "workspace local")
-    if (meta.get("schema") != "wikidebia-editorial-workspace-1.0"
-            or meta.get("debate_id") != debate_id or meta.get("work_id") != work_id
-            or meta.get("workspace_sha256") != workspace_receipt_hash(meta)):
-        raise ContinuityError("Identité ou empreinte du workspace local divergente")
+    english_only = workflow.get("editorial_scope") == "en"
+    meta = None
+    if english_only:
+        build = project_root / ".state/corpus-builds" / debate_id
+        if not _english_editorial_files(build, workflow_path.parent, workflow):
+            raise ContinuityError("Import ou revue anglaise locale incomplet")
+        # No French workspace has been promoted. Save the actual source and
+        # review, including the differential plans kept in the workflow.
+        sections["corpus-build"] = build
+        sections.pop("editorial-workspace")
+    else:
+        meta = load_json(meta_path, "workspace local")
+        if (meta.get("schema") != "wikidebia-editorial-workspace-1.0"
+                or meta.get("debate_id") != debate_id or meta.get("work_id") != work_id
+                or meta.get("workspace_sha256") != workspace_receipt_hash(meta)):
+            raise ContinuityError("Identité ou empreinte du workspace local divergente")
     if destination.exists():
         if not destination.is_dir() or not (destination / "SHA256SUMS").is_file():
             raise ContinuityError("La destination existante n'est pas une sauvegarde de continuité")
@@ -795,9 +832,12 @@ def save_editorial_snapshot(
                     source = project_root / relative
                     if source.is_file() and hashlib.sha256(source.read_bytes()).hexdigest() == pending.get("archive_sha256"):
                         copy_available(source, staging / "reviews" / relative.name, section="reviews")
-            if (load_json(workflow_path) != workflow or load_json(meta_path) != meta
+            if (load_json(workflow_path) != workflow
                     or load_json(staging / "runtime/workflow/workflow.json") != workflow
-                    or load_json(staging / "runtime/editorial-workspace/workspace.json") != meta):
+                    or (not english_only and (load_json(meta_path) != meta
+                        or load_json(staging / "runtime/editorial-workspace/workspace.json") != meta))
+                    or (english_only and not _english_editorial_files(
+                        staging / "runtime/corpus-build", staging / "runtime/workflow", workflow))):
                 raise ContinuityError("Le Work a changé pendant la sauvegarde ; reprendre après l'opération courante")
             _refresh_sha256sums(staging)
             if destination.exists():
