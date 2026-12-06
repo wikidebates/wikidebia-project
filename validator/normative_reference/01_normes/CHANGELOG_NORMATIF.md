@@ -873,3 +873,9 @@ Toutes les exigences 1.1.6 restent actives sauf contradiction explicite ci-dessu
 
 - Réutilisation du consentement ordinaire pour les compléments documentaires et les corrections exactes de cibles sur les pages créées par le même Work. Réemploi des observations et validations acquises ; les conflits locaux n'interrompent pas les opérations indépendantes.
 - Conservation de la révision consolidée 1.2.95 à l'identique ; la nouvelle révision reprend la source active autoritative (qui différait déjà du snapshot sur un paragraphe de rappel des titres affichés). Validateur 0.4.114, kit 2.16.56.
+
+## Maintenance 1.2.96 — 6 décembre 2026 — périmètre éditorial et libellés d'occurrence
+
+- distingue les anomalies du parcours extérieur des incohérences du graphe interne, sans modifier les pages hors périmètre ;
+- précise que les racines techniques de contexte ne sont pas des arguments principaux ;
+- intègre les corrections explicitement revues des libellés relationnels dans le checkpoint des titres existant, sans point de validation supplémentaire.
