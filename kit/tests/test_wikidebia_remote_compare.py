@@ -2010,6 +2010,15 @@ def test_published_insertions_use_existing_delta_and_preserve_live_relations(tmp
     assert writer.adapter.batch_calls == [("en", [title])]
     with pytest.raises(PageRevisionConflict, match="cible absente ou divergente"):
         writer._editorial_delta_overlay(row, proposed, live)
+
+    # A human correction to the already published translation does not
+    # require the original content digest or an additional authorization.
+    writer.adapter.pages[("en", title)] = (102, "{{Argument|summary=Improved human wording.}}")
+    assert writer._editorial_delta_overlay(row, proposed, live) == desired
+    for replacement in ("#REDIRECT [[Other argument]]", "{{Debate|topic=Unrelated}}", "Unstructured text"):
+        writer.adapter.pages[("en", title)] = (103, replacement)
+        with pytest.raises(PageRevisionConflict):
+            writer._editorial_delta_overlay(row, proposed, live)
     assert writer.adapter.write_calls == 0
 
     edits["insertion_targets"][title]["fr_title"] = "Unrelated French argument"
