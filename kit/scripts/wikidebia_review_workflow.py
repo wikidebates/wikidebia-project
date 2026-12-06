@@ -1582,6 +1582,7 @@ def _install_combined_graph_title_review(workspace: Path, promoted_corpus: Path)
 
 def _prepare_graph_package(project_root: Path, state: dict[str, Any]) -> dict[str, Any]:
     build = resolve_build(project_root, str(state["debate_id"]))
+    _archive_reconstructed_corpus(project_root, state)
     overwrite = bool(state.pop("overwrite_graph_review", False))
     work_id = _reserve_graph_review_work_id(project_root, state)
     title_review = _make_graph_title_review(
@@ -2698,6 +2699,33 @@ def _finalize_english_return(project_root: Path, state: dict[str, Any], workspac
         state["status"] = "running"
 
 
+def _finish_reconstructed_french(project_root: Path, state: dict[str, Any]) -> dict[str, Any]:
+    workspace, meta = _current_workspace_meta(project_root, state)
+    if meta.get("status") not in {"fr_content_applied", "work_closed"}:
+        raise WorkflowError("La revue française de contenu doit être appliquée")
+    if state["editorial_scope"] == "fr":
+        # The existing French content receipt is the evidence of completion.
+        # No bilingual publication or synthetic release receipt is created.
+        if meta.get("status") != "work_closed":
+            meta["status"] = "work_closed"
+            meta["workspace_sha256"] = workspace_receipt_hash(meta)
+            write_json(workspace / "workspace.json", meta)
+        state.update(phase="fr_editorial_complete", status="work_closed")
+    else:
+        from wikidebia_remote_compare import prepare_reconstructed_english_delta
+        receipt = state["french_content_publication"]
+        checkpoint = project_root / str(receipt["checkpoint_path"])
+        report = prepare_reconstructed_english_delta(checkpoint)
+        report["checkpoint_path"] = receipt["checkpoint_path"]
+        report_path = workspace / "audits/en_editorial_delta.json"
+        write_json(report_path, report)
+        state.update(phase="en_editorial_review", status="editorial_delta_ready",
+                     editorial_delta_path=_relative(report_path, project_root))
+    state["updated_at"] = now_iso()
+    _save_workflow(project_root, state)
+    return state
+
+
 def _mechanical_advance(
     project_root: Path, state: dict[str, Any], *,
     confirm_preflight_sha256: str | None = None,
@@ -2751,7 +2779,7 @@ def _mechanical_advance(
             state["pending_review"] = None
         if state.get("pending_review"):
             return state
-        if phase == "already_translated":
+        if phase in {"already_translated", "fr_editorial_complete", "en_editorial_review"}:
             return state
         if phase == QUOTE_DOCUMENTARY_PHASE:
             if not state.get("french_graph_publication") or not state.get("french_content_publication"):
@@ -2840,7 +2868,9 @@ def _mechanical_advance(
             build = project_root / ".state" / "corpus-builds" / debate_id
             corpus = project_root / "corpus" / debate_id
             if build.is_dir() and corpus.exists():
-                raise WorkflowError("Le build et le corpus promu existent simultanément; une décision humaine est requise")
+                _archive_reconstructed_corpus(project_root, state)
+                if corpus.exists():
+                    raise WorkflowError("Le build et le corpus promu existent simultanément; une décision humaine est requise")
             source = build if build.is_dir() else corpus
             if not source.is_dir():
                 raise WorkflowError("Ni build validé ni corpus promu disponible pour reprendre le workflow")
@@ -2922,6 +2952,8 @@ def _mechanical_advance(
                 state["french_content_publication"] = copy.deepcopy(publication)
                 state["french_publication"] = copy.deepcopy(publication)  # legacy alias
                 state["updated_at"] = now_iso(); _save_workflow(project_root, state)
+            if state.get("editorial_scope"):
+                return _finish_reconstructed_french(project_root, state)
             try:
                 _prepare_translation_package(project_root, state)
             except FrenchNormalizationError as exc:
@@ -3160,13 +3192,15 @@ def _mechanical_advance(
         raise WorkflowError(f"Phase d'orchestration inconnue : {phase}")
 
 
-def _run_graph_extract(project_root: Path, title: str, *, force_refresh: bool = False) -> Path:
+def _run_graph_extract(project_root: Path, title: str, *, force_refresh: bool = False, reconstruction: str | None = None) -> Path:
     from wikidebia_graph_extract import slugify
     slug = slugify(title)
-    output = project_root / ".state" / "graph-extract" / slug
+    output = project_root / ".state" / "graph-extract" / (slug + "-reconstruction" if reconstruction else slug)
+    if reconstruction:
+        output = output / validate_work_id(reconstruction)
     if not force_refresh and (output / "snapshot" / "snapshot_manifest.json").is_file():
         try:
-            metadata = _graph_translation_preflight(output)
+            metadata = _graph_translation_preflight(output, **({"reconstruction": True} if reconstruction else {}))
         except WorkflowError:
             metadata = None
         if metadata is not None and "traduction_du_débat_requise" in metadata:
@@ -3185,6 +3219,8 @@ def _run_graph_extract(project_root: Path, title: str, *, force_refresh: bool = 
     ]
     if force_refresh:
         command.append("--force-refresh")
+    if reconstruction:
+        command.append("--follow-local-relations-at-existing-english-translation")
     completed = subprocess.run(command, cwd=project_root, text=True, capture_output=True, check=False)
     if completed.returncode != 0:
         raise WorkflowError("graph-extract a échoué : " + (completed.stderr or completed.stdout)[-2000:])
@@ -3193,7 +3229,7 @@ def _run_graph_extract(project_root: Path, title: str, *, force_refresh: bool = 
     return output
 
 
-def _graph_translation_preflight(source: Path) -> dict[str, Any]:
+def _graph_translation_preflight(source: Path, *, reconstruction: bool = False) -> dict[str, Any]:
     """Read the graph metadata that proves the English-page preflight ran."""
     try:
         resolved = resolve_extraction_input(source)
@@ -3207,6 +3243,11 @@ def _graph_translation_preflight(source: Path) -> dict[str, Any]:
         metadata = graph.get("metadata")
         if not isinstance(metadata, dict):
             raise WorkflowError("Le graphe d'extraction ne contient pas de métadonnées valides")
+        if reconstruction:
+            snapshot = load_json(resolved.snapshot_manifest_path, "manifeste de reconstruction")
+            if (metadata.get("parcours_francais_integral") is not True
+                    or not isinstance(snapshot.get("existing_english_pages"), list)):
+                raise WorkflowError("Une correction exige un snapshot intégral de reconstruction bilingue")
         return dict(metadata)
     finally:
         if resolved.cleanup is not None:
@@ -3267,7 +3308,8 @@ def _initialize_graph_stage(project_root: Path, state: dict[str, Any]) -> None:
     if staged:
         source = project_root / str(staged)
     else:
-        source = _run_graph_extract(project_root, str(state["debate_title"]), force_refresh=bool(state.get("force_refresh")))
+        source = _run_graph_extract(project_root, str(state["debate_title"]), force_refresh=bool(state.get("force_refresh")),
+                                    **({"reconstruction": str(state["work_id"])} if state.get("editorial_scope") else {}))
         state["snapshot_path"] = _relative(source, project_root)
         state["updated_at"] = now_iso()
         _save_workflow(project_root, state)
@@ -3318,14 +3360,16 @@ def _initialize_graph_stage_from_source(
     project_root: Path, state: dict[str, Any], build_dir: Path, source: Path,
 ) -> None:
     debate_id = str(state["debate_id"])
-    graph_metadata = _graph_translation_preflight(source)
+    reconstruction = bool(state.get("editorial_scope"))
+    graph_metadata = _graph_translation_preflight(source, **({"reconstruction": True} if reconstruction else {}))
     if "traduction_du_débat_requise" not in graph_metadata:
         raise WorkflowError(
             "Ce snapshot est antérieur à la vérification automatique des traductions "
             "anglaises; relancez l'extraction du graphe"
         )
-    if _stop_for_existing_english_debate(project_root, state, graph_metadata):
+    if not reconstruction and _stop_for_existing_english_debate(project_root, state, graph_metadata):
         return
+    identity_options = {"project_root": project_root} if reconstruction else {}
     if build_dir.exists():
         # The verified contract is needed to decide whether an EXISTING build
         # can be reused. For a first build, build_corpus itself verifies the
@@ -3337,7 +3381,7 @@ def _initialize_graph_stage_from_source(
                 source,
                 debate_id=debate_id,
                 short_code=state.get("short_code"),
-                scope_summary=None,
+                scope_summary=None, **identity_options,
             )
         except Exception as exc:
             raise WorkflowError(f"Impossible de vérifier le contrat du snapshot : {exc}") from exc
@@ -3398,7 +3442,7 @@ def _initialize_graph_stage_from_source(
         return
     result = build_corpus(
         source, build_dir, debate_id=debate_id, short_code=state.get("short_code"),
-        scope_summary=None, overwrite=False,
+        scope_summary=None, overwrite=False, **identity_options,
     )
     state["short_code"] = result.get("short_code")
     validation = run_initial_validator(project_root, build_dir)
@@ -3424,6 +3468,123 @@ def _initialize_graph_stage_from_source(
     _save_workflow(project_root, state)
 
 
+def _editorial_terminal(state: Mapping[str, Any]) -> bool:
+    return state.get("phase") in {"already_translated", "published", "fr_editorial_complete"} or state.get("status") in {"published", "completed_existing_translation", "work_closed"}
+
+
+def _editorial_archive(project_root: Path, state: Mapping[str, Any]) -> Path:
+    return project_root / "archives/debates" / f"{validate_work_id(str(state['work_id']))}-{validate_debate_id(str(state['debate_id']))}"
+
+
+def _open_editorial_reconstruction(
+    project_root: Path, debate_title: str, debate_id: str, short_code: str | None,
+    snapshot: Path | None, scope: str,
+) -> None:
+    """Explicit new intervention, never a replay of a terminal translation.
+
+    Keep old files in the existing archive layout. Build the new corpus while
+    the old registry is still available for identity matching.
+    """
+    if scope not in {"fr", "both"}:
+        raise WorkflowError("Périmètre éditorial inconnu")
+    from wikidebia_corpus_build import exclusive_lock
+    with _final_publication_lock(project_root, debate_id), exclusive_lock(project_root, debate_id, "editorial_reconstruction"):
+        path = _workflow_path(project_root, debate_id)
+        old = _load_workflow(project_root, debate_id) if path.is_file() else None
+        if old and old.get("debate_title") != debate_title:
+            raise WorkflowError("Le debate_id demandé appartient déjà à un autre titre")
+        if old and not _editorial_terminal(old):
+            if old.get("editorial_scope"):
+                if old["editorial_scope"] != scope:
+                    raise WorkflowError("Un Work éditorial de périmètre différent est déjà ouvert")
+                return
+            work = old.get("work_id")
+            build = project_root / ".state/corpus-builds" / debate_id
+            workspace = _workspace_path(project_root, debate_id, str(work)) if work else None
+            pending = old.get("pending_review") or {}
+            base = pending.get("base_path")
+            if (build.is_dir() or (workspace is not None and workspace.is_dir())
+                    or (base and (project_root / str(base)).is_dir())):
+                raise WorkflowError("Un Work local est encore exploitable : reprendre ce Work avant une nouvelle intervention")
+        if old is None:
+            # A surviving workspace can be useful even when its orchestration
+            # file disappeared. Do not silently displace that working corpus.
+            editorial = project_root / ".state/editorial-workspaces" / debate_id
+            for meta_path in editorial.glob("*/workspace.json"):
+                meta = load_json(meta_path, "workspace local")
+                if meta.get("status") not in {"published", "work_closed"}:
+                    raise WorkflowError("Un workspace local existe : le reprendre avec resume avant reconstruction")
+        if snapshot is not None:
+            _graph_translation_preflight(snapshot, reconstruction=True)
+        existing_code = str((old or {}).get("short_code") or "")
+        if existing_code:
+            try:
+                existing_code = validate_short_code(existing_code)
+            except Exception:
+                existing_code = ""
+        if short_code and existing_code and short_code != existing_code:
+            raise WorkflowError("Le short_code historique ne correspond pas au code demandé")
+        base = project_root / ".state/editorial-workspaces" / debate_id
+        work_id = next_work_id(base)
+        reserved = {str((old or {}).get("work_id") or "")}
+        roots = [project_root / ".state" / name / debate_id for name in (
+            "editorial-workspaces", "fr-publication", "final-publication", "corpus-releases",
+        )]
+        while (work_id in reserved or any((root / work_id).exists() for root in roots)
+               or (project_root / "archives/debates" / f"{work_id}-{debate_id}").exists()):
+            prefix, number = work_id.rsplit("-", 1)
+            work_id = f"{prefix}-{int(number)+1:03d}"
+        state = {
+            "schema": WORKFLOW_SCHEMA, "schema_version": "1.0",
+            "normative_revision": NORM_VERSION, "validator_version": VALIDATOR_VERSION,
+            "kit_version": KIT_VERSION, "debate_id": debate_id, "debate_title": debate_title,
+            "short_code": short_code or existing_code or derive_short_code(debate_id),
+            "phase": "initialize_graph", "status": "running", "work_id": work_id,
+            "editorial_scope": scope, "pending_review": None, "snapshot_path": None,
+            "force_refresh": False, "created_at": now_iso(), "updated_at": now_iso(),
+        }
+        archive = _editorial_archive(project_root, state)
+        assert_control_directory(archive.parent, project_root, create=True)
+        moved: list[tuple[Path, Path]] = []
+        source = snapshot.expanduser().resolve() if snapshot is not None else None
+        try:
+            for previous, name in ((path.parent, "workflow"),
+                    (project_root / ".state/corpus-builds" / debate_id, "previous-build")):
+                if previous.is_symlink():
+                    raise WorkflowError("Répertoire historique symbolique interdit")
+                if not previous.exists():
+                    continue
+                archive.mkdir(parents=True, exist_ok=True)
+                target = archive / name
+                os.replace(previous, target)
+                moved.append((previous, target))
+                if source is not None and source.is_relative_to(previous):
+                    source = target / source.relative_to(previous)
+            state["snapshot_path"] = _stage_snapshot_input(project_root, debate_id, source)
+            _save_workflow(project_root, state)
+        except Exception:
+            # Do not destroy old work on a failed local transition.
+            if moved and moved[0][0] == path.parent and path.parent.exists():
+                shutil.rmtree(path.parent)
+            for previous, target in reversed(moved):
+                os.replace(target, previous)
+            raise
+
+
+def _archive_reconstructed_corpus(project_root: Path, state: Mapping[str, Any]) -> None:
+    if not state.get("editorial_scope"):
+        return
+    debate_id = str(state["debate_id"])
+    corpus = project_root / "corpus" / debate_id
+    if not corpus.exists() and not corpus.is_symlink():
+        return
+    target = _editorial_archive(project_root, state) / "previous-corpus"
+    if corpus.is_symlink() or target.exists() or target.is_symlink():
+        raise WorkflowError("Le corpus antérieur ne peut pas être archivé sans écrasement")
+    assert_control_directory(target.parent, project_root, create=True)
+    os.replace(corpus, target)
+
+
 def start_workflow(
     project_root: Path,
     debate_title: str,
@@ -3431,6 +3592,7 @@ def start_workflow(
     short_code: str | None = None,
     snapshot: Path | None = None,
     force_refresh: bool = False,
+    edit_scope: str | None = None,
 ) -> dict[str, Any]:
     selected_id = validate_debate_id(debate_id or canonical_debate_id(debate_title))
     try:
@@ -3438,6 +3600,8 @@ def start_workflow(
         automatic_short_code = derive_short_code(selected_id)
     except Exception as exc:
         raise WorkflowError(str(exc)) from exc
+    if edit_scope is not None:
+        _open_editorial_reconstruction(project_root, debate_title, selected_id, requested_short_code, snapshot, edit_scope)
     state_path = _workflow_path(project_root, selected_id)
     if state_path.is_file():
         state = _load_workflow(project_root, selected_id)
@@ -4324,6 +4488,13 @@ def _documentary_only_completion(state: Mapping[str, Any]) -> Mapping[str, Any] 
 
 
 def _print_user_result(state: Mapping[str, Any]) -> None:
+    if state.get("phase") == "fr_editorial_complete":
+        print("Intervention française terminée ; aucune publication anglaise demandée.")
+        return
+    if state.get("phase") == "en_editorial_review":
+        print("Corrections françaises publiées. Différentiel anglais à examiner : " + str(state.get("editorial_delta_path")))
+        print("Les pages anglaises existantes ne sont pas remises en traduction initiale.")
+        return
     progressive = state.get("progressive_publication") or {}
     run = state.get("progressive_publication_run") or {}
     if run.get("completed_lots"):
@@ -4564,6 +4735,8 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--debate-id")
     start.add_argument("--short-code")
     start.add_argument("--snapshot", type=Path)
+    start.add_argument("--edit", dest="edit_scope", nargs="?", const="both", choices=("fr", "both"),
+                       help="Ouvrir une nouvelle intervention éditoriale sur les pages existantes")
     start.add_argument("--force-refresh", action="store_true",
                        help="Actualiser l'extraction initiale ou reprendre les citations différées après achèvement éditorial")
     imp = sub.add_parser("review-import")
@@ -4596,7 +4769,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             snapshot = args.snapshot
             if snapshot is not None and not snapshot.is_absolute():
                 snapshot = (root / snapshot).resolve()
-            state = start_workflow(root, args.debate_title, debate_id=args.debate_id, short_code=args.short_code, snapshot=snapshot, force_refresh=args.force_refresh)
+            state = start_workflow(root, args.debate_title, debate_id=args.debate_id, short_code=args.short_code, snapshot=snapshot, force_refresh=args.force_refresh, edit_scope=args.edit_scope)
         elif args.command == "review-import":
             archive = args.archive if args.archive.is_absolute() else (root / args.archive)
             state = import_review(
