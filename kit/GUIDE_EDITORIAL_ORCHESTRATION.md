@@ -62,6 +62,24 @@ Les textes structurés et les sources sont différés pour leur revue propre.
 Une correction de prose prête peut avancer même si la classification de
 la même page reste à examiner.
 
+Pour une intervention exclusivement anglaise :
+
+```bash
+./wikidebia workflow "Titre exact du débat" --edit en
+```
+
+Le snapshot bilingue est importé en lecture seule, sans ouvrir de revue
+du graphe français, sans promotion du corpus français et sans checkpoint
+français. Le rapport `en_editorial_delta.json` est préparé dans le dossier
+du workflow et peut être retrouvé par `resume`. Il propose les classifications
+et corrections de prose anglaise simple en regard de la source française
+inchangée ; une décision explicite demeure nécessaire pour chaque correction.
+Les mots-clés anglais de même nombre peuvent aussi être revus dans ce mode.
+Le moteur de publication reste celui des corrections différentielles, limité
+aux pages anglaises existantes. Les traductions absentes, renommages, relations
+à corriger uniquement en anglais et documents structurés restent à traiter
+par les extensions correspondantes ; la préparation ne clôt pas le Work.
+
 Lorsque la revue française change une relation, `relation_corrections`
 propose les ajouts, retraits et changements de titres affichés dont les
 cibles anglaises ont été retrouvées sans ambiguïté dans le snapshot.
