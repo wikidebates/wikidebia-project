@@ -116,7 +116,7 @@ def test_preserved_source_content_checkpoint_reuses_graph_output_exactly(tmp_pat
     source.rename(archive)
     preservation.restore_pending_content_review(workspace, meta)
     assert not source.exists()
-    assert content.full_tree_sha256(archive) == expected
+    assert preservation.full_tree_sha256(archive) == expected
     assert review_path.read_bytes() == review_bytes
     restored = json.loads((workspace / 'workspace.json').read_text())
     assert restored['status'] == 'fr_content_review_ready'
