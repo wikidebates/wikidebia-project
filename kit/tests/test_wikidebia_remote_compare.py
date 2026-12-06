@@ -717,7 +717,8 @@ def test_classification_delta_cannot_adopt_other_revision(tmp_path):
     assert result["deferred"][0]["reason"] == "Contexte de classification divergent"
 
 
-def test_classification_delta_independent_validator_checks_only_permitted_fields(tmp_path):
+def test_classification_delta_independent_validator_checks_only_permitted_fields(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
     from wikidebia_validator.validator import validate_package
     checkpoint = _classification_checkpoint(tmp_path)
     review = remote.prepare_reconstructed_english_delta(checkpoint)
