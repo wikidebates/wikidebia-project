@@ -1778,3 +1778,97 @@ def test_reference_membership_english_only_removes_last_reference_and_overlays_l
     desired = writer._editorial_delta_overlay(row, proposed, live)
     assert desired == remove_parameter(live, "webliography")
     assert writer._editorial_delta_overlay(row, proposed, desired) == desired
+
+
+def _missing_translation_checkpoint(tmp_path):
+    root = _classification_checkpoint(tmp_path)
+    provenance_path = root / "data/import_provenance.json"
+    provenance = json.loads(provenance_path.read_text())
+    manifest_path = root / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    provenance["existing_english_pages"] = [row for row in provenance["existing_english_pages"]
+                                            if row["page_id"] == "A0002"]
+    fr_debate = ("{{Débat|sujet=Débat test|introduction=Introduction historique"
+                 "|arguments-pour={{Argument pour|page=Argument 1|titre-affiché=Premier contexte}}"
+                 "|rubriques=Politique, Société|mots-clés=communisme, égalité"
+                 "|interlangue={{Lien interlangue|langue=en|page=Existing debate}}}}")
+    en_debate = ("{{Debate|topic=Test|introduction=Preserve the historical debate"
+                 "|pro-arguments={{Pro argument|page=Independent argument|displayed-title=Independent wording}}"
+                 "|sections=Politics, Society|keywords=communism, equality}}")
+    for rel, text in (("imports/fr/debate.wiki", fr_debate), ("output/fr/debate.wiki", fr_debate),
+                      ("imports/en/debate.wiki", en_debate)):
+        (root / rel).write_text(text, encoding="utf-8")
+    provenance["pages"].append({"kind": "debate", "page_id": None, "canonical_title": "Débat test",
+                                "import_path": "imports/fr/debate.wiki",
+                                "sha256": remote.sha256_file(root / "imports/fr/debate.wiki")})
+    provenance["existing_english_pages"].append({"kind": "debate", "page_id": None,
+        "canonical_title": "Existing debate", "revision_id": 88, "import_path": "imports/en/debate.wiki",
+        "sha256": remote.sha256_file(root / "imports/en/debate.wiki")})
+    manifest["pages"].append({"language": "fr", "page_type": "debate", "page_id": "debat_test",
+        "canonical_title": "Débat test", "file_path": "output/fr/debate.wiki",
+        "sha256": remote.sha256_file(root / "output/fr/debate.wiki")})
+    for i, relation in ((1, "|objections={{Objection|page=Argument 3|titre-affiché=Autre contexte}}"),
+                        (2, "|justifications={{Justification|page=Argument 1|titre-affiché=Contexte du parent}}")):
+        pid = f"A{i:04d}"
+        for prefix in ("imports/fr", "output/fr"):
+            path = root / f"{prefix}/{pid}.wiki"
+            path.write_text(path.read_text().replace("|rubriques=", relation + "\n|rubriques="), encoding="utf-8")
+        manifest["pages"][i-1]["sha256"] = remote.sha256_file(root / f"output/fr/{pid}.wiki")
+    for row in provenance["pages"]:
+        row["sha256"] = remote.sha256_file(root / row["import_path"])
+    remote.write_json(provenance_path, provenance)
+    remote.write_json(manifest_path, manifest)
+    remote.write_json(root / "data/registre_debat.json", {"graph": {
+        "nodes": [{"id": f"A{i:04d}", "status": "active"} for i in range(1, 4)],
+        "occurrences": [{"node_id": "A0001", "depth": 1, "branch": "pro"},
+                        {"node_id": "A0002", "depth": 1, "branch": "con"}],
+        "edges": [{"parent_node_id": "A0002", "child_node_id": "A0001",
+                   "relation": "justification", "status": "active"},
+                  {"parent_node_id": "A0001", "child_node_id": "A0003",
+                   "relation": "objection", "status": "active"}]}})
+    return root
+
+
+def test_reconstructed_missing_translations_reuse_existing_parents_and_keep_placements(tmp_path):
+    root = _missing_translation_checkpoint(tmp_path)
+    before = remote.full_tree_sha256(root)
+    report = remote.prepare_reconstructed_english_delta(root)
+    scope = report["missing_translation_scope"]
+    assert scope["status"] == "insertion_context_prepared"
+    assert scope["publication_authorized"] is False
+    assert scope["debate_anchor"]["title"] == "Existing debate"
+    assert scope["debate_anchor"]["revision_id"] == 88
+    assert scope["debate_anchor"]["sha256"] == remote.sha256_file(root / "imports/en/debate.wiki")
+    assert set(scope["existing_parents"]) == {"debat_test", "A0002"}
+    first, third = scope["arguments"]
+    assert [first["page_id"], third["page_id"]] == ["A0001", "A0003"]
+    assert {(p["parent_id"], p["en_field"], p["fr_label"], p["mode"]) for p in first["incoming"]} == {
+        ("debat_test", "pro-arguments", "Premier contexte", "existing_parent"),
+        ("A0002", "justifications", "Contexte du parent", "existing_parent")}
+    assert first["outgoing"][0]["child_id"] == "A0003"
+    assert first["outgoing"][0]["mode"] == "child_translation"
+    assert third["incoming"][0]["mode"] == "parent_translation"
+    assert scope["deferred"] == []
+    assert remote.full_tree_sha256(root) == before
+    assert "missing_translation_scope" not in remote.prepare_reconstructed_english_delta(
+        root, english_only=True)
+
+
+def test_reconstructed_insertion_does_not_reuse_ambiguous_or_changed_parent(tmp_path):
+    root = _missing_translation_checkpoint(tmp_path)
+    (root / "imports/en/A0002.wiki").write_text("Changed since extraction", encoding="utf-8")
+    scope = remote.prepare_reconstructed_english_delta(root)["missing_translation_scope"]
+    assert scope["status"] == "insertion_context_partial"
+    assert set(scope["existing_parents"]) == {"debat_test"}
+    assert [(row["page_id"], row.get("parent_id")) for row in scope["deferred"]] == [("A0001", "A0002")]
+    assert scope["arguments"][1]["incoming"][0]["mode"] == "parent_translation"
+    provenance_path = root / "data/import_provenance.json"
+    provenance = json.loads(provenance_path.read_text())
+    provenance["existing_english_pages"].append({
+        **provenance["existing_english_pages"][0], "canonical_title": "Competing title"})
+    remote.write_json(provenance_path, provenance)
+    report = remote.prepare_reconstructed_english_delta(root)
+    assert next(row for row in report["pages"] if row["page_id"] == "A0002")["status"] == "correspondence_review"
+    scope = report["missing_translation_scope"]
+    assert set(scope["existing_parents"]) == {"debat_test"}
+    assert scope["arguments"][0]["incoming"][0]["parent_id"] == "debat_test"
