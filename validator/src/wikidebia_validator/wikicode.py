@@ -2858,7 +2858,7 @@ def validate_classification_delta(ctx: PackageContext) -> None:
                 en = split_list(new.one("keywords") or "")
                 if (not fr or len(en) != len(fr) or len({value.casefold() for value in en}) != len(en)
                         or any(not any(c.isalpha() for c in value) or re.search(r"[,|{}\[\]<>\r\n]", value)
-                               or value.casefold() in {"aucun", "aucune", "none", "n/a"} for value in en)
+                               or "://" in value or value.casefold() in {"aucun", "aucune", "none", "n/a"} for value in en)
                         or new.one("keywords") != ", ".join(en)):
                     raise ValueError("Mots-clés anglais : équivalents distincts et ordonnés attendus")
             count += 1
