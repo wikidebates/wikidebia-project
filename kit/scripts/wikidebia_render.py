@@ -1044,6 +1044,110 @@ def _progressive_quote_preflight(workspace, source, draft, arguments, page_ids):
             "complete_corpus_checked": False, "publication_authorized": False}
 
 
+
+def preview_reconstructed_insertion_pages(project_root: Path, debate_id: str, work_id: str,
+                                          scope, draft, checked, placements) -> dict[str, Any]:
+    """Render new arguments only, using the ordinary canonical renderer.
+
+    Inputs are the checkpoint-derived scope and locally validated review.
+    The existing English Debate and other imported pages are never rendered.
+    This preview does not authorize publication or perform remote checks.
+    """
+    from wikidebia_translation_review import (
+        _assert_content_copy, _partition_documentary_sources,
+        _merge_translated_sources_with_existing, _remap_final_source_ids,
+        TranslationReviewError,
+    )
+    from wikidebia_remote_compare import RemoteComparisonError, _plain_editorial_prose
+
+    workspace, meta = _load_workspace(project_root, debate_id, work_id)
+    source = _assert_content_copy(workspace, meta)
+    registry = load_json(source / "data/registre_debat.json", "registre du débat")
+    fr_content = load_json(source / "data/fr_content_lock.json", "contenu français")
+    bodies = {str(row["id"]): row for row in fr_content["arguments"]}
+    nodes = {str(node["id"]): node for node in registry["graph"]["nodes"] if node.get("status") == "active"}
+    contexts = {row["page_id"]: row for row in scope["arguments"]}
+    ready = {row["id"]: row for row in checked["final_values"]["arguments"]}
+    titles = dict(placements["translated_titles"])
+    for pid, row in scope.get("known_child_titles", {}).items():
+        if pid not in titles:
+            titles[pid] = row["title"]
+    for pid, title in titles.items():
+        if pid in nodes:
+            nodes[pid].setdefault("en", {})["canonical_title"] = title
+    for pid, row in ready.items():
+        if pid in nodes and titles.get(pid) == row["canonical_title"]:
+            nodes[pid]["en"].update(displayed_title=row["displayed_title"],
+                                    sections=row["sections"], keywords=row["keywords"])
+
+    french_sources = load_json(source / "data/sources.json", "sources françaises")["sources"]
+    try:
+        _, by_source, _ = _partition_documentary_sources(
+            draft["sources_en_working"], debate_id, {str(row["id"]) for row in french_sources})
+    except (TranslationReviewError, KeyError, TypeError, AttributeError, ValueError):
+        # The local validator already diagnosed this registry. Source-free
+        # arguments can still be rendered.
+        by_source = {}
+
+    labels = {row["id"]: row for row in checked["reviewed_relation_labels"]}
+    edges_by_parent = {}
+    for edge in registry["graph"].get("edges") or []:
+        if edge.get("status") == "active" and edge.get("relation") in {"justification", "objection"}:
+            edges_by_parent.setdefault(str(edge["parent_node_id"]), []).append(edge)
+    pages, deferred = [], []
+    for pid, row in ready.items():
+        try:
+            if pid not in contexts or pid not in nodes or titles.get(pid) != row["canonical_title"]:
+                raise RenderError("Titre anglais d'insertion absent ou ambigu")
+            if pid not in placements["translated_titles"]:
+                raise RenderError("Titre anglais réservé à une page existante")
+            outgoing = contexts[pid].get("outgoing") or []
+            edges = [] if row.get("dedicated_debate") else edges_by_parent.get(pid, [])
+            contextual = []
+            if not row.get("dedicated_debate"):
+                expected = [(str(edge["child_node_id"]), {"justification": "justifications",
+                             "objection": "objections"}[edge["relation"]]) for edge in edges]
+                actual = [(link["child_id"], link["en_field"]) for link in outgoing]
+                if sorted(expected) != sorted(actual) or len(expected) != len(set(expected)):
+                    raise RenderError("Relations sortantes du checkpoint incomplètes ou ambiguës")
+                for edge in edges:
+                    child = str(edge["child_node_id"])
+                    if child not in titles:
+                        raise RenderError("Titre anglais de l'enfant en attente : " + child)
+                    label = labels.get("edge:" + str(edge["id"]))
+                    if (not label or label["source_page_id"] != pid or label["target_node_id"] != child
+                            or not isinstance(label["translated_text"], str)
+                            or not _plain_editorial_prose(label["translated_text"])):
+                        raise RenderError("Libellé contextuel sortant en attente : " + str(edge["id"]))
+                    contextual.append(label)
+            value = {**row, "relation_labels": contextual}
+            ids = {sid for values in value["sources"].values() for sid in values}
+            if not ids <= set(by_source):
+                raise RenderError("Source anglaise du rendu local indisponible")
+            merged, remap = _merge_translated_sources_with_existing(
+                french_sources, [by_source[sid] for sid in sorted(ids)])
+            effective = _remap_final_source_ids({"debate": None, "arguments": [value]}, remap)["arguments"][0]
+            text = _render_argument(lang="en", node=nodes[pid], content=effective, registry=registry,
+                                    sources={str(item["id"]): item for item in merged},
+                                    source_content=bodies[pid])
+        except (RenderError, TranslationReviewError, RemoteComparisonError, KeyError, TypeError, ValueError) as exc:
+            deferred.append({"page_id": pid, "reason": str(exc)})
+            continue
+        pages.append({
+            "page_id": pid, "title": titles[pid],
+            "linked_page_ids": sorted({str(edge["child_node_id"]) for edge in edges}),
+            "rendered_text": text, "render_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            "citation_count": len(row.get("citations") or []),
+            "citation_ids": [c["id"] for c in row.get("citations") or []],
+        })
+    # Reuse the same quotation audit as initial progressive publication, with
+    # no requirement that the existing Debate be present in the candidate lot.
+    audit = _progressive_quote_preflight(workspace, source, draft, list(ready.values()),
+                                         [row["page_id"] for row in pages])
+    return {"status": "local_preview", "renderable_pages": pages, "deferred_pages": deferred,
+            "quote_preflight": audit, "publication_authorized": False, "remote_checks_performed": False}
+
+
 def preview_progressive_english_pages(project_root: Path, debate_id: str, work_id: str,
                                       *, _include_page_text: bool = False,
                                       _defer_quote_preflight: bool = False) -> dict[str, Any]:
