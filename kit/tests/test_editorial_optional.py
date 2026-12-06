@@ -69,6 +69,6 @@ def test_equal_explicit_alias_is_not_silently_ignored():
 	before = '{{Débat|arguments-pour={{Argument pour|page=Alias|titre-affiché=Alias}}}}'
 	after = '{{Débat|arguments-pour={{Argument pour|page=Alias}}}}'
 	english = '{{Debate|pro-arguments={{Pro argument|page=English target|displayed-title=Custom wording}}}}'
-	context = remote._relation_delta_context(before, after, english, 'debate', {'Alias': 'English target'})
+	context = remote._relation_delta_context(before, after, english, 'debate', {'arguments-pour'}, {'Alias': 'English target'})
 	assert context['review']['decision'] == 'pending'
 	assert context['fields'][0]['operations'][0]['kind'] == 'relabel'
