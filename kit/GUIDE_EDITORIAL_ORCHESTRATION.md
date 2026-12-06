@@ -39,6 +39,15 @@ Dans cette branche de développement, `--edit` (ou `--edit both`) prépare
 pages anglaises : champs français modifiés, classifications anglaises
 manquantes, traductions absentes et correspondances à examiner. Les
 traductions sans delta détecté ne sont pas remises en traduction initiale.
+Lorsque le débat lui-même n'a pas encore de traduction anglaise et que
+les seules tâches restantes sont des premières traductions, le même
+Work enchaîne directement sur la revue de traduction ordinaire et ses
+lots progressifs. Les arguments anglais déjà vérifiés et sans correction
+sont réutilisés si leur identité et leur révision correspondent au
+registre du corpus. Les checkpoints français acquis ne sont pas répétés.
+Une page anglaise du débat déjà publiée, une correspondance incertaine
+ou une autre correction anglaise encore nécessaire exclut cette
+réorientation automatique : le différentiel reste ouvert.
 Le rapport dérivé est dans `audits/en_editorial_delta.json` du Work.
 Pour les pages anglaises existantes, les rubriques et les mots-clés
 manquants ou divergents sont traités à partir du texte publié. Compléter
