@@ -1989,7 +1989,7 @@ class GenericPublisher:
             edit_summary=page_summary,
             change_tags=page_tags,
         )
-        if self._classification_delta():
+        if GenericPublisher._classification_delta(self):
             current_sha = sha_text(remote_text) if exists else None
             desired_sha = None
             try:
