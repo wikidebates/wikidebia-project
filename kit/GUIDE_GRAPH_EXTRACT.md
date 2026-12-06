@@ -160,9 +160,12 @@ les fichiers historiques ne sont pas modifiés par la comparaison. Les
 modifications humaines postérieures au snapshot restent examinées par
 les contrôles ordinaires du moteur de mise à jour.
 
-Cette comparaison reste en lecture seule : la préparation complète de
-la correction, l'isolation des conflits résiduels et sa publication
-doivent encore être raccordées au parcours éditorial.
+Le workflow `--edit fr` réutilise les revues et checkpoints français
+ordinaires à partir de cette extraction. Avec `--edit both`, le checkpoint
+français fournit aussi un rapport différentiel de préparation anglaise.
+La publication anglaise différentielle et l'isolation des conflits
+résiduels restent à raccorder. La commande de comparaison reste en lecture
+seule.
 
 ## Authentification
 
