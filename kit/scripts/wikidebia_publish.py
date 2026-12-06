@@ -2040,8 +2040,15 @@ class GenericPublisher:
                                 else {title: self.adapter.read_page(title) for title in sorted(additions)})
                     for title in additions:
                         exists, revision, text = observed[title]
-                        if (not exists or not revision or is_redirect(text)
-                                or sha_text(text) != edits["insertion_targets"][title]["sha256"]):
+                        if not exists or not revision or is_redirect(text):
+                            raise PageRevisionConflict("Traduction cible absente ou divergente : " + title)
+                        # The completed pair identifies the destination; a
+                        # subsequent editorial change does not change that
+                        # identity. Reject missing, redirected or non-Argument
+                        # pages, but do not require their original bytes.
+                        model, positional, _ = top_level_parameter_map(text, "en", "argument")
+                        if (positional or model.casefold() != "argument" or not re.match(
+                                r"\s*\{\{\s*Argument\s*(?:\||\}\})", text, re.I)):
                             raise PageRevisionConflict("Traduction cible absente ou divergente : " + title)
                 return desired
             except (RemoteComparisonError, UpdateError, KeyError, TypeError, ValueError) as exc:
