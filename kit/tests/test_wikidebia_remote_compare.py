@@ -1597,3 +1597,66 @@ def test_english_only_quote_review_is_optional_and_does_not_block_independent_cl
     assert remote.render_reconstructed_classification_delta(checkpoint, review, tmp_path / "approved",
                                                              english_only=True)["pages"] == 1
     assert "|link=" + new in (tmp_path / "approved/output/en/A0001.wiki").read_text()
+
+
+def _reference_metadata_fixture(tmp_path, *, english_only=False):
+    checkpoint, old, new, en = _reference_delta_fixture(tmp_path, english_only=True)
+    target = checkpoint / "output/fr/A0001.wiki"
+    text = target.read_text()
+    if not english_only:
+        target.write_text(text.replace("auteurs=Nom", "auteurs=Nom corrigé"), encoding="utf-8")
+    manifest = json.loads((checkpoint / "manifest.json").read_text())
+    manifest["pages"][0]["sha256"] = remote.sha256_file(target)
+    remote.write_json(checkpoint / "manifest.json", manifest)
+    return checkpoint, old, en
+
+
+def test_reference_metadata_review_preserves_link_and_other_historical_fields(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.validator import validate_package
+    checkpoint, link, en = _reference_metadata_fixture(tmp_path)
+    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    row = review["pages"][0]
+    context = row["reference_corrections"]["webliography"]
+    assert context["metadata_required"]
+    assert context["metadata_candidates"] == [{"link": link, "parameter": "authors", "old": "Name",
+                                               "fr_before": "Nom", "fr_after": "Nom corrigé"}]
+    context["review"].update(decision="approved", note="Reviewed the corrected author credit.",
+                             metadata_replacements=[{"link": link, "parameter": "authors",
+                                                     "old": "Name", "new": "Corrected Name"}])
+    projection = tmp_path / "projection"
+    result = remote.render_reconstructed_classification_delta(checkpoint, review, projection)
+    assert result["pages"] == 1
+    output = projection / "output/en/A0001.wiki"
+    assert output.read_text() == en.replace("authors=Name", "authors=Corrected Name")
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
+    manifest = json.loads((projection / "manifest.json").read_text())
+    assert manifest["pages"][0]["edit_summary"].startswith("Corrected reference metadata (authors)")
+    output.write_text(output.read_text().replace("Historical site", "Another site"), encoding="utf-8")
+    manifest["pages"][0]["sha256"] = remote.sha256_file(output)
+    remote.write_json(projection / "manifest.json", manifest)
+    assert validate_package(projection, scopes=["editorial-delta"]).errors
+
+
+def test_reference_metadata_english_only_refuses_role_labels_without_blocking_classification(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.validator import validate_package
+    checkpoint, link, en = _reference_metadata_fixture(tmp_path, english_only=True)
+    review = remote.prepare_reconstructed_english_delta(checkpoint, english_only=True)
+    row = review["pages"][0]
+    context = row["reference_corrections"]["webliography"]
+    assert not context["metadata_required"]
+    context["review"].update(decision="approved", note="Reviewed author credits.",
+                             metadata_replacements=[{"link": link, "parameter": "authors", "old": "Name",
+                                                     "new": "First Author, Second Author"}])
+    projection = tmp_path / "projection"
+    assert remote.render_reconstructed_classification_delta(checkpoint, review, projection, english_only=True)["pages"] == 1
+    assert (projection / "output/en/A0001.wiki").read_text() == en.replace("authors=Name", "authors=First Author, Second Author")
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
+    context["review"]["metadata_replacements"][0]["new"] = "First Author (ed.)"
+    row["classification"]["review"].update(decision="approved", keywords=["communism", "equality"],
+                                          note="Reviewed concepts.")
+    refused = tmp_path / "refused"
+    assert remote.render_reconstructed_classification_delta(checkpoint, review, refused, english_only=True)["pages"] == 1
+    assert update.changed_top_level_parameters(en, (refused / "output/en/A0001.wiki").read_text(),
+                                               "en", "argument") == ["keywords", "sections"]
