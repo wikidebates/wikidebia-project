@@ -4799,8 +4799,58 @@ def publish_prepared_workflow(
     )
 
 
+
+def _insertion_translation_preview(project_root: Path, state: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Derive local readiness from the authoritative checkpoint on demand."""
+    if (state.get("phase") != "en_editorial_review" or state.get("editorial_scope") != "both"
+            or not state.get("work_id") or not state.get("editorial_delta_path")):
+        return None
+    from wikidebia_remote_compare import prepare_reconstructed_english_delta, prepare_reconstructed_insertion_relations
+    from wikidebia_translation_review import validate_reconstructed_insertion_review
+
+    workspace, meta = _current_workspace_meta(project_root, state)
+    if meta.get("status") != "fr_content_applied":
+        return None
+    report_path = (project_root / str(state["editorial_delta_path"])).resolve()
+    if not report_path.is_relative_to(workspace.resolve()) or not report_path.is_file():
+        return None
+    report = load_json(report_path, "revue différentielle anglaise")
+    draft = report.get("insertion_translation")
+    if draft is None:
+        return None
+    checkpoint = (project_root / str(state["french_content_publication"]["checkpoint_path"])).resolve()
+    if not checkpoint.is_relative_to(project_root.resolve()):
+        raise WorkflowError("Checkpoint français extérieur au projet")
+    scope = prepare_reconstructed_english_delta(checkpoint).get("missing_translation_scope")
+    if not scope:
+        raise WorkflowError("Contexte d'insertion absent du checkpoint")
+    checked = validate_reconstructed_insertion_review(
+        project_root, str(state["debate_id"]), str(state["work_id"]), scope, draft)
+    titles = {row["id"]: row["canonical_title"] for row in checked["final_values"]["arguments"]}
+    placements = prepare_reconstructed_insertion_relations(checkpoint, titles)
+    # This preview contains reviewable values, not publication instructions.
+    # Do not persist it in the editable report or change an authorized plan.
+    return {
+        "status": checked["status"],
+        "locally_ready": checked["locally_ready"],
+        "blocked": checked["blocked"],
+        "documentary_findings": checked["documentary_findings"],
+        "pending_quotation_page_ids": [row["id"] for row in checked["deferred_quote_candidates"]],
+        "placement_review": placements,
+        "publication_authorized": False,
+    }
+
+
 def status_summary(project_root: Path, debate_id: str) -> dict[str, Any]:
     state = _load_workflow(project_root, validate_debate_id(debate_id))
+    try:
+        insertion = _insertion_translation_preview(project_root, state)
+        if insertion is not None:
+            state["insertion_translation_preview"] = insertion
+    except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
+        # A diagnostic must never obstruct an independent correction or resume.
+        state["insertion_translation_preview"] = {
+            "status": "unavailable", "publication_authorized": False, "detail": str(exc)}
     if state.get("work_id"):
         workspace = _workspace_path(project_root, debate_id, str(state["work_id"]))
         if (workspace / PARTIAL_SEMANTIC_PATH).is_file():
@@ -4857,6 +4907,13 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
                   else "Corrections françaises publiées. ")
         print(prefix + "Différentiel anglais à examiner : " + str(state.get("editorial_delta_path")))
         print("Les pages anglaises existantes ne sont pas remises en traduction initiale.")
+        insertion = state.get("insertion_translation_preview") or {}
+        if insertion.get("status") == "local_review_checked":
+            print(f"{len(insertion['locally_ready'])} traduction(s) d'argument passent les contrôles locaux ; "
+                  f"{len(insertion['blocked'])} constat(s) restent à traiter.")
+            print("Les insertions relationnelles sont proposées en lecture seule ; aucune publication autorisée.")
+        elif insertion.get("status") == "unavailable":
+            print("Aperçu des insertions indisponible : " + insertion["detail"])
         publication = state.get("editorial_publication") or {}
         if publication.get("status") == "prepared":
             print("Plan différentiel prêt : " + publication["plan_sha256"])
