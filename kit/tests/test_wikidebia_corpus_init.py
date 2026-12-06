@@ -734,3 +734,86 @@ def test_cached_root_fails_closed_if_snapshot_directory_is_repointed(tmp_path: P
         mod._snapshot_page_path(
             root, "pages/arguments/a.wiki", _resolved_root=resolved_root,
         )
+
+
+def _bilingual_extraction(root: Path) -> Path:
+    source = make_extraction(root)
+    snapshot_root = source / "snapshot"
+    manifest_path = snapshot_root / "snapshot_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    graph_path = next(source.glob("*_graphe_recursif_*.json"))
+    graph = json.loads(graph_path.read_text())
+    directory = snapshot_root / "pages/english"
+    directory.mkdir()
+    (directory / "debate.wiki").write_text(
+        "{{Debate|introduction=Existing introduction|sections=Philosophy|keywords=}}", encoding="utf-8"
+    )
+    (directory / "c.wiki").write_text(
+        "{{Argument|summary=Existing translation|sections=|keywords=test}}", encoding="utf-8"
+    )
+    graph["metadata"].update({
+        "parcours_francais_integral": True,
+        "traduction_du_débat_requise": False,
+        "traduction_anglaise_débat_vérifiée": True,
+        "traduction_anglaise_débat_existante": "Existing debate",
+        "revision_traduction_anglaise_débat": 42,
+    })
+    node = next(row for row in graph["noeuds"] if row["titre"] == "Argument C")
+    node.update({
+        "traduction_anglaise_existante_vérifiée": True,
+        "traduction_anglaise_existante": "Existing C",
+        "traduction_anglaise_requise": False,
+        "revision_traduction_anglaise_existante": 43,
+    })
+    fr_path = snapshot_root / "pages/arguments/c.wiki"
+    fr_path.write_text(fr_path.read_text().replace("|mots-clés=test", "|mots-clés="), encoding="utf-8")
+    manifest["arguments"][2] = _row(snapshot_root, "Argument C", "pages/arguments/c.wiki", 4)
+    manifest["crawl_options"]["stop_on_existing_english_translation"] = False
+    manifest["existing_english_pages"] = [
+        {"fr_title": "Débat test", **_row(snapshot_root, "Existing debate", "pages/english/debate.wiki", 42)},
+        {"fr_title": "Argument C", **_row(snapshot_root, "Existing C", "pages/english/c.wiki", 43)},
+    ]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    graph_path.write_text(json.dumps(graph), encoding="utf-8")
+    # These synthetic fixtures test snapshot verification independently from
+    # the redundant outer package manifest (covered by other tests).
+    next(source.glob("*_manifest_sha256_*.json")).unlink()
+    return source
+
+
+def test_reconstruction_imports_both_languages_without_claiming_review(tmp_path: Path):
+    source = _bilingual_extraction(tmp_path / "source")
+    output = tmp_path / "build"
+    result = mod.build_corpus(source, output, debate_id="debat_test", short_code="TEST",
+                              scope_summary=None, overwrite=False)
+    provenance = json.loads((output / "data/import_provenance.json").read_text())
+    fr = next(row for row in provenance["pages"] if row["canonical_title"] == "Argument C")
+    en = next(row for row in provenance["existing_english_pages"] if row["fr_title"] == "Argument C")
+    assert fr["page_id"] == en["page_id"]
+    assert en["revision_id"] == 43
+    assert (output / en["import_path"]).read_text() == (
+        source / "snapshot/pages/english/c.wiki"
+    ).read_text()
+    assert len(provenance["pages"]) == 4
+    assert len(provenance["existing_english_pages"]) == 2
+    findings = provenance["reconstruction_findings"]
+    assert {"language": "fr", "title": "Argument C", "fields": ["keywords"]} in findings
+    assert {"language": "en", "title": "Existing C", "fields": ["sections"]} in findings
+    assert {"language": "en", "title": "Existing debate", "fields": ["keywords"]} in findings
+    assert len(result["build_contract"]["source"]["existing_english_pages"]) == 2
+    assert json.loads((output / "manifest.json").read_text())["global_status"] == "graph_draft"
+    assert not (output / "output/en/debate/debate.wiki").exists()
+
+
+@pytest.mark.parametrize("change", ["content", "mapping"])
+def test_reconstruction_rejects_corrupted_english_source(tmp_path: Path, change):
+    source = _bilingual_extraction(tmp_path / "source")
+    if change == "content":
+        (source / "snapshot/pages/english/c.wiki").write_text("different", encoding="utf-8")
+    else:
+        path = source / "snapshot/snapshot_manifest.json"
+        value = json.loads(path.read_text())
+        value["existing_english_pages"][1]["fr_title"] = "Argument B"
+        path.write_text(json.dumps(value), encoding="utf-8")
+    with pytest.raises(mod.CorpusInitError):
+        mod.verify_extraction(mod.resolve_extraction_input(source))
