@@ -279,7 +279,7 @@ def _workspace_entry(
         "workspace_sha256": summary.get("workspace_sha256"),
         "status": summary.get("status"),
         "phase": summary.get("phase"),
-        "active": summary.get("status") != "work_closed",
+        "active": summary.get("status") not in {"published", "work_closed"},
         "next_action": next_action,
         "next_command": next_command,
         "next_remote_read_possible": (
@@ -557,7 +557,7 @@ def _continuity_candidate(
         if (workflow.get("schema") != WORKFLOW_SCHEMA or workflow.get("debate_id") != debate_id
                 or (work_id is not None and work_id != archived_work)
                 or workflow.get("phase") in {"published", "already_translated"}
-                or workflow.get("status") in {"published", "completed_existing_translation"}):
+                or workflow.get("status") in {"published", "completed_existing_translation", "work_closed"}):
             return None
         copies = ("working-copy", "reviewed-copy", "content-reviewed-copy", "translated-copy",
                   "rendered-copy", "release-copy")
