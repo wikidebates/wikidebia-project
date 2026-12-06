@@ -367,6 +367,44 @@ def _retarget_french_interlanguage(text: str, page_type: str, old: str, new: str
     return text[:first] + target + text[last:]
 
 
+def retarget_existing_french_interlanguage(text: str, page_type: str, old: str, new: str) -> str:
+    """Retarget an existing direct French link; never create a missing link.
+
+    Accept the space/underscore aliases of the reviewed title, but no
+    independent target. Preserve all surrounding bytes.
+    """
+    masked = _link_edit_mask(text)
+    model = "debat" if page_type == "debate" else "argument"
+    main = [(a, b) for a, b in _direct_link_templates(masked)
+            if normalize_key(masked[a+2:b-2].split("|", 1)[0].strip()) == model]
+    if len(main) != 1:
+        raise UpdateError("Modèle principal absent ou ambigu pour le lien interlangue")
+    start, stop = main[0]
+    a, b = (start + value for value in _unique_link_parameter(masked[start:stop], "interlangue"))
+    value = masked[a:b]
+    links = list(_direct_link_templates(value))
+    if len(links) != 1:
+        raise UpdateError("Lien interlangue absent ou ambigu")
+    first, last = links[0]
+    if value[:first].strip() or value[last:].strip():
+        raise UpdateError("Contenu interlangue inattendu")
+    raw = value[first:last]
+    link = parse_template(raw)
+    if (link is None or normalize_key(link.name) != "lien interlangue" or link.positional
+            or set(link.params) != {"langue", "page"} or link.get("langue") != "en"):
+        raise UpdateError("Lien interlangue anglais non canonique")
+    _unique_link_parameter(raw, "langue")
+    _unique_link_parameter(raw, "page")
+    current = link.get("page")
+    def key(title):
+        return " ".join(title.replace("_", " ").split())
+    if key(current) not in {key(old), key(new)}:
+        raise UpdateError("Cible interlangue modifiée indépendamment")
+    if current == new:
+        return text
+    return _retarget_french_interlanguage(text, page_type, current, new)
+
+
 def _relation_displayed_titles(
     text: str, language: str, page_type: str, *, reject_empty: bool = True,
 ) -> dict[str, list[tuple[bool, str]]]:
