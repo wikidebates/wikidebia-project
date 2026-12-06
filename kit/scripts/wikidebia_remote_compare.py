@@ -432,6 +432,15 @@ def _apply_reviewed_relation_edits(text: str, page_type: str, context: Mapping[s
             for name, targets in expected.items()):
         raise RemoteComparisonError("Libellés relationnels manquants ou étrangers à la revue")
 
+    # A placement change carries the old occurrence's warnings with it.
+    # Do not silently drop them by treating the destination as a fresh link.
+    removed_links = {}
+    for field in context["fields"]:
+        _, rows = _relation_rows(text, "en", page_type, field["en_field"], field["model"], "displayed-title")
+        for op in field["operations"]:
+            key = _relation_title_key(op["en_title"])
+            if op["kind"] == "remove" and key in rows:
+                removed_links[key] = rows[key]["raw"]
     for field in context["fields"]:
         name, model = field["en_field"], field["model"]
         value, rows = _relation_rows(text, "en", page_type, name, model, "displayed-title")
@@ -448,7 +457,14 @@ def _apply_reviewed_relation_edits(text: str, page_type: str, context: Mapping[s
                     or "\r" in label or "\n" in label
                     or (page_type == "debate" and not label)):
                 raise RemoteComparisonError("Titre affiché anglais non admissible")
+            transfer = removed_links.get(_relation_title_key(title)) if op["kind"] == "add" else None
             if row:
+                if transfer:
+                    from wikidebia_graph_extract import parse_template
+                    source = parse_template(transfer)
+                    destination = parse_template(row["raw"])
+                    if any(source.get(field) != destination.get(field) for field in ("warnings", "avertissements")):
+                        raise RemoteComparisonError("Avertissements de relation divergents entre les placements")
                 if label != row["label"]:
                     raw = (replace_parameter(row["raw"], "displayed-title", label, insert_if_missing=True)
                            if label else remove_parameter(row["raw"], "displayed-title"))
@@ -458,7 +474,12 @@ def _apply_reviewed_relation_edits(text: str, page_type: str, context: Mapping[s
                     raise RemoteComparisonError("Cible anglaise non admissible")
                 template_name = {"pro argument": "Pro argument", "con argument": "Con argument",
                                  "justification": "Justification", "objection": "Objection"}[model]
-                raw = "{{" + template_name + "|page=" + title + ("|displayed-title=" + label if label else "") + "}}"
+                if transfer:
+                    raw = "{{" + template_name + transfer[transfer.index("|"):]
+                    raw = (replace_parameter(raw, "displayed-title", label, insert_if_missing=True)
+                           if label else remove_parameter(raw, "displayed-title"))
+                else:
+                    raw = "{{" + template_name + "|page=" + title + ("|displayed-title=" + label if label else "") + "}}"
                 value = value.rstrip() + ("\n" if value.strip() else "") + raw
         if value.strip():
             text = replace_parameter(text, name, value.rstrip(), insert_if_missing=True)
