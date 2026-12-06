@@ -4585,7 +4585,7 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
             plan.pop("plan_sha256")
             plan["plan_sha256"] = sha_object(plan)
             write_json(plan_path, plan)
-            has_updates = any(action["operation"] == "update" for action in plan["actions"])
+            has_updates = any(action["operation"] in {"update", "move"} for action in plan["actions"])
             state["editorial_publication"] = {
                 "status": ("prepared" if has_updates else
                            "nothing_prepared" if not plan["actions"] else "no_changes_required"),
@@ -4610,7 +4610,7 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
                     findings = render_reconstructed_classification_delta(
                         checkpoint, review, Path(temporary) / "projection",
                         **({"english_only": True} if english_only else {}))["deferred"]
-            has_updates = any(action["operation"] == "update" for action in plan["actions"])
+            has_updates = any(action["operation"] in {"update", "move"} for action in plan["actions"])
             state["editorial_publication"] = {
                 "status": ("prepared" if has_updates else
                            "nothing_prepared" if not plan["actions"] else "no_changes_required"),
