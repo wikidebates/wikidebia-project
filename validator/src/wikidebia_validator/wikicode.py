@@ -3027,8 +3027,14 @@ def validate_classification_delta(ctx: PackageContext) -> None:
     if not isinstance(rows, list) or not rows:
         ctx.report.error("WDV-MWK-009", "Aucune page de correction sélectionnée", path="manifest.json")
         return
-    ids, titles = set(), set()
+    ids, titles, move_sources = set(), set(), set()
     count = 0
+
+    def title_key(value):
+        return " ".join(unicodedata.normalize("NFC", value.replace("_", " ")).split()).casefold()
+
+    selected_titles = {title_key(row["canonical_title"]) for row in rows
+                       if isinstance(row, dict) and isinstance(row.get("canonical_title"), str)}
 
     def read(row, field, digest_field):
         rel = row[field]
@@ -3063,14 +3069,31 @@ def validate_classification_delta(ctx: PackageContext) -> None:
             if not isinstance(row, dict):
                 raise ValueError("Page différentielle illisible")
             pid, title = row["page_id"], row["canonical_title"]
-            title_key = " ".join(title.replace("_", " ").split()).casefold()
-            if (not isinstance(pid, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", pid) or not title_key
-                    or pid in ids or title_key in titles or row.get("language") != "en"
+            key = title_key(title)
+            if (not isinstance(pid, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", pid) or not key
+                    or pid in ids or key in titles or row.get("language") != "en"
                     or row.get("page_origin") != "preexisting" or row.get("page_type") not in {"debate", "argument"}
                     or type(row.get("baseline_revision_id")) is not int or row["baseline_revision_id"] <= 0
                     or not isinstance(row.get("review_note"), str) or not row["review_note"].strip()):
                 raise ValueError("Identité, révision ou revue de page invalide")
-            ids.add(pid); titles.add(title_key)
+            ids.add(pid); titles.add(key)
+            title_edit = row.get("title_edit")
+            if title_edit is not None:
+                if (kind != EDITORIAL_DELTA_KIND or not isinstance(title_edit, dict)
+                        or set(title_edit) != {"old_title", "new_title", "note"}
+                        or title_edit["new_title"] != title or not isinstance(title_edit["old_title"], str)
+                        or not title_edit["old_title"].strip()
+                        or not isinstance(title_edit["note"], str) or not title_edit["note"].strip()
+                        or len(title_edit["note"].encode("utf-8")) > 350
+                        or "\r" in title_edit["note"] or "\n" in title_edit["note"]
+                        or title != " ".join(title.split()) or len(title.encode("utf-8")) > 255
+                        or title in {".", ".."} or re.search(r"[\x00-\x1f\x7f{}\[\]<>|#:_\\]", title)
+                        or title != split_title_ligatures(title)):
+                    raise ValueError("Renommage canonique non admissible")
+                old_key = title_key(title_edit["old_title"])
+                if old_key in selected_titles or old_key in move_sources:
+                    raise ValueError("Source ou cible de renommage ambiguë")
+                move_sources.add(old_key)
             before = read(row, "baseline_path", "baseline_sha256")
             after = read(row, "file_path", "sha256")
             source = read(row, "fr_source_path", "fr_source_sha256")
@@ -3089,7 +3112,8 @@ def validate_classification_delta(ctx: PackageContext) -> None:
                 allowed.update({prose_field, *references})
                 if not english_only:
                     allowed.update(relation_fields)
-            if (not isinstance(fields, list) or len(fields) != len(set(fields)) or not changed
+            if (not isinstance(fields, list) or len(fields) != len(set(fields))
+                    or (not changed and (not title_edit or before != after))
                     or changed != set(fields) or changed - allowed
                     or untouched(old, changed) != untouched(new, changed)
                     or before[:len(before) - len(before.lstrip())] != after[:len(after) - len(after.lstrip())]
@@ -3101,7 +3125,7 @@ def validate_classification_delta(ctx: PackageContext) -> None:
             reference_edits = row.get("reference_edits") or {}
             if not isinstance(reference_edits, dict) or set(reference_edits) != (changed & set(references)):
                 raise ValueError("Correction documentaire non justifiée ou étrangère au différentiel")
-            if changed & ({prose_field} | relation_fields | set(references)):
+            if title_edit or changed & ({prose_field} | relation_fields | set(references)):
                 source_before = read(row, "fr_baseline_path", "fr_baseline_sha256")
                 french_old = parse(source_before, "Débat" if row["page_type"] == "debate" else "Argument")
                 if english_only and source_before != source:
