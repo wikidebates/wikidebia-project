@@ -544,3 +544,37 @@ def test_restore_does_not_install_publication_only_projection(tmp_path: Path):
     assert result["status"] == "snapshot_without_editorial_workspace"
     assert result["restored_files"] == 0
     assert not (project / ".state/workflows").exists()
+
+
+def test_save_private_editorial_snapshot_and_restore_updated_draft(tmp_path: Path):
+    debate, work, source = _editorial_snapshot(tmp_path)
+    project = tmp_path / "project"
+    continuity.restore_editorial_snapshot(project, debate, snapshot_root=source)
+    workspace = project / ".state/editorial-workspaces" / debate / work
+    _write(workspace / "private/credentials.json", {"secret": "do not copy"})
+    _write(workspace / "backups/old.json", {"old": True})
+    destination = tmp_path / "saved"
+    saved = continuity.save_editorial_snapshot(project, debate, work_id=work, snapshot_root=destination)
+    assert saved["status"] == "saved_available_files"
+    assert not (destination / "runtime/editorial-workspace/private").exists()
+    assert not (destination / "runtime/editorial-workspace/backups").exists()
+    assert destination.stat().st_mode & 0o777 == 0o700
+    review = {"arguments": [{"id": "A0001", "translated": "Example"}]}
+    _write(workspace / "reviews/en/translation_review.json", review)
+    continuity.save_editorial_snapshot(project, debate, snapshot_root=destination)
+    continuity._verify_sha256sums(destination)
+    target = tmp_path / "new-environment"
+    result = continuity.restore_editorial_snapshot(target, debate, work_id=work, snapshot_root=destination)
+    assert result["status"] == "restored_available_files"
+    restored = target / ".state/editorial-workspaces" / debate / work / "reviews/en/translation_review.json"
+    assert json.loads(restored.read_text()) == review
+
+
+def test_private_save_refuses_public_repository_path(tmp_path: Path):
+    debate, work, source = _editorial_snapshot(tmp_path)
+    project = tmp_path / "project"
+    continuity.restore_editorial_snapshot(project, debate, snapshot_root=source)
+    destination = project / "continuity" / debate / "latest"
+    with pytest.raises(continuity.ContinuityError, match="extérieure au dépôt"):
+        continuity.save_editorial_snapshot(project, debate, work_id=work, snapshot_root=destination)
+    assert not destination.exists()
