@@ -2910,7 +2910,7 @@ def _editorial_reference_layout(page_type):
     if page_type == "argument":
         return {"bibliography": "références-bibliographiques",
                 "webliography": "références-sitographiques",
-                "videography": "références-vidéographiques"}
+                "videography": "références-vidéographiques", "quotes": "citations"}
     return {
         prefix + en: fr + suffix
         for en, fr in (("bibliography", "bibliographie"), ("webliography", "sitographie"),
@@ -2979,7 +2979,8 @@ def _validate_editorial_reference_links(old, new, french_old, french, field, fr_
             raise ValueError("Substitution documentaire invalide")
         a, b = substitution["old"], substitution["new"]
         if (not literal(a) or not literal(b) or not _public_http_url(b)
-                or links.count(a) != 1 or b in links or a in seen or b in seen):
+                or links.count(a) != 1 or b in links or a in seen or b in seen
+                or (field == "quotes" and not _public_http_url(a))):
             raise ValueError("Lien documentaire non unique ou invalide")
         seen.update((a, b))
         changes[a] = b
@@ -3252,6 +3253,16 @@ def validate_classification_delta(ctx: PackageContext) -> None:
             reference_edits = row.get("reference_edits") or {}
             if not isinstance(reference_edits, dict) or set(reference_edits) != (changed & set(references)):
                 raise ValueError("Correction documentaire non justifiée ou étrangère au différentiel")
+            authorization = row.get("citation_change_authorization")
+            if "quotes" in changed:
+                if (not isinstance(authorization, dict)
+                        or authorization.get("decision") != "explicit_user_request"
+                        or authorization.get("action") != "edit"
+                        or not isinstance(authorization.get("instruction"), str)
+                        or not authorization["instruction"].strip()):
+                    raise ValueError("Demande utilisateur spécifique à la correction de citation absente")
+            elif authorization:
+                raise ValueError("Autorisation de citation sans correction correspondante")
             if title_edit or changed & ({prose_field} | relation_fields | set(references)):
                 source_before = read(row, "fr_baseline_path", "fr_baseline_sha256")
                 french_old = parse(source_before, "Débat" if row["page_type"] == "debate" else "Argument")
