@@ -134,6 +134,11 @@ def _pretranslation_workflow_handoff(
         workflow = load_json(workflow_path, "workflow de handoff prétraduction")
     except (CorpusBuildError, OSError, ValueError, KeyError):
         return None
+    if (workflow.get("schema") == WORKFLOW_SCHEMA and workflow.get("debate_id") == debate_id
+            and workflow.get("work_id") == work_id and workflow.get("phase") == "en_editorial_review"):
+        return {"next_action": "review_bilingual_delta", "next_command": None,
+                "edit_path": workflow.get("editorial_delta_path"),
+                "next_remote_read_possible": False, "next_remote_write_possible": False}
     pending = workflow.get("pending_review")
     pending_type = str(pending.get("review_type") or "") if isinstance(pending, Mapping) else ""
     if (
@@ -331,14 +336,14 @@ def _workflow_entry(project_root: Path, workflow_path: Path) -> dict[str, Any]:
             raise FileExistsError("workspace_authoritative")
     phase = str(workflow.get("phase") or "unknown")
     status = str(workflow.get("status") or "unknown")
-    terminal = phase in {"published", "already_translated"} or status in {
-        "published", "completed_existing_translation",
+    terminal = phase in {"published", "already_translated", "fr_editorial_complete"} or status in {
+        "published", "completed_existing_translation", "work_closed",
     }
     # The Work can be assigned before graph promotion completes. After
     # promotion, however, these stages require its actual workspace, not just
     # the surviving orchestration JSON.
     missing_workspace = bool(not terminal and phase in {
-        "graph_publication_resume", "fr_metadata_review", "fr_content_review",
+        "graph_publication_resume", "fr_metadata_review", "fr_content_review", "en_editorial_review",
         "en_translation_review", "en_translation_correction", "en_documentation_correction",
         "semantic_convergence_1", "semantic_convergence_2", "en_translation_finalize",
         "quote_documentary_deferred", "apply_render_release",
@@ -759,8 +764,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 print("Si une intervention est demandée, repartir des pages publiques ; "
                       "les anciens reçus manquants ne constituent pas une preuve de défaut éditorial.")
-                print('Première étape en lecture seule : ./wikidebia graph-extract "TITRE DU DÉBAT" '
-                      '--follow-local-relations-at-existing-english-translation --force-refresh')
+                print('Pour une nouvelle intervention explicitement demandée : ./wikidebia workflow "TITRE DU DÉBAT" --edit')
         for row in result.get("choices") or []:
             print(f"- {row['debate_id']} / {row['work_id']} : {row['resume_command']}")
     return 0
