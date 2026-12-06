@@ -1887,7 +1887,8 @@ def write_outputs(
         (
             "La page Débat est déjà traduite : "
             f"**{m['traduction_anglaise_débat_existante']}**. "
-            "Aucun argument n'a été programmé pour traduction."
+            + ("Graphe français non parcouru." if result.crawl_options.get("stop_on_existing_english_translation", True)
+               else "Graphe français parcouru ; les cibles anglaises vérifiées sont conservées.")
             if m["traduction_anglaise_débat_vérifiée"]
             else "Aucune traduction anglaise existante de la page Débat n'a été vérifiée."
         ),
@@ -2194,8 +2195,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--follow-local-relations-at-existing-english-translation",
         action="store_true",
         help=(
-            "Mode de diagnostic : suit les relations locales même lorsqu'une page "
-            "déclare déjà une traduction anglaise."
+            "Reconstruction en lecture seule : suit les relations locales et conserve "
+            "le texte et la révision des pages anglaises existantes vérifiées."
         ),
     )
     return parser
