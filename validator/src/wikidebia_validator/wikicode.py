@@ -2806,6 +2806,18 @@ def _validate_editorial_relation_delta(old, new, french_old, french, page_type, 
               if page_type == "debate" else
               {"justifications": ("justifications", "Justification", "Justification"),
                "objections": ("objections", "Objection", "Objection")})
+    insertions = edits.get("insertion_targets")
+    if insertions is not None:
+        if (not isinstance(insertions, dict) or not insertions
+                or any(not isinstance(target, dict) or set(target) != {"page_id", "fr_title", "en_title", "sha256"}
+                       or not isinstance(title, str) or not title.strip() or target["en_title"] != title
+                       or not isinstance(target["page_id"], str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", target["page_id"])
+                       or not isinstance(target["fr_title"], str) or not target["fr_title"].strip()
+                       or not re.fullmatch(r"[0-9a-f]{64}", str(target["sha256"]))
+                       for title, target in insertions.items())
+                or len({target["page_id"] for target in insertions.values()}) != len(insertions)):
+            raise ValueError("Identités des traductions à insérer invalides")
+    inserted_titles = set()
     transfers = {}
     for field in edits["fields"]:
         name = field["en_field"]
@@ -2849,7 +2861,14 @@ def _validate_editorial_relation_delta(old, new, french_old, french, page_type, 
                 if source is not None and (not isinstance(source, dict)
                         or rows.get(_editorial_relation_key(source["title"]), (None, None))[1] != source):
                     raise ValueError("Relation française de départ ou d'arrivée divergente")
-            if kind == "add":
+            if insertions is not None:
+                target = insertions.get(title)
+                if (kind != "add" or previous is not None or not proposed or not target
+                        or target["fr_title"] != proposed["title"] or key in en_old
+                        or op.get("en_before") is not None):
+                    raise ValueError("Insertion de traduction sans placement français ou cible correspondante")
+                inserted_titles.add(title)
+            elif kind == "add":
                 if previous is not None or not proposed or _editorial_relation_key(proposed["title"]) in fr_old:
                     raise ValueError("Ajout sans modification française correspondante")
             elif kind == "remove":
@@ -2903,6 +2922,8 @@ def _validate_editorial_relation_delta(old, new, french_old, french, page_type, 
             raise ValueError("Un champ relationnel vide doit être omis")
     if changed - seen_fields or set(review["labels"]) - seen_fields:
         raise ValueError("Champ relationnel modifié hors revue")
+    if insertions is not None and inserted_titles != set(insertions):
+        raise ValueError("Cibles d'insertion hors des relations examinées")
 
 
 def _editorial_reference_layout(page_type):
@@ -3488,6 +3509,10 @@ def validate_classification_delta(ctx: PackageContext) -> None:
                 _validate_editorial_link_retargets(old, new, row["page_type"], changed & relation_fields,
                                                   row["link_retargets"], move_rows, pid)
             elif changed & relation_fields:
+                if isinstance(row.get("relation_edits"), dict) and "insertion_targets" in row["relation_edits"]:
+                    if (english_only or kind != EDITORIAL_DELTA_KIND or title_edit
+                            or changed - relation_fields or source_before != source):
+                        raise ValueError("Insertion réservée à un parent inchangé hors des relations ajoutées")
                 _validate_editorial_relation_delta(old, new, french_old, french, row["page_type"],
                                                    changed & relation_fields, row.get("relation_edits"))
             elif row.get("relation_edits"):
