@@ -143,11 +143,25 @@ constitue pas une revue éditoriale complète. La provenance existante porte
 les révisions et les empreintes des imports, sans inventer d'ancien Work.
 Les sources restent des références historiques : ne pas les éditer comme
 des sorties ni assimiler cet import à une autorisation de publication.
-Le moteur de comparaison d'une release validée sait exploiter ces imports
-anglais pour les pages sélectionnées, au lieu de supposer une première
-publication. Les pages anglaises réutilisées hors release ne sont pas
-considérées comme des retraits. Cette comparaison reste en lecture seule :
-la préparation complète de la correction et son autorisation de publication
+Si des identifiants historiques sont encore disponibles dans le registre du
+corpus installé ou les états publiés, le constructeur conserve ceux qui
+correspondent sans ambiguïté aux titres et redirections observés. Il réserve
+les anciens identifiants, même pour les pages hors du graphe reconstruit.
+Les correspondances contradictoires sont signalées dans le rapport d'import ;
+un nouvel identifiant est alors attribué. L'absence d'inventaire historique
+n'interdit pas la reconstruction. Un ancien état illisible ou dont
+l'empreinte est divergente ne constitue pas une preuve d'identité.
+
+Le moteur de comparaison d'une release validée exploite les imports
+reconstruits des pages sélectionnées. Dans ce cas, il utilise les révisions
+du snapshot courant plutôt que de rattacher les nouveaux identifiants à
+d'anciens reçus par leur seul numéro. Il ne planifie aucun retrait implicite ;
+les fichiers historiques ne sont pas modifiés par la comparaison. Les
+modifications humaines postérieures au snapshot restent examinées par
+les contrôles ordinaires du moteur de mise à jour.
+
+Cette comparaison reste en lecture seule : la préparation complète de
+la correction, l'isolation des conflits résiduels et sa publication
 doivent encore être raccordées au parcours éditorial.
 
 ## Authentification
