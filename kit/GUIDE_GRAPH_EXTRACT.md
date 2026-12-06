@@ -143,8 +143,12 @@ constitue pas une revue éditoriale complète. La provenance existante porte
 les révisions et les empreintes des imports, sans inventer d'ancien Work.
 Les sources restent des références historiques : ne pas les éditer comme
 des sorties ni assimiler cet import à une autorisation de publication.
-Le chemin de correction et de publication bilingue différentielle reste à
-raccorder au moteur de mise à jour.
+Le moteur de comparaison d'une release validée sait exploiter ces imports
+anglais pour les pages sélectionnées, au lieu de supposer une première
+publication. Les pages anglaises réutilisées hors release ne sont pas
+considérées comme des retraits. Cette comparaison reste en lecture seule :
+la préparation complète de la correction et son autorisation de publication
+doivent encore être raccordées au parcours éditorial.
 
 ## Authentification
 
