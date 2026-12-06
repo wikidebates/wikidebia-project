@@ -62,6 +62,22 @@ Les textes structurés et les sources sont différés pour leur revue propre.
 Une correction de prose prête peut avancer même si la classification de
 la même page reste à examiner.
 
+Lorsque la revue française change une relation, `relation_corrections`
+propose les ajouts, retraits et changements de titres affichés dont les
+cibles anglaises ont été retrouvées sans ambiguïté dans le snapshot.
+Compléter `relation_corrections.review` avec `decision: approved`,
+`note` (motif éditorial, en anglais pour le résumé de modification) et
+`labels`, un dictionnaire indexé par champ anglais puis titre anglais.
+Par exemple : `{"justifications":{"Existing argument":"Corrected label"}}`.
+Les retraits n'exigent pas de libellé. Une relation déplacée d'une famille
+à une autre conserve ses avertissements existants ; les deux côtés du
+placement sont préparés ensemble. Les liens indépendants déjà présents
+en anglais sont conservés. Une cible non résolue, une occurrence ambiguë,
+une relation historique non canonique ou un réordonnancement des liens
+retient le différentiel relationnel du seul parent concerné, sans retenir
+ses autres corrections prêtes. Aucun renommage de page ni création de
+page anglaise n'est déclenché par cette revue.
+
 ```bash
 ./wikidebia workflow-publish DEBAT
 ./wikidebia workflow-publish DEBAT --confirm-preflight-sha256 EMPREINTE_DU_PLAN
@@ -75,8 +91,10 @@ absentes ou dont un champ sélectionné a divergé. Il ne les recrée pas.
 Le résumé de modification décrit uniquement le delta restant. La révision
 courante est vérifiée à l'écriture. Le même Work conserve le plan et ses
 journaux ; une interruption d'un plan autorisé n'exige pas une nouvelle
-autorisation. Les titres, les relations, la prose structurée, les citations,
-les références et les traductions manquantes restent à raccorder.
+autorisation. Les renommages canoniques des pages anglaises, les
+relations nécessitant une correspondance nouvelle ou une réorganisation
+complexe, la prose structurée, les citations, les références et les
+traductions manquantes restent à raccorder.
 Ne pas assimiler le plan différentiel à une release bilingue complète.
 
 ## Continuité proportionnée et sauvegarde privée
