@@ -2744,3 +2744,82 @@ def test_documentary_registry_configuration_failure_keeps_work_resumable(tmp_pat
     monkeypatch.setattr(auto, "_configured_registry", integrity_error)
     with pytest.raises(bridge.QuoteBridgeError, match="integrity_error"):
         wf._mechanical_advance(project, resumed)
+
+
+@pytest.mark.parametrize("phase", ["already_translated", "published", "fr_content_review"])
+def test_explicit_editorial_reconstruction_preserves_historical_work(tmp_path, monkeypatch, phase):
+    from test_wikidebia_corpus_init import _bilingual_extraction
+
+    project = tmp_path / "project"
+    source = _bilingual_extraction(tmp_path / "source")
+    old_work = "EDIT-20261206-001"
+    state = make_state(project, project, review_type=phase)
+    state.update(work_id=old_work, short_code="TEST", status="published" if phase == "published" else "running")
+    wf._save_workflow(project, state)
+    old_path = wf._workflow_path(project, "debat_test")
+    old_bytes = old_path.read_bytes()
+    corpus = project / "corpus/debat_test"
+    common.write_json(corpus / "data/registre_debat.json", {
+        "debate": {"id": "debat_test"}, "graph": {"nodes": [{
+            "id": "A0042", "status": "active", "fr": {"canonical_title": "Argument C"},
+        }]},
+    })
+    old_registry = (corpus / "data/registre_debat.json").read_bytes()
+    monkeypatch.setattr(wf, "run_initial_validator", lambda *a, **k: {"status": "passed"})
+    monkeypatch.setattr(wf, "publish_checkpoint", lambda *a, **k: pytest.fail("aucune publication à l'ouverture"))
+    opened = wf.start_workflow(project, "Débat test ?", debate_id="debat_test", snapshot=source, edit_scope="both")
+    assert opened["phase"] == "graph_review"
+    assert opened["pending_review"]["review_type"] == "graph_review"
+    assert opened["work_id"] != old_work
+    archive = wf._editorial_archive(project, opened)
+    assert (archive / "workflow/workflow.json").read_bytes() == old_bytes
+    assert (archive / "previous-corpus/data/registre_debat.json").read_bytes() == old_registry
+    assert not corpus.exists()
+    build = project / ".state/corpus-builds/debat_test"
+    provenance = json.loads((build / "data/import_provenance.json").read_text())
+    assert provenance["reconstruction_identity"]["node_ids"]["Argument C"] == "A0042"
+    assert (build / "imports/en/arguments/A0042.wiki").is_file()
+    repeated = wf.start_workflow(project, "Débat test ?", debate_id="debat_test", edit_scope="both")
+    assert repeated["work_id"] == opened["work_id"]
+    assert repeated["pending_review"]["package_id"] == opened["pending_review"]["package_id"]
+
+
+def test_explicit_editorial_reconstruction_preserves_usable_local_work(tmp_path):
+    project = tmp_path / "project"
+    state = make_state(project, project, review_type="fr_content_review")
+    state["work_id"] = "EDIT-20261206-001"
+    wf._save_workflow(project, state)
+    workspace = wf._workspace_path(project, "debat_test", state["work_id"])
+    common.write_json(workspace / "workspace.json", {"status": "fr_content_review_ready"})
+    old = wf._workflow_path(project, "debat_test").read_bytes()
+    with pytest.raises(wf.WorkflowError, match="encore exploitable"):
+        wf.start_workflow(project, "Débat test ?", debate_id="debat_test", edit_scope="fr")
+    assert wf._workflow_path(project, "debat_test").read_bytes() == old
+
+
+def test_explicit_editorial_reconstruction_rejects_translation_only_snapshot(tmp_path):
+    from test_wikidebia_corpus_init import make_extraction
+    project = tmp_path / "project"
+    state = make_state(project, project, review_type="already_translated")
+    old = wf._workflow_path(project, "debat_test").read_bytes()
+    with pytest.raises(wf.WorkflowError, match="snapshot intégral"):
+        wf.start_workflow(project, "Débat test ?", debate_id="debat_test",
+                          snapshot=make_extraction(tmp_path / "source"), edit_scope="both")
+    assert wf._workflow_path(project, "debat_test").read_bytes() == old
+
+
+def test_french_only_editorial_closure_does_not_prepare_english_translation(tmp_path, monkeypatch):
+    state = make_state(tmp_path, tmp_path, review_type="en_translation_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="fr",
+                 french_graph_publication={"status": "published"},
+                 french_content_publication={"status": "published"})
+    wf._save_workflow(tmp_path, state)
+    workspace = wf._workspace_path(tmp_path, "debat_test", state["work_id"])
+    meta = {"schema": "wikidebia-editorial-workspace-1.0", "debate_id": "debat_test", "work_id": state["work_id"], "status": "fr_content_applied"}
+    meta["workspace_sha256"] = wf.workspace_receipt_hash(meta)
+    common.write_json(workspace / "workspace.json", meta)
+    monkeypatch.setattr(wf, "_prepare_translation_package", lambda *a, **k: pytest.fail("pas de traduction"))
+    result = wf._mechanical_advance(tmp_path, state)
+    assert result["phase"] == "fr_editorial_complete" and result["status"] == "work_closed"
+    assert json.loads((workspace / "workspace.json").read_text())["status"] == "work_closed"
+    assert wf._mechanical_advance(tmp_path, result) == result
