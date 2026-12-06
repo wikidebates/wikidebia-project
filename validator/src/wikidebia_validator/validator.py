@@ -29,8 +29,8 @@ def validate_package(root: str | Path, scopes: list[str] | None = None, previous
         report.error("WDV-FS-001", "Le chemin du paquet n'est pas un dossier", path=portable_display_path(root))
         return report
     ctx = PackageContext(root_path, report)
-    if "editorial-delta" in selected:
-        if selected != ["editorial-delta"]:
+    if scopes and "editorial-delta" in scopes:
+        if scopes != ["editorial-delta"]:
             report.error("WDV-MWK-009", "La validation différentielle est une portée distincte, non une validation de release")
         else:
             validate_classification_delta(ctx)
