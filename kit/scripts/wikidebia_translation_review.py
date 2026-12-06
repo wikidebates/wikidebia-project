@@ -1672,6 +1672,90 @@ def prepare_reconstructed_insertion_review(project_root: Path, debate_id: str, w
     }
 
 
+
+def validate_reconstructed_insertion_review(project_root: Path, debate_id: str, work_id: str,
+                                            scope: Mapping[str, Any], draft: Mapping[str, Any]) -> dict[str, Any]:
+    """Compute local checked values with the ordinary page validators.
+
+    The caller obtains scope from the French checkpoint, never the editable
+    differential. Do not seal a full translation or pretend that quote
+    uniqueness, rendering, independent semantic review or publication passed.
+    """
+    expected = prepare_reconstructed_insertion_review(project_root, debate_id, work_id, scope)
+    if (not isinstance(draft, Mapping) or draft.get("status") != "draft"
+            or "debate" in draft
+            or draft.get("prepared_content_reviewed_copy_sha256") != expected["prepared_content_reviewed_copy_sha256"]):
+        raise TranslationReviewError("Brouillon d'insertion incompatible avec la source française verrouillée")
+
+    workspace, meta = _load_workspace(project_root, debate_id, work_id)
+    source = _assert_content_copy(workspace, meta)
+    source_policy = load_json(source / "data/fr_content_lock.json", "verrou du contenu français").get("source_preservation_policy")
+    authoritative = {row["id"]: row["translation"]["french"] for row in expected["arguments"]}
+    fr_meta = {pid: row["metadata"] for pid, row in authoritative.items()}
+    fr_content = {pid: row["content"] for pid, row in authoritative.items()}
+    _, keyword_map = _available_vocabulary(draft.get("vocabulary"), expected["vocabulary"])
+    french_ids = {str(row["id"]) for row in load_json(source / "data/sources.json", "sources françaises")["sources"]}
+    data = draft.get("sources_en_working")
+    try:
+        if not isinstance(data, Mapping) or data.get("work_id") != work_id:
+            raise TranslationReviewError("Registre documentaire anglais d'un autre Work ou absent")
+        _, by_source, documentary_findings = _partition_documentary_sources(data, debate_id, french_ids)
+    except (TranslationReviewError, KeyError, TypeError, AttributeError, ValueError) as exc:
+        by_source = {}
+        documentary_findings = [{"entity_type": "source_registry", "required_correction": str(exc)}]
+
+    from wikidebia_published_quote_contract import EVIDENCE
+    profile = draft.get("published_quote_contract")
+    if profile is not None and profile != EVIDENCE:
+        raise TranslationReviewError("Contrat de provenance des citations anglaises inconnu")
+    published_context = _published_quote_context(source) if profile == EVIDENCE else None
+    if not isinstance(draft.get("arguments"), list):
+        raise TranslationReviewError("Liste des arguments d'insertion absente")
+    provided = collections.defaultdict(list)
+    blocked = [{"page_id": row["page_id"], "error": row["reason"], "citations": []}
+               for row in expected["deferred"]]
+    for item in draft["arguments"]:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            blocked.append({"page_id": None, "error": "Argument sans identifiant valide", "citations": []})
+            continue
+        provided[item["id"]].append(item)
+    for pid in sorted(set(provided) - set(authoritative)):
+        blocked.append({"page_id": pid, "error": "Argument hors périmètre d'insertion", "citations": []})
+
+    ready, pending_quotes = [], []
+    for pid in authoritative:
+        matches = provided.get(pid, [])
+        if len(matches) != 1:
+            blocked.append({"page_id": pid, "error": "Argument absent ou dupliqué", "citations": []})
+            continue
+        item = matches[0]
+        row = item.get("translation")
+        if (not isinstance(row, dict) or row.get("page_origin", "new") != "new"
+                or row.get("existing_english_update") is not None):
+            blocked.append({"page_id": pid, "error": "Une insertion doit créer une nouvelle page anglaise", "citations": []})
+            continue
+        try:
+            values, findings, candidates = _validate_argument_pages(
+                [item], keyword_map, by_source, fr_meta, fr_content, source_policy, published_context)
+        except (TranslationReviewError, KeyError, TypeError, AttributeError, ValueError) as exc:
+            blocked.append({"page_id": pid, "error": str(exc), "citations": []})
+            continue
+        ready.extend(values)
+        blocked.extend(findings)
+        pending_quotes.extend(candidates)
+
+    return {
+        "status": "local_review_checked",
+        "debate_id": debate_id, "work_id": work_id,
+        "prepared_content_reviewed_copy_sha256": expected["prepared_content_reviewed_copy_sha256"],
+        "final_values": {"debate": None, "arguments": ready},
+        "locally_ready": [row["id"] for row in ready],
+        "blocked": blocked, "deferred_quote_candidates": pending_quotes,
+        "documentary_findings": documentary_findings,
+        "publication_authorized": False,
+    }
+
+
 def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrite: bool = False) -> dict[str, Any]:
     workspace, meta = _load_workspace(project_root, debate_id, work_id)
     if meta.get("status") not in {"fr_content_applied", "fr_source_preserved", "en_translation_review_ready"}:
