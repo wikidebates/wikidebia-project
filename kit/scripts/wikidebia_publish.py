@@ -2030,6 +2030,13 @@ class GenericPublisher:
                     raise PageRevisionConflict("La cible du renommage existe déjà")
                 if is_redirect(current):
                     raise PageRevisionConflict("La destination du renommage est une redirection")
+                # A fresh comparison must not adopt a different page solely
+                # because the old address now redirects there. The exact
+                # imported or reviewed content is sufficient for a new plan;
+                # an interrupted authorized plan retains its live digest.
+                baseline = (self.root / row["baseline_path"]).read_text(encoding="utf-8")
+                if current not in (baseline, proposed):
+                    raise PageRevisionConflict("Identité du contenu déjà déplacé à examiner")
             else:
                 if not source_exists or source_rev is None or is_redirect(source_text):
                     raise PageRevisionConflict("Source du renommage absente ou redirigée")
