@@ -540,3 +540,17 @@ def test_terminal_work_is_not_reopened_as_old_translation_checkpoint(tmp_path: P
     result = resume.discover_resume(project, debate_id="debat_test", record_history=False)
     assert result["recovery"]["local_status"] == "terminal_work"
     assert result["recovery"]["mode"] == "public_wiki_reconstruction_required"
+
+
+def test_surviving_workflow_without_workspace_is_not_a_resumable_work(tmp_path: Path):
+    project = tmp_path / "project"
+    _workflow(project, "debat_test", phase="fr_content_review",
+              status="awaiting_review", work_id="EDIT-TEST-001",
+              pending_review={"review_type": "fr_content_review",
+                              "package_path": "outgoing/old.zip"})
+    result = resume.discover_resume(project, debate_id="debat_test",
+                                    work_id="EDIT-TEST-001", record_history=False)
+    assert result["status"] == "no_active_work"
+    assert result["recovery"]["local_status"] == "workspace_missing"
+    assert result["recovery"]["mode"] == "public_wiki_reconstruction_required"
+    assert result["remote_write_performed"] is False
