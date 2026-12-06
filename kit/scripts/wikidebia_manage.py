@@ -3403,7 +3403,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     continuity_parser = sub.add_parser(
         "continuity-sync",
-        help="Projeter et vérifier la succession française signée dans la sauvegarde de continuité",
+        help="Projeter, vérifier ou restaurer une sauvegarde de continuité",
     )
     continuity_parser.add_argument("debate_id", help="Identifiant interne du débat")
     continuity_parser.add_argument("--work-id", help="Work attendu; par défaut, celui du workflow courant")
@@ -3411,9 +3411,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--snapshot-root", type=Path,
         help="Racine de la projection; défaut : continuity/<debate_id>/latest",
     )
-    continuity_parser.add_argument(
+    continuity_action = continuity_parser.add_mutually_exclusive_group()
+    continuity_action.add_argument(
         "--check", action="store_true",
         help="Vérifier la projection existante sans la modifier",
+    )
+    continuity_action.add_argument(
+        "--restore", action="store_true",
+        help="Restaurer les fichiers disponibles sans écraser un état local divergent",
     )
 
     github = sub.add_parser("github-init", help="Initialiser le dépôt et pousser vers GitHub")
@@ -3846,16 +3851,23 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if args.command == "continuity-sync":
-        from wikidebia_continuity import ContinuityError, sync_signed_french_history
+        from wikidebia_continuity import ContinuityError, restore_editorial_snapshot, sync_signed_french_history
+        from wikidebia_corpus_build import CorpusBuildError
+        from wikidebia_editorial_workspace import WorkspaceError
         try:
-            result = sync_signed_french_history(
-                root,
-                args.debate_id,
-                work_id=args.work_id,
-                snapshot_root=args.snapshot_root,
-                check_only=args.check,
-            )
-        except ContinuityError as exc:
+            if args.restore:
+                result = restore_editorial_snapshot(
+                    root, args.debate_id, work_id=args.work_id, snapshot_root=args.snapshot_root,
+                )
+            else:
+                result = sync_signed_french_history(
+                    root,
+                    args.debate_id,
+                    work_id=args.work_id,
+                    snapshot_root=args.snapshot_root,
+                    check_only=args.check,
+                )
+        except (ContinuityError, CorpusBuildError, WorkspaceError, OSError, ValueError) as exc:
             raise ManagementError(f"Continuité bloquée : {exc}") from exc
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
         return 0
