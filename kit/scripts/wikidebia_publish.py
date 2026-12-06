@@ -384,6 +384,10 @@ def remove_parameter(text: str, parameter: str) -> str:
     return text[:start] + text[span.value_end:]
 
 
+def editorial_title_move_summary(row: Mapping[str, Any]) -> str:
+    return "Canonical title correction: " + row["title_edit"]["note"]
+
+
 def editorial_delta_edit_summary(before: str, after: str, row: Mapping[str, Any]) -> str:
     """Describe the actual live diff using the ordinary relation summary rules."""
     from wikidebia_update import (
@@ -1314,7 +1318,7 @@ class GenericPublisher:
             row = self._manifest_page(language, page_id)
             before = (self.root / row["baseline_path"]).read_text(encoding="utf-8")
             after = self._source_path(row).read_text(encoding="utf-8")
-            return editorial_delta_edit_summary(before, after, row)
+            return editorial_title_move_summary(row) if row.get("title_edit") else editorial_delta_edit_summary(before, after, row)
         completion = (self.operation.get("approved_existing_updates") or {}).get(page_id) or {}
         if language == "en" and completion.get("decision") == "same_work_relation_retarget":
             return "Correction of argument link targets following title review"
@@ -1935,6 +1939,9 @@ class GenericPublisher:
                 operation: sum(1 for item in language_actions if item["operation"] == operation)
                 for operation in ("create", "update", "skip", "block")
             }
+            moves = sum(item["operation"] == "move" for item in language_actions)
+            if moves:
+                counts[language]["move"] = moves
             counts[language]["total"] = len(language_actions)
         plan: dict[str, Any] = {
             "schema": PUBLICATION_PLAN_SCHEMA,
@@ -2009,6 +2016,39 @@ class GenericPublisher:
                            else replace_parameter(current, field, after[field], insert_if_missing=live[field] is None))
         return current
 
+    def _plan_editorial_move(self, row, proposed, common, destination):
+        from wikidebia_update import _move_redirect_matches, is_redirect
+
+        old = row["title_edit"]["old_title"]
+        source_exists, source_rev, source_text = self.adapter.read_page(old)
+        exists, revision, current = destination
+        try:
+            if canonical_title_structure_issues(row["canonical_title"]):
+                raise PageRevisionConflict("Titre canonique à revoir")
+            if exists:
+                if not source_exists or not _move_redirect_matches(source_text, row["canonical_title"]):
+                    raise PageRevisionConflict("La cible du renommage existe déjà")
+                if is_redirect(current):
+                    raise PageRevisionConflict("La destination du renommage est une redirection")
+            else:
+                if not source_exists or source_rev is None or is_redirect(source_text):
+                    raise PageRevisionConflict("Source du renommage absente ou redirigée")
+                revision, current = source_rev, source_text
+                if not callable(getattr(self.adapter, "move_page", None)):
+                    raise PageRevisionConflict("Déplacement MediaWiki indisponible")
+            if revision is None:
+                raise PageRevisionConflict("Révision de renommage absente")
+            desired = self._editorial_delta_overlay(row, proposed, current)
+            operation = "skip" if exists and desired == current else "move"
+            classification, note = ("already_equivalent" if operation == "skip" else "canonical_title_move"), None
+            current_sha, desired_sha = sha_text(current), sha_text(desired)
+        except PageRevisionConflict as exc:
+            operation, classification, note = "block", "revision_conflict", str(exc)
+            current_sha, desired_sha = None, None
+        return PageAction(**common, remote_revision_id=revision, remote_sha256=current_sha,
+                          remote_target_sha256=current_sha, desired_sha256=desired_sha,
+                          classification=classification, operation=operation, note=note)
+
     def _plan_row(
         self, row: dict[str, Any],
         *, remote_snapshot: tuple[bool, int | None, str] | None = None,
@@ -2044,6 +2084,8 @@ class GenericPublisher:
             change_tags=page_tags,
         )
         if GenericPublisher._classification_delta(self):
+            if row.get("title_edit"):
+                return self._plan_editorial_move(row, local_text, common, (exists, revision_id, remote_text))
             current_sha = sha_text(remote_text) if exists else None
             desired_sha = None
             try:
@@ -2351,7 +2393,9 @@ class GenericPublisher:
                             "local_file_sha256": row["sha256"],
                             "local_target_sha256": sha_text(after), "parameter": None,
                             "kind": "full_page", "operation_id": "workflow_editorial_update_en"}
-                if (action.get("operation") not in {"update", "skip"}
+                permitted = {"move", "skip"} if row.get("title_edit") else {"update", "skip"}
+                if (action.get("operation") not in permitted
+                        or (row.get("title_edit") and action.get("edit_summary") != editorial_title_move_summary(row))
                         or any(action.get(k) != v for k, v in expected.items())
                         or type(action.get("remote_revision_id")) is not int
                         or action["remote_revision_id"] <= 0
@@ -2822,6 +2866,14 @@ class GenericPublisher:
         # incomplete API response or a concurrent wiki change cannot silently
         # become a signed, incomplete published state.
         titles = [str(action["title"]) for action in actions]
+        if self._classification_delta():
+            from wikidebia_update import _move_redirect_matches
+            for action in actions:
+                row = self._manifest_page(language, action["page_id"])
+                if row and row.get("title_edit"):
+                    exists, _, text = self.adapter.read_page(row["title_edit"]["old_title"])
+                    if not exists or not _move_redirect_matches(text, action["title"]):
+                        raise RevisionConflict("Redirection historique du renommage absente ou divergente")
         if len(titles) != len(set(titles)):
             raise PublicationError("Titres dupliqués dans l'attestation de publication")
         batch_reader = getattr(self.adapter, "read_pages", None)
@@ -2942,6 +2994,8 @@ class GenericPublisher:
         )
         heartbeat_handle = self._start_progress_heartbeat(plan)
         counts = {"created": 0, "updated": 0, "skipped": 0}
+        if any(action["operation"] == "move" for action in actions):
+            counts["moved"] = 0
         deferred: list[dict[str, Any]] = []
         deferred_reasons: dict[str, str] = {}
         # Start with the final English lot only. In this workflow each
@@ -3016,7 +3070,7 @@ class GenericPublisher:
                             )
                         counts[result] += 1
                         delay = max(0.0, float(self.config.get("write_delay_seconds", 0.5)))
-                        if result in {"created", "updated"} and delay:
+                        if result in {"created", "updated", "moved"} and delay:
                             time.sleep(delay)
                     if deferred:
                         current_action = deferred[0]
@@ -3058,11 +3112,78 @@ class GenericPublisher:
                 heartbeat_handle[0].set()
                 heartbeat_handle[1].join(timeout=2)
 
+    def _execute_editorial_move(self, action, row, user, summary):
+        """One reviewed plan; move the history and retain the original address.
+
+        If interrupted after the move, the exact redirect and target content
+        allow the already-authorized content correction to resume.
+        """
+        from wikidebia_update import _move_redirect_matches, is_redirect
+
+        old, new = row["title_edit"]["old_title"], action["title"]
+        source_exists, source_rev, source = self.adapter.read_page(old)
+        target_exists, target_rev, target = self.adapter.read_page(new)
+        moved_now = False
+        if target_exists:
+            if (not source_exists or not _move_redirect_matches(source, new)
+                    or target_rev is None or is_redirect(target)):
+                raise PageRevisionConflict("Destination du renommage occupée ou redirection divergente")
+        else:
+            if (action["operation"] != "move" or not source_exists or source_rev is None
+                    or is_redirect(source) or source_rev != action["remote_revision_id"]
+                    or sha_text(source) != action["remote_sha256"]):
+                raise PageRevisionConflict("Source du renommage modifiée ou absente")
+            desired, _ = self._desired_text(action, source)
+            if sha_text(desired) != action["desired_sha256"]:
+                raise PublicationError("Contenu du renommage divergent du plan")
+            rights = getattr(self.adapter, "user_rights", None)
+            if not callable(rights) or "move" not in rights():
+                raise PageRevisionConflict("Droit de déplacement MediaWiki absent")
+            try:
+                self.adapter.move_page(old_title=old, new_title=new, reason=summary,
+                                       expected_user=user, leave_redirect=True)
+            except Exception as exc:
+                code = str(getattr(exc, "code", ""))
+                if code in {"articleexists", "pagedeleted", "protectedpage", "protectedtitle", "permissiondenied",
+                            "cantmove", "cantmove-anon", "immobilenamespace", "selfmove"}:
+                    raise PageRevisionConflict("Déplacement MediaWiki refusé : " + code, api_code=code) from exc
+                raise
+            moved_now = True
+            source_exists, _, source = self.adapter.read_page(old)
+            target_exists, target_rev, target = self.adapter.read_page(new)
+            if (not source_exists or not _move_redirect_matches(source, new)
+                    or not target_exists or target_rev is None or sha_text(target) != action["remote_sha256"]):
+                raise PageRevisionConflict("Déplacement effectué mais contenu ou redirection à vérifier")
+            self._log({"event": "page_move_verified", **self._identity(action),
+                       "old_title": old, "revision_id": target_rev, "summary": summary})
+        current_sha = sha_text(target)
+        if current_sha == action["desired_sha256"]:
+            return "moved" if moved_now else "skipped"
+        if action["operation"] != "move" or current_sha != action["remote_sha256"]:
+            raise PageRevisionConflict("Contenu de la destination modifié depuis le plan")
+        desired, _ = self._desired_text(action, target)
+        if sha_text(desired) != action["desired_sha256"]:
+            raise PublicationError("Correction après renommage divergente du plan")
+        content_summary = editorial_delta_edit_summary(target, desired, row)
+        tags = self._tags_for_action(action)
+        revision = self.adapter.write_page(title=new, text=desired, summary=content_summary,
+                                           tags=tags, expected_user=user, create_only=False,
+                                           base_revision_id=target_rev)
+        self._verify_written_revision(title=new, revision_id=revision, desired_text=desired,
+                                      summary=content_summary, tags=tags)
+        self._log({"event": "page_update_verified", **self._identity(action),
+                   "old_revision_id": target_rev, "new_revision_id": revision, "summary": content_summary})
+        return "moved" if moved_now else "updated"
+
     def _execute_action(self, action: dict[str, Any], user: str, summary: str) -> str:
         if (self.manifest.get("publication_scope") or {}).get("kind") == "progressive_local_projection":
             if getattr(self, "_progressive_execution_actions", {}).get(action.get("page_id")) != sha_object(action):
                 raise PublicationError("Action progressive hors du plan bilingue autorisé")
         action_tags = self._tags_for_action(action)
+        if self._classification_delta():
+            row = self._manifest_page("en", action["page_id"])
+            if row and row.get("title_edit"):
+                return self._execute_editorial_move(action, row, user, summary)
         exists, revision_id, remote_text = self.adapter.read_page(action["title"])
         if action["operation"] == "create":
             source_path = self.root / action["source_path"]
