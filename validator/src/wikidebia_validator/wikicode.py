@@ -2918,6 +2918,11 @@ def validate_classification_delta(ctx: PackageContext) -> None:
             or manifest.get("global_status") != "editorial_delta"):
         ctx.report.error("WDV-MWK-009", "Projection différentielle éditoriale attendue", path="manifest.json")
         return
+    scope = (manifest.get("publication_scope") or {}).get("editorial_scope")
+    if scope is not None and (scope != "en" or kind != EDITORIAL_DELTA_KIND):
+        ctx.report.error("WDV-MWK-009", "Périmètre de correction inconnu", path="manifest.json")
+        return
+    english_only = scope == "en"
     rows = manifest.get("pages")
     if not isinstance(rows, list) or not rows:
         ctx.report.error("WDV-MWK-009", "Aucune page de correction sélectionnée", path="manifest.json")
@@ -2980,7 +2985,9 @@ def validate_classification_delta(ctx: PackageContext) -> None:
             relation_fields = ({"pro-arguments", "con-arguments"} if row["page_type"] == "debate"
                                else {"justifications", "objections"})
             if kind == EDITORIAL_DELTA_KIND:
-                allowed.update({prose_field, *relation_fields})
+                allowed.add(prose_field)
+                if not english_only:
+                    allowed.update(relation_fields)
             if (not isinstance(fields, list) or len(fields) != len(set(fields)) or not changed
                     or changed != set(fields) or changed - allowed
                     or untouched(old, changed) != untouched(new, changed)
@@ -2991,8 +2998,10 @@ def validate_classification_delta(ctx: PackageContext) -> None:
             if not isinstance(edits, dict) or set(edits) != (changed & {prose_field}):
                 raise ValueError("Correction de prose non justifiée ou étrangère au différentiel")
             if changed & ({prose_field} | relation_fields):
-                french_old = parse(read(row, "fr_baseline_path", "fr_baseline_sha256"),
-                                   "Débat" if row["page_type"] == "debate" else "Argument")
+                source_before = read(row, "fr_baseline_path", "fr_baseline_sha256")
+                french_old = parse(source_before, "Débat" if row["page_type"] == "debate" else "Argument")
+                if english_only and source_before != source:
+                    raise ValueError("Une intervention anglaise seule ne modifie pas sa source française")
             if changed & relation_fields:
                 _validate_editorial_relation_delta(old, new, french_old, french, row["page_type"],
                                                    changed & relation_fields, row.get("relation_edits"))
@@ -3006,8 +3015,8 @@ def validate_classification_delta(ctx: PackageContext) -> None:
                 previous_fr, current_fr = french_old.one(fr_field), french.one(fr_field)
                 value, target = old.one(prose_field), new.one(prose_field)
                 if (not all(plain(item) for item in (previous_fr, current_fr, value, target))
-                        or previous_fr == current_fr):
-                    raise ValueError("La correction exige un delta français de prose existante sans balisage")
+                        or (previous_fr == current_fr) != english_only):
+                    raise ValueError("Prose sans balisage : delta français requis hors intervention anglaise seule")
                 edit = edits[prose_field]
                 if (not isinstance(edit, dict) or not isinstance(edit.get("note"), str)
                         or not edit["note"].strip() or not isinstance(edit.get("replacements"), list)
