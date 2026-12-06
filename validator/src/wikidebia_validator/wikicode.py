@@ -2951,11 +2951,11 @@ def _validate_editorial_reference_links(old, new, french_old, french, field, fr_
             raise ValueError("Ajout ou retrait de référence non autorisé dans cette portée")
         expected, seen = [], set()
         for prior, target in zip(fr_orig, fr_new):
-            if prior.params == target.params:
+            if prior.name == target.name and dict(prior.params) == dict(target.params):
                 continue
             if (prior.name != target.name
-                    or [(k, v) for k, v in prior.params if k != "lien"] !=
-                       [(k, v) for k, v in target.params if k != "lien"]):
+                    or {k: v for k, v in prior.params if k != "lien"} !=
+                       {k: v for k, v in target.params if k != "lien"}):
                 raise ValueError("Correction française hors liens documentaires")
             a, b = prior.one("lien"), target.one("lien")
             if (not literal(a) or not literal(b) or not _public_http_url(b)
@@ -2973,7 +2973,7 @@ def _validate_editorial_reference_links(old, new, french_old, french, field, fr_
 
     # Reconstruct the exact raw sequence, including all untouched submodels
     # and spacing. Only the single named link value may be changed.
-    value, seen = before, set()
+    changes, seen = {}, set()
     for substitution in edit["replacements"]:
         if not isinstance(substitution, dict) or set(substitution) != {"old", "new"}:
             raise ValueError("Substitution documentaire invalide")
@@ -2982,17 +2982,26 @@ def _validate_editorial_reference_links(old, new, french_old, french, field, fr_
                 or links.count(a) != 1 or b in links or a in seen or b in seen):
             raise ValueError("Lien documentaire non unique ou invalide")
         seen.update((a, b))
-        original = next(sub for sub in originals if sub.one("link") == a)
+        changes[a] = b
+    fragments, cursor = [], 0
+    for original in originals:
+        start = before.index(original.raw, cursor)
+        fragments.append(before[cursor:start])
+        cursor = start + len(original.raw)
+        link = original.one("link")
+        if link not in changes:
+            fragments.append(original.raw)
+            continue
         parts = _split_top_level(original.raw[2:-2])
         for i in range(1, len(parts)):
             key, raw_value = parts[i].split("=", 1)
             if key.strip() == "link":
                 suffix = raw_value[len(raw_value.rstrip(" \t\r\n")):]
-                parts[i] = key + "=" + b + suffix
+                parts[i] = key + "=" + changes[link] + suffix
                 break
-        updated = "{{" + "|".join(parts) + "}}"
-        value = value.replace(original.raw, updated, 1)
-    if value != after or len(originals) != len(proposed):
+        fragments.append("{{" + "|".join(parts) + "}}")
+    fragments.append(before[cursor:])
+    if "".join(fragments) != after or len(originals) != len(proposed):
         raise ValueError("Références proposées divergentes des seules corrections de liens")
 
 
