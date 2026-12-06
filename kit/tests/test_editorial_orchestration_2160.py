@@ -2823,3 +2823,31 @@ def test_french_only_editorial_closure_does_not_prepare_english_translation(tmp_
     assert result["phase"] == "fr_editorial_complete" and result["status"] == "work_closed"
     assert json.loads((workspace / "workspace.json").read_text())["status"] == "work_closed"
     assert wf._mechanical_advance(tmp_path, result) == result
+
+
+def test_english_only_reconstruction_opens_review_without_french_checkpoints(tmp_path, monkeypatch):
+    from test_wikidebia_corpus_init import _bilingual_extraction
+    from wikidebia_global_resume import discover_resume
+
+    project = tmp_path / "project"
+    source = _bilingual_extraction(tmp_path / "source")
+    monkeypatch.setattr(wf, "run_initial_validator", lambda *a, **k: {"status": "passed"})
+    monkeypatch.setattr(wf, "publish_checkpoint", lambda *a, **k: pytest.fail("No French publication"))
+    monkeypatch.setattr(wf, "_prepare_graph_package", lambda *a, **k: pytest.fail("No French graph review"))
+    opened = wf.start_workflow(project, "Débat test ?", debate_id="debat_test", snapshot=source, edit_scope="en")
+    assert opened["phase"] == "en_editorial_review"
+    assert opened["editorial_scope"] == "en"
+    assert not opened.get("french_graph_publication")
+    assert not opened.get("french_content_publication")
+    assert not opened.get("pending_review")
+    assert not wf._workspace_path(project, "debat_test", opened["work_id"]).exists()
+    report_path = project / opened["editorial_delta_path"]
+    report = json.loads(report_path.read_text())
+    assert report["editorial_scope"] == "en"
+    assert all(not row["fr_changed_fields"] for row in report["pages"])
+    assert any(row["en_title"] == "Existing C" for row in report["pages"])
+    assert wf.start_workflow(project, "Débat test ?", debate_id="debat_test", edit_scope="en") == opened
+    discovery = discover_resume(project, debate_id="debat_test", work_id=opened["work_id"], record_history=False)
+    assert discovery["status"] == "ready"
+    assert discovery["selected"]["next_action"] == "review_bilingual_delta"
+    assert discovery["selected"]["edit_path"] == opened["editorial_delta_path"]
