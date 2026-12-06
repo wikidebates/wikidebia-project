@@ -388,13 +388,21 @@ def editorial_delta_edit_summary(before: str, after: str, row: Mapping[str, Any]
     """Describe the actual live diff using the ordinary relation summary rules."""
     from wikidebia_update import (
         _removed_relation_targets, _relation_title_events, _title_event_key,
-        relation_diff_edit_summary, content_diff_edit_summary,
+        relation_diff_edit_summary, content_diff_edit_summary, changed_top_level_parameters,
     )
     page_type = row["page_type"]
+    changed = set(changed_top_level_parameters(before, after, "en", page_type))
+    reference_count = sum(len(edit["replacements"]) for field, edit in
+                          (row.get("reference_edits") or {}).items() if field in changed)
+    def with_reference_detail(summary):
+        if not reference_count:
+            return summary
+        return f"Corrected {reference_count} reference URL" + ("s" if reference_count != 1 else "") + "; " + summary
+
     removed = _removed_relation_targets(before, after, "en", page_type, {})
     events = _relation_title_events(before, after, "en", page_type, {})
     if not removed and not events:
-        return content_diff_edit_summary(before, after, "en", page_type)
+        return with_reference_detail(content_diff_edit_summary(before, after, "en", page_type))
     reason = str(((row.get("relation_edits") or {}).get("review") or {}).get("note") or "").strip()
     if not reason:
         raise PublicationError("Motif de correction relationnelle absent")
@@ -403,7 +411,7 @@ def editorial_delta_edit_summary(before: str, after: str, row: Mapping[str, Any]
         "reasons": {field: {title: reason for title in counts} for field, counts in removed.items()},
         "title_reasons": {_title_event_key(event): reason for event in events},
     }
-    return relation_diff_edit_summary(before, after, "en", page_type, context)
+    return with_reference_detail(relation_diff_edit_summary(before, after, "en", page_type, context))
 
 
 def _same_work_relation_desired_text(decision, local_text, remote_text, page_type):
