@@ -525,6 +525,15 @@ def test_scoped_resume_finds_portable_checkpoint_without_opening_archive(tmp_pat
 
     backup = project / "continuity" / debate_id / "latest"
     backup.mkdir(parents=True)
+    assert resume.discover_resume(project, debate_id=debate_id, work_id=work_id,
+                                  record_history=False)["recovery"]["mode"] == "public_wiki_reconstruction_required"
+    _write(backup / "runtime/workflow/workflow.json", {
+        "schema": resume.WORKFLOW_SCHEMA, "debate_id": debate_id,
+        "work_id": work_id, "phase": "en_translation_review",
+    })
+    _write(backup / "runtime/editorial-workspace/workspace.json", {"work_id": work_id})
+    _write(backup / "runtime/editorial-workspace/content-reviewed-copy/manifest.json", {})
+    (backup / "SHA256SUMS").write_text("verification deferred until restore")
     recovered = resume.discover_resume(project, debate_id=debate_id, work_id=work_id,
                                        record_history=False)["recovery"]
     assert recovered["mode"] == "continuity_snapshot_candidate"
