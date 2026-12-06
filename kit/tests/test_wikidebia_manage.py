@@ -613,6 +613,8 @@ def test_parser_exposes_continuity_sync_check_command():
     assert args.command == "continuity-sync"
     assert args.debate_id == "debat_test"
     assert args.check is True
+    restored = parser.parse_args(["continuity-sync", "debat_test", "--restore"])
+    assert restored.restore is True and not restored.check
 
 
 def test_git_push_disables_terminal_password_prompt(monkeypatch, tmp_path: Path):
