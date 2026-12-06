@@ -763,7 +763,10 @@ def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool 
                 if before_text is not None:
                     text_context = _text_delta_context(before_text, fr_text, en_text, proposed["page_type"], changed, english_only=english_only)
                     if english_only:
-                        en_fields = sorted(set(en_fields) | set(text_context))
+                        # Keep a structured or missing summary/introduction
+                        # visible as deferred work, not an implicitly clean page.
+                        prose_field = "introduction" if proposed["page_type"] == "debate" else "summary"
+                        en_fields = sorted(set(en_fields) | {prose_field})
                     else:
                         relation_context = _relation_delta_context(before_text, fr_text, en_text, proposed["page_type"], changed, title_mapping)
                     if text_context or relation_context:
