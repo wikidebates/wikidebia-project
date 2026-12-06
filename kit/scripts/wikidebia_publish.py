@@ -1289,6 +1289,13 @@ class GenericPublisher:
         return self._summary(language)
 
     def _summary_for_action(self, action: dict[str, Any]) -> str:
+        if self._classification_delta():
+            # The live delta can be narrower than the original review. Its
+            # exact summary is checked again against the bytes before writing.
+            summary = str(action.get("edit_summary") or "")
+            if not summary.strip():
+                raise PublicationError("Résumé de correction différentielle absent")
+            return summary
         expected = self._summary_for_page(
             str(action.get("language") or ""),
             str(action.get("page_id") or ""),
@@ -1999,6 +2006,9 @@ class GenericPublisher:
                 desired_sha = sha_text(desired)
                 operation, classification, note = (("skip", "already_equivalent", None)
                     if current_sha == desired_sha else ("update", "content_differs", None))
+                if operation == "update":
+                    from wikidebia_update import content_diff_edit_summary
+                    common["edit_summary"] = content_diff_edit_summary(remote_text, desired, language, page_type)
             except PageRevisionConflict as exc:
                 operation, classification, note = "block", "revision_conflict", str(exc)
             return PageAction(**common, remote_revision_id=revision_id,
@@ -3087,6 +3097,10 @@ class GenericPublisher:
             raise PageRevisionConflict(f"Révision distante divergente depuis le plan : {action['title']}")
         if desired_sha != action["desired_sha256"]:
             raise PublicationError(f"Résultat local divergent du plan : {action['title']}")
+        if self._classification_delta():
+            from wikidebia_update import content_diff_edit_summary
+            if summary != content_diff_edit_summary(remote_text, desired_text, "en", action["page_type"]):
+                raise PublicationError("Résumé de correction différentielle divergent du contenu effectivement modifié")
         decision = (self.operation.get("approved_existing_updates") or {}).get(action.get("page_id")) or {}
         if decision.get("decision") == "same_work_relation_retarget":
             from wikidebia_update import retarget_argument_links
