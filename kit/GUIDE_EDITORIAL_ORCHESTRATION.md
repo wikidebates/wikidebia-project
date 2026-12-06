@@ -80,6 +80,25 @@ aux pages anglaises existantes. Les traductions absentes, renommages, relations
 à corriger uniquement en anglais et documents structurés restent à traiter
 par les extensions correspondantes ; la préparation ne clôt pas le Work.
 
+Les corrections de liens des références bibliographiques, sitographiques
+et vidéographiques existantes sont proposées dans
+`reference_corrections.<champ-anglais>.review`. En mode bilingue, seules
+les substitutions littérales d'URL françaises ayant une correspondance
+anglaise unique sont proposées ; les références indépendantes sont
+conservées. En mode `--edit en`, les liens anglais existants peuvent
+être examinés directement. Renseigner `decision: approved`,
+`replacements: [{"old": "...", "new": "..."}]` et une note documentaire
+précisant pourquoi l'URL corrigée est bien celle de la ressource examinée.
+Ne renseigner aucune preuve non consultée. Choisir `keep` avec une note
+et aucune substitution lorsque le lien est déjà adéquat (en bilingue,
+seulement lorsqu'aucune substitution n'est nécessaire).
+Le validateur indépendant vérifie la portée et la reconstruction exacte
+des références ; il ne prétend pas avoir consulté la ressource. Le
+nouveau lien doit être une URL publique HTTP(S). Une URL ambiguë,
+un ajout, un retrait ou une modification d'autres métadonnées restent
+différés. Les citations, y compris leurs liens et métadonnées historiques,
+gardent le parcours documentaire dédié.
+
 Lorsque la revue française change une relation, `relation_corrections`
 propose les ajouts, retraits et changements de titres affichés dont les
 cibles anglaises ont été retrouvées sans ambiguïté dans le snapshot.
