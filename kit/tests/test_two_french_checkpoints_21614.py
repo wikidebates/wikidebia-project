@@ -366,3 +366,16 @@ def test_checkpoint_published_state_evidence_is_signed_and_portable(tmp_path: Pa
     state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     with pytest.raises(checkpoint.FrenchCheckpointError, match="Empreinte"):
         checkpoint._published_state_evidence(project, "debat_test")
+
+
+def test_reconstruction_checkpoint_uses_current_inventory_only_at_graph_boundary(tmp_path: Path):
+    project = tmp_path / "project"
+    cp = project / "cp"
+    (cp / "data").mkdir(parents=True)
+    (cp / "data/import_provenance.json").write_text(json.dumps({"reconstruction_identity": {"node_ids": {}}}))
+    inventory = project / "inventory"
+    inventory.mkdir()
+    graph_config = checkpoint._config(project, "demo", "EDIT-1", cp, "graph", inventory)
+    content_config = checkpoint._config(project, "demo", "EDIT-1", cp, "content", None)
+    assert json.loads(graph_config.read_text())["reconstructed_snapshot_baseline"] is True
+    assert "reconstructed_snapshot_baseline" not in json.loads(content_config.read_text())
