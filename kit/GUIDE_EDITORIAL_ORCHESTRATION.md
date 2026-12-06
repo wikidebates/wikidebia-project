@@ -116,10 +116,18 @@ avertissements et les citations restent intacts. Le déplacement (ou sa
 réutilisation vérifiée) précède les mises à jour dépendantes ; un refus
 de déplacement diffère uniquement les pages qui en dépendent. Les
 parents simultanément renommés ou soumis à une autre réorganisation
-relationnelle, les occurrences ambiguës, les liens extérieurs au
-graphe importé et les liens interlangues français ne sont pas
-automatiquement réécrits dans cette tranche ; les redirections assurent
-la continuité. Une collision de titre ou un conflit local est différé, sans
+relationnelle, les occurrences ambiguës et les liens extérieurs au
+graphe importé ne sont pas automatiquement réécrits ; les redirections
+assurent la continuité. Avec `--edit both`, le même plan actualise
+aussi les liens interlangues français existants dont l'ancienne cible
+correspond au titre anglais renommé. Il conserve tous les autres
+champs français tels qu'ils existent au moment du plan, y compris les
+corrections du checkpoint français. Un lien absent n'est pas ajouté
+et une cible indépendante n'est pas écrasée. Les renommages anglais
+sont exécutés avant les écritures françaises qui en dépendent ; les
+conflits anglais indépendants n'empêchent pas les liens déjà prêts
+d'avancer. Avec `--edit en`, aucune actualisation française n'est
+préparée ni autorisée. Une collision de titre ou un conflit local est différé, sans
 suppression ni recréation de la page. Pour le moment, les titres de
 destination contenant un séparateur d'espace de noms (deux-points)
 sont différés par prudence.
@@ -158,8 +166,8 @@ Une nouvelle revue ou un nouveau périmètre d'écriture exige le plan
 ordinaire correspondant. Les champs différés restent dans le plan.
 Lorsque toutes les corrections examinées sont résolues, le Work se clôt
 sans créer de release bilingue fictive ; une revue sans changement à
-publier n'exige pas d'autorisation d'écriture. L'actualisation directe des liens entrants après un renommage anglais, les
-relations nécessitant une correspondance nouvelle ou une réorganisation
+publier n'exige pas d'autorisation d'écriture. L'actualisation des liens extérieurs au graphe importé ou des parents
+simultanément réorganisés, les relations nécessitant une correspondance nouvelle ou une réorganisation
 complexe, la prose structurée, les citations, les références et les
 traductions manquantes restent à raccorder.
 Ne pas assimiler le plan différentiel à une release bilingue complète.
