@@ -3306,3 +3306,62 @@ def test_editorial_parent_insertions_reuse_completed_ordinary_plan_when_pair_app
     # not authorize an edit to these preexisting English parents.
     assert wf._publish_editorial_classification(tmp_path, second, adapter=object())["editorial_publication"]["status"] == "prepared"
     assert len(calls) == 3
+
+
+@pytest.mark.parametrize("verify_only", [False, True])
+def test_completed_insertion_lot_prepares_ordinary_parent_plan_without_forwarding_confirmation(tmp_path, monkeypatch, verify_only):
+    state = make_state(tmp_path, tmp_path, review_type="en_editorial_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="both")
+    workspace = wf._workspace_path(tmp_path, "debat_test", state["work_id"])
+    path = workspace / "audits/en_editorial_delta.json"
+    state["editorial_delta_path"] = str(path.relative_to(tmp_path))
+    common.write_json(path, {"insertion_translation": {"status": "draft"}})
+    wf._save_workflow(tmp_path, state)
+    calls = []
+
+    def progressive(project, current, confirmed, **kwargs):
+        assert confirmed == "a" * 64
+        assert kwargs["verify_only"] == verify_only
+        calls.append("progressive")
+        return {**current, "progressive_publication": {
+            "status": "progressive_published", "page_ids": ["A0001"], "receipt_sha256": "b" * 64}}
+
+    def correction(project, current, confirmed=None):
+        calls.append("correction")
+        assert confirmed is None
+        return {**current, "editorial_publication": {"status": "prepared", "plan_sha256": "c" * 64}}
+
+    monkeypatch.setattr(wf, "_progressive_workflow_request", progressive)
+    monkeypatch.setattr(wf, "_publish_editorial_classification", correction)
+    result = wf.publish_prepared_workflow(tmp_path, "debat_test", "a" * 64, verify_only=verify_only)
+    assert calls == (["progressive"] if verify_only else ["progressive", "correction"])
+    assert result["progressive_publication"]["page_ids"] == ["A0001"]
+    if not verify_only:
+        assert result["editorial_publication"]["plan_sha256"] == "c" * 64
+
+
+def test_completed_ordinary_parent_outputs_survive_insertion_only_plan_and_json_resume(tmp_path):
+    import wikidebia_publish
+
+    workspace = tmp_path / "workspace"
+    plan_path = workspace / "editorial-classification" / ("a" * 64) / "english-publication-plan.json"
+    retained = {"A0002": ["Earlier corrected parent", "b" * 64]}
+    manifest = {"pages": [
+        {"page_id": "A0003", "language": "en", "canonical_title": "Another corrected parent", "sha256": "c" * 64},
+        {"page_id": "debat_test", "language": "en", "canonical_title": "Debate", "sha256": "d" * 64,
+         "relation_edits": {"insertion_targets": {"New argument": {}}}},
+    ]}
+    plan = {"actions": [
+        {"page_id": row["page_id"], "language": "en", "operation": "update",
+         "title": row["canonical_title"], "local_file_sha256": row["sha256"]}
+        for row in manifest["pages"]]}
+    plan["plan_sha256"] = wikidebia_publish.sha_object(plan)
+    common.write_json(plan_path, plan)
+    common.write_json(plan_path.parent / "projection/manifest.json", manifest)
+    prior = {"status": "classification_completed", "plan_path": str(plan_path.relative_to(tmp_path)),
+             "plan_sha256": plan["plan_sha256"], "completed_ordinary_parents": retained}
+    known = wf._completed_ordinary_parent_rows(tmp_path, workspace, prior)
+    assert known == {"A0002": ("Earlier corrected parent", "b" * 64),
+                     "A0003": ("Another corrected parent", "c" * 64)}
+    assert wf._completed_ordinary_parent_rows(tmp_path, workspace,
+        {"status": "nothing_prepared", "completed_ordinary_parents": json.loads(json.dumps(known))}) == known
