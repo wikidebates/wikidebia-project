@@ -760,7 +760,8 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
                     else:
                         if (not isinstance(given, dict)
                                 or {k: v for k, v in given.items() if k != "review"} !=
-                                   {k: v for k, v in title_context.items() if k != "review"}):
+                                   {k: v for k, v in title_context.items() if k != "review"}
+                                or provided_row.get("fr_before_sha256") != row.get("fr_before_sha256")):
                             raise RemoteComparisonError("Contexte de titre canonique divergent")
                         decision = given.get("review") or {}
                     mode = decision.get("decision")
