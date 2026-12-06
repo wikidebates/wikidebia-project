@@ -2919,6 +2919,119 @@ def _editorial_reference_layout(page_type):
     }
 
 
+def _validate_editorial_reference_metadata(before, after, originals, proposed, french_old, french,
+                                          field, fr_field, edit, english_only):
+    """Independently match reviewed metadata to an unchanged resource URL."""
+    from .citation_documentary import _public_http_url, expected_place
+
+    mapping = {"auteurs": "authors", "date": "date", "lieu": "place",
+               "article": "article", "ouvrage": "work", "site": "site",
+               "page": "page", "numéro": "issue"}
+
+    def plain(value):
+        return (isinstance(value, str) and bool(value.strip()) and value == value.strip()
+                and not re.search(r"[\x00-\x1f\x7f{}\[\]<>|]", value))
+
+    links = Counter(sub.one("link") for sub in originals)
+    targets = {sub.one("link"): sub for sub in originals
+               if sub.one("link") and links[sub.one("link")] == 1
+               and _public_http_url(sub.one("link"))}
+    if field == "quotes" or edit.get("replacements"):
+        raise ValueError("Métadonnées de citation ou changement mixte hors portée")
+
+    required = set()
+    if not english_only:
+        previous = parse_template_sequence(french_old.one(fr_field) or "")
+        current = parse_template_sequence(french.one(fr_field) or "")
+        if len(previous) != len(current):
+            raise ValueError("Ajout ou retrait documentaire hors portée")
+        counts = Counter(sub.one("lien") for sub in previous)
+        for prior, target in zip(previous, current):
+            for sub in (prior, target):
+                names = [name.casefold() for name, _ in sub.params]
+                if sub.name not in PARAM_TEMPLATE_ALLOWED[fr_field] or len(names) != len(set(names)):
+                    raise ValueError("Modèle documentaire français ambigu")
+            a, b = dict(prior.params), dict(target.params)
+            changed = {key for key in set(a) | set(b) if a.get(key) != b.get(key)}
+            if prior.name != target.name:
+                raise ValueError("Modèle de référence modifié")
+            if not changed:
+                continue
+            link = a.get("lien")
+            if (link != b.get("lien") or link not in targets or counts[link] != 1
+                    or changed - set(mapping)):
+                raise ValueError("Identité documentaire ou métadonnée française hors portée")
+            for key in changed:
+                parameter = mapping[key]
+                if not all(plain(value) for value in (a.get(key), b.get(key), targets[link].one(parameter))):
+                    raise ValueError("Métadonnée source ou cible absente ou structurée")
+                required.add((link, parameter))
+        if not required:
+            raise ValueError("Aucune correction de métadonnée française")
+
+    decisions = edit["metadata_replacements"]
+    if not isinstance(decisions, list) or not decisions:
+        raise ValueError("Revue des métadonnées absente")
+    seen, changes = set(), {}
+    for item in decisions:
+        if not isinstance(item, dict) or set(item) != {"link", "parameter", "old", "new"}:
+            raise ValueError("Décision de métadonnée invalide")
+        link, parameter, a, b = (item[k] for k in ("link", "parameter", "old", "new"))
+        if not all(isinstance(value, str) for value in (link, parameter, a, b)):
+            raise ValueError("Décision de métadonnée non littérale")
+        key = (link, parameter)
+        if (key in seen or link not in targets or parameter not in mapping.values()
+                or not plain(a) or not plain(b) or targets[link].one(parameter) != a):
+            raise ValueError("Métadonnée divergente ou ambiguë")
+        seen.add(key)
+        if a != b:
+            changes.setdefault(link, {})[parameter] = b
+    if not english_only and seen != required:
+        raise ValueError("Décisions anglaises divergentes du différentiel de métadonnées français")
+    if not changes:
+        raise ValueError("Aucune métadonnée effectivement corrigée")
+
+    fragments, cursor = [], 0
+    for sub in originals:
+        start = before.index(sub.raw, cursor)
+        fragments.append(before[cursor:start])
+        cursor = start + len(sub.raw)
+        updates = changes.get(sub.one("link"), {})
+        if not updates:
+            fragments.append(sub.raw)
+            continue
+        params = {**dict(sub.params), **updates}
+        for parameter, value in updates.items():
+            if parameter == "authors" and (re.search(r";|，|\s+,|,(?! )|, {2,}|,$", value)
+                    or any(not name.strip() or author_entry_issues(name) for name in value.split(", "))):
+                raise ValueError("Liste d'auteurs non canonique")
+            if parameter == "date" and (re.search(r"\b(?:accessed|retrieved|consulté(?:e)?)\b", value, re.I)
+                    or any(re.search(r"\b" + re.escape(month) + r"\b", value, re.I) for month in FR_MONTHS)
+                    or re.match(r"^\d{4}-\d{2}", value)):
+                raise ValueError("Date documentaire anglaise invalide")
+            if parameter == "place" and expected_place(value) not in (None, value):
+                raise ValueError("Lieu documentaire anglais non localisé")
+            if parameter == "issue" and not value.isdigit():
+                raise ValueError("Numéro documentaire invalide")
+            if parameter == "page" and "bibliographical reference" in sub.name.casefold() and not re.fullmatch(r"[0-9]+(?:-[0-9]+)?", value):
+                raise ValueError("Pagination documentaire invalide")
+            if "web reference" in sub.name.casefold() and parameter in {"authors", "page", "site"}:
+                site = params.get("site", "").casefold()
+                for other in ("authors", "page"):
+                    if site and params.get(other, "").casefold() == site and (parameter == "site" or parameter == other):
+                        raise ValueError("Métadonnée sitographique dupliquant le site")
+        parts = _split_top_level(sub.raw[2:-2])
+        for i in range(1, len(parts)):
+            key, raw_value = parts[i].split("=", 1)
+            if key.strip() in updates:
+                suffix = raw_value[len(raw_value.rstrip(" \t\r\n")):]
+                parts[i] = key + "=" + updates[key.strip()] + suffix
+        fragments.append("{{" + "|".join(parts) + "}}")
+    fragments.append(before[cursor:])
+    if "".join(fragments) != after or len(originals) != len(proposed):
+        raise ValueError("Métadonnées proposées divergentes des seules corrections examinées")
+
+
 def _validate_editorial_reference_links(old, new, french_old, french, field, fr_field, edit, english_only):
     from .citation_documentary import _public_http_url
 
@@ -2940,8 +3053,13 @@ def _validate_editorial_reference_links(old, new, french_old, french, field, fr_
     after, proposed = sequence(new, field)
     links = [sub.one("link") for sub in originals]
     if (not isinstance(edit, dict) or not isinstance(edit.get("note"), str)
-            or not edit["note"].strip() or not isinstance(edit.get("replacements"), list)
-            or not edit["replacements"]):
+            or not edit["note"].strip() or not isinstance(edit.get("replacements"), list)):
+        raise ValueError("Revue documentaire absente")
+    if edit.get("metadata_replacements"):
+        _validate_editorial_reference_metadata(before, after, originals, proposed, french_old, french,
+                                               field, fr_field, edit, english_only)
+        return
+    if not edit["replacements"]:
         raise ValueError("Revue de lien documentaire absente")
 
     if not english_only:
