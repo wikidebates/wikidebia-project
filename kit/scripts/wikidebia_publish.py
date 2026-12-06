@@ -2026,6 +2026,27 @@ class GenericPublisher:
             except (UpdateError, ValueError) as exc:
                 raise PageRevisionConflict(str(exc)) from exc
 
+        edits = row.get("relation_edits") or {}
+        if "insertion_targets" in edits:
+            from wikidebia_remote_compare import RemoteComparisonError, overlay_published_translation_insertions
+            from wikidebia_update import is_redirect
+            try:
+                desired, additions = overlay_published_translation_insertions(current, row["page_type"], edits)
+                if additions:
+                    # The completed paired publication already establishes
+                    # the identity. Check only targets of actual new links.
+                    reader = getattr(self.adapter, "read_pages", None)
+                    observed = (reader(sorted(additions)) if callable(reader)
+                                else {title: self.adapter.read_page(title) for title in sorted(additions)})
+                    for title in additions:
+                        exists, revision, text = observed[title]
+                        if (not exists or not revision or is_redirect(text)
+                                or sha_text(text) != edits["insertion_targets"][title]["sha256"]):
+                            raise PageRevisionConflict("Traduction cible absente ou divergente : " + title)
+                return desired
+            except (RemoteComparisonError, UpdateError, KeyError, TypeError, ValueError) as exc:
+                raise PageRevisionConflict(str(exc)) from exc
+
         original = (self.root / row["baseline_path"]).read_text(encoding="utf-8")
         page_type = str(row["page_type"])
         fields = row["changed_fields"]
