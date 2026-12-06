@@ -732,3 +732,69 @@ def test_classification_delta_independent_validator_checks_only_permitted_fields
     manifest["pages"][0]["sha256"] = remote.sha256_file(page)
     remote.write_json(projection / "manifest.json", manifest)
     assert validate_package(projection, scopes=["editorial-delta"]).errors
+
+
+def _classification_writer(tmp_path, *, conflict=True):
+    from test_wikidebia_publish import FakeAdapter, module as publisher_module
+    checkpoint = _classification_checkpoint(tmp_path)
+    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    for row in review["pages"]:
+        row["classification"]["review"] = {"decision": "approved", "keywords": ["communism", "equality"], "note": "Reviewed concepts."}
+    projection = tmp_path / "projection"
+    assert remote.render_reconstructed_classification_delta(checkpoint, review, projection)["pages"] == 3
+    validator = SCRIPTS.parents[1] / "validator"
+    config = {
+        "project_root": str(tmp_path), "corpus_root": str(projection), "debate_id": "debat_test",
+        "publication_profile": publisher_module.DIRECT_INTERLANGUAGE_PROFILE,
+        "validator": {"command": [sys.executable, str(validator / "scripts/wikidebia_validate.py"), "validate"],
+                      "scopes": ["editorial-delta"], "fingerprint_path": str(validator), "max_warnings": 0},
+        "sites": {"en": {"code": "en", "expected_user": "ChatGPT"}},
+        "logs_dir": str(tmp_path / "logs"), "change_tags": ["chatgpt"],
+        "verification_attempts": 1, "verification_delay_seconds": 0, "write_delay_seconds": 0,
+        "operation": {"id": "workflow_editorial_update_en", "kind": "full_page", "languages": ["en"],
+                      "page_types": ["argument", "debate"], "create_missing": False, "update_existing": True,
+                      "source_path_field": "file_path", "edit_summaries": {"en": "Correction of classification"}},
+    }
+    config_path = tmp_path / "config.json"
+    remote.write_json(config_path, config)
+    original = (checkpoint / "imports/en/A0001.wiki").read_text()
+    modified = original.replace("Historical English summary", "Concurrent editorial improvement")
+    adapter = FakeAdapter({("en", "Existing argument 1"): (41, original),
+                           ("en", "Existing argument 2"): (142, modified) if conflict else (42, original)})
+    writer = publisher_module.GenericPublisher(config, adapter, config_path)
+    return publisher_module, writer, adapter, original, modified
+
+
+def test_classification_delta_existing_writer_never_creates_or_overwrites_conflicts(tmp_path):
+    import pytest
+    publisher_module, writer, adapter, original, modified = _classification_writer(tmp_path)
+    plan = writer.build_plan()
+    assert not adapter.revisions
+    assert [row["page_id"] for row in plan["actions"]] == ["A0001"]
+    assert {row["page_id"] for row in plan["deferred_actions"]} == {"A0002", "A0003"}
+    assert plan["actions"][0]["operation"] == "update"
+    assert plan["actions"][0]["change_tags"] == ["chatgpt"]
+    with pytest.raises(publisher_module.PublicationError):
+        writer.publish(plan=plan, confirmation="0" * 64)
+    assert not adapter.revisions
+    assert writer.publish(plan=plan, confirmation=plan["plan_sha256"])["updated"] == 1
+    assert adapter.pages[("en", "Existing argument 2")] == (142, modified)
+    assert ("en", "Existing argument 3") not in adapter.pages
+    assert update.changed_top_level_parameters(original, adapter.pages[("en", "Existing argument 1")][1], "en", "argument") == ["keywords", "sections"]
+    assert writer.publish(plan=plan, confirmation=plan["plan_sha256"])["skipped"] == 1
+    assert len(adapter.revisions) == 1
+
+
+def test_classification_delta_conflict_after_plan_does_not_stop_next_page(tmp_path):
+    import pytest
+    publisher_module, writer, adapter, original, modified = _classification_writer(tmp_path, conflict=False)
+    plan = writer.build_plan()
+    assert [row["page_id"] for row in plan["actions"]] == ["A0001", "A0002"]
+    adapter.pages[("en", "Existing argument 1")] = (141, modified)
+    with pytest.raises(publisher_module.PartialPublicationError) as caught:
+        writer.publish(plan=plan, confirmation=plan["plan_sha256"])
+    assert caught.value.deferred_page_ids == ("A0001",)
+    assert adapter.pages[("en", "Existing argument 1")] == (141, modified)
+    assert update.changed_top_level_parameters(original, adapter.pages[("en", "Existing argument 2")][1], "en", "argument") == ["keywords", "sections"]
+    assert ("en", "Existing argument 3") not in adapter.pages
+    assert len(adapter.revisions) == 1
