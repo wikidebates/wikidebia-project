@@ -1915,7 +1915,7 @@ def corpus_workspace_semantic_convergence(
 
 def editorial_workflow(
     root: Path, debate_title: str, *, debate_id: str | None, short_code: str | None,
-    snapshot: Path | None, force_refresh: bool,
+    snapshot: Path | None, force_refresh: bool, edit_scope: str | None = None,
 ) -> int:
     script = root / "kit" / "scripts" / "wikidebia_review_workflow.py"
     if not script.is_file():
@@ -1932,6 +1932,8 @@ def editorial_workflow(
         command.extend(["--snapshot", str(selected.resolve())])
     if force_refresh:
         command.append("--force-refresh")
+    if edit_scope is not None:
+        command.extend(["--edit", edit_scope])
     return run(command, cwd=root, check=False).returncode
 
 
@@ -2899,6 +2901,8 @@ def build_parser() -> argparse.ArgumentParser:
     workflow.add_argument("--debate-id", help="Identifiant stable; par défaut dérivé du titre")
     workflow.add_argument("--short-code", help="Code court du débat; par défaut dérivé automatiquement")
     workflow.add_argument("--snapshot", type=Path, help="Snapshot graph-extract existant; sinon extraction automatique")
+    workflow.add_argument("--edit", dest="edit_scope", nargs="?", const="both", choices=("fr", "both"),
+                          help="Ouvrir une nouvelle intervention éditoriale sur les pages existantes")
     workflow.add_argument("--force-refresh", action="store_true", help="Actualiser l'extraction initiale ou reprendre les citations différées après achèvement éditorial")
 
     review_import_parser = sub.add_parser(
@@ -3542,6 +3546,7 @@ def main(argv: list[str] | None = None) -> int:
         return editorial_workflow(
             root, args.debate_title, debate_id=args.debate_id, short_code=args.short_code,
             snapshot=args.snapshot, force_refresh=args.force_refresh,
+            **({"edit_scope": args.edit_scope} if args.edit_scope else {}),
         )
     if args.command == "review-import":
         return review_import(
