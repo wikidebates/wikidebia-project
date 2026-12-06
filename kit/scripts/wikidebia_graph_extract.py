@@ -1462,6 +1462,7 @@ def analyze_graph(result: CrawlResult) -> dict[str, Any]:
         "traduction_anglaise_débat_existante": result.existing_english_debate_title,
         "traduction_anglaise_débat_vérifiée": bool(result.existing_english_debate_title),
         "traduction_du_débat_requise": not bool(result.existing_english_debate_title),
+        "parcours_francais_integral": not result.crawl_options.get("stop_on_existing_english_translation", True),
         "url_traduction_anglaise_débat": (
             existing_english_debate_record.url if existing_english_debate_record else ""
         ),
@@ -1572,8 +1573,9 @@ def audit_graph(graph: Mapping[str, Any]) -> list[dict[str, Any]]:
     edge_keys = {(r["source"], r["relation"], r["cible"]) for r in relations}
     check("racines uniques", len(roots) == len(set(roots)), len(roots))
     check(
-        "débat déjà traduit sans parcours argumentatif",
-        not metadata.get("traduction_anglaise_débat_vérifiée")
+        "arrêt du parcours si le débat est déjà traduit en mode ordinaire",
+        metadata.get("parcours_francais_integral") is True
+        or not metadata.get("traduction_anglaise_débat_vérifiée")
         or (not roots and not nodes and not relations),
         metadata.get("traduction_anglaise_débat_existante"),
     )
