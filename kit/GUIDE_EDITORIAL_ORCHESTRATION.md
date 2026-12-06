@@ -109,9 +109,17 @@ le déplacement de la page existante, éventuellement suivi des corrections
 de contenu déjà examinées. Aucun nouveau circuit d'autorisation n'est
 nécessaire. La redirection directe conservée à l'ancien titre maintient
 les liens entrants fonctionnels, y compris les liens français en
-intervention anglaise seule. Le remplacement de toutes ces cibles par le
-nouveau titre n'est pas effectué automatiquement dans cette première
-tranche. Une collision de titre ou un conflit local est différé, sans
+intervention anglaise seule. Les liens argumentatifs directs des parents
+anglais importés sont actualisés dans le même plan, y compris sur les
+parents qui n'ont pas d'autre correction à publier. Les libellés, les
+avertissements et les citations restent intacts. Le déplacement (ou sa
+réutilisation vérifiée) précède les mises à jour dépendantes ; un refus
+de déplacement diffère uniquement les pages qui en dépendent. Les
+parents simultanément renommés ou soumis à une autre réorganisation
+relationnelle, les occurrences ambiguës, les liens extérieurs au
+graphe importé et les liens interlangues français ne sont pas
+automatiquement réécrits dans cette tranche ; les redirections assurent
+la continuité. Une collision de titre ou un conflit local est différé, sans
 suppression ni recréation de la page. Pour le moment, les titres de
 destination contenant un séparateur d'espace de noms (deux-points)
 sont différés par prudence.
