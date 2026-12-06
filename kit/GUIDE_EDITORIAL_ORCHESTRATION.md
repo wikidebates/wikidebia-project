@@ -40,9 +40,27 @@ pages anglaises : champs français modifiés, classifications anglaises
 manquantes, traductions absentes et correspondances à examiner. Les
 traductions sans delta détecté ne sont pas remises en traduction initiale.
 Le rapport dérivé est dans `audits/en_editorial_delta.json` du Work.
-La revue des modifications anglaises et leur publication différentielle ne
-sont pas encore raccordées ; ne pas assimiler ce rapport à une release
-bilingue prête à publier.
+Pour les pages anglaises existantes, les rubriques et les mots-clés
+manquants ou divergents sont traités à partir du texte publié. Compléter
+uniquement `classification.review` (décision `approved`, équivalents des
+mots-clés dans l'ordre français, note de revue motivée). Les sections
+anglaises sont dérivées des rubriques françaises. La préparation conserve
+les autres paramètres et écarte les revues invalides ou ambiguës.
+
+```bash
+./wikidebia workflow-publish DEBAT
+./wikidebia workflow-publish DEBAT --confirm-preflight-sha256 EMPREINTE_DU_PLAN
+```
+
+La première commande prépare le plan de publication ordinaire ; elle
+n'écrit rien sur le wiki. La seconde confirme une seule fois les corrections
+du lot. Le moteur existant reprend les révisions déjà équivalentes et
+diffère les pages absentes ou modifiées depuis la revue, sans les recréer.
+Le même Work conserve le plan et ses journaux ; une interruption d'un plan
+autorisé n'exige pas une nouvelle autorisation. Les modifications de
+titres, relations, résumés, citations, références et les traductions
+manquantes restent à traiter. Ne pas assimiler ce plan de classification
+à une release bilingue complète.
 
 ## Continuité proportionnée et sauvegarde privée
 
