@@ -402,6 +402,128 @@ def _reference_link_replacements(old_fr, new_fr, en_rows):
     return replacements
 
 
+_REFERENCE_METADATA_FIELDS = {
+    "auteurs": "authors", "date": "date", "lieu": "place",
+    "article": "article", "ouvrage": "work", "site": "site",
+    "page": "page", "numéro": "issue",
+}
+
+
+def _plain_reference_metadata(value):
+    return (isinstance(value, str) and bool(value.strip()) and value == value.strip()
+            and not re.search(r"[\x00-\x1f\x7f{}\[\]<>|]", value))
+
+
+def _reference_metadata_candidates(en_rows, old_fr=None, new_fr=None):
+    """Match existing literal metadata by a unique, unchanged public URL."""
+    from collections import Counter
+    from wikidebia_citation_documentary import _public_http_url
+
+    english = [params for _, params in en_rows]
+    counts = Counter(row.get("link") for row in english)
+    targets = {row["link"]: row for row in english
+               if row.get("link") and counts[row["link"]] == 1
+               and _public_http_url(row["link"])}
+    result = []
+    if old_fr is None:
+        for link, params in targets.items():
+            for field in sorted(set(params) & set(_REFERENCE_METADATA_FIELDS.values())):
+                if _plain_reference_metadata(params[field]):
+                    result.append({"link": link, "parameter": field, "old": params[field]})
+        return result
+
+    if len(old_fr) != len(new_fr):
+        raise RemoteComparisonError("Ajout ou retrait documentaire à examiner séparément")
+    fr_counts = Counter(params.get("lien") for _, params in old_fr)
+    for (_, before), (_, after) in zip(old_fr, new_fr):
+        changed = {key for key in set(before) | set(after) if before.get(key) != after.get(key)}
+        if not changed:
+            continue
+        link = before.get("lien")
+        if (link != after.get("lien") or link not in targets or fr_counts[link] != 1
+                or changed - set(_REFERENCE_METADATA_FIELDS)):
+            raise RemoteComparisonError("Identité documentaire ou métadonnées hors portée")
+        for field in sorted(changed):
+            en_field = _REFERENCE_METADATA_FIELDS[field]
+            if not all(_plain_reference_metadata(value) for value in
+                       (before.get(field), after.get(field), targets[link].get(en_field))):
+                raise RemoteComparisonError("Métadonnée documentaire absente ou structurée")
+            result.append({"link": link, "parameter": en_field, "old": targets[link][en_field],
+                           "fr_before": before[field], "fr_after": after[field]})
+    if not result:
+        raise RemoteComparisonError("Aucune métadonnée française à corriger")
+    return result
+
+
+def _check_reviewed_reference_metadata(field, value, params, model):
+    from wikidebia_author_format import author_entry_issues
+    from wikidebia_citation_documentary import expected_place
+
+    if not _plain_reference_metadata(value):
+        raise RemoteComparisonError("Métadonnée anglaise non littérale")
+    if field == "authors":
+        if (re.search(r";|，|\s+,|,(?! )|, {2,}|,$", value)
+                or any(not name.strip() or author_entry_issues(name) for name in value.split(", "))):
+            raise RemoteComparisonError("Auteurs : noms vérifiés séparés par une virgule et une espace")
+    elif field == "date":
+        if re.search(r"\b(?:accessed|retrieved|consulté(?:e)?|janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)\b", value, re.I) or re.match(r"^\d{4}-\d{2}", value):
+            raise RemoteComparisonError("Date documentaire anglaise en langage naturel attendue")
+    elif field == "place":
+        expected = expected_place(value)
+        if expected is not None and value != expected:
+            raise RemoteComparisonError("Lieu documentaire à localiser en anglais")
+    elif field == "issue" and not value.isdigit():
+        raise RemoteComparisonError("Numéro de publication non numérique")
+    elif field == "page" and "bibliographical reference" in model.casefold() and not re.fullmatch(r"[0-9]+(?:-[0-9]+)?", value):
+        raise RemoteComparisonError("Pagination bibliographique non normalisée")
+    if "web reference" in model.casefold() and field in {"authors", "page", "site"}:
+        site = params.get("site", "").casefold()
+        for other in ("authors", "page"):
+            if site and params.get(other, "").casefold() == site and (field == "site" or field == other):
+                raise RemoteComparisonError("Métadonnée sitographique dupliquant le site")
+
+
+def _apply_reference_metadata_edits(text, page_type, field, context, decision):
+    from wikidebia_publish import replace_parameter
+
+    if field == "quotes" or decision.get("replacements") or context["expected_replacements"] not in (None, []):
+        raise RemoteComparisonError("Traiter séparément les changements d'URL et de métadonnées")
+    edits = decision.get("metadata_replacements")
+    candidates = {(item["link"], item["parameter"]): item for item in context.get("metadata_candidates", [])}
+    if not isinstance(edits, list) or not edits:
+        raise RemoteComparisonError("Aucune décision de métadonnée")
+    updates = {}
+    seen = set()
+    for edit in edits:
+        if not isinstance(edit, dict) or set(edit) != {"link", "parameter", "old", "new"}:
+            raise RemoteComparisonError("Métadonnée : link, parameter, old et new attendus")
+        key = (edit["link"], edit["parameter"])
+        candidate = candidates.get(key)
+        if (key in seen or not candidate or edit["old"] != candidate["old"]
+                or not _plain_reference_metadata(edit["new"])):
+            raise RemoteComparisonError("Métadonnée non proposée ou ambiguë")
+        seen.add(key)
+        updates.setdefault(key[0], {})[key[1]] = edit["new"]
+    if context.get("metadata_required") and seen != set(candidates):
+        raise RemoteComparisonError("Décisions manquantes pour les métadonnées françaises modifiées")
+
+    value, rows = _reference_rows(text, "en", page_type, field, context["model"])
+    fragments, cursor = [], 0
+    for raw, params in rows:
+        start = value.index(raw, cursor)
+        fragments.append(value[cursor:start])
+        cursor = start + len(raw)
+        changes = updates.get(params.get("link"), {})
+        target = {**params, **changes}
+        for parameter, corrected in changes.items():
+            if corrected != params[parameter]:
+                _check_reviewed_reference_metadata(parameter, corrected, target, context["model"])
+                raw = replace_parameter(raw, parameter, corrected)
+        fragments.append(raw)
+    fragments.append(value[cursor:])
+    return replace_parameter(text, field, "".join(fragments))
+
+
 def _reference_delta_context(fr_before, fr_after, en_before, page_type, changed, *, english_only=False):
     from wikidebia_update import top_level_parameter_map
     from wikidebia_publish import PublicationError
@@ -420,19 +542,29 @@ def _reference_delta_context(fr_before, fr_after, en_before, page_type, changed,
         try:
             _, rows = _reference_rows(en_before, "en", page_type, en_field, en_model)
             links = [params["link"] for _, params in rows if "link" in params]
+            metadata = []
             if english_only:
                 if not links:
                     # No existing links to correct by this route.
                     findings.discard(en_field)
                     continue
                 replacements = []
+                if en_field != "quotes":
+                    metadata = _reference_metadata_candidates(rows)
             else:
                 _, old = _reference_rows(fr_before, "fr", page_type, fr_field, fr_model)
                 _, new = _reference_rows(fr_after, "fr", page_type, fr_field, fr_model)
-                replacements = _reference_link_replacements(old, new, rows)
+                try:
+                    replacements = _reference_link_replacements(old, new, rows)
+                except RemoteComparisonError:
+                    if en_field == "quotes":
+                        raise
+                    metadata = _reference_metadata_candidates(rows, old, new)
+                    replacements = []
             contexts[en_field] = {
                 "fr_field": fr_field, "model": en_model, "en_links": links,
                 "expected_replacements": None if english_only else replacements,
+                **({"metadata_candidates": metadata, "metadata_required": not english_only} if metadata else {}),
                 **({"optional": True} if optional_quote else {}),
                 "review": {"decision": "not_requested" if optional_quote else "pending",
                            "replacements": replacements, "note": ""},
@@ -1023,7 +1155,13 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
                         raise RemoteComparisonError("Justification de revue documentaire absente")
                     if decision.get("decision") == "approved":
                         from wikidebia_update import assert_citation_change_authorized
-                        candidate = _apply_reference_link_edits(after, row["page_type"], field, context, decision)
+                        metadata = decision.get("metadata_replacements")
+                        if metadata:
+                            candidate = _apply_reference_metadata_edits(after, row["page_type"], field, context, decision)
+                        elif context.get("metadata_required"):
+                            raise RemoteComparisonError("Décisions de métadonnées manquantes")
+                        else:
+                            candidate = _apply_reference_link_edits(after, row["page_type"], field, context, decision)
                         authorization = decision.get("citation_change_authorization") if field == "quotes" else None
                         if field == "quotes" and (
                                 not isinstance(authorization, dict)
@@ -1035,11 +1173,14 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
                         assert_citation_change_authorized(after, candidate, authorization)
                         if field == "quotes":
                             citation_authorization = authorization
+                        if candidate != after:
+                            allowed_fields.add(field)
+                            reference_edits[field] = {"replacements": decision.get("replacements", []), "note": note.strip(),
+                                                      **({"metadata_replacements": metadata} if metadata else {})}
+                            notes.append(note.strip())
                         after = candidate
-                        allowed_fields.add(field)
-                        reference_edits[field] = {"replacements": decision["replacements"], "note": note.strip()}
-                        notes.append(note.strip())
                     elif (decision.get("decision") != "keep" or decision.get("replacements")
+                          or decision.get("metadata_replacements") or context.get("metadata_required")
                           or context["expected_replacements"] not in (None, [])):
                         raise RemoteComparisonError("Correction documentaire non approuvée")
                     resolved_fr.add(context["fr_field"])
