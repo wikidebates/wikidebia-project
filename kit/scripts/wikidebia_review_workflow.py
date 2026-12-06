@@ -4813,7 +4813,10 @@ def _insertion_translation_preview(project_root: Path, state: Mapping[str, Any])
     if (state.get("phase") != "en_editorial_review" or state.get("editorial_scope") != "both"
             or not state.get("work_id") or not state.get("editorial_delta_path")):
         return None
-    from wikidebia_remote_compare import prepare_reconstructed_english_delta, prepare_reconstructed_insertion_relations
+    from wikidebia_remote_compare import (
+        prepare_reconstructed_english_delta, prepare_reconstructed_insertion_relations,
+        preview_reconstructed_insertion_parents,
+    )
     from wikidebia_translation_review import validate_reconstructed_insertion_review
 
     workspace, meta = _current_workspace_meta(project_root, state)
@@ -4839,6 +4842,9 @@ def _insertion_translation_preview(project_root: Path, state: Mapping[str, Any])
     from wikidebia_render import preview_reconstructed_insertion_pages
     rendered = preview_reconstructed_insertion_pages(
         project_root, str(state["debate_id"]), str(state["work_id"]), scope, draft, checked, placements)
+    parent_preview = preview_reconstructed_insertion_parents(
+        checkpoint, placements, checked["reviewed_relation_labels"],
+        [row["page_id"] for row in rendered["renderable_pages"]])
     # This preview contains reviewable values, not publication instructions.
     # Do not persist it in the editable report or change an authorized plan.
     return {
@@ -4850,6 +4856,7 @@ def _insertion_translation_preview(project_root: Path, state: Mapping[str, Any])
         "placement_review": placements,
         "relation_label_findings": checked.get("relation_label_findings", []),
         "render_preview": rendered,
+        "parent_preview": parent_preview,
         "publication_authorized": False,
     }
 
