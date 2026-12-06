@@ -4610,12 +4610,70 @@ def _editorial_delta_runtime_config(config: dict[str, Any], project_root: Path,
     return result
 
 
+
+def _insertion_editorial_inputs(project_root, state, checkpoint, review):
+    """Reuse completed ordinary paired lots, not claims in an editable draft."""
+    draft = review.get("insertion_translation")
+    if state.get("editorial_scope") != "both" or not isinstance(draft, dict):
+        return None
+    from wikidebia_final_publication import _completed_progressive_pairs, _completed_progressive_transactions
+    from wikidebia_remote_compare import prepare_reconstructed_english_delta
+    from wikidebia_translation_review import validate_reconstructed_insertion_review
+
+    debate, work = str(state["debate_id"]), str(state["work_id"])
+    history = list(_completed_progressive_transactions(project_root, debate, work, best_effort=True))
+    if not history:
+        return None
+    scope = prepare_reconstructed_english_delta(checkpoint).get("missing_translation_scope")
+    if not scope:
+        return None
+    pairs = _completed_progressive_pairs(project_root, debate, work, history, include_publication_sha=True)
+    pairs = {pid: pair for pid, pair in pairs.items()
+             if pid in scope["translation_candidate_ids"] and (pair.get("en") or {}).get("publication_sha256")}
+    if not pairs:
+        return None
+    checked = validate_reconstructed_insertion_review(project_root, debate, work, scope, draft)
+    return {
+        "titles": checked["reviewed_link_titles"], "labels": checked["reviewed_relation_labels"], "pairs": pairs,
+        "marker": {pid: {"title": pair["en"]["canonical_title"],
+                         "sha256": pair["en"]["publication_sha256"]}
+                   for pid, pair in sorted(pairs.items())},
+    }
+
+
+def _completed_ordinary_parent_rows(project_root, workspace, prior):
+    """Identify exact ordinary corrections already completed by the last plan."""
+    if prior.get("status") not in {"classification_completed", "no_changes_required"} or not prior.get("plan_path"):
+        return {}
+    from wikidebia_publish import sha_object
+    try:
+        path = (project_root / prior["plan_path"]).resolve()
+        if path.name != "english-publication-plan.json" or not path.is_relative_to(
+                (workspace / "editorial-classification").resolve()):
+            return {}
+        plan = load_json(path, "plan différentiel précédent")
+        unsigned = dict(plan)
+        if unsigned.pop("plan_sha256", None) != prior.get("plan_sha256") or sha_object(unsigned) != prior["plan_sha256"]:
+            return {}
+        manifest = load_json(path.parent / "projection/manifest.json", "projection précédente")
+        rows = {row["page_id"]: row for row in manifest["pages"] if row["language"] == "en"
+                and "insertion_targets" not in (row.get("relation_edits") or {})
+                and not row.get("title_edit") and not row.get("link_retargets")}
+        return {action["page_id"]: (action["title"], action["local_file_sha256"])
+                for action in plan["actions"] if action["language"] == "en"
+                and action["operation"] in {"update", "skip"} and action["page_id"] in rows
+                and action["local_file_sha256"] == rows[action["page_id"]]["sha256"]
+                and action["title"] == rows[action["page_id"]]["canonical_title"]}
+    except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError):
+        return {}
+
+
 def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
                                       confirmation: str | None = None, *, adapter=None) -> dict[str, Any]:
     """Reuse the ordinary publication plan and progress for a reviewed EN delta."""
     from wikidebia_final_publication import _common_remote
     from wikidebia_publish import GenericPublisher, PartialPublicationError, DIRECT_INTERLANGUAGE_PROFILE, sha_object
-    from wikidebia_remote_compare import render_reconstructed_classification_delta
+    from wikidebia_remote_compare import render_reconstructed_classification_delta, append_reconstructed_insertion_delta
     from wikidebia_update import build_adapter
 
     debate_id = validate_debate_id(state["debate_id"])
@@ -4651,6 +4709,15 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
                                  and prior.get("review_sha256") == digest))
         if resume_authorized:
             digest = prior["review_sha256"]
+        insertion = None
+        applied_ordinary = {}
+        if not confirmation and not resume_authorized and prior.get("status") != "prepared":
+            try:
+                insertion = _insertion_editorial_inputs(project_root, state, checkpoint, review)
+            except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
+                logging.getLogger(__name__).warning("Insertions différées : %s", exc)
+            if insertion:
+                applied_ordinary = _completed_ordinary_parent_rows(project_root, workspace, prior)
         if not re.fullmatch(r"[a-f0-9]{64}", digest):
             raise WorkflowError("Identité du différentiel invalide")
         directory = workspace / "editorial-classification" / digest
@@ -4664,8 +4731,16 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
             directory = previous_plan.parent
             if (not confirmation and not resume_authorized
                     and prior.get("status") in {"nothing_prepared", "classification_completed", "no_changes_required"}
-                    and previous_plan.is_file()
-                    and load_json(previous_plan, "plan différentiel précédent").get("deferred_actions")):
+                    and previous_plan.is_file()):
+                previous = load_json(previous_plan, "plan différentiel précédent")
+                insertion_progress = bool(insertion and (
+                    insertion["marker"] != previous.get("insertion_pairs") or any(
+                        row.get("reason") == "insertion_after_ordinary_parent" and row.get("page_id") in applied_ordinary
+                        for row in previous.get("review_deferred") or [])))
+                retry = bool(previous.get("deferred_actions") or insertion_progress)
+            else:
+                retry = False
+            if retry:
                 base = workspace / "editorial-classification" / digest
                 attempt = 1
                 while (base / f"retry-{attempt:03d}").exists():
@@ -4684,6 +4759,10 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
                 shutil.rmtree(directory)
             result = render_reconstructed_classification_delta(checkpoint, review, projection,
                         **({"english_only": True} if english_only else {}))
+            if insertion:
+                result = append_reconstructed_insertion_delta(
+                    checkpoint, projection, result, insertion["titles"], insertion["labels"], insertion["pairs"],
+                    applied_ordinary=applied_ordinary)
             if not result["pages"]:
                 state["editorial_publication"] = {
                     "status": "nothing_prepared" if result["deferred"] else "no_changes_required",
@@ -4713,6 +4792,8 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
             # digest binds them, so an interrupted save cannot silently drop
             # deferred fields. No separate receipt is needed.
             plan["review_deferred"] = result["deferred"]
+            if insertion:
+                plan["insertion_pairs"] = insertion["marker"]
             plan.pop("plan_sha256")
             plan["plan_sha256"] = sha_object(plan)
             write_json(plan_path, plan)
