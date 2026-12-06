@@ -509,7 +509,20 @@ def _editorial_relation_titles(corpus_root: Path) -> tuple[set[str], set[str]] |
         if node.get("status") == "active"
     }
     reviewed.discard("")
+    # At the first graph checkpoint the remote page still uses imported names.
+    # Later checkpoints compare the already reviewed graph, including renames.
+    checkpoint = corpus_root / "data/fr_publication_checkpoint.json"
+    if not checkpoint.is_file() or load_json(checkpoint).get("stage") != "graph":
+        historical = reviewed
     return historical, reviewed
+
+
+def _graph_checkpoint_label_edits(corpus_root: Path) -> dict[str, list[tuple[str, str, str, str, str]]]:
+    checkpoint = corpus_root / "data/fr_publication_checkpoint.json"
+    if not checkpoint.is_file() or load_json(checkpoint).get("stage") != "graph":
+        return {}
+    from wikidebia_translation_source import approved_relation_label_edits
+    return approved_relation_label_edits(corpus_root)
 
 
 def _scoped_relation_view(
@@ -561,6 +574,7 @@ def assert_relation_rendering_safe(
     *,
     reviewed_labels: Sequence[tuple[str, str, str, str]] = (),
     editorial_titles: tuple[set[str], set[str]] | None = None,
+    checkpoint_labels: Sequence[tuple[str, str, str, str, str]] = (),
 ) -> None:
     """Block empty relation parameters and silent French label rewrites.
 
@@ -569,18 +583,39 @@ def assert_relation_rendering_safe(
     equal counts the multisets must be identical; a pure addition must retain
     all old labels; and a pure removal may only remove old labels.
     """
+    original_old = old_text
     if reviewed_labels:
         if old_text is None or relabel_argument_links(old_text, language, page_type, reviewed_labels) != new_text:
             raise UpdateError("Le différentiel diverge des seuls libellés explicitement revus")
+    if checkpoint_labels and old_text != new_text:
+        if old_text is None or language != "fr" or reviewed_labels:
+            raise UpdateError("Correction relationnelle hors checkpoint français")
+        # The approved graph checkpoint can also contain renames and other
+        # reviewed graph changes. Check each label on both exact occurrences,
+        # then compare all remaining labels using the ordinary guard.
+        old_text = relabel_argument_links(
+            old_text, language, page_type, [edit[:4] for edit in checkpoint_labels],
+        )
+        relabel_argument_links(new_text, language, page_type, [
+            (field, final_target, new, new + " (vérification)")
+            for field, _target, _old, new, final_target in checkpoint_labels
+        ])
     if editorial_titles is not None and language == "fr":
         historical, reviewed = editorial_titles
+        if original_old == new_text:
+            historical = reviewed
         new_internal, external_after = _scoped_relation_view(
             new_text, language, page_type, reviewed, reject_empty=True,
         )
-        old_internal, external_before = (
-            _scoped_relation_view(old_text, language, page_type, historical, reject_empty=False)
-            if old_text is not None else (None, {field: [] for field in external_after})
-        )
+        if original_old is not None:
+            _, external_before = _scoped_relation_view(
+                original_old, language, page_type, historical, reject_empty=False,
+            )
+            old_internal, _ = _scoped_relation_view(
+                old_text, language, page_type, historical, reject_empty=False,
+            )
+        else:
+            old_internal, external_before = None, {field: [] for field in external_after}
         if external_before != external_after:
             raise UpdateError("Relations extérieures au périmètre éditorial modifiées")
         old_text, new_text = old_internal, new_internal
@@ -2290,6 +2325,7 @@ class RemoteUpdatePlanner:
         self.debate_id = str(config["debate_id"])
         self.languages = tuple(config.get("languages") or ("fr", "en"))
         self.editorial_relation_titles = _editorial_relation_titles(self.corpus_root) if "fr" in self.languages else None
+        self.checkpoint_relation_labels = _graph_checkpoint_label_edits(self.corpus_root) if "fr" in self.languages else {}
         self.interlanguage_only = config.get("interlanguage_only") is True
         self.interlanguage_retargets = {
             str(page_id): str(title)
@@ -3474,6 +3510,9 @@ class RemoteUpdatePlanner:
                     language,
                     effective["page_type"],
                     editorial_titles=self.editorial_relation_titles,
+                    checkpoint_labels=self.checkpoint_relation_labels.get(
+                        "debate" if effective["page_type"] == "debate" else str(effective["page_id"]), (),
+                    ) if language == "fr" else (),
                 )
             except UpdateError as exc:
                 op.update(justification=str(exc), phase=0)
@@ -3728,6 +3767,9 @@ class RemoteUpdatePlanner:
             assert_relation_rendering_safe(
                 source_text, effective["content"], prior.language, prior.page_type,
                 editorial_titles=self.editorial_relation_titles,
+                checkpoint_labels=self.checkpoint_relation_labels.get(
+                    "debate" if prior.page_type == "debate" else str(prior.page_id), (),
+                ) if prior.language == "fr" else (),
             )
             assert_summary_change_authorized(
                 source_text, effective["content"], prior.language, prior.page_type,
@@ -3873,6 +3915,7 @@ class PlanExecutor:
         self.debate_id = str(config["debate_id"])
         self.languages = tuple(config.get("languages") or ("fr", "en"))
         self.editorial_relation_titles = _editorial_relation_titles(self.corpus_root) if "fr" in self.languages else None
+        self.checkpoint_relation_labels = _graph_checkpoint_label_edits(self.corpus_root) if "fr" in self.languages else {}
         self.interlanguage_only = config.get("interlanguage_only") is True
         self._progressive_batch = _progressive_batch
         if _progressive_batch is not None:
@@ -4981,6 +5024,9 @@ class PlanExecutor:
                 assert_relation_rendering_safe(
                     remote_text, desired, row["language"], row["page_type"],
                     editorial_titles=self.editorial_relation_titles,
+                    checkpoint_labels=self.checkpoint_relation_labels.get(
+                        "debate" if row["page_type"] == "debate" else str(row["page_id"]), (),
+                    ) if row["language"] == "fr" else (),
                 )
                 self._assert_summary_scope(row, remote_text, desired)
                 self._assert_citation_scope(row, remote_text, desired)
@@ -5013,6 +5059,9 @@ class PlanExecutor:
                     assert_relation_rendering_safe(
                         target_text, desired, row["language"], row["page_type"],
                         editorial_titles=self.editorial_relation_titles,
+                        checkpoint_labels=self.checkpoint_relation_labels.get(
+                            "debate" if row["page_type"] == "debate" else str(row["page_id"]), (),
+                        ) if row["language"] == "fr" else (),
                     )
                     self._assert_summary_scope(row, target_text, desired)
                     self._assert_citation_scope(row, target_text, desired)
@@ -5032,6 +5081,9 @@ class PlanExecutor:
             assert_relation_rendering_safe(
                 source_text, desired, row["language"], row["page_type"],
                 editorial_titles=self.editorial_relation_titles,
+                checkpoint_labels=self.checkpoint_relation_labels.get(
+                    "debate" if row["page_type"] == "debate" else str(row["page_id"]), (),
+                ) if row["language"] == "fr" else (),
             )
             self._assert_summary_scope(row, source_text, desired)
             self._assert_citation_scope(row, source_text, desired)

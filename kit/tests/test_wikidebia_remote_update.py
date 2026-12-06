@@ -113,6 +113,28 @@ def test_scoped_relation_guard_preserves_external_templates_without_normalizing_
         )
 
 
+def test_graph_checkpoint_label_correction_allows_rename_but_not_unreviewed_external_edits():
+    external = "{{Objection|page=Externe œ|titre-affiché=Historique œ}}"
+    before = ("{{Argument|date-création=1 janvier 2020|objections="
+              "{{Objection|page=Cible|titre-affiché=Libellé ancien}}" + external + "}}")
+    after = before.replace("|date-création=1 janvier 2020", "").replace(
+        "page=Cible|titre-affiché=Libellé ancien", "page=Cible renommée|titre-affiché=Libellé corrigé")
+    edits = [("objections", "Cible", "Libellé ancien", "Libellé corrigé", "Cible renommée")]
+    scope = ({"Cible"}, {"Cible", "Cible renommée"})
+    module.assert_relation_rendering_safe(before, after, "fr", "argument",
+                                          editorial_titles=scope, checkpoint_labels=edits)
+    module.assert_relation_rendering_safe(after, after, "fr", "argument",
+                                          editorial_titles=scope, checkpoint_labels=edits)
+    with pytest.raises(module.UpdateError):
+        module.assert_relation_rendering_safe(before, after.replace("Libellé corrigé", "Autre texte"),
+                                              "fr", "argument", editorial_titles=scope, checkpoint_labels=edits)
+    with pytest.raises(module.UpdateError, match="Relations extérieures"):
+        module.assert_relation_rendering_safe(before, after.replace("Historique œ", "Réécrit"),
+                                              "fr", "argument", editorial_titles=scope, checkpoint_labels=edits)
+    with pytest.raises(module.UpdateError, match="Modification silencieuse"):
+        module.assert_relation_rendering_safe(before, after, "fr", "argument", editorial_titles=scope)
+
+
 def test_relation_retarget_preserves_current_wikitext():
     remote = (
         "{{Argument\n|summary=Human edit {{Objection|page=Old title}}\n"

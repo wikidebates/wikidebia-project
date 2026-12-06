@@ -500,6 +500,13 @@ def _graph_migrations(source: Path, debate_id: str) -> list[dict[str, Any]]:
     return entries
 
 
+def _overlay_reviewed_relation_labels(text: str, page_type: str, page_id: str, edits: dict[str, Any]) -> str:
+    if page_id not in edits:
+        return text
+    from wikidebia_update import relabel_argument_links
+    return relabel_argument_links(text, "fr", page_type, [row[:4] for row in edits[page_id]])
+
+
 def _verify_graph_checkpoint_delta(target: Path, registry: dict[str, Any], rows: list[dict[str, Any]], debate_id: str, work_id: str) -> None:
     """Prove that checkpoint 1 only changes graph-bearing parameters.
 
@@ -510,7 +517,10 @@ def _verify_graph_checkpoint_delta(target: Path, registry: dict[str, Any], rows:
     additional output or content mutation.
     """
     from wikidebia_translation_source import relation_labels_from_source
-    contextual_labels = relation_labels_from_source(target, correct_title_ligatures=True)
+    reviewed_label_edits = {}
+    contextual_labels = relation_labels_from_source(
+        target, correct_title_ligatures=True, label_edits=reviewed_label_edits,
+    )
     internal_titles = scoped_french_relation_titles(
         load_json(target / "data/import_provenance.json", "provenance d'import")
     )
@@ -535,6 +545,9 @@ def _verify_graph_checkpoint_delta(target: Path, registry: dict[str, Any], rows:
         if str(row.get("sha256") or "") != imported_sha:
             raise FrenchCheckpointError(f"Import historique divergent pendant le checkpoint graphe : {page_id or debate_id}")
         text = imported.read_text(encoding="utf-8")
+        text = _overlay_reviewed_relation_labels(
+            text, kind, "debate" if kind == "debate" else page_id, reviewed_label_edits,
+        )
         if kind == "debate":
             rel = "output/fr/debate/debate.wiki"
             text = set_scoped_french_relation(
@@ -635,7 +648,10 @@ def _build_graph_checkpoint_copy(project_root: Path, source: Path, target: Path,
         raise FrenchCheckpointError("Identité du corpus français divergente")
     rows = _import_rows(target)
     from wikidebia_translation_source import relation_labels_from_source
-    contextual_labels = relation_labels_from_source(target, correct_title_ligatures=True)
+    reviewed_label_edits = {}
+    contextual_labels = relation_labels_from_source(
+        target, correct_title_ligatures=True, label_edits=reviewed_label_edits,
+    )
     internal_titles = scoped_french_relation_titles(
         load_json(target / "data/import_provenance.json", "provenance d'import")
     )
@@ -676,6 +692,7 @@ def _build_graph_checkpoint_copy(project_root: Path, source: Path, target: Path,
     if not debate_import.is_file():
         raise FrenchCheckpointError("Import de la page Débat absent")
     debate_text = debate_import.read_text(encoding="utf-8")
+    debate_text = _overlay_reviewed_relation_labels(debate_text, "debate", "debate", reviewed_label_edits)
     debate_text = set_scoped_french_relation(
         debate_text, "debate", "arguments-pour",
         _main_arguments(
@@ -705,6 +722,7 @@ def _build_graph_checkpoint_copy(project_root: Path, source: Path, target: Path,
         if not imported.is_file():
             raise FrenchCheckpointError(f"Import Argument absent : {node_id}")
         text = imported.read_text(encoding="utf-8")
+        text = _overlay_reviewed_relation_labels(text, "argument", node_id, reviewed_label_edits)
         template = _outer_template(imported, {"argument"})
         dedicated = bool(template.get("débat-dédié", "débat-détaillé").strip())
         if node_id not in depth_frontiers and not dedicated:

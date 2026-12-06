@@ -176,6 +176,15 @@ n'est ajouté au débat pour la rattacher. Les liens extérieurs sont conservés
 dans le wikicode historique, avec leur cible et leur libellé. Les pages
 extérieures ne figurent pas dans le plan de mise à jour.
 
+Dans la revue combinée du graphe et des titres, les libellés historiques
+restent inchangés par défaut. Une correction explicite d'une occurrence
+interne portant déjà un libellé littéral peut être renseignée dans
+`relation_label_changes` du registre des titres : `id` (`root:<occurrence_id>`
+ou `edge:<edge_id>`), `source_text`, `proposed_text`, `rationale`. Le premier
+checkpoint applique uniquement les corrections non ambiguës ainsi revues,
+y compris en cas de renommage de la cible. Aucun nouveau reçu ou point de
+validation n'est demandé. Les relations extérieures restent hors correction.
+
 Le workflow `--edit fr` réutilise les revues et checkpoints français
 ordinaires à partir de cette extraction. Avec `--edit both`, le checkpoint
 français fournit aussi un rapport différentiel de préparation anglaise.
