@@ -1379,3 +1379,140 @@ def test_rename_link_dependencies_defer_and_resume_only_affected_pages(tmp_path)
     assert "Existing English summary" in text
     assert writer.publish(plan=plan, confirmation=plan["plan_sha256"])["skipped"] == 3
     assert len(adapter.move_calls) == 1
+
+
+def _bilingual_rename_projection(tmp_path, *, english_only=False):
+    checkpoint = _classification_checkpoint(tmp_path)
+    provenance_path = checkpoint / "data/import_provenance.json"
+    provenance = json.loads(provenance_path.read_text())
+    manifest_path = checkpoint / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    for i, row in enumerate(provenance["pages"], 1):
+        path = checkpoint / row["import_path"]
+        if i <= 2:
+            text = path.read_text().replace("|rubriques=", "|interlangue={{Lien interlangue\n|langue=en\n|page=Existing_argument_" +
+                                            str(i) + "\n}}\n|rubriques=")
+            path.write_text(text, encoding="utf-8")
+            manifest["pages"][i-1]["canonical_title"] = f"Argument français corrigé {i}"
+        row["revision_id"] = 20 + i
+        row["sha256"] = remote.sha256_file(path)
+    remote.write_json(provenance_path, provenance)
+    remote.write_json(manifest_path, manifest)
+    review = remote.prepare_reconstructed_english_delta(checkpoint, english_only=english_only)
+    for i in (1, 2):
+        row = next(row for row in review["pages"] if row["page_id"] == f"A{i:04d}")
+        row["title_correction"]["review"].update(
+            decision="approved", new_title=f"Corrected argument title {i}", note="Clarify proposition.")
+    projection = tmp_path / "projection"
+    result = remote.render_reconstructed_classification_delta(checkpoint, review, projection, english_only=english_only)
+    return checkpoint, projection, result
+
+
+def test_bilingual_rename_projects_only_existing_french_interlanguage_links(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.validator import validate_package
+    checkpoint, projection, result = _bilingual_rename_projection(tmp_path)
+    assert result["pages"] == 4
+    package = json.loads((projection / "manifest.json").read_text())
+    french = [row for row in package["pages"] if row["language"] == "fr"]
+    assert {row["canonical_title"] for row in french} == {"Argument français corrigé 1", "Argument français corrigé 2"}
+    assert all(row["changed_fields"] == ["interlangue"] for row in french)
+    row = french[0]
+    output = projection / row["file_path"]
+    original = (checkpoint / "imports/fr/A0001.wiki").read_text()
+    assert output.read_text() == original.replace("Existing_argument_1", "Corrected argument title 1")
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
+    output.write_text(output.read_text().replace("Un résumé français", "Un changement non examiné"), encoding="utf-8")
+    row["sha256"] = remote.sha256_file(output)
+    remote.write_json(projection / "manifest.json", package)
+    assert validate_package(projection, scopes=["editorial-delta"]).errors
+
+
+def test_english_only_rename_never_projects_french_retargets(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.validator import validate_package
+    _, projection, result = _bilingual_rename_projection(tmp_path, english_only=True)
+    package = json.loads((projection / "manifest.json").read_text())
+    assert result["pages"] == 2
+    assert {row["language"] for row in package["pages"]} == {"en"}
+    assert package["publication_scope"]["editorial_scope"] == "en"
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
+
+
+def test_bilingual_rename_publishes_independent_french_link_and_resumes_conflict(tmp_path):
+    import pytest
+    from test_wikidebia_publish import FakeAdapter, module as publisher
+    checkpoint, projection, _ = _bilingual_rename_projection(tmp_path)
+    validator = SCRIPTS.parents[1] / "validator"
+    config = {
+        "project_root": str(tmp_path), "corpus_root": str(projection), "debate_id": "debat_test",
+        "publication_profile": publisher.DIRECT_INTERLANGUAGE_PROFILE,
+        "validator": {"command": [sys.executable, str(validator / "scripts/wikidebia_validate.py"), "validate"],
+                      "scopes": ["editorial-delta"], "fingerprint_path": str(validator), "max_warnings": 0},
+        "sites": {lang: {"code": lang, "expected_user": "ChatGPT"} for lang in ("fr", "en")},
+        "logs_dir": str(tmp_path / "logs"), "change_tags": ["chatgpt"],
+        "verification_attempts": 1, "verification_delay_seconds": 0, "write_delay_seconds": 0,
+        "operation": {"id": "workflow_editorial_update_en", "kind": "full_page", "languages": ["en", "fr"],
+                      "page_types": ["argument", "debate"], "create_missing": False, "update_existing": True,
+                      "source_path_field": "file_path", "edit_summaries": {"en": "Editorial correction", "fr": "Actualisation du lien"}},
+    }
+    config_path = tmp_path / "config.json"
+    remote.write_json(config_path, config)
+    live_pages = {}
+    for i in (1, 2):
+        pid = f"A{i:04d}"
+        original_fr = (checkpoint / f"imports/fr/{pid}.wiki").read_text()
+        # The French checkpoint may have published unrelated changes since import.
+        live_pages["fr", f"Argument français corrigé {i}"] = (
+            60+i, original_fr.replace("Un résumé français", "Résumé français revu"))
+        live_pages["en", f"Existing argument {i}"] = (
+            40+i, (checkpoint / f"imports/en/{pid}.wiki").read_text())
+    adapter = FakeAdapter(live_pages)
+    adapter.user_rights = lambda: {"move", "edit"}
+    moved = []
+
+    def move_page(*, old_title, new_title, reason, expected_user, leave_redirect):
+        assert adapter.language == "en" and leave_redirect and expected_user == "ChatGPT"
+        old, new = ("en", old_title), ("en", new_title)
+        assert old in adapter.pages and new not in adapter.pages
+        adapter.pages[new] = adapter.pages.pop(old)
+        adapter.next_revision += 1
+        adapter.pages[old] = (adapter.next_revision, update.redirect_text("en", new_title))
+        moved.append(old_title)
+
+    adapter.move_page = move_page
+    writer = publisher.GenericPublisher(config, adapter, config_path)
+    plan = writer.build_plan()
+    assert [(a["language"], a["operation"]) for a in plan["actions"]] == [
+        ("en", "move"), ("en", "move"), ("fr", "update"), ("fr", "update")]
+    target = ("en", "Corrected argument title 1")
+    adapter.pages[target] = (501, "{{Argument|summary=Independent human page}}")
+    with pytest.raises(publisher.PartialPublicationError) as caught:
+        writer.publish(plan=plan, confirmation=plan["plan_sha256"])
+    assert caught.value.deferred_page_ids == ("A0001",)
+    assert adapter.pages["fr", "Argument français corrigé 1"] == live_pages["fr", "Argument français corrigé 1"]
+    assert adapter.pages["fr", "Argument français corrigé 2"][1] == (
+        live_pages["fr", "Argument français corrigé 2"][1].replace("Existing_argument_2", "Corrected argument title 2"))
+    assert moved == ["Existing argument 2"]
+    del adapter.pages[target]
+    result = writer.publish(plan=plan, confirmation=plan["plan_sha256"])
+    assert result == {"created": 0, "updated": 1, "skipped": 2, "moved": 1}
+    assert adapter.pages["fr", "Argument français corrigé 1"][1] == (
+        live_pages["fr", "Argument français corrigé 1"][1].replace("Existing_argument_1", "Corrected argument title 1"))
+    assert moved == ["Existing argument 2", "Existing argument 1"]
+    assert writer.publish(plan=plan, confirmation=plan["plan_sha256"])["skipped"] == 4
+    assert len(moved) == 2
+
+
+def test_existing_french_interlanguage_retarget_never_creates_or_overwrites_a_link():
+    import pytest
+    old, new = "Old argument", "Corrected argument"
+    before = "{{Argument|résumé=Preserve|interlangue={{Lien interlangue|langue=en|page=Old_argument}}}}\n"
+    after = update.retarget_existing_french_interlanguage(before, "argument", old, new)
+    assert after == before.replace("Old_argument", new)
+    assert update.retarget_existing_french_interlanguage(after, "argument", old, new) == after
+    with pytest.raises(update.UpdateError):
+        update.retarget_existing_french_interlanguage("{{Argument|résumé=Preserve}}", "argument", old, new)
+    with pytest.raises(update.UpdateError):
+        update.retarget_existing_french_interlanguage(before.replace("Old_argument", "Independent target"),
+                                                      "argument", old, new)
