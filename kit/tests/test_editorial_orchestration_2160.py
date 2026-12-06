@@ -3230,3 +3230,79 @@ def test_workflow_publish_routes_insertions_without_discarding_ordinary_correcti
     expected = ["progressive"] if mode == "new_lot" else ["progressive", "correction"] if mode == "no_lot" else ["correction"]
     assert calls == expected
     assert result["phase"] == "en_editorial_review"
+
+
+def test_editorial_parent_insertions_reuse_completed_ordinary_plan_when_pair_appears(tmp_path, monkeypatch):
+    from test_wikidebia_remote_compare import _missing_translation_checkpoint, remote
+    import wikidebia_publish
+    import wikidebia_final_publication
+
+    root = _missing_translation_checkpoint(tmp_path)
+    state = make_state(tmp_path, tmp_path, review_type="en_editorial_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="both",
+                 french_content_publication={"status": "published", "checkpoint_path": "checkpoint"})
+    workspace = wf._workspace_path(tmp_path, "debat_test", state["work_id"])
+    path = workspace / "audits/en_editorial_delta.json"
+    state["editorial_delta_path"] = str(path.relative_to(tmp_path))
+    review = remote.prepare_reconstructed_english_delta(root)
+    next(row for row in review["pages"] if row["page_id"] == "A0002")["classification"]["review"] = {
+        "decision": "approved", "keywords": ["communism", "equality"], "note": "Reviewed equivalent concepts."}
+    review["insertion_translation"] = {"status": "draft"}
+    common.write_json(path, review)
+    wf._save_workflow(tmp_path, state)
+    monkeypatch.setattr(wf, "_current_workspace_meta", lambda *a: (workspace, {"status": "fr_content_applied"}))
+    context = None
+    monkeypatch.setattr(wf, "_insertion_editorial_inputs", lambda *a: context)
+    monkeypatch.setattr(wikidebia_final_publication, "_common_remote",
+                        lambda project, debate, projection, directory, languages: {
+                            "project_root": str(project), "corpus_root": str(projection), "validator": {}})
+    calls = []
+
+    class Publisher:
+        def __init__(self, config, adapter, config_path):
+            self.manifest = common.load_json(Path(config["corpus_root"]) / "manifest.json")
+
+        def build_plan(self):
+            calls.append([row["page_id"] for row in self.manifest["pages"]])
+            actions = [{"language": "en", "operation": "update", "page_id": row["page_id"],
+                        "title": row["canonical_title"], "local_file_sha256": row["sha256"]}
+                       for row in self.manifest["pages"]]
+            plan = {"actions": actions, "counts": {"en": {"update": len(actions)}}, "deferred_actions": []}
+            plan["plan_sha256"] = wikidebia_publish.sha_object(plan)
+            return plan
+
+        def publish(self, *, plan, confirmation):
+            assert plan["plan_sha256"] == confirmation
+            calls.append(confirmation)
+            return {"updated": len(plan["actions"]), "skipped": 0, "created": 0}
+
+    monkeypatch.setattr(wikidebia_publish, "GenericPublisher", Publisher)
+    first = wf._publish_editorial_classification(tmp_path, state, adapter=object())
+    assert first["editorial_publication"]["status"] == "prepared"
+    first_sha = first["editorial_publication"]["plan_sha256"]
+    first = wf._publish_editorial_classification(tmp_path, first, first_sha, adapter=object())
+    assert first["editorial_publication"]["status"] == "classification_completed"
+    title = "New English argument"
+    digest = wikidebia_publish.sha_text("{{Argument|summary=Reviewed translation.}}")
+    context = {"titles": {"A0001": title}, "labels": [
+        {"id": "insertion:debat_test:pro-arguments:A0001", "target_node_id": "A0001", "translated_text": "The debate context"},
+        {"id": "insertion:A0002:justifications:A0001", "target_node_id": "A0001", "translated_text": "The parent context"}],
+        "pairs": {"A0001": {
+            "fr": {"page_id": "A0001", "language": "fr", "page_type": "argument", "canonical_title": "Argument 1"},
+            "en": {"page_id": "A0001", "language": "en", "page_type": "argument", "canonical_title": title,
+                   "publication_sha256": digest}}},
+        "marker": {"A0001": {"title": title, "sha256": digest}}}
+    second = wf._publish_editorial_classification(tmp_path, first, adapter=object())
+    publication = second["editorial_publication"]
+    assert publication["status"] == "prepared" and publication["plan_sha256"] != first_sha
+    plan_path = tmp_path / publication["plan_path"]
+    manifest = common.load_json(plan_path.parent / "projection/manifest.json")
+    assert set(row["page_id"] for row in manifest["pages"]) == {"debat_test", "A0002"}
+    assert all("insertion_targets" in row["relation_edits"] for row in manifest["pages"])
+    assert common.load_json(plan_path)["insertion_pairs"] == context["marker"]
+    assert not any(row["reason"] == "insertion_after_ordinary_parent" for row in publication["deferred"])
+    assert calls == [["A0002"], first_sha, ["A0002", "debat_test"]]
+    # The new plan still needs its ordinary confirmation; the old grant did
+    # not authorize an edit to these preexisting English parents.
+    assert wf._publish_editorial_classification(tmp_path, second, adapter=object())["editorial_publication"]["status"] == "prepared"
+    assert len(calls) == 3
