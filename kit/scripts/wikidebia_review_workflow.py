@@ -2780,6 +2780,8 @@ def _mechanical_advance(
             state["pending_review"] = None
         if state.get("pending_review"):
             return state
+        if phase == "en_editorial_review" and (state.get("editorial_publication") or {}).get("status") == "authorized":
+            return _publish_editorial_classification(project_root, state)
         if phase in {"already_translated", "fr_editorial_complete", "en_editorial_review"}:
             return state
         if phase == QUOTE_DOCUMENTARY_PHASE:
@@ -4435,8 +4437,8 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
         projection = directory / "projection"
         config_path = directory / "english-publication-config.json"
         plan_path = directory / "english-publication-plan.json"
-        if confirmation and not plan_path.is_file():
-            raise WorkflowError("Aucun plan différentiel préparé pour cette revue")
+        if (confirmation or prior.get("status") == "authorized") and not plan_path.is_file():
+            raise WorkflowError("Plan différentiel autorisé ou demandé absent : restaurer le plan, sans le remplacer")
         if not plan_path.is_file():
             if directory.exists():
                 # No approved plan or remote execution exists here.
