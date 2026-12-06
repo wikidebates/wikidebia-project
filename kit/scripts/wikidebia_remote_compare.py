@@ -264,7 +264,7 @@ def _reviewed_keywords(value: Any, source: list[str]) -> list[str]:
     if (not isinstance(value, list) or not source or len(value) != len(source)
             or any(not isinstance(item, str) or not item.strip() or item != item.strip()
                    or not any(c.isalpha() for c in item) or re.search(r"[,|{}\[\]<>\r\n]", item)
-                   or item.casefold() in {"aucun", "aucune", "none", "n/a"}
+                   or "://" in item or item.casefold() in {"aucun", "aucune", "none", "n/a"}
                    for item in value)
             or len({item.casefold() for item in value}) != len(value)):
         raise RemoteComparisonError("Mots-clés anglais : un équivalent idiomatique distinct par concept français, dans le même ordre")
