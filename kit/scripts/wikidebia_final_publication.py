@@ -1801,7 +1801,7 @@ def _prepare_progressive_batch_locked(project_root, debate_id, work_id, batch, t
         deferred.extend(alternatives.get(pid, {"page_id": pid, "reason": reason})
                         for pid, reason in conflicts.items())
         remaining = [pid for pid in ids if pid not in conflicts]
-        if debate_id not in remaining or not (set(remaining) - already):
+        if (not batch.get("existing_debate_anchor") and debate_id not in remaining) or not (set(remaining) - already):
             break
         batch = restrict_progressive_publication_batch(project_root, batch, remaining)
     return {"status": "no_progressive_publication_prepared", "debate_id": debate_id,
@@ -2165,7 +2165,7 @@ def _recover_progressive_conflicts(project_root, debate_id, work_id, state_dir,
             item.update(title=actions[pid]["title"], language="en",
                         correction="canonical_title")
         deferred.append(item)
-    if debate_id in remaining and set(remaining) - already:
+    if (batch.get("existing_debate_anchor") or debate_id in remaining) and set(remaining) - already:
         batch = restrict_progressive_publication_batch(project_root, batch, remaining)
     else:
         batch = {**batch, "pages": []}
