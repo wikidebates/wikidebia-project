@@ -759,7 +759,7 @@ def _classification_writer(tmp_path, *, conflict=True):
     config_path = tmp_path / "config.json"
     remote.write_json(config_path, config)
     original = (checkpoint / "imports/en/A0001.wiki").read_text()
-    modified = original.replace("Historical English summary", "Concurrent editorial improvement")
+    modified = original.replace("|sections=Politics", "|sections=Economy")
     adapter = FakeAdapter({("en", "Existing argument 1"): (41, original),
                            ("en", "Existing argument 2"): (142, modified) if conflict else (42, original)})
     writer = publisher_module.GenericPublisher(config, adapter, config_path)
@@ -799,3 +799,28 @@ def test_classification_delta_conflict_after_plan_does_not_stop_next_page(tmp_pa
     assert update.changed_top_level_parameters(original, adapter.pages[("en", "Existing argument 2")][1], "en", "argument") == ["keywords", "sections"]
     assert ("en", "Existing argument 3") not in adapter.pages
     assert len(adapter.revisions) == 1
+
+
+def test_classification_delta_keeps_unrelated_human_edits_and_reuses_already_corrected_fields(tmp_path):
+    publisher_module, writer, adapter, original, _ = _classification_writer(tmp_path, conflict=False)
+    human = original.replace("Historical English summary", "Concurrent editorial improvement").replace(
+        "|sections=Politics", "|sections=Politics, Society"
+    )
+    adapter.pages[("en", "Existing argument 1")] = (141, human)
+    plan = writer.build_plan()
+    assert [row["page_id"] for row in plan["actions"]] == ["A0001", "A0002"]
+    first = plan["actions"][0]
+    assert first["remote_revision_id"] == 141
+    assert writer.publish(plan=plan, confirmation=plan["plan_sha256"])["updated"] == 2
+    new_text = adapter.pages[("en", "Existing argument 1")][1]
+    assert "Concurrent editorial improvement" in new_text
+    assert update.changed_top_level_parameters(human, new_text, "en", "argument") == ["keywords"]
+    assert writer.publish(plan=plan, confirmation=plan["plan_sha256"])["skipped"] == 2
+
+
+def test_classification_delta_rejects_replaced_remote_model(tmp_path):
+    publisher_module, writer, adapter, original, _ = _classification_writer(tmp_path, conflict=False)
+    adapter.pages[("en", "Existing argument 1")] = (141, "{{Redirect|target=Another page}}")
+    plan = writer.build_plan()
+    assert [row["page_id"] for row in plan["actions"]] == ["A0002"]
+    assert {row["page_id"] for row in plan["deferred_actions"]} == {"A0001", "A0003"}
