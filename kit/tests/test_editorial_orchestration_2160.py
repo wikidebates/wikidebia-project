@@ -2851,3 +2851,126 @@ def test_english_only_reconstruction_opens_review_without_french_checkpoints(tmp
     assert discovery["status"] == "ready"
     assert discovery["selected"]["next_action"] == "review_bilingual_delta"
     assert discovery["selected"]["edit_path"] == opened["editorial_delta_path"]
+
+
+def _english_editorial_state(project, tmp_path):
+    from test_wikidebia_remote_compare import _classification_checkpoint, remote
+
+    checkpoint = _classification_checkpoint(tmp_path)
+    provenance_path = checkpoint / "data/import_provenance.json"
+    provenance = json.loads(provenance_path.read_text())
+    for row in provenance["pages"]:
+        row["sha256"] = remote.sha256_file(checkpoint / row["import_path"])
+    remote.write_json(provenance_path, provenance)
+    build = project / ".state/corpus-builds/debat_test"
+    build.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(checkpoint), str(build))
+    state = make_state(project, project, review_type="en_editorial_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="en",
+                 status="editorial_delta_ready",
+                 editorial_delta_path=".state/workflows/debat_test/en_editorial_delta.json")
+    wf._save_workflow(project, state)
+    review = remote.prepare_reconstructed_english_delta(build, english_only=True)
+    for row in review["pages"]:
+        row["classification"]["review"] = {"decision": "approved",
+            "keywords": ["communism", "equality"], "note": "Reviewed concepts."}
+        row["text_corrections"]["summary"]["review"] = {"decision": "keep",
+            "replacements": [], "note": "Existing wording is adequate."}
+    report = project / state["editorial_delta_path"]
+    common.write_json(report, review)
+    return state, build, review, report
+
+
+def test_editorial_delta_closes_only_when_every_reviewed_field_is_resolved(tmp_path):
+    state = make_state(tmp_path, tmp_path, review_type="en_editorial_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="en",
+                 editorial_publication={"status": "classification_completed", "deferred": [{"page_id": "A0001"}]})
+    assert wf._finish_editorial_delta(tmp_path, state)["phase"] == "en_editorial_review"
+    state["editorial_publication"] = {"status": "partial", "deferred_page_ids": ["A0001"]}
+    assert wf._finish_editorial_delta(tmp_path, state)["phase"] == "en_editorial_review"
+    state["editorial_publication"] = {"status": "classification_completed", "deferred": []}
+    assert wf._finish_editorial_delta(tmp_path, state, review_current=False)["phase"] == "en_editorial_review"
+    result = wf._finish_editorial_delta(tmp_path, state)
+    assert result["phase"] == "en_editorial_complete" and result["status"] == "work_closed"
+    assert result["completion_scope"] == "reviewed_editorial_delta"
+    assert not result.get("final_publication") and not result.get("french_content_publication")
+    assert wf._mechanical_advance(tmp_path, result) == result
+
+
+def test_editorial_delta_resume_keeps_findings_and_original_partial_authorization(tmp_path, monkeypatch):
+    from wikidebia_publish import PartialPublicationError, sha_object
+    import wikidebia_publish
+    import wikidebia_final_publication
+
+    project = tmp_path / "project"
+    state, build, review, report = _english_editorial_state(project, tmp_path)
+    review["pages"][2]["classification"]["review"]["decision"] = "pending"
+    common.write_json(report, review)
+    calls = []
+
+    class Publisher:
+        def __init__(self, config, adapter, config_path):
+            self.config = config
+
+        def build_plan(self):
+            calls.append("plan")
+            plan = {"actions": [{"operation": "update", "page_id": "A0001"}],
+                    "counts": {"en": {"update": 1}}, "deferred_actions": []}
+            plan["plan_sha256"] = sha_object(plan)
+            return plan
+
+        def publish(self, *, plan, confirmation):
+            calls.append(confirmation)
+            if calls.count(confirmation) == 1:
+                raise PartialPublicationError("Conflict", deferred_page_ids=["A0001"])
+            return {"updated": 1, "skipped": 0, "created": 0}
+
+    monkeypatch.setattr(wikidebia_publish, "GenericPublisher", Publisher)
+    monkeypatch.setattr(wikidebia_final_publication, "_common_remote",
+                        lambda *a, **k: {"project_root": str(project), "validator": {}})
+    prepared = wf._publish_editorial_classification(project, state, adapter=object())
+    publication = prepared["editorial_publication"]
+    assert publication["status"] == "prepared"
+    assert any(row["page_id"] == "A0003" for row in publication["deferred"])
+    plan_sha = publication["plan_sha256"]
+    wf._save_workflow(project, state)
+    recovered = wf._publish_editorial_classification(project, state, adapter=object())
+    assert recovered["editorial_publication"]["plan_sha256"] == plan_sha
+    assert recovered["editorial_publication"]["deferred"] == publication["deferred"]
+    assert calls == ["plan"]
+    partial = wf._publish_editorial_classification(project, recovered, plan_sha, adapter=object())
+    assert partial["editorial_publication"]["status"] == "partial"
+    resumed = wf._publish_editorial_classification(project, partial, adapter=object())
+    assert calls == ["plan", plan_sha, plan_sha]
+    assert resumed["editorial_publication"]["status"] == "classification_completed"
+    assert not resumed["editorial_publication"].get("deferred_page_ids")
+    assert resumed["phase"] == "en_editorial_review"
+    assert resumed["editorial_publication"]["deferred"] == publication["deferred"]
+
+
+def test_editorial_delta_runtime_config_relocates_without_rewriting_plan_inputs(tmp_path):
+    original = tmp_path / "original"
+    restored = tmp_path / "restored"
+    original_dir = original / ".state/workflows/debat_test/editorial-classification/example"
+    restored_dir = restored / original_dir.relative_to(original)
+    config = {
+        "project_root": str(original),
+        "corpus_root": str(original_dir / "projection"),
+        "logs_dir": str(original_dir / "logs"),
+        "family_file": str(original / "kit/families/wikidebates_family.py"),
+        "pywikibot_dir": str(original / "private/pywikibot"),
+        "published_state_dir": str(original / ".state/published"),
+        "receipts_dir": str(original / ".state/receipts"),
+        "validator": {"fingerprint_path": str(original / "validator"),
+                      "command": [str(original / ".venv/bin/python"),
+                                  str(original / "validator/scripts/wikidebia_validate.py"), "validate"]},
+    }
+    config_bytes = json.dumps(config, sort_keys=True)
+    runtime = wf._editorial_delta_runtime_config(config, restored, restored_dir)
+    assert json.dumps(config, sort_keys=True) == config_bytes
+    assert runtime["project_root"] == str(restored)
+    assert runtime["corpus_root"] == str(restored_dir / "projection")
+    assert runtime["validator"]["command"][0] == str(restored / ".venv/bin/python")
+    config["corpus_root"] = str(tmp_path / "unrelated")
+    with pytest.raises(wf.WorkflowError, match="non portable"):
+        wf._editorial_delta_runtime_config(config, restored, restored_dir)
