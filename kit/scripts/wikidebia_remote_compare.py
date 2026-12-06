@@ -314,7 +314,7 @@ def _apply_reviewed_prose_edits(value: str, replacements: Any) -> str:
 
 
 def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[str, Any], output: Path) -> dict[str, Any]:
-    """Materialize reviewed classification changes, not a new bilingual release.
+    """Materialize reviewed editorial changes, not a new bilingual release.
 
     Only the review decisions are mutable. The page identities, revisions and
     source values are recomputed from the checkpoint. Each invalid page is
