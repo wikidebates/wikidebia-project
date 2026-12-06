@@ -137,7 +137,7 @@ def _pretranslation_workflow_handoff(
     if (workflow.get("schema") == WORKFLOW_SCHEMA and workflow.get("debate_id") == debate_id
             and workflow.get("work_id") == work_id and workflow.get("phase") == "en_editorial_review"):
         publication = workflow.get("editorial_publication") or {}
-        if publication.get("status") == "authorized":
+        if publication.get("status") in {"authorized", "partial"}:
             return {"next_action": "resume_editorial_classification",
                     "next_command": f"./wikidebia workflow-publish {debate_id}",
                     "next_remote_read_possible": True, "next_remote_write_possible": True}
@@ -345,7 +345,7 @@ def _workflow_entry(project_root: Path, workflow_path: Path) -> dict[str, Any]:
             raise FileExistsError("workspace_authoritative")
     phase = str(workflow.get("phase") or "unknown")
     status = str(workflow.get("status") or "unknown")
-    terminal = phase in {"published", "already_translated", "fr_editorial_complete"} or status in {
+    terminal = phase in {"published", "already_translated", "fr_editorial_complete", "en_editorial_complete"} or status in {
         "published", "completed_existing_translation", "work_closed",
     }
     # The Work can be assigned before graph promotion completes. After
