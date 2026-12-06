@@ -4,8 +4,8 @@
   "normative_revision": "1.2.96",
   "stable_archive_name": "wikidebia-validator.zip",
   "version_source": "VERSIONS.json",
-  "declared_file_count": 546,
-  "declared_test_count": 1254,
+  "declared_file_count": 548,
+  "declared_test_count": 1263,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -39,7 +39,7 @@
     {
       "path": "TEST_REPORT.txt",
       "size_bytes": 4918,
-      "sha256": "26fb3479ba29ffd50efdc92b8ac6ad686f898c701182e475e7a80047d1e02186"
+      "sha256": "8ec802eb08040bf3208838e35399745012a929a72eeb53f016fe2dd3ef39529c"
     },
     {
       "path": "VERSIONS.json",
@@ -789,12 +789,12 @@
     {
       "path": "docs/SELF_AUDIT_REPORT.txt",
       "size_bytes": 3477,
-      "sha256": "9cd0d4141c347a359ec1d0d704366eb4268a278d4f0359b0ff54f4d55f37d4b5"
+      "sha256": "7aaf2702615f3d46ba0cbc6524091100ceb514271c92973076a0c67847001dc5"
     },
     {
       "path": "docs/TEST_REPORT.txt",
       "size_bytes": 4389,
-      "sha256": "1eb96cc7b119bcaeedcf919347ef9781f47e2510df9322a8da9ef1c2ef096e50"
+      "sha256": "80a12da44ab876dea4ce1e0f7f3981e3fd83a105159d7adcac65f75efa2e3bb4"
     },
     {
       "path": "docs/history/README.md",
@@ -2098,8 +2098,8 @@
     },
     {
       "path": "src/wikidebia_validator/wikicode.py",
-      "size_bytes": 233855,
-      "sha256": "4651829257eecc406745bedf617a3a2a485dafd83f12ff63c01bc6c7b5646286"
+      "size_bytes": 234283,
+      "sha256": "fc55fd81c7d1afc3a91883f6c89955c3baeae23b3ab3c72671a5aceac2b47747"
     },
     {
       "path": "src/wikidebia_validator/workflow.py",
@@ -2545,6 +2545,16 @@
       "path": "tests/test_norm_133.py",
       "size_bytes": 8159,
       "sha256": "48748192f57ae5991a298435d2fb06596ec8f5372462b5be3e857a8b470c5725"
+    },
+    {
+      "path": "tests/test_optional_relation_titles.py",
+      "size_bytes": 1204,
+      "sha256": "9aff3f8ebf22e11e2016fc16267f47fd446709350cd5030247fbca3687882632"
+    },
+    {
+      "path": "tests/test_optional_relation_titles_integration.py",
+      "size_bytes": 896,
+      "sha256": "89499f0a7ec235cb49f3d7272aacd5627b91eb2755609773f6c11a73325d4361"
     },
     {
       "path": "tests/test_owner_approved_english_update_schema.py",
