@@ -3782,6 +3782,18 @@ def start_workflow(
                     if _documentary_only_completion(parked_summary):
                         return parked_summary
         resumed = _progressive_workflow_request(project_root, state, resume_only=True)
+        if _insertion_progressive_available(project_root, state):
+            # A crash can happen after a paired lot was completed and before
+            # the ordinary parent plan was prepared. Resume that handoff
+            # without demanding another command, even without a lot grant.
+            lot = (resumed or {}).get("progressive_publication") or {}
+            finished = lot.get("status") in {"progressive_published", "progressive_publication_already_published"}
+            history = project_root / ".state/final-publication" / selected_id / validate_work_id(str(state["work_id"])) / "progressive-plans"
+            if finished or (lot.get("status") in {None, "no_progressive_publication_prepared"}
+                            and any(history.glob("*/publication-receipt.json"))):
+                following = _publish_editorial_classification(project_root, state)
+                return {**following, **{key: resumed[key] for key in
+                    ("progressive_publication", "progressive_publication_run") if resumed and key in resumed}}
         completed_progressive = {}
         if resumed is not None:
             run = resumed.get("progressive_publication_run") or {}
