@@ -3072,3 +3072,51 @@ def test_reconstruction_does_not_route_existing_or_unresolved_pages_to_initial_t
     assert result["phase"] == "en_editorial_review"
     assert not result.get("editorial_translation_handoff")
     assert result["work_id"] == state["work_id"]
+
+
+def test_reconstructed_existing_debate_prepares_insertion_review_without_reopening_translations(tmp_path, monkeypatch):
+    import wikidebia_remote_compare
+    import wikidebia_translation_review
+
+    state = make_state(tmp_path, tmp_path, review_type="en_translation_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="both",
+                 french_graph_publication={"status": "published"},
+                 french_content_publication={"status": "published", "checkpoint_path": "checkpoint"})
+    wf._save_workflow(tmp_path, state)
+    workspace = wf._workspace_path(tmp_path, "debat_test", state["work_id"])
+    common.write_json(workspace / "workspace.json", {"status": "fr_content_applied"})
+    scope = {"translation_candidate_ids": ["A0001"], "arguments": [
+        {"page_id": "A0001", "fr_title": "Argument français"}]}
+    report = {"debate_id": "debat_test", "unchanged_pages": 1,
+              "pages": [{"page_id": "A0001", "page_type": "argument",
+                         "status": "translation_required", "en_title": None}],
+              "missing_translation_scope": scope}
+    calls = []
+
+    def prepare_insertions(project, debate, work, context):
+        assert (project, debate, work, context) == (tmp_path, "debat_test", state["work_id"], scope)
+        calls.append("insertions")
+        return {"status": "draft", "arguments": [{"id": "A0001", "translation": {"summary": ""}}]}
+
+    monkeypatch.setattr(wikidebia_remote_compare, "prepare_reconstructed_english_delta", lambda *a: report)
+    monkeypatch.setattr(wikidebia_translation_review, "prepare_reconstructed_insertion_review", prepare_insertions)
+    monkeypatch.setattr(wf, "_prepare_translation_package", lambda *a: pytest.fail("No full debate translation"))
+    monkeypatch.setattr(wf, "publish_checkpoint", lambda *a, **k: pytest.fail("No new French checkpoint"))
+    result = wf._mechanical_advance(tmp_path, state)
+    assert result["phase"] == "en_editorial_review"
+    assert result["work_id"] == state["work_id"]
+    assert calls == ["insertions"]
+    path = tmp_path / result["editorial_delta_path"]
+    draft = common.load_json(path, "delta")
+    draft["insertion_translation"]["arguments"][0]["translation"]["summary"] = "Already reviewed"
+    common.write_json(path, draft)
+    assert wf._mechanical_advance(tmp_path, result) == result
+    assert common.load_json(path, "delta") == draft
+    assert calls == ["insertions"]
+
+    # Older open differentials lacking just the draft acquire it on resume.
+    draft.pop("insertion_translation")
+    common.write_json(path, draft)
+    assert wf._mechanical_advance(tmp_path, result) == result
+    assert calls == ["insertions", "insertions"]
+    assert "insertion_translation" in common.load_json(path, "delta")
