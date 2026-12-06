@@ -1664,6 +1664,68 @@ def prepare_reconstructed_insertion_relations(checkpoint: Path, translated_title
             "publication_authorized": False, "remote_write_performed": False}
 
 
+
+def preview_reconstructed_insertion_parents(checkpoint: Path, placements: Mapping[str, Any],
+                                            reviewed_labels, renderable_ids) -> dict[str, Any]:
+    """Reuse the ordinary relation editor for independent, reviewed additions.
+
+    Only parents of locally renderable new arguments are considered. No
+    replacement of the rest of the parent page or publication is authorized.
+    A later live overlay must still compare the affected relation fields.
+    """
+    from wikidebia_publish import PublicationError
+    from wikidebia_update import changed_top_level_parameters
+
+    labels = {row["id"]: row for row in reviewed_labels}
+    renderable = set(renderable_ids)
+    parents, deferred = [], []
+    for parent_id, parent in placements["parents"].items():
+        context = parent["relation_corrections"]
+        available = {}
+        for link in parent["placements"]:
+            pid, field, title = link["page_id"], link["en_field"], link["en_title"]
+            if pid not in renderable:
+                continue
+            label = labels.get(f"insertion:{parent_id}:{field}:{pid}")
+            if (not label or label["target_node_id"] != pid
+                    or not _plain_editorial_prose(label["translated_text"])
+                    or label["translated_text"] != label["translated_text"].strip()
+                    or "\r" in label["translated_text"] or "\n" in label["translated_text"]):
+                deferred.append({"page_id": pid, "parent_id": parent_id, "en_field": field,
+                                 "reason": "Libellé contextuel d'insertion en attente"})
+                continue
+            available[(field, title)] = (pid, label["translated_text"])
+        fields, decision_labels = [], {}
+        for field in context["fields"]:
+            name = field["en_field"]
+            operations = [op for op in field["operations"] if (name, op["en_title"]) in available]
+            if operations:
+                fields.append({**field, "operations": operations})
+                decision_labels[name] = {op["en_title"]: available[(name, op["en_title"])][1]
+                                         for op in operations}
+        if not fields:
+            continue
+        try:
+            before = _delta_text(checkpoint, parent["import_path"], parent["sha256"])
+            proposed = _apply_reviewed_relation_edits(before, parent["page_type"], {"fields": fields},
+                                                       {"labels": decision_labels})
+            changed = changed_top_level_parameters(before, proposed, "en", parent["page_type"])
+            if not set(changed) <= set(decision_labels):
+                raise RemoteComparisonError("Rendu d'insertion hors des champs relationnels")
+            parents.append({
+                "page_id": parent_id, "page_type": parent["page_type"], "title": parent["title"],
+                "revision_id": parent["revision_id"], "base_sha256": parent["sha256"],
+                "inserted_page_ids": sorted({pid for pid, _ in available.values()}),
+                "changed_parameters": changed, "rendered_text": proposed,
+                "render_sha256": hashlib.sha256(proposed.encode("utf-8")).hexdigest(),
+            })
+        except (RemoteComparisonError, UpdateError, PublicationError, OSError, KeyError, TypeError, ValueError) as exc:
+            deferred.extend({"page_id": pid, "parent_id": parent_id, "en_field": field, "reason": str(exc)}
+                            for (field, _), (pid, _) in available.items())
+    return {"status": "local_preview", "parents": parents, "deferred": deferred,
+            "publication_authorized": False, "remote_write_performed": False}
+
+
 def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool = False) -> dict[str, Any]:
     """List pages requiring English review, retaining the actual published prose.
 
