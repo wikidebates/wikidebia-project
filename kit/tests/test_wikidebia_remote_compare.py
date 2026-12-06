@@ -635,3 +635,20 @@ def test_reconstruction_comparison_uses_current_titles_not_stale_local_ids(tmp_p
     )
     assert result["status"] == "plan_ready"
     assert result["counts"]["update"] == 1
+
+
+def test_reconstructed_delta_keeps_unchanged_english_text_and_isolates_missing_correspondence(tmp_path):
+    project, workspace, work, _, pages = make_release(tmp_path)
+    _with_reconstructed_english_import(project, workspace, work, pages, reconstructed=True)
+    release = workspace / "release-copy"
+    (release / "imports/fr/debate/debate.wiki").write_text(
+        "{{Débat|sujet=Débat test|interlangue={{Lien interlangue|langue=en|page=Existing debate}}}}", encoding="utf-8")
+    before = (release / "imports/en/arguments/A0001.wiki").read_bytes()
+    result = remote.prepare_reconstructed_english_delta(release)
+    by_id = {row["page_id"]: row for row in result["pages"]}
+    assert by_id["A0001"]["status"] == "existing_page_review"
+    assert "résumé" in by_id["A0001"]["fr_changed_fields"]
+    assert by_id["debat_test"]["status"] == "correspondence_review"
+    assert by_id["debat_test"]["en_title"] == "Existing debate"
+    assert (release / "imports/en/arguments/A0001.wiki").read_bytes() == before
+    assert result["remote_write_performed"] is False
