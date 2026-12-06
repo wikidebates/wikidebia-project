@@ -1772,6 +1772,7 @@ def validate_reconstructed_insertion_review(project_root: Path, debate_id: str, 
         blocked.append({"page_id": pid, "error": "Argument hors périmètre d'insertion", "citations": []})
 
     ready, pending_quotes = [], []
+    link_titles, title_findings = {}, {}
     for pid in authoritative:
         matches = provided.get(pid, [])
         if len(matches) != 1:
@@ -1783,6 +1784,20 @@ def validate_reconstructed_insertion_review(project_root: Path, debate_id: str, 
                 or row.get("existing_english_update") is not None):
             blocked.append({"page_id": pid, "error": "Une insertion doit créer une nouvelle page anglaise", "citations": []})
             continue
+        # The title can be reviewed before the summary, references and quotes.
+        # Apply the ordinary title semantics to the exact locked source;
+        # do not require a fictitious approval of the whole translation.
+        try:
+            if (row.get("status") not in {"pending", "approved"}
+                    or row.get("french") != authoritative[pid]
+                    or any(row.get(field) is not True for field in (
+                        "title_is_idiomatic", "displayed_title_concision_reviewed",
+                        "displayed_title_semantically_equivalent"))):
+                raise TranslationReviewError("Titre en attente de revue")
+            canonical, displayed, *_ = _validate_argument_titles(row, pid, fr_meta[pid])
+            link_titles[pid] = canonical
+        except (TranslationReviewError, KeyError, TypeError, AttributeError, ValueError) as exc:
+            title_findings[pid] = str(exc)
         try:
             values, findings, candidates = _validate_argument_pages(
                 [item], keyword_map, by_source, fr_meta, fr_content, source_policy, published_context)
@@ -1793,6 +1808,21 @@ def validate_reconstructed_insertion_review(project_root: Path, debate_id: str, 
         blocked.extend(findings)
         pending_quotes.extend(candidates)
 
+    # A title claimed by two different editable arguments must not serve
+    # either as a destination, even if only one summary is complete.
+    claims = collections.defaultdict(set)
+    for pid, matches in provided.items():
+        if pid not in authoritative:
+            continue
+        for item in matches:
+            row = item.get("translation")
+            title = row.get("canonical_title") if isinstance(row, dict) else None
+            if isinstance(title, str) and title.strip():
+                claims[" ".join(title.replace("_", " ").split()).casefold()].add(pid)
+    for pid, title in list(link_titles.items()):
+        if len(claims[" ".join(title.replace("_", " ").split()).casefold()]) > 1:
+            title_findings[pid] = "Collision de titres canoniques anglais"
+            del link_titles[pid]
     from wikidebia_translation_source import partition_expected_relation_labels
     label_keys = ("id", "source_page_id", "target_node_id", "relation", "source_text")
     expected_labels = [{key: row[key] for key in label_keys} for row in expected["relation_labels"]]
@@ -1804,6 +1834,8 @@ def validate_reconstructed_insertion_review(project_root: Path, debate_id: str, 
         "prepared_content_reviewed_copy_sha256": expected["prepared_content_reviewed_copy_sha256"],
         "final_values": {"debate": None, "arguments": ready},
         "locally_ready": [row["id"] for row in ready],
+        "reviewed_link_titles": link_titles,
+        "title_findings": [{"page_id": pid, "error": error} for pid, error in title_findings.items()],
         "blocked": blocked, "deferred_quote_candidates": pending_quotes,
         "documentary_findings": documentary_findings,
         "reviewed_relation_labels": reviewed_labels,
