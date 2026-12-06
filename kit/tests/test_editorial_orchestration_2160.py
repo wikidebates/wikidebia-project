@@ -3120,3 +3120,64 @@ def test_reconstructed_existing_debate_prepares_insertion_review_without_reopeni
     assert wf._mechanical_advance(tmp_path, result) == result
     assert calls == ["insertions", "insertions"]
     assert "insertion_translation" in common.load_json(path, "delta")
+
+
+def test_insertion_status_uses_current_checkpoint_without_changing_review(tmp_path, monkeypatch):
+    import wikidebia_remote_compare
+    import wikidebia_translation_review
+
+    state = make_state(tmp_path, tmp_path, review_type="en_editorial_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="both",
+                 french_content_publication={"status": "published", "checkpoint_path": "checkpoint"})
+    workspace = wf._workspace_path(tmp_path, "debat_test", state["work_id"])
+    path = workspace / "audits/en_editorial_delta.json"
+    state["editorial_delta_path"] = str(path.relative_to(tmp_path))
+    wf._save_workflow(tmp_path, state)
+    common.write_json(workspace / "workspace.json", {"status": "fr_content_applied"})
+    draft = {"status": "draft", "arguments": [{"id": "A0001"}]}
+    common.write_json(path, {"missing_translation_scope": {"translation_candidate_ids": ["FORGED"]},
+                             "insertion_translation": draft})
+    source_scope = {"translation_candidate_ids": ["A0001", "A0002"]}
+    calls = []
+
+    def compare(checkpoint):
+        assert checkpoint == tmp_path / "checkpoint"
+        calls.append("checkpoint")
+        return {"missing_translation_scope": source_scope}
+
+    def validate(project, debate, work, scope, provided):
+        assert (project, debate, work, scope, provided) == (
+            tmp_path, "debat_test", state["work_id"], source_scope, draft)
+        calls.append("validate")
+        return {"status": "local_review_checked", "locally_ready": ["A0001"],
+                "blocked": [{"page_id": "A0002", "error": "Pending"}],
+                "documentary_findings": [], "deferred_quote_candidates": [],
+                "final_values": {"arguments": [{"id": "A0001", "canonical_title": "Reviewed argument"}]}}
+
+    def relations(checkpoint, titles):
+        assert checkpoint == tmp_path / "checkpoint"
+        assert titles == {"A0001": "Reviewed argument"}
+        calls.append("placements")
+        return {"parents": {"debat_test": {}}, "publication_authorized": False}
+
+    monkeypatch.setattr(wikidebia_remote_compare, "prepare_reconstructed_english_delta", compare)
+    monkeypatch.setattr(wikidebia_translation_review, "validate_reconstructed_insertion_review", validate)
+    monkeypatch.setattr(wikidebia_remote_compare, "prepare_reconstructed_insertion_relations", relations)
+    before = path.read_bytes()
+    result = wf.status_summary(tmp_path, "debat_test")
+    preview = result["insertion_translation_preview"]
+    assert calls == ["checkpoint", "validate", "placements"]
+    assert preview["locally_ready"] == ["A0001"]
+    assert preview["blocked"] == [{"page_id": "A0002", "error": "Pending"}]
+    assert preview["publication_authorized"] is False
+    assert path.read_bytes() == before
+    assert "insertion_translation_preview" not in wf._load_workflow(tmp_path, "debat_test")
+
+    def fail(*args):
+        raise wikidebia_translation_review.TranslationReviewError("Local draft needs attention")
+
+    monkeypatch.setattr(wikidebia_translation_review, "validate_reconstructed_insertion_review", fail)
+    result = wf.status_summary(tmp_path, "debat_test")
+    assert result["insertion_translation_preview"]["status"] == "unavailable"
+    assert result["phase"] == "en_editorial_review"
+    assert path.read_bytes() == before
