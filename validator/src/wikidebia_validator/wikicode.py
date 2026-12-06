@@ -2767,3 +2767,101 @@ def validate_aggregates(ctx: PackageContext, pages: list[dict[str, Any]]) -> Non
             individual = ctx.read_text(page.get('file_path'))
             if individual is not None and aggregate_content != individual:
                 ctx.report.error('WDV-MWK-013', f"Contenu agrégé différent du fichier individuel {page.get('page_id')}", path=aggregate)
+
+
+CLASSIFICATION_DELTA_KIND = "existing_english_classification_delta"
+
+
+def validate_classification_delta(ctx: PackageContext) -> None:
+    """Validate reviewed existing-page edits, not a release or translation.
+
+    The writer must also bind the original text to the observed remote revision.
+    """
+    from .bilingual import SECTION_MAP
+
+    manifest = ctx.manifest() or {}
+    if ((manifest.get("publication_scope") or {}).get("kind") != CLASSIFICATION_DELTA_KIND
+            or manifest.get("global_status") != "editorial_delta"):
+        ctx.report.error("WDV-MWK-009", "Projection différentielle de classification attendue", path="manifest.json")
+        return
+    rows = manifest.get("pages")
+    if not isinstance(rows, list) or not rows:
+        ctx.report.error("WDV-MWK-009", "Aucune page de correction sélectionnée", path="manifest.json")
+        return
+    ids, titles = set(), set()
+    count = 0
+
+    def read(row, field, digest_field):
+        rel = row[field]
+        if not isinstance(rel, str) or not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
+            raise ValueError("Chemin différentiel invalide")
+        path = ctx.root / rel
+        if (not path.resolve().is_relative_to(ctx.root.resolve()) or path.is_symlink()
+                or not path.is_file()):
+            raise ValueError("Source différentielle absente ou non régulière")
+        payload = path.read_bytes()
+        if hashlib.sha256(payload).hexdigest() != row.get(digest_field):
+            raise ValueError("Empreinte différentielle divergente")
+        return payload.decode("utf-8")
+
+    def parse(text, model):
+        parsed = parse_template(text)
+        names = [name.strip().casefold() for name, _ in parsed.params]
+        if parsed.name.casefold() != model.casefold() or len(names) != len(set(names)):
+            raise ValueError("Modèle principal ou paramètres ambigus")
+        return parsed
+
+    def untouched(tmpl, fields):
+        parts = _split_top_level(tmpl.raw[2:-2])
+        preserved = [parts[0], *(part for part in parts[1:] if part.split("=", 1)[0].strip() not in fields)]
+        # Inserting a parameter can add one separator newline to the end of
+        # the previous final segment. All other original bytes must match.
+        preserved[-1] = preserved[-1].rstrip(" \t\r\n")
+        return preserved
+
+    for row in rows:
+        try:
+            if not isinstance(row, dict):
+                raise ValueError("Page différentielle illisible")
+            pid, title = row["page_id"], row["canonical_title"]
+            title_key = " ".join(title.replace("_", " ").split()).casefold()
+            if (not isinstance(pid, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", pid) or not title_key
+                    or pid in ids or title_key in titles or row.get("language") != "en"
+                    or row.get("page_origin") != "preexisting" or row.get("page_type") not in {"debate", "argument"}
+                    or type(row.get("baseline_revision_id")) is not int or row["baseline_revision_id"] <= 0
+                    or not isinstance(row.get("review_note"), str) or not row["review_note"].strip()):
+                raise ValueError("Identité, révision ou revue de page invalide")
+            ids.add(pid); titles.add(title_key)
+            before = read(row, "baseline_path", "baseline_sha256")
+            after = read(row, "file_path", "sha256")
+            source = read(row, "fr_source_path", "fr_source_sha256")
+            model = "Debate" if row["page_type"] == "debate" else "Argument"
+            old, new = parse(before, model), parse(after, model)
+            french = parse(source, "Débat" if row["page_type"] == "debate" else "Argument")
+            before_params, after_params = dict(old.params), dict(new.params)
+            changed = {key for key in set(before_params) | set(after_params) if before_params.get(key) != after_params.get(key)}
+            fields = row.get("changed_fields")
+            if (not isinstance(fields, list) or len(fields) != len(set(fields)) or not changed
+                    or changed != set(fields) or changed - {"sections", "keywords"}
+                    or untouched(old, changed) != untouched(new, changed)
+                    or before[:len(before) - len(before.lstrip())] != after[:len(after) - len(after.lstrip())]
+                    or before[len(before.rstrip()):] != after[len(after.rstrip()):]):
+                raise ValueError("Modification étrangère à la classification examinée")
+            if "sections" in changed:
+                fr = split_list(french.one("rubriques") or "")
+                if not fr or len(fr) != len(set(fr)) or any(value not in SECTION_MAP for value in fr):
+                    raise ValueError("Rubriques françaises non valides")
+                if split_list(new.one("sections") or "") != alphabetically_sorted([SECTION_MAP[value] for value in fr]):
+                    raise ValueError("Sections anglaises non conformes aux rubriques françaises")
+            if "keywords" in changed:
+                fr = split_list(french.one("mots-clés") or "")
+                en = split_list(new.one("keywords") or "")
+                if (not fr or len(en) != len(fr) or len({value.casefold() for value in en}) != len(en)
+                        or any(not any(c.isalpha() for c in value) or re.search(r"[,|{}\[\]<>\r\n]", value)
+                               or value.casefold() in {"aucun", "aucune", "none", "n/a"} for value in en)
+                        or new.one("keywords") != ", ".join(en)):
+                    raise ValueError("Mots-clés anglais : équivalents distincts et ordonnés attendus")
+            count += 1
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            ctx.report.error("WDV-MWK-009", str(exc), path=str(row.get("file_path", "manifest.json")) if isinstance(row, dict) else "manifest.json")
+    ctx.report.metrics["editorial_delta"] = {"kind": CLASSIFICATION_DELTA_KIND, "pages": count}
