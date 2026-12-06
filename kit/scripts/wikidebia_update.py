@@ -2133,8 +2133,9 @@ class RemoteUpdatePlanner:
             self.project_root, self.debate_id, self.corpus_root, resolved_inventory_root,
             allow_preserved=self.config.get("preserved_source_publication") is True,
             prefer_inventory=(self.config.get("reconstructed_snapshot_baseline") is True
-                              and self.config.get("comparison_mode") == "read_only"
-                              and resolved_inventory_root is not None))
+                              and resolved_inventory_root is not None
+                              and (self.config.get("comparison_mode") == "read_only"
+                                   or self.languages == ("fr",))))
         if self._progressive_report is not None:
             # The actual selected remote pages are always read below. A missing
             # published-state file is not evidence that any remote page is absent.
