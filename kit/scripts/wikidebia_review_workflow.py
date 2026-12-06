@@ -4808,7 +4808,9 @@ def publish_prepared_workflow(
 
 
 
-def _insertion_translation_preview(project_root: Path, state: Mapping[str, Any]) -> dict[str, Any] | None:
+def _insertion_translation_preview(project_root: Path, state: Mapping[str, Any], *,
+                                   _include_working_context=False,
+                                   _defer_quote_preflight=False) -> dict[str, Any] | None:
     """Derive local readiness from the authoritative checkpoint on demand."""
     if (state.get("phase") != "en_editorial_review" or state.get("editorial_scope") != "both"
             or not state.get("work_id") or not state.get("editorial_delta_path")):
@@ -4840,10 +4842,12 @@ def _insertion_translation_preview(project_root: Path, state: Mapping[str, Any])
     placements = prepare_reconstructed_insertion_relations(checkpoint, checked["reviewed_link_titles"])
     from wikidebia_render import preview_reconstructed_insertion_pages
     rendered = preview_reconstructed_insertion_pages(
-        project_root, str(state["debate_id"]), str(state["work_id"]), scope, draft, checked, placements)
-    parent_preview = preview_reconstructed_insertion_parents(
+        project_root, str(state["debate_id"]), str(state["work_id"]), scope, draft, checked, placements,
+        **({"_include_working_context": True} if _include_working_context else {}),
+        **({"_defer_quote_preflight": True} if _defer_quote_preflight else {}))
+    parent_preview = (None if _include_working_context else preview_reconstructed_insertion_parents(
         checkpoint, placements, checked["reviewed_relation_labels"],
-        [row["page_id"] for row in rendered["renderable_pages"]])
+        [row["page_id"] for row in rendered["renderable_pages"]]))
     # This preview contains reviewable values, not publication instructions.
     # Do not persist it in the editable report or change an authorized plan.
     return {
@@ -4857,6 +4861,7 @@ def _insertion_translation_preview(project_root: Path, state: Mapping[str, Any])
         "placement_review": placements,
         "relation_label_findings": checked.get("relation_label_findings", []),
         "render_preview": rendered,
+        "existing_debate_anchor": scope.get("debate_anchor"),
         "parent_preview": parent_preview,
         "publication_authorized": False,
     }
