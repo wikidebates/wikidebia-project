@@ -493,8 +493,8 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
     source values are recomputed from the checkpoint. Each invalid page is
     deferred independently. The independent validator checks the output again.
     """
-    from wikidebia_publish import replace_parameter, PublicationError
-    from wikidebia_update import changed_top_level_parameters, content_diff_edit_summary
+    from wikidebia_publish import replace_parameter, PublicationError, editorial_delta_edit_summary
+    from wikidebia_update import changed_top_level_parameters
 
     expected = prepare_reconstructed_english_delta(checkpoint)
     if review.get("debate_id") != expected["debate_id"] or not isinstance(review.get("pages"), list):
@@ -628,8 +628,7 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
             entry = {"page_id": pid, "language": "en", "page_type": row["page_type"],
                      "canonical_title": row["en_title"], "page_origin": "preexisting",
                      "baseline_revision_id": row["en_revision_id"], "changed_fields": changed,
-                     "review_note": "\n".join(notes), "fr_title": row["fr_title"],
-                     "edit_summary": content_diff_edit_summary(before, after, "en", row["page_type"])}
+                     "review_note": "\n".join(notes), "fr_title": row["fr_title"]}
             files = [
                 ("baseline_path", "baseline_sha256", f"imports/en/{pid}.wiki", before),
                 ("fr_source_path", "fr_source_sha256", f"imports/fr/{pid}.wiki", fr),
@@ -639,6 +638,7 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
                 entry["text_edits"] = text_edits
             if relation_edits:
                 entry["relation_edits"] = relation_edits
+            entry["edit_summary"] = editorial_delta_edit_summary(before, after, entry)
             if text_edits or relation_edits:
                 fr_original = _delta_text(checkpoint, row["fr_before"], row["fr_before_sha256"])
                 files.append(("fr_baseline_path", "fr_baseline_sha256", f"imports/fr-before/{pid}.wiki", fr_original))
