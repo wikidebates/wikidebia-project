@@ -449,7 +449,7 @@ def _apply_reference_link_edits(text, page_type, field, context, decision):
     if (not isinstance(edits, list) or not edits
             or (expected is not None and edits != expected)):
         raise RemoteComparisonError("Remplacements de liens documentaires non conformes à la revue")
-    seen = set()
+    seen, changes = set(), {}
     for edit in edits:
         if not isinstance(edit, dict) or set(edit) != {"old", "new"}:
             raise RemoteComparisonError("Remplacement documentaire : old et new attendus")
@@ -459,9 +459,18 @@ def _apply_reference_link_edits(text, page_type, field, context, decision):
                 or new in links or old in seen or new in seen):
             raise RemoteComparisonError("Lien documentaire non unique ou URL publique invalide")
         seen.update((old, new))
-        raw = next(raw for raw, params in rows if params.get("link") == old)
-        value = value.replace(raw, replace_parameter(raw, "link", new), 1)
-    return replace_parameter(text, field, value)
+        changes[old] = new
+    # Rewrite only the direct reference occurrence, even if its raw template
+    # appears nested in another reference's preserved metadata.
+    parts, cursor = [], 0
+    for raw, params in rows:
+        start = value.index(raw, cursor)
+        parts.append(value[cursor:start])
+        link = params.get("link")
+        parts.append(replace_parameter(raw, "link", changes[link]) if link in changes else raw)
+        cursor = start + len(raw)
+    parts.append(value[cursor:])
+    return replace_parameter(text, field, "".join(parts))
 
 
 def _relation_title_key(title: str) -> str:
