@@ -735,14 +735,26 @@ def test_classification_delta_independent_validator_checks_only_permitted_fields
     assert validate_package(projection, scopes=["editorial-delta"]).errors
 
 
-def _classification_writer(tmp_path, *, conflict=True):
+def _classification_writer(tmp_path, *, conflict=True, english_only=False):
     from test_wikidebia_publish import FakeAdapter, module as publisher_module
     checkpoint = _classification_checkpoint(tmp_path)
-    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    if english_only:
+        provenance_path = checkpoint / "data/import_provenance.json"
+        provenance = json.loads(provenance_path.read_text())
+        for row in provenance["pages"]:
+            row["sha256"] = remote.sha256_file(checkpoint / row["import_path"])
+        remote.write_json(provenance_path, provenance)
+    review = remote.prepare_reconstructed_english_delta(checkpoint, english_only=english_only)
     for row in review["pages"]:
         row["classification"]["review"] = {"decision": "approved", "keywords": ["communism", "equality"], "note": "Reviewed concepts."}
+        if english_only:
+            row["text_corrections"]["summary"]["review"] = {
+                "decision": "approved",
+                "replacements": [{"old": "Historical", "new": "Existing"}],
+                "note": "Reviewed English wording against unchanged French source.",
+            }
     projection = tmp_path / "projection"
-    assert remote.render_reconstructed_classification_delta(checkpoint, review, projection)["pages"] == 3
+    assert remote.render_reconstructed_classification_delta(checkpoint, review, projection, english_only=english_only)["pages"] == 3
     validator = SCRIPTS.parents[1] / "validator"
     config = {
         "project_root": str(tmp_path), "corpus_root": str(projection), "debate_id": "debat_test",
@@ -1033,6 +1045,7 @@ def test_english_only_delta_uses_imports_and_preserves_french_source(tmp_path, m
 
 
 def test_english_only_delta_refuses_changed_import_and_scope_switch(tmp_path):
+    import pytest
     checkpoint = _classification_checkpoint(tmp_path)
     provenance_path = checkpoint / "data/import_provenance.json"
     provenance = json.loads(provenance_path.read_text())
@@ -1047,3 +1060,22 @@ def test_english_only_delta_refuses_changed_import_and_scope_switch(tmp_path):
     page = remote.prepare_reconstructed_english_delta(checkpoint, english_only=True)["pages"][0]
     assert page["status"] == "source_review"
     assert not page.get("text_corrections")
+
+
+def test_english_only_delta_reuses_publisher_without_touching_french_pages(tmp_path):
+    publisher_module, writer, adapter, original, modified = _classification_writer(tmp_path, english_only=True)
+    french = "{{Argument|résumé=Un résumé français}}"
+    adapter.pages[("fr", "Argument 1")] = (11, french)
+    plan = writer.build_plan()
+    assert [row["page_id"] for row in plan["actions"]] == ["A0001"]
+    assert all(row["language"] == "en" for row in plan["actions"])
+    assert writer.publish(plan=plan, confirmation=plan["plan_sha256"])["updated"] == 1
+    assert adapter.pages[("fr", "Argument 1")] == (11, french)
+    assert adapter.pages[("en", "Existing argument 2")] == (142, modified)
+    assert ("en", "Existing argument 3") not in adapter.pages
+    after = adapter.pages[("en", "Existing argument 1")][1]
+    assert "Existing English summary" in after
+    assert "{{Quote|quote=Preserve this quotation}}" in after
+    assert update.changed_top_level_parameters(original, after, "en", "argument") == ["keywords", "sections", "summary"]
+    assert writer.publish(plan=plan, confirmation=plan["plan_sha256"])["skipped"] == 1
+    assert len(adapter.revisions) == 1
