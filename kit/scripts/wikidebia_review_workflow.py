@@ -4963,7 +4963,7 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
     if state.get("phase") == "en_editorial_complete":
         print("Corrections différentielles examinées terminées ; aucune nouvelle livraison bilingue intégrale attestée.")
         return
-    if state.get("phase") == "en_editorial_review":
+    if state.get("phase") == "en_editorial_review" and not state.get("progressive_publication"):
         prefix = ("Source française importée en lecture seule. " if state.get("editorial_scope") == "en"
                   else "Corrections françaises publiées. ")
         print(prefix + "Différentiel anglais à examiner : " + str(state.get("editorial_delta_path")))
