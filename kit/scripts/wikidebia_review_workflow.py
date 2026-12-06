@@ -2794,9 +2794,9 @@ def _mechanical_advance(
             state["pending_review"] = None
         if state.get("pending_review"):
             return state
-        if phase == "en_editorial_review" and (state.get("editorial_publication") or {}).get("status") == "authorized":
+        if phase == "en_editorial_review" and (state.get("editorial_publication") or {}).get("status") in {"authorized", "partial"}:
             return _publish_editorial_classification(project_root, state)
-        if phase in {"already_translated", "fr_editorial_complete", "en_editorial_review"}:
+        if phase in {"already_translated", "fr_editorial_complete", "en_editorial_review", "en_editorial_complete"}:
             return state
         if phase == QUOTE_DOCUMENTARY_PHASE:
             if not state.get("french_graph_publication") or not state.get("french_content_publication"):
@@ -3492,7 +3492,7 @@ def _initialize_graph_stage_from_source(
 
 
 def _editorial_terminal(state: Mapping[str, Any]) -> bool:
-    return state.get("phase") in {"already_translated", "published", "fr_editorial_complete"} or state.get("status") in {"published", "completed_existing_translation", "work_closed"}
+    return state.get("phase") in {"already_translated", "published", "fr_editorial_complete", "en_editorial_complete"} or state.get("status") in {"published", "completed_existing_translation", "work_closed"}
 
 
 def _editorial_archive(project_root: Path, state: Mapping[str, Any]) -> Path:
@@ -4425,11 +4425,32 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
     return result
 
 
+def _finish_editorial_delta(project_root: Path, state: dict[str, Any], *,
+                            review_current: bool = True) -> dict[str, Any]:
+    """Close the reviewed differential, not a new bilingual release."""
+    publication = state["editorial_publication"]
+    if (review_current and publication.get("status") in {"classification_completed", "no_changes_required"}
+            and not publication.get("deferred") and not publication.get("deferred_page_ids")):
+        if state.get("editorial_scope") != "en":
+            workspace, meta = _current_workspace_meta(project_root, state)
+            if meta.get("status") not in {"fr_content_applied", "work_closed"}:
+                raise WorkflowError("Le checkpoint français de contenu n'est pas appliqué")
+            if meta.get("status") != "work_closed":
+                meta["status"] = "work_closed"
+                meta["workspace_sha256"] = workspace_receipt_hash(meta)
+                write_json(workspace / "workspace.json", meta)
+        state.update(phase="en_editorial_complete", status="work_closed",
+                     completion_scope="reviewed_editorial_delta")
+    state["updated_at"] = now_iso()
+    _save_workflow(project_root, state)
+    return state
+
+
 def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
                                       confirmation: str | None = None, *, adapter=None) -> dict[str, Any]:
     """Reuse the ordinary publication plan and progress for a reviewed EN delta."""
     from wikidebia_final_publication import _common_remote
-    from wikidebia_publish import GenericPublisher, PartialPublicationError, DIRECT_INTERLANGUAGE_PROFILE
+    from wikidebia_publish import GenericPublisher, PartialPublicationError, DIRECT_INTERLANGUAGE_PROFILE, sha_object
     from wikidebia_remote_compare import render_reconstructed_classification_delta
     from wikidebia_update import build_adapter
 
@@ -4455,19 +4476,41 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
         if not checkpoint.is_relative_to(project_root.resolve()) or not report_path.is_relative_to(workspace.resolve()):
             raise WorkflowError("Sources du différentiel extérieures au Work")
         review = load_json(report_path, "revue différentielle anglaise")
-        digest = canonical_json_sha256(review)
+        current_digest = canonical_json_sha256(review)
+        digest = current_digest
         prior = state.get("editorial_publication") or {}
-        # An authorized interrupted plan keeps its exact inputs. The ordinary
-        # publisher will recheck live revisions and skip already applied edits.
-        if prior.get("status") == "authorized":
+        # An interrupted authorization keeps its exact inputs. A partially
+        # executed plan may be retried under the same authorization; a changed
+        # review after a completed partial attempt requires a new plan.
+        resume_authorized = (prior.get("status") == "authorized"
+                             or (prior.get("status") == "partial"
+                                 and prior.get("review_sha256") == digest))
+        if resume_authorized:
             digest = prior["review_sha256"]
         if not re.fullmatch(r"[a-f0-9]{64}", digest):
             raise WorkflowError("Identité du différentiel invalide")
         directory = workspace / "editorial-classification" / digest
+        # Retain earlier attempts and their progress when a page that could
+        # not enter the previous plan is ready for another read-only preflight.
+        if prior.get("review_sha256") == digest and prior.get("plan_path"):
+            previous_plan = (project_root / prior["plan_path"]).resolve()
+            if (previous_plan.name != "english-publication-plan.json"
+                    or not previous_plan.is_relative_to(directory.resolve())):
+                raise WorkflowError("Plan différentiel hors de son dossier")
+            directory = previous_plan.parent
+            if (not confirmation and not resume_authorized
+                    and prior.get("status") in {"nothing_prepared", "classification_completed", "no_changes_required"}
+                    and previous_plan.is_file()
+                    and load_json(previous_plan, "plan différentiel précédent").get("deferred_actions")):
+                base = workspace / "editorial-classification" / digest
+                attempt = 1
+                while (base / f"retry-{attempt:03d}").exists():
+                    attempt += 1
+                directory = base / f"retry-{attempt:03d}"
         projection = directory / "projection"
         config_path = directory / "english-publication-config.json"
         plan_path = directory / "english-publication-plan.json"
-        if (confirmation or prior.get("status") == "authorized") and not plan_path.is_file():
+        if (confirmation or resume_authorized) and not plan_path.is_file():
             raise WorkflowError("Plan différentiel autorisé ou demandé absent : restaurer le plan, sans le remplacer")
         if not plan_path.is_file():
             if directory.exists():
@@ -4478,9 +4521,11 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
             result = render_reconstructed_classification_delta(checkpoint, review, projection,
                         **({"english_only": True} if english_only else {}))
             if not result["pages"]:
-                state["editorial_publication"] = {"status": "nothing_prepared", **result}
-                _save_workflow(project_root, state)
-                return state
+                state["editorial_publication"] = {
+                    "status": "nothing_prepared" if result["deferred"] else "no_changes_required",
+                    "review_sha256": digest, **result,
+                }
+                return _finish_editorial_delta(project_root, state)
             config = _common_remote(project_root, debate_id, projection, directory, ["en"])
             config["logs_dir"] = str(directory / "logs")
             config["publication_profile"] = DIRECT_INTERLANGUAGE_PROFILE
@@ -4494,35 +4539,57 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
             write_json(config_path, config)
             publisher = GenericPublisher(config, adapter if adapter is not None else build_adapter(config, project_root), config_path)
             plan = publisher.build_plan()
+            # Preserve the review findings in the existing plan. Its ordinary
+            # digest binds them, so an interrupted save cannot silently drop
+            # deferred fields. No separate receipt is needed.
+            plan["review_deferred"] = result["deferred"]
+            plan.pop("plan_sha256")
+            plan["plan_sha256"] = sha_object(plan)
             write_json(plan_path, plan)
+            has_updates = any(action["operation"] == "update" for action in plan["actions"])
             state["editorial_publication"] = {
-                "status": "prepared" if plan["actions"] else "nothing_prepared",
+                "status": ("prepared" if has_updates else
+                           "nothing_prepared" if not plan["actions"] else "no_changes_required"),
                 "review_sha256": digest, "plan_sha256": plan["plan_sha256"],
                 "plan_path": _relative(plan_path, project_root),
                 "counts": plan["counts"],
                 "deferred": [*result["deferred"], *plan.get("deferred_actions", [])],
             }
-            _save_workflow(project_root, state)
-            return state
+            return _finish_editorial_delta(project_root, state)
         if prior.get("review_sha256") != digest or prior.get("plan_path") != _relative(plan_path, project_root):
             # Recover a locally written plan after interruption before the state
             # was saved. No authorization can be inferred from its presence.
             plan = load_json(plan_path, "plan différentiel")
+            unsigned = dict(plan)
+            if unsigned.pop("plan_sha256", None) != sha_object(unsigned):
+                raise WorkflowError("Plan différentiel modifié")
+            findings = plan.get("review_deferred")
+            if not isinstance(findings, list):
+                # Compatibility with plans written before this field existed.
+                # Recompute local findings once, without another network read.
+                with tempfile.TemporaryDirectory() as temporary:
+                    findings = render_reconstructed_classification_delta(
+                        checkpoint, review, Path(temporary) / "projection",
+                        **({"english_only": True} if english_only else {}))["deferred"]
+            has_updates = any(action["operation"] == "update" for action in plan["actions"])
             state["editorial_publication"] = {
-                "status": "prepared" if plan["actions"] else "nothing_prepared",
+                "status": ("prepared" if has_updates else
+                           "nothing_prepared" if not plan["actions"] else "no_changes_required"),
                 "review_sha256": digest, "plan_sha256": plan["plan_sha256"],
                 "plan_path": _relative(plan_path, project_root), "counts": plan["counts"],
-                "deferred": plan.get("deferred_actions", []),
+                "deferred": [*findings, *plan.get("deferred_actions", [])],
             }
             _save_workflow(project_root, state)
             prior = state["editorial_publication"]
+            if not has_updates and not confirmation:
+                return _finish_editorial_delta(project_root, state)
         plan = load_json(plan_path, "plan différentiel")
         config = load_json(config_path, "configuration différentielle")
         if prior.get("plan_sha256") != plan.get("plan_sha256"):
             raise WorkflowError("Plan différentiel modifié")
         if not confirmation:
-            if prior.get("status") != "authorized":
-                return state
+            if not resume_authorized:
+                return _finish_editorial_delta(project_root, state, review_current=current_digest == digest)
             confirmation = prior["plan_sha256"]
         if confirmation != plan["plan_sha256"]:
             raise WorkflowError("Empreinte du plan différentiel divergente")
@@ -4537,10 +4604,10 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
             state["editorial_publication"].update(status="partial", deferred_page_ids=list(exc.deferred_page_ids))
         else:
             state["editorial_publication"].update(status="classification_completed", execution_counts=counts)
-        # Keep the same Work open for the other fields, missing translations,
-        # and deferred pages. Never claim a complete bilingual publication.
-        _save_workflow(project_root, state)
-        return state
+            state["editorial_publication"].pop("deferred_page_ids", None)
+        # Do not close a newer review that was saved while this plan was
+        # authorized, or claim a full bilingual release from a partial delta.
+        return _finish_editorial_delta(project_root, state, review_current=current_digest == digest)
 
 
 def publish_prepared_workflow(
@@ -4636,6 +4703,9 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
     if state.get("phase") == "fr_editorial_complete":
         print("Intervention française terminée ; aucune publication anglaise demandée.")
         return
+    if state.get("phase") == "en_editorial_complete":
+        print("Corrections différentielles examinées terminées ; aucune nouvelle livraison bilingue intégrale attestée.")
+        return
     if state.get("phase") == "en_editorial_review":
         prefix = ("Source française importée en lecture seule. " if state.get("editorial_scope") == "en"
                   else "Corrections françaises publiées. ")
@@ -4647,7 +4717,10 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
             print("Confirmer ce plan avec workflow-publish --confirm-preflight-sha256.")
         elif publication:
             print("Publication différentielle : " + publication["status"])
-            print(f"{len(publication.get('deferred', []))} constat(s) restent à traiter.")
+            print(f"{len(publication.get('deferred', []))} constat(s) et "
+                  f"{len(publication.get('deferred_page_ids', []))} conflit(s) d'écriture restent à traiter.")
+            if publication.get("status") in {"authorized", "partial"}:
+                print("Reprendre le plan déjà autorisé : ./wikidebia workflow-publish " + str(state["debate_id"]))
         else:
             print("Compléter les décisions de revue pertinentes dans le rapport, puis utiliser workflow-publish.")
         return
