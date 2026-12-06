@@ -1766,6 +1766,57 @@ def overlay_published_translation_insertions(text: str, page_type: str, edits: M
     return text, added
 
 
+
+def _reconciled_insertion_fields(checkpoint, published, placements, pages):
+    """Recognize French changes consisting exclusively of covered additions.
+
+    A field containing a removal, reordered occurrence, modified historical
+    label or unrelated addition still needs the ordinary editorial review.
+    Planned links count only for the selected projection; a failed write
+    remains deferred by the ordinary publication plan.
+    """
+    from collections import defaultdict
+    from wikidebia_update import RELATION_PARAMETER_LAYOUT
+    from wikidebia_publish import PublicationError
+
+    coverage = defaultdict(set)
+    for link in placements["already_linked"]:
+        if link["page_id"] in published:
+            coverage[(link["parent_id"], link["en_field"])].add(
+                _relation_title_key(published[link["page_id"]]["fr_title"]))
+    for row in pages:
+        for field in row["relation_edits"]["fields"]:
+            coverage[(row["page_id"], field["en_field"])].update(
+                _relation_title_key(op["fr_after"]["title"]) for op in field["operations"])
+    manifest = load_corpus_json(checkpoint / "manifest.json", "manifest français")
+    provenance = load_corpus_json(checkpoint / "data/import_provenance.json", "provenance bilingue")
+    original = {manifest["debate_id"] if row["kind"] == "debate" else row["page_id"]: row
+                for row in provenance["pages"] if row.get("language", "fr") == "fr"}
+    current = {row["page_id"]: row for row in manifest["pages"] if row["language"] == "fr"}
+    resolved = defaultdict(set)
+    for (pid, en_field), targets in coverage.items():
+        try:
+            before, after = original[pid], current[pid]
+            page_type = after["page_type"]
+            if not before.get("sha256") or before["kind"] != page_type:
+                continue
+            fr_layout = next(fr for fr, en in zip(RELATION_PARAMETER_LAYOUT[("fr", page_type)],
+                                RELATION_PARAMETER_LAYOUT[("en", page_type)]) if en[0] == en_field)
+            old_text = _delta_text(checkpoint, before["import_path"], before["sha256"])
+            new_text = _delta_text(checkpoint, after["file_path"], after["sha256"])
+            _, old = _relation_rows(old_text, "fr", page_type, *fr_layout)
+            _, new = _relation_rows(new_text, "fr", page_type, *fr_layout)
+            additions = set(new) - set(old)
+            if (additions and additions <= targets and set(old) <= set(new)
+                    and list(old) == [key for key in new if key in old]
+                    and all(old[key]["raw"] == new[key]["raw"] for key in old)):
+                resolved[pid].add(fr_layout[0])
+        except (RemoteComparisonError, UpdateError, PublicationError, CorpusBuildError,
+                OSError, ValueError, KeyError, TypeError, StopIteration, AttributeError):
+            continue
+    return {pid: sorted(fields) for pid, fields in resolved.items()}
+
+
 def render_reconstructed_insertion_delta(checkpoint: Path, translated_titles: Mapping[str, str],
                                          reviewed_labels, completed_pairs: Mapping[str, Any],
                                          output: Path) -> dict[str, Any]:
@@ -1848,7 +1899,8 @@ def render_reconstructed_insertion_delta(checkpoint: Path, translated_titles: Ma
         "global_status": "editorial_delta", "translation_status": {"en": "published"},
         "publication_scope": {"kind": EDITORIAL_DELTA_KIND}, "pages": pages})
     return {"pages": len(pages), "deferred": deferred, "published_page_ids": sorted(published),
-            "candidate_page_ids": [item["page_id"] for item in scope["arguments"]]}
+            "candidate_page_ids": [item["page_id"] for item in scope["arguments"]],
+            "resolved_fr_fields": _reconciled_insertion_fields(checkpoint, published, placements, pages)}
 
 
 
@@ -1876,6 +1928,7 @@ def append_reconstructed_insertion_delta(checkpoint: Path, output: Path, ordinar
                     if not (row["page_id"] in candidates and row["reason"] == "translation_required")]
         deferred.extend(inserted["deferred"])
         insertion_manifest = load_corpus_json(insertion_root / "manifest.json", "projection des insertions")
+        blocked_parents = set()
         for row in insertion_manifest["pages"]:
             key = (row["language"], row["page_id"])
             ordinary = rows.get(key)
@@ -1883,6 +1936,7 @@ def append_reconstructed_insertion_delta(checkpoint: Path, output: Path, ordinar
                 exact = (ordinary["canonical_title"], ordinary["sha256"])
                 if (applied_ordinary.get(row["page_id"]) != exact
                         or ordinary.get("title_edit") or ordinary.get("link_retargets")):
+                    blocked_parents.add(row["page_id"])
                     deferred.append({"page_id": row["page_id"], "reason": "insertion_after_ordinary_parent",
                                      "child_ids": sorted(target["page_id"] for target in
                                                          row["relation_edits"]["insertion_targets"].values())})
@@ -1893,6 +1947,32 @@ def append_reconstructed_insertion_delta(checkpoint: Path, output: Path, ordinar
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(insertion_root / rel, dest)
             rows[key] = row
+        # A French relation change already covered by the inserted links is
+        # not a second outstanding correction. Keep every other finding.
+        resolved = {pid: set(fields) for pid, fields in inserted["resolved_fr_fields"].items()
+                    if pid not in blocked_parents}
+        report_rows = {row["page_id"]: row for row in prepare_reconstructed_english_delta(checkpoint)["pages"]}
+        remaining = []
+        for finding in deferred:
+            pid = finding["page_id"]
+            fields = resolved.get(pid, set())
+            if fields and finding["reason"] in {"other_editorial_fields", "existing_page_review"}:
+                if finding["reason"] == "existing_page_review" and report_rows[pid].get("en_findings"):
+                    remaining.append(finding)
+                    continue
+                residual = [field for field in finding.get("fields", []) if field not in fields]
+                if residual or finding.get("en_fields"):
+                    remaining.append({**finding, "fields": residual})
+            else:
+                remaining.append(finding)
+        deferred = remaining
+        # Exact completed ordinary corrections are no longer candidates for
+        # another write (which could conflict with a subsequent insertion).
+        for key, row in list(rows.items()):
+            if (key[0] == "en" and not row.get("title_edit") and not row.get("link_retargets")
+                    and "insertion_targets" not in (row.get("relation_edits") or {})
+                    and applied_ordinary.get(key[1]) == (row["canonical_title"], row["sha256"])):
+                del rows[key]
     manifest["pages"] = list(rows.values())
     write_json(manifest_path, manifest)
     return {**ordinary_result, "pages": len(rows), "deferred": deferred,
