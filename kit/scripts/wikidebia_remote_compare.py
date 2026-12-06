@@ -773,11 +773,12 @@ def _relation_rows(text: str, language: str, page_type: str, field: str, model: 
 
 
 def _relation_delta_context(fr_before: str, fr_after: str, en_before: str, page_type: str,
-                            changed: set[str], title_mapping: Mapping[str, str]):
+                            changed: set[str], title_mapping: Mapping[str, str], *,
+                            insertion_titles_by_field=None):
     """Project French membership and label edits to known English counterparts.
 
-    All changed relation families of a parent are prepared together. If a
-    placement requires an unknown counterpart, do not apply half of a move.
+    The insertion scope may separately handle a new untranslated occurrence.
+    Never skip an unknown removal, label change or half of a move.
     Unchanged French links without a translation are not a blocker.
     """
     from wikidebia_update import RELATION_PARAMETER_LAYOUT, UpdateError
@@ -814,6 +815,9 @@ def _relation_delta_context(fr_before: str, fr_after: str, en_before: str, page_
                 if previous and proposed and previous["label"] == proposed["label"]:
                     continue
                 if key[0] != "en":
+                    if (previous is None and proposed is not None
+                            and key[1] in (insertion_titles_by_field or {}).get(fr_field, ())):
+                        continue
                     return None
                 en_title = title_mapping[_relation_title_key((proposed or previous)["title"])]
                 en = old_en.get(key[1])
@@ -2125,6 +2129,40 @@ def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool 
         })
     insertion = None if english_only else _reconstructed_insertion_scope(
         checkpoint, manifest, provenance, rows)
+    if insertion:
+        # The authoritative insertion context is now known. Recover ordinary
+        # operations in mixed relation fields whose new untranslated links
+        # prevented their preparation above. Those additions remain owned by
+        # the insertion flow; no draft title is treated as a counterpart.
+        from collections import defaultdict
+        additions = defaultdict(lambda: defaultdict(set))
+        for item in insertion["arguments"]:
+            for placement in item["incoming"]:
+                if placement["mode"] == "existing_parent":
+                    additions[placement["parent_id"]][placement["fr_field"]].add(
+                        _relation_title_key(item["fr_title"]))
+        french_pages = {row["page_id"]: row for row in manifest["pages"] if row["language"] == "fr"}
+        for row in rows:
+            pid = row["page_id"]
+            if (row["status"] != "existing_page_review" or row.get("relation_corrections")
+                    or pid not in additions or pid not in original):
+                continue
+            try:
+                before, after, target = original[pid], french_pages[pid], english[pid]
+                old = _delta_text(checkpoint, before["import_path"], before.get("sha256"))
+                new = _delta_text(checkpoint, after["file_path"], after.get("sha256"))
+                en = _delta_text(checkpoint, target["import_path"], target.get("sha256"))
+                mixed = _relation_delta_context(old, new, en, row["page_type"],
+                    set(row["fr_changed_fields"]), title_mapping,
+                    insertion_titles_by_field=additions[pid])
+                if mixed:
+                    row.update(relation_corrections=mixed,
+                               fr_before_sha256=sha256_file(checkpoint / before["import_path"]),
+                               fr_after_sha256=sha256_file(checkpoint / after["file_path"]),
+                               en_source_sha256=sha256_file(checkpoint / target["import_path"]))
+            except (RemoteComparisonError, UpdateError, PublicationError, OSError, ValueError, KeyError, TypeError):
+                # Leave the original unresolved field visible.
+                continue
     return {"debate_id": debate_id,
             **({"editorial_scope": "en"} if english_only else {}),
             **({"missing_translation_scope": insertion} if insertion is not None else {}),
