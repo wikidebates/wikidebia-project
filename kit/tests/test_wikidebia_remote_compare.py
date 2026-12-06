@@ -993,3 +993,57 @@ def test_unknown_relation_correspondence_does_not_block_classification(tmp_path)
     before = (checkpoint / "imports/en/A0001.wiki").read_text()
     after = (projection / "output/en/A0001.wiki").read_text()
     assert update.changed_top_level_parameters(before, after, "en", "argument") == ["keywords", "sections"]
+
+
+def test_english_only_delta_uses_imports_and_preserves_french_source(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.validator import validate_package
+    checkpoint = _classification_checkpoint(tmp_path)
+    provenance_path = checkpoint / "data/import_provenance.json"
+    provenance = json.loads(provenance_path.read_text())
+    for row in provenance["pages"]:
+        row["sha256"] = remote.sha256_file(checkpoint / row["import_path"])
+    remote.write_json(provenance_path, provenance)
+    # A graph initialization has no rendered output manifest.
+    manifest_path = checkpoint / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["pages"] = []
+    remote.write_json(manifest_path, manifest)
+    review = remote.prepare_reconstructed_english_delta(checkpoint, english_only=True)
+    assert review["editorial_scope"] == "en"
+    page = review["pages"][0]
+    assert page["fr_changed_fields"] == []
+    assert page["fr_before"] == page["fr_after"]
+    page["text_corrections"]["summary"]["review"] = {
+        "decision": "approved",
+        "replacements": [{"old": "Historical", "new": "Existing"}],
+        "note": "Correct the English expression without changing the French meaning.",
+    }
+    projection = tmp_path / "projection"
+    result = remote.render_reconstructed_classification_delta(checkpoint, review, projection, english_only=True)
+    assert result["pages"] == 1
+    original = (checkpoint / "imports/en/A0001.wiki").read_text()
+    assert (projection / "output/en/A0001.wiki").read_text() == original.replace("Historical", "Existing")
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
+    generated_path = projection / "manifest.json"
+    generated = json.loads(generated_path.read_text())
+    generated["publication_scope"].pop("editorial_scope")
+    remote.write_json(generated_path, generated)
+    assert validate_package(projection, scopes=["editorial-delta"]).errors
+
+
+def test_english_only_delta_refuses_changed_import_and_scope_switch(tmp_path):
+    checkpoint = _classification_checkpoint(tmp_path)
+    provenance_path = checkpoint / "data/import_provenance.json"
+    provenance = json.loads(provenance_path.read_text())
+    for row in provenance["pages"]:
+        row["sha256"] = remote.sha256_file(checkpoint / row["import_path"])
+    remote.write_json(provenance_path, provenance)
+    review = remote.prepare_reconstructed_english_delta(checkpoint, english_only=True)
+    with pytest.raises(remote.RemoteComparisonError):
+        remote.render_reconstructed_classification_delta(checkpoint, review, tmp_path / "wrong_scope")
+    path = checkpoint / "imports/fr/A0001.wiki"
+    path.write_text(path.read_text().replace("français", "modifié"), encoding="utf-8")
+    page = remote.prepare_reconstructed_english_delta(checkpoint, english_only=True)["pages"][0]
+    assert page["status"] == "source_review"
+    assert not page.get("text_corrections")
