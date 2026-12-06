@@ -4635,6 +4635,10 @@ def _insertion_editorial_inputs(project_root, state, checkpoint, review):
     checked = validate_reconstructed_insertion_review(project_root, debate, work, scope, draft)
     return {
         "titles": checked["reviewed_link_titles"], "labels": checked["reviewed_relation_labels"], "pairs": pairs,
+        "review_deferred": [
+            {"page_id": row["page_id"], "reason": "insertion_translation_review_pending", "detail": row["error"]}
+            for row in checked["blocked"] if row["page_id"] in pairs
+        ],
         "marker": {pid: {"title": pair["en"]["canonical_title"],
                          "sha256": pair["en"]["publication_sha256"]}
                    for pid, pair in sorted(pairs.items())},
@@ -4642,30 +4646,36 @@ def _insertion_editorial_inputs(project_root, state, checkpoint, review):
 
 
 def _completed_ordinary_parent_rows(project_root, workspace, prior):
-    """Identify exact ordinary corrections already completed by the last plan."""
+    """Retain exact ordinary outputs across successive differential plans."""
+    retained = {}
+    for pid, row in (prior.get("completed_ordinary_parents") or {}).items():
+        if (isinstance(pid, str) and isinstance(row, (list, tuple)) and len(row) == 2
+                and isinstance(row[0], str) and re.fullmatch(r"[a-f0-9]{64}", str(row[1]))):
+            retained[pid] = tuple(row)
     if prior.get("status") not in {"classification_completed", "no_changes_required"} or not prior.get("plan_path"):
-        return {}
+        return retained
     from wikidebia_publish import sha_object
     try:
         path = (project_root / prior["plan_path"]).resolve()
         if path.name != "english-publication-plan.json" or not path.is_relative_to(
                 (workspace / "editorial-classification").resolve()):
-            return {}
+            return retained
         plan = load_json(path, "plan différentiel précédent")
         unsigned = dict(plan)
         if unsigned.pop("plan_sha256", None) != prior.get("plan_sha256") or sha_object(unsigned) != prior["plan_sha256"]:
-            return {}
+            return retained
         manifest = load_json(path.parent / "projection/manifest.json", "projection précédente")
         rows = {row["page_id"]: row for row in manifest["pages"] if row["language"] == "en"
                 and "insertion_targets" not in (row.get("relation_edits") or {})
                 and not row.get("title_edit") and not row.get("link_retargets")}
-        return {action["page_id"]: (action["title"], action["local_file_sha256"])
+        retained.update({action["page_id"]: (action["title"], action["local_file_sha256"])
                 for action in plan["actions"] if action["language"] == "en"
                 and action["operation"] in {"update", "skip"} and action["page_id"] in rows
                 and action["local_file_sha256"] == rows[action["page_id"]]["sha256"]
-                and action["title"] == rows[action["page_id"]]["canonical_title"]}
+                and action["title"] == rows[action["page_id"]]["canonical_title"]})
+        return retained
     except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError):
-        return {}
+        return retained
 
 
 def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
@@ -4716,7 +4726,7 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
                 insertion = _insertion_editorial_inputs(project_root, state, checkpoint, review)
             except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
                 logging.getLogger(__name__).warning("Insertions différées : %s", exc)
-            if insertion:
+            if insertion or prior.get("completed_ordinary_parents"):
                 applied_ordinary = _completed_ordinary_parent_rows(project_root, workspace, prior)
         if not re.fullmatch(r"[a-f0-9]{64}", digest):
             raise WorkflowError("Identité du différentiel invalide")
@@ -4763,10 +4773,13 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
                 result = append_reconstructed_insertion_delta(
                     checkpoint, projection, result, insertion["titles"], insertion["labels"], insertion["pairs"],
                     applied_ordinary=applied_ordinary)
+                result["deferred"].extend(insertion.get("review_deferred", []))
             if not result["pages"]:
                 state["editorial_publication"] = {
                     "status": "nothing_prepared" if result["deferred"] else "no_changes_required",
                     "review_sha256": digest, **result,
+                    **({"completed_ordinary_parents": applied_ordinary,
+                        "plan_path": _relative(plan_path, project_root)} if insertion else {}),
                 }
                 return _finish_editorial_delta(project_root, state)
             projected = load_json(projection / "manifest.json", "projection différentielle")
@@ -4794,6 +4807,8 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
             plan["review_deferred"] = result["deferred"]
             if insertion:
                 plan["insertion_pairs"] = insertion["marker"]
+            if applied_ordinary:
+                plan["completed_ordinary_parents"] = applied_ordinary
             plan.pop("plan_sha256")
             plan["plan_sha256"] = sha_object(plan)
             write_json(plan_path, plan)
@@ -4804,10 +4819,12 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
                 "review_sha256": digest, "plan_sha256": plan["plan_sha256"],
                 "plan_path": _relative(plan_path, project_root),
                 "counts": plan["counts"],
+                **({"completed_ordinary_parents": applied_ordinary} if applied_ordinary else {}),
                 "deferred": [*result["deferred"], *plan.get("deferred_actions", [])],
             }
             return _finish_editorial_delta(project_root, state)
-        if prior.get("review_sha256") != digest or prior.get("plan_path") != _relative(plan_path, project_root):
+        if (prior.get("review_sha256") != digest or prior.get("plan_path") != _relative(plan_path, project_root)
+                or not prior.get("plan_sha256")):
             # Recover a locally written plan after interruption before the state
             # was saved. No authorization can be inferred from its presence.
             plan = load_json(plan_path, "plan différentiel")
@@ -4828,6 +4845,8 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
                            "nothing_prepared" if not plan["actions"] else "no_changes_required"),
                 "review_sha256": digest, "plan_sha256": plan["plan_sha256"],
                 "plan_path": _relative(plan_path, project_root), "counts": plan["counts"],
+                **({"completed_ordinary_parents": plan["completed_ordinary_parents"]}
+                   if plan.get("completed_ordinary_parents") else {}),
                 "deferred": [*findings, *plan.get("deferred_actions", [])],
             }
             _save_workflow(project_root, state)
@@ -4888,8 +4907,19 @@ def publish_prepared_workflow(
             progressive = _progressive_workflow_request(
                 project_root, state, preflight_sha256, verify_only=verify_only,
                 **({"authorize_remaining_lots": True} if authorize_remaining_lots else {}))
-            if progressive is not None and progressive["progressive_publication"].get("status") != "no_progressive_publication_prepared":
-                return progressive
+            if progressive is not None:
+                lot_status = progressive["progressive_publication"].get("status")
+                if not verify_only and lot_status in {"progressive_published", "progressive_publication_already_published"}:
+                    # Continue immediately with preparation of the ordinary
+                    # parent delta. The pair's authorization is not an
+                    # authorization to modify an existing English parent.
+                    following = _publish_editorial_classification(project_root, state)
+                    return {**following, **{key: progressive[key] for key in
+                        ("progressive_publication", "progressive_publication_run") if key in progressive}}
+                if lot_status != "no_progressive_publication_prepared":
+                    return progressive
+                if preflight_sha256 is not None:
+                    return progressive
         if verify_only or authorize_remaining_lots:
             raise WorkflowError("Aucun lot progressif d'insertion préparé ou autorisé")
         return _publish_editorial_classification(project_root, state, preflight_sha256)
@@ -5044,7 +5074,12 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
     if state.get("phase") == "en_editorial_complete":
         print("Corrections différentielles examinées terminées ; aucune nouvelle livraison bilingue intégrale attestée.")
         return
-    if state.get("phase") == "en_editorial_review" and not state.get("progressive_publication"):
+    if state.get("phase") == "en_editorial_review" and (
+            not state.get("progressive_publication")
+            or (state.get("editorial_publication") or {}).get("status") == "prepared"):
+        if (state.get("progressive_publication") or {}).get("status") in {
+                "progressive_published", "progressive_publication_already_published"}:
+            print("Lot bilingue attesté ; préparation des insertions relationnelles terminée.")
         prefix = ("Source française importée en lecture seule. " if state.get("editorial_scope") == "en"
                   else "Corrections françaises publiées. ")
         print(prefix + "Différentiel anglais à examiner : " + str(state.get("editorial_delta_path")))
