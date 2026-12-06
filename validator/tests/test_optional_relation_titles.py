@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from wikidebia_validator.wikicode import SUB, Template, relation_pairs
+from wikidebia_validator.wikicode import ACTIVE_SUB, SUB, Template, relation_pairs
 
 
 @pytest.mark.parametrize('lang,model,param', [
@@ -11,8 +11,10 @@ from wikidebia_validator.wikicode import SUB, Template, relation_pairs
 	('en','Justification','displayed-title'),('en','Objection','displayed-title'),
 ])
 def test_optional_title_contract(lang,model,param):
-	assert SUB[model][1]==['page']
-	assert param in SUB[model][0]
+	assert ACTIVE_SUB[model][1] == ['page']
+	assert param in ACTIVE_SUB[model][0]
+	assert ACTIVE_SUB[model][0] == SUB[model][0]
+	assert SUB[model][1] == (['page'] if model in {'Justification', 'Objection'} else ['page', param])
 	variants=[([('page','Title')],('Title','Title')),
 			  ([('page','Title'),(param,'Custom')],('Title','Custom')),
 			  ([('page','Title'),(param,'')],('Title','')),
