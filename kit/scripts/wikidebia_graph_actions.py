@@ -496,7 +496,7 @@ def set_scoped_french_relation(
         if replacement is not None:
             first, last, desired = replacement
             if (call.get("page") == desired.get("page")
-                    and (call.get("titre-affiché") or call.get("page")) == desired.get("titre-affiché")):
+                    and call.get("titre-affiché") == desired.get("titre-affiché")):
                 parts.append(old_value[start:end])
             else:
                 parts.append(new_value[first:last])

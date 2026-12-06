@@ -325,10 +325,10 @@ def relation_labels_from_source(
         if row.get('status')=='pending_redirect' and row.get('pending_redirect_target_node_id') in nodes:
             node_id=str(row['pending_redirect_target_node_id'])
         for alias in (row.get('canonical_title'), row.get('requested_title'), row.get('source_graph_title'), *(row.get('redirect_chain') or [])):
-            title=_strip_markup(str(alias or ''))
+            title=_strip_markup(str(alias or ''), page_title=True)
             if title:title_to_id[title]=node_id
     for node_id,node in nodes.items():
-        title=_strip_markup(str((node.get('fr') or {}).get('canonical_title') or ''))
+        title=_strip_markup(str((node.get('fr') or {}).get('canonical_title') or ''), page_title=True)
         if title:title_to_id[title]=node_id
     # Keep one value per occurrence.  A dict keyed only by target used to
     # overwrite the first label when the same page appeared twice with two
@@ -339,7 +339,7 @@ def relation_labels_from_source(
     for branch,param,name in [('pro','arguments-pour','argument pour'),('con','arguments-contre','argument contre')]:
         calls=[c for c in iter_templates(debate_template.get(param)) if normalize_key(c.name)==name]
         for call in calls:
-            page=call.get('page').strip();node_id=title_to_id.get(_strip_markup(page))
+            page=call.get('page').strip();node_id=title_to_id.get(_strip_markup(page, page_title=True))
             if node_id:
                 historical_roots.setdefault((branch,node_id),collections.deque()).append(
                     call.get('titre-affiché').strip() or page
@@ -350,7 +350,7 @@ def relation_labels_from_source(
         for relation,param in [('justification','justifications'),('objection','objections')]:
             calls=[c for c in iter_templates(template.get(param)) if normalize_key(c.name)==relation]
             for call in calls:
-                page=call.get('page').strip();child_id=title_to_id.get(_strip_markup(page))
+                page=call.get('page').strip();child_id=title_to_id.get(_strip_markup(page, page_title=True))
                 if child_id:
                     historical_edges.setdefault(
                         (arg['id'],relation,child_id),collections.deque()

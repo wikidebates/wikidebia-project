@@ -459,6 +459,7 @@ def project_editorial_scope(
             ),
             "exploration_audit": sorted(exploration_audit),
             "exploration_has_cycles": metadata.get("graphe_sans_cycle") is False,
+            "missing_external_pages": len(set(metadata.get("pages_manquantes") or ()) - selected),
             "explored_arguments": len(graph["noeuds"]),
         },
     }
@@ -1642,6 +1643,14 @@ def build_corpus(
                         f"- Pages retenues : {len(provenance['pages'])}, débat compris.",
                         f"- Arguments parcourus lors de l'extraction : {graph['editorial_page_scope']['explored_arguments']}.",
                         "- Les liens extérieurs sont conservés dans le wikicode des pages retenues.",
+                        *(
+                            ["- L'audit du parcours complet a relevé des anomalies. Son rapport reste disponible dans l'extraction d'origine."]
+                            if "failed" in graph["editorial_page_scope"]["exploration_audit"] else []
+                        ),
+                        *(
+                            [f"- Pages extérieures manquantes : {graph['editorial_page_scope']['missing_external_pages']}."]
+                            if graph["editorial_page_scope"]["missing_external_pages"] else []
+                        ),
                         *(
                             ["- L'exploration contient des cycles historiques. Le graphe interne est acyclique."]
                             if graph["editorial_page_scope"]["exploration_has_cycles"] else []
