@@ -735,7 +735,7 @@ def test_classification_delta_independent_validator_checks_only_permitted_fields
     assert validate_package(projection, scopes=["editorial-delta"]).errors
 
 
-def _classification_writer(tmp_path, *, conflict=True, english_only=False):
+def _classification_writer(tmp_path, *, conflict=True, english_only=False, rename=False):
     from test_wikidebia_publish import FakeAdapter, module as publisher_module
     checkpoint = _classification_checkpoint(tmp_path)
     if english_only:
@@ -753,6 +753,12 @@ def _classification_writer(tmp_path, *, conflict=True, english_only=False):
                 "replacements": [{"old": "Historical", "new": "Existing"}],
                 "note": "Reviewed English wording against unchanged French source.",
             }
+    if rename:
+        assert english_only
+        review["pages"][0]["title_correction"]["review"] = {
+            "decision": "approved", "new_title": "Corrected argument title",
+            "note": "The title now states the argument precisely.",
+        }
     projection = tmp_path / "projection"
     assert remote.render_reconstructed_classification_delta(checkpoint, review, projection, english_only=english_only)["pages"] == 3
     validator = SCRIPTS.parents[1] / "validator"
@@ -774,6 +780,20 @@ def _classification_writer(tmp_path, *, conflict=True, english_only=False):
     modified = original.replace("|sections=Politics", "|sections=Economy")
     adapter = FakeAdapter({("en", "Existing argument 1"): (41, original),
                            ("en", "Existing argument 2"): (142, modified) if conflict else (42, original)})
+    if rename:
+        adapter.move_calls = []
+        adapter.user_rights = lambda: {"move", "edit"}
+
+        def move_page(*, old_title, new_title, reason, expected_user, leave_redirect):
+            assert leave_redirect and expected_user == "ChatGPT"
+            old, new = (adapter.language, old_title), (adapter.language, new_title)
+            assert old in adapter.pages and new not in adapter.pages
+            adapter.pages[new] = adapter.pages.pop(old)
+            adapter.next_revision += 1
+            adapter.pages[old] = (adapter.next_revision, update.redirect_text(adapter.language, new_title))
+            adapter.move_calls.append((old_title, new_title, reason))
+
+        adapter.move_page = move_page
     writer = publisher_module.GenericPublisher(config, adapter, config_path)
     return publisher_module, writer, adapter, original, modified
 
@@ -1179,3 +1199,104 @@ def test_reference_delta_debate_reference_layout_matches_active_models(monkeypat
         for fr, en, fr_model, en_model in layout:
             assert fr_model in PARAM_TEMPLATE_ALLOWED[fr]
             assert en_model in PARAM_TEMPLATE_ALLOWED[en]
+
+
+def test_editorial_rename_only_projection_preserves_every_content_byte(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.validator import validate_package
+    checkpoint = _classification_checkpoint(tmp_path)
+    provenance_path = checkpoint / "data/import_provenance.json"
+    provenance = json.loads(provenance_path.read_text())
+    for row in provenance["pages"]:
+        row["sha256"] = remote.sha256_file(checkpoint / row["import_path"])
+    remote.write_json(provenance_path, provenance)
+    review = remote.prepare_reconstructed_english_delta(checkpoint, english_only=True)
+    row = review["pages"][0]
+    row["title_correction"]["review"].update(
+        decision="approved", new_title="Corrected argument title", note="Clarify the proposition.")
+    projection = tmp_path / "projection"
+    assert remote.render_reconstructed_classification_delta(checkpoint, review, projection, english_only=True)["pages"] == 1
+    manifest = json.loads((projection / "manifest.json").read_text())
+    entry = manifest["pages"][0]
+    assert entry["canonical_title"] == "Corrected argument title"
+    assert entry["title_edit"]["old_title"] == "Existing argument 1"
+    assert entry["changed_fields"] == []
+    assert (projection / entry["file_path"]).read_bytes() == (checkpoint / row["en_source"]).read_bytes()
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
+    entry["title_edit"]["old_title"] = entry["canonical_title"]
+    remote.write_json(projection / "manifest.json", manifest)
+    assert validate_package(projection, scopes=["editorial-delta"]).errors
+
+
+def test_editorial_rename_resumes_after_move_before_content_edit(tmp_path):
+    import pytest
+    publisher, writer, adapter, original, modified = _classification_writer(
+        tmp_path, english_only=True, rename=True)
+    plan = writer.build_plan()
+    action = plan["actions"][0]
+    assert action["operation"] == "move"
+    assert action["title"] == "Corrected argument title"
+    assert plan["counts"]["en"]["move"] == 1
+    write = adapter.write_page
+
+    def stop_after_move(**kwargs):
+        raise RuntimeError("interruption")
+
+    adapter.write_page = stop_after_move
+    with pytest.raises(RuntimeError, match="interruption"):
+        writer.publish(plan=plan, confirmation=plan["plan_sha256"])
+    assert adapter.pages[("en", "Corrected argument title")] == (41, original)
+    old = adapter.pages[("en", "Existing argument 1")]
+    assert old[1] == "#REDIRECT [[Corrected argument title]]\n"
+    adapter.write_page = write
+    result = writer.publish(plan=plan, confirmation=plan["plan_sha256"])
+    assert result["updated"] == 1
+    assert len(adapter.move_calls) == 1
+    assert adapter.pages[("en", "Existing argument 1")] == old
+    assert "Existing English summary" in adapter.pages[("en", "Corrected argument title")][1]
+    assert adapter.pages[("en", "Existing argument 2")] == (142, modified)
+    assert writer.publish(plan=plan, confirmation=plan["plan_sha256"])["skipped"] == 1
+    assert len(adapter.move_calls) == 1
+
+
+def test_editorial_rename_collision_is_local_and_never_overwrites_destination(tmp_path):
+    import pytest
+    publisher, writer, adapter, original, _ = _classification_writer(
+        tmp_path, conflict=False, english_only=True, rename=True)
+    plan = writer.build_plan()
+    assert [row["operation"] for row in plan["actions"]] == ["move", "update"]
+    target = (501, "{{Argument|summary=Independent human page}}")
+    adapter.pages[("en", "Corrected argument title")] = target
+    with pytest.raises(publisher.PartialPublicationError) as caught:
+        writer.publish(plan=plan, confirmation=plan["plan_sha256"])
+    assert caught.value.deferred_page_ids == ("A0001",)
+    assert adapter.pages[("en", "Corrected argument title")] == target
+    assert adapter.pages[("en", "Existing argument 1")] == (41, original)
+    assert not adapter.move_calls
+    assert "Existing English summary" in adapter.pages[("en", "Existing argument 2")][1]
+    fresh = writer.build_plan()
+    assert [row["page_id"] for row in fresh["actions"]] == ["A0002"]
+    assert {row["page_id"] for row in fresh["deferred_actions"]} == {"A0001", "A0003"}
+
+
+def test_bilingual_rename_review_preserves_other_fields_and_defers_reserved_title(tmp_path):
+    checkpoint = _classification_checkpoint(tmp_path)
+    manifest_path = checkpoint / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["pages"][0]["canonical_title"] = "Titre français corrigé"
+    remote.write_json(manifest_path, manifest)
+    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    row = review["pages"][0]
+    assert row["title_correction"]["required"] is True
+    row["title_correction"]["review"].update(
+        decision="approved", new_title="Existing argument 2", note="Proposed title.")
+    row["classification"]["review"].update(
+        decision="approved", keywords=["communism", "equality"], note="Reviewed concepts.")
+    projection = tmp_path / "projection"
+    result = remote.render_reconstructed_classification_delta(checkpoint, review, projection)
+    assert result["pages"] == 1
+    assert any("canonical_title" in finding.get("fields", []) for finding in result["deferred"])
+    page = json.loads((projection / "manifest.json").read_text())["pages"][0]
+    assert page["canonical_title"] == "Existing argument 1"
+    assert not page.get("title_edit")
+    assert page["changed_fields"] == ["keywords", "sections"]
