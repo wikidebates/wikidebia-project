@@ -1421,7 +1421,7 @@ def _reconstructed_insertion_scope(checkpoint, manifest, provenance, report_rows
 
     result = {"status": "insertion_context_prepared", "debate_anchor": None,
               "arguments": [], "existing_parents": {}, "known_child_titles": {},
-              "deferred": [], "publication_authorized": False}
+              "translation_candidate_ids": [], "deferred": [], "publication_authorized": False}
     reports = {row["page_id"]: row for row in report_rows}
     fr = {row["page_id"]: row for row in manifest.get("pages") or [] if row.get("language") == "fr"}
     en = defaultdict(list)
@@ -1525,6 +1525,9 @@ def _reconstructed_insertion_scope(checkpoint, manifest, provenance, report_rows
         except errors as exc:
             result["deferred"].append({"page_id": pid, "reason": str(exc)})
             continue
+        # A failed parent lookup is a placement problem, not a defect in the
+        # French source or a reason to translate the parent again.
+        result["translation_candidate_ids"].append(pid)
         if not incoming[pid]:
             result["deferred"].append({"page_id": pid, "reason": "Aucun placement français identifié"})
         for parent, family in sorted(incoming[pid]):
@@ -1566,6 +1569,99 @@ def _reconstructed_insertion_scope(checkpoint, manifest, provenance, report_rows
     if result["deferred"]:
         result["status"] = "insertion_context_partial"
     return result
+
+
+
+def prepare_reconstructed_insertion_relations(checkpoint: Path, translated_titles: Mapping[str, str]) -> dict[str, Any]:
+    """Prepare ordinary relation-review contexts for independently translated arguments.
+
+    Titles are inputs from translation review, not proof of publication. Rebuild
+    the placements from the French checkpoint rather than accepting a modified
+    scope. The returned contexts can use the existing relation editor; no page
+    is written, no parent is translated and no authorization is issued.
+    """
+    from collections import Counter
+    from wikidebia_publish import PublicationError
+    from wikidebia_update import RELATION_PARAMETER_LAYOUT
+
+    report = prepare_reconstructed_english_delta(checkpoint)
+    scope = report.get("missing_translation_scope")
+    if not scope:
+        raise RemoteComparisonError("Aucune insertion de traduction préparée")
+    candidates = set(scope["translation_candidate_ids"])
+    if not isinstance(translated_titles, Mapping) or set(translated_titles) - candidates:
+        raise RemoteComparisonError("Titre de traduction hors du périmètre d'insertion")
+
+    provenance = load_corpus_json(checkpoint / "data/import_provenance.json", "provenance bilingue")
+    reserved = {_editorial_title_key(row["canonical_title"])
+                for row in provenance.get("existing_english_pages") or []
+                if isinstance(row.get("canonical_title"), str)}
+    titles, deferred = {}, []
+    for pid, title in sorted(translated_titles.items()):
+        try:
+            titles[pid] = _reviewed_canonical_title(title)
+        except (RemoteComparisonError, ValueError, TypeError, AttributeError) as exc:
+            deferred.append({"page_id": pid, "reason": str(exc)})
+    counts = Counter(_editorial_title_key(title) for title in titles.values())
+    for pid, title in list(titles.items()):
+        key = _editorial_title_key(title)
+        if key in reserved or counts[key] != 1:
+            deferred.append({"page_id": pid, "reason": "Titre anglais réservé ou ambigu"})
+            del titles[pid]
+
+    parents, already_linked = {}, []
+    for item in scope["arguments"]:
+        pid = item["page_id"]
+        if pid not in titles:
+            continue
+        for placement in item["incoming"]:
+            if placement["mode"] != "existing_parent":
+                continue
+            parent_id = placement["parent_id"]
+            field = placement["en_field"]
+            parent = scope["existing_parents"][parent_id]
+            try:
+                # The same parent can have independent pending corrections.
+                # Prepare just an additive delta, with its exact imported field.
+                text = _delta_text(checkpoint, parent["import_path"], parent["sha256"])
+                layout = next(entry for entry in RELATION_PARAMETER_LAYOUT[("en", parent["page_type"])]
+                              if entry[0] == field)
+                _, rows = _relation_rows(text, "en", parent["page_type"], *layout)
+                title = titles[pid]
+                matches = [row for row in rows.values()
+                           if _editorial_title_key(row["title"]) == _editorial_title_key(title)]
+                if matches:
+                    if len(matches) != 1 or _relation_title_key(matches[0]["title"]) != _relation_title_key(title):
+                        raise RemoteComparisonError("Lien existant ambigu pour le nouveau titre anglais")
+                    # An existing link may have a historical contextual label.
+                    # Never replace it just because the argument was translated.
+                    already_linked.append({"page_id": pid, "parent_id": parent_id, "en_field": field})
+                    continue
+                context = parents.setdefault(parent_id, {
+                    **parent,
+                    "relation_corrections": {"fields": [],
+                                             "review": {"decision": "pending", "labels": {}, "note": ""}},
+                    "placements": [],
+                })
+                fields = context["relation_corrections"]["fields"]
+                relation = next((row for row in fields if row["en_field"] == field), None)
+                if relation is None:
+                    relation = {"fr_field": placement["fr_field"], "en_field": field,
+                                "model": layout[1], "operations": []}
+                    fields.append(relation)
+                relation["operations"].append({
+                    "kind": "add", "en_title": title, "fr_before": None,
+                    "fr_after": {"title": item["fr_title"], "label": placement["fr_label"]},
+                    "en_before": None,
+                })
+                context["placements"].append({"page_id": pid, "en_field": field,
+                                               "en_title": title, "fr_label": placement["fr_label"]})
+            except (RemoteComparisonError, UpdateError, PublicationError, CorpusBuildError,
+                    OSError, ValueError, TypeError, KeyError, StopIteration) as exc:
+                deferred.append({"page_id": pid, "parent_id": parent_id, "en_field": field, "reason": str(exc)})
+    return {"debate_id": report["debate_id"], "parents": parents, "translated_titles": titles,
+            "already_linked": already_linked, "deferred": [*scope["deferred"], *deferred],
+            "publication_authorized": False, "remote_write_performed": False}
 
 
 def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool = False) -> dict[str, Any]:
