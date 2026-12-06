@@ -578,3 +578,47 @@ def test_private_save_refuses_public_repository_path(tmp_path: Path):
     with pytest.raises(continuity.ContinuityError, match="extérieure au dépôt"):
         continuity.save_editorial_snapshot(project, debate, work_id=work, snapshot_root=destination)
     assert not destination.exists()
+
+
+def test_save_and_restore_english_editorial_work_without_french_workspace(tmp_path: Path):
+    from wikidebia_global_resume import discover_resume
+
+    project = tmp_path / "project"
+    debate, work = "debat_test", "EDIT-20261206-001"
+    flow = project / ".state/workflows" / debate
+    build = project / ".state/corpus-builds" / debate
+    report_path = f".state/workflows/{debate}/en_editorial_delta.json"
+    workflow = {"schema": "wikidebia-editorial-orchestration-1.0",
+                "debate_id": debate, "work_id": work,
+                "phase": "en_editorial_review", "status": "editorial_delta_ready",
+                "editorial_scope": "en", "editorial_delta_path": report_path}
+    review = {"debate_id": debate, "editorial_scope": "en", "pages": [{"page_id": "A0001"}]}
+    _write(flow / "workflow.json", workflow)
+    _write(flow / "en_editorial_delta.json", review)
+    _write(build / "manifest.json", {"debate_id": debate})
+    _write(build / "data/import_provenance.json", {"existing_english_pages": []})
+    _write(build / "imports/en/A0001.wiki", {"text": "source"})
+    _write(flow / "editorial-classification/example/english-publication-plan.json", {"example": "saved plan"})
+    _write(flow / "private/credentials.json", {"secret": "excluded"})
+    saved = tmp_path / "private-backup"
+    result = continuity.save_editorial_snapshot(project, debate, work_id=work, snapshot_root=saved)
+    assert result["status"] == "saved_available_files"
+    assert not (saved / "runtime/editorial-workspace").exists()
+    assert not (saved / "runtime/workflow/private").exists()
+    target = tmp_path / "new-environment"
+    result = continuity.restore_editorial_snapshot(target, debate, work_id=work, snapshot_root=saved)
+    assert result["status"] == "restored_available_files"
+    assert json.loads((target / report_path).read_text()) == review
+    assert (target / ".state/corpus-builds" / debate / "imports/en/A0001.wiki").is_file()
+    assert (target / ".state/workflows" / debate / "editorial-classification/example/english-publication-plan.json").is_file()
+    assert not (target / ".state/editorial-workspaces").exists()
+    discovery = discover_resume(target, debate_id=debate, work_id=work, record_history=False)
+    assert discovery["status"] == "ready"
+    assert discovery["selected"]["next_action"] == "review_bilingual_delta"
+    assert continuity.restore_editorial_snapshot(target, debate, snapshot_root=saved)["restored_files"] == 0
+    review["pages"].append({"page_id": "A0002"})
+    _write(target / report_path, review)
+    result = continuity.restore_editorial_snapshot(target, debate, snapshot_root=saved)
+    assert result["status"] == "local_state_diverged"
+    assert result["restored_files"] == 0
+    assert json.loads((target / report_path).read_text()) == review
