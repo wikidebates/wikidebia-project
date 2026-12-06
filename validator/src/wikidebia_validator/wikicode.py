@@ -2770,6 +2770,7 @@ def validate_aggregates(ctx: PackageContext, pages: list[dict[str, Any]]) -> Non
 
 
 CLASSIFICATION_DELTA_KIND = "existing_english_classification_delta"
+EDITORIAL_DELTA_KIND = "existing_english_editorial_delta"
 
 
 def validate_classification_delta(ctx: PackageContext) -> None:
@@ -2780,9 +2781,10 @@ def validate_classification_delta(ctx: PackageContext) -> None:
     from .bilingual import SECTION_MAP
 
     manifest = ctx.manifest() or {}
-    if ((manifest.get("publication_scope") or {}).get("kind") != CLASSIFICATION_DELTA_KIND
+    kind = (manifest.get("publication_scope") or {}).get("kind")
+    if (kind not in {CLASSIFICATION_DELTA_KIND, EDITORIAL_DELTA_KIND}
             or manifest.get("global_status") != "editorial_delta"):
-        ctx.report.error("WDV-MWK-009", "Projection différentielle de classification attendue", path="manifest.json")
+        ctx.report.error("WDV-MWK-009", "Projection différentielle éditoriale attendue", path="manifest.json")
         return
     rows = manifest.get("pages")
     if not isinstance(rows, list) or not rows:
@@ -2841,12 +2843,47 @@ def validate_classification_delta(ctx: PackageContext) -> None:
             before_params, after_params = dict(old.params), dict(new.params)
             changed = {key for key in set(before_params) | set(after_params) if before_params.get(key) != after_params.get(key)}
             fields = row.get("changed_fields")
+            prose_field = "introduction" if row["page_type"] == "debate" else "summary"
+            allowed = {"sections", "keywords"}
+            if kind == EDITORIAL_DELTA_KIND:
+                allowed.add(prose_field)
             if (not isinstance(fields, list) or len(fields) != len(set(fields)) or not changed
-                    or changed != set(fields) or changed - {"sections", "keywords"}
+                    or changed != set(fields) or changed - allowed
                     or untouched(old, changed) != untouched(new, changed)
                     or before[:len(before) - len(before.lstrip())] != after[:len(after) - len(after.lstrip())]
                     or before[len(before.rstrip()):] != after[len(after.rstrip()):]):
-                raise ValueError("Modification étrangère à la classification examinée")
+                raise ValueError("Modification étrangère aux champs examinés")
+            edits = row.get("text_edits") or {}
+            if not isinstance(edits, dict) or set(edits) != (changed & {prose_field}):
+                raise ValueError("Correction de prose non justifiée ou étrangère au différentiel")
+            if prose_field in changed:
+                french_old = parse(read(row, "fr_baseline_path", "fr_baseline_sha256"),
+                                   "Débat" if row["page_type"] == "debate" else "Argument")
+                fr_field = "introduction" if row["page_type"] == "debate" else "résumé"
+                def plain(value):
+                    return (isinstance(value, str) and bool(value.strip())
+                            and not re.search(r"[{}\[\]<>|]|''|https?://|(^|\n)\s*[*#;:=]", value, re.I))
+                previous_fr, current_fr = french_old.one(fr_field), french.one(fr_field)
+                value, target = old.one(prose_field), new.one(prose_field)
+                if (not all(plain(item) for item in (previous_fr, current_fr, value, target))
+                        or previous_fr == current_fr):
+                    raise ValueError("La correction exige un delta français de prose existante sans balisage")
+                edit = edits[prose_field]
+                if (not isinstance(edit, dict) or not isinstance(edit.get("note"), str)
+                        or not edit["note"].strip() or not isinstance(edit.get("replacements"), list)
+                        or not edit["replacements"]):
+                    raise ValueError("Revue de prose absente")
+                for substitution in edit["replacements"]:
+                    if not isinstance(substitution, dict) or set(substitution) != {"old", "new"}:
+                        raise ValueError("Substitution de prose invalide")
+                    prior, replacement = substitution["old"], substitution["new"]
+                    if (not all(plain(item) and item == item.strip() and "\n" not in item and "\r" not in item
+                                for item in (prior, replacement))
+                            or prior == replacement or value.count(prior) != 1):
+                        raise ValueError("Substitution de prose non unique ou structurante")
+                    value = value.replace(prior, replacement, 1)
+                if value != target:
+                    raise ValueError("Le texte proposé ne correspond pas aux corrections revues")
             if "sections" in changed:
                 fr = split_list(french.one("rubriques") or "")
                 if not fr or len(fr) != len(set(fr)) or any(value not in SECTION_MAP for value in fr):
@@ -2864,4 +2901,4 @@ def validate_classification_delta(ctx: PackageContext) -> None:
             count += 1
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             ctx.report.error("WDV-MWK-009", str(exc), path=str(row.get("file_path", "manifest.json")) if isinstance(row, dict) else "manifest.json")
-    ctx.report.metrics["editorial_delta"] = {"kind": CLASSIFICATION_DELTA_KIND, "pages": count}
+    ctx.report.metrics["editorial_delta"] = {"kind": kind, "pages": count}
