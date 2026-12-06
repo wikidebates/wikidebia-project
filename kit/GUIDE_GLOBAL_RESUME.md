@@ -92,7 +92,7 @@ avec `./wikidebia workflow "TITRE DU DÉBAT" --edit` lorsqu'une nouvelle
 intervention est explicitement demandée. Utiliser `--edit fr` pour une
 correction française seule. Un ancien Work terminal n'est pas réexécuté.
 La portée bilingue de reconstruction est encore en développement.
-depuis les pages publiques. L'extraction du graphe est en lecture seule ;
+L'extraction du graphe depuis les pages publiques est en lecture seule ;
 elle ne constitue pas encore une autorisation de modification.
 
 Un Work terminal ne doit pas être ramené à un ancien brouillon par la
