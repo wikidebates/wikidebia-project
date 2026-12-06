@@ -128,6 +128,24 @@ Les frontières des débats dédiés restent inchangées. Ce mode est en lecture
 seule ; il ne valide ni ne publie de corrections. Ne pas le confondre avec
 le snapshot ordinaire utilisé pour une première traduction.
 
+Pour préparer le contexte local à partir de cette extraction, utiliser le
+constructeur de corpus existant, sans écraser un build récupérable :
+
+```bash
+./wikidebia corpus-init-from-snapshot .state/graph-extract-bilingual/<slug>/ --debate-id <debate_id>
+```
+
+Le corpus est un `graph_draft`. Les sources FR et EN sont copiées dans
+`imports/fr/` et `imports/en/` avec le même identifiant de nœud lorsque
+les pages se correspondent. Le rapport `reports/import_report.md` relève les
+classifications absentes et les correspondances anglaises ambiguës ; il ne
+constitue pas une revue éditoriale complète. La provenance existante porte
+les révisions et les empreintes des imports, sans inventer d'ancien Work.
+Les sources restent des références historiques : ne pas les éditer comme
+des sorties ni assimiler cet import à une autorisation de publication.
+Le chemin de correction et de publication bilingue différentielle reste à
+raccorder au moteur de mise à jour.
+
 ## Authentification
 
 La lecture d'un wiki public peut fonctionner sans fichier d'identification. `--login` exige en revanche `private/pywikibot/user-config.py` et la configuration privée habituelle.
