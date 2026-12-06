@@ -402,6 +402,8 @@ def editorial_delta_edit_summary(before: str, after: str, row: Mapping[str, Any]
     reference_count = sum(len(edit["replacements"]) for field, edit in reference_edits.items()
                           if field in changed and field != "quotes")
     quote_count = len(reference_edits.get("quotes", {}).get("replacements", [])) if "quotes" in changed else 0
+    added_count = sum(len(edit.get("additions", [])) for field, edit in reference_edits.items() if field in changed)
+    removed_count = sum(len(edit.get("removals", [])) for field, edit in reference_edits.items() if field in changed)
     metadata_fields = sorted({item["parameter"] for field, edit in reference_edits.items()
                               if field in changed for item in edit.get("metadata_replacements", [])
                               if item["old"] != item["new"]})
@@ -413,6 +415,10 @@ def editorial_delta_edit_summary(before: str, after: str, row: Mapping[str, Any]
             parts.append(f"Corrected {quote_count} quotation source URL" + ("s" if quote_count != 1 else ""))
         if metadata_fields:
             parts.append("Corrected reference metadata (" + ", ".join(metadata_fields) + ")")
+        if added_count:
+            parts.append(f"Added {added_count} reviewed reference" + ("s" if added_count != 1 else ""))
+        if removed_count:
+            parts.append(f"Removed {removed_count} reference" + ("s" if removed_count != 1 else "") + " at explicit request")
         return "; ".join([*parts, summary])
 
     renames = {_relation_target_key(dep["old_title"]): _relation_target_key(dep["new_title"])
@@ -2047,7 +2053,9 @@ class GenericPublisher:
         # Compare *all* selected fields before constructing the overlay. A
         # conflict on one field defers only this page; no partial rewrite.
         for field in fields:
-            if ((after[field] is None and field not in {"pro-arguments", "con-arguments", "justifications", "objections"})
+            reference_removal = bool((row.get("reference_edits") or {}).get(field, {}).get("removals"))
+            if ((after[field] is None and field not in {"pro-arguments", "con-arguments", "justifications", "objections"}
+                 and not reference_removal)
                     or live[field] not in (before[field], after[field])):
                 raise PageRevisionConflict(f"Champ anglais modifié depuis la revue : {field}")
         for field in fields:
