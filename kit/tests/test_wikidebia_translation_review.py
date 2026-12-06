@@ -1996,7 +1996,8 @@ def test_reconstructed_insertion_validation_keeps_independent_ready_arguments(tm
     assert common.full_tree_sha256(workspace) == before
     assert any(row["page_id"] == "debate" for row in checked["relation_label_findings"])
     assert checked["reviewed_relation_labels"]
-    titles = {"translated_titles": {row["id"]: row["canonical_title"] for row in checked["final_values"]["arguments"]}}
+    titles = {"translated_titles": checked["reviewed_link_titles"]}
+    assert set(checked["reviewed_link_titles"]) == set(ids)
     preview = preview_reconstructed_insertion_pages(project, "debat_test", work_id, scope, draft, checked, titles)
     assert {row["page_id"] for row in preview["renderable_pages"]} == set(ids)
     assert preview["publication_authorized"] is False
@@ -2010,6 +2011,37 @@ def test_reconstructed_insertion_validation_keeps_independent_ready_arguments(tm
     assert {row["page_id"] for row in preview["renderable_pages"]} == set(ids) - {omitted["source_page_id"]}
     assert [row["page_id"] for row in preview["deferred_pages"]] == [omitted["source_page_id"]]
     assert common.full_tree_sha256(workspace) == before
+
+    # A title may already be reviewed while its body is still a draft.
+    # An otherwise complete parent can use that exact title.
+    outgoing = next((pid, link["child_id"]) for pid, context in contexts.items()
+                    for link in context.get("outgoing", []) if link["child_id"] in contexts)
+    parent_id, child_id = outgoing
+    title_only = copy.deepcopy(draft)
+    child_row = next(row["translation"] for row in title_only["arguments"] if row["id"] == child_id)
+    child_row.update(status="pending", summary="")
+    title_checked = translation.validate_reconstructed_insertion_review(project, "debat_test", work_id, scope, title_only)
+    assert child_id not in title_checked["locally_ready"]
+    assert title_checked["reviewed_link_titles"][child_id] == child_row["canonical_title"]
+    title_preview = preview_reconstructed_insertion_pages(project, "debat_test", work_id, scope,
+        title_only, title_checked, {"translated_titles": title_checked["reviewed_link_titles"]}, _include_working_context=True)
+    by_id = {row["page_id"]: row for row in title_preview["renderable_pages"]}
+    assert parent_id in by_id and child_id not in by_id
+    assert child_row["canonical_title"] in by_id[parent_id]["rendered_text"]
+    projection = title_preview["_working_review"]
+    assert projection["schema"] == "wikidebia-en-semantic-working-projection-1.0"
+    assert projection["final_values"]["debate"] is None
+    assert set(translation.semantic_page_hashes(projection)) == set(by_id)
+    assert translation.semantic_scope_coverage(None, projection, allow_partial=True) == {pid: [] for pid in by_id}
+    assert common.full_tree_sha256(workspace) == before
+
+    # An incomplete competing title claim cannot be used to disambiguate
+    # either new page; the other independent titles remain available.
+    colliding = copy.deepcopy(title_only)
+    other = next(row["translation"] for row in colliding["arguments"] if row["id"] == parent_id)
+    other["canonical_title"] = child_row["canonical_title"]
+    collision = translation.validate_reconstructed_insertion_review(project, "debat_test", work_id, scope, colliding)
+    assert parent_id not in collision["reviewed_link_titles"] and child_id not in collision["reviewed_link_titles"]
 
     damaged = copy.deepcopy(draft)
     rows = {row["id"]: row["translation"] for row in damaged["arguments"]}
