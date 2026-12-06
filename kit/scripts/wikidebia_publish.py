@@ -972,7 +972,7 @@ class GenericPublisher:
         )
 
     def _classification_delta(self) -> bool:
-        return (self.manifest.get("publication_scope") or {}).get("kind") == "existing_english_classification_delta"
+        return (getattr(self, "manifest", {}).get("publication_scope") or {}).get("kind") == "existing_english_classification_delta"
 
     def _validate_configuration(self) -> None:
         # kit_version is producer provenance only. Compatibility is governed by
