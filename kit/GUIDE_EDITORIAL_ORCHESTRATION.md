@@ -106,9 +106,21 @@ page et issue. Dans le parcours bilingue, examiner chaque changement
 français proposé ; old = new est possible lorsque la valeur anglaise
 est déjà adéquate. Une correction d'auteur doit reposer sur les crédits
 réellement examinés, jamais sur une suppression mécanique d'une mention
-de rôle. Les références sans URL unique, les changements conjoints de lien
-et de métadonnées, les champs absents, les ajouts et les retraits restent
-différés. Une correction de lien de citation historique peut être incluse
+de rôle. Les ajouts ou retraits simples de références ordinaires sont
+également examinables. En bilingue, `membership` présente les différences
+de liste françaises identifiées par des URL publiques uniques, ainsi que
+les références déjà présentes ou absentes en anglais. Dans la revue
+approuvée, `additions` contient les paramètres anglais vérifiés d'une
+nouvelle référence (dont `link`), et `removals` contient des objets
+`{"link":"...","instruction":"..."}` reproduisant la demande utilisateur
+spécifique et réelle de retrait. La note explique le changement ; aucune
+demande ni consultation ne doit être inventée. Les ajouts sont accolés
+aux références conservées, les retraits ne touchent que l'occurrence
+désignée et le champ facultatif est omis s'il devient vide. En anglais
+seul, cette décision peut être renseignée dans une revue de références
+existantes. Les citations, réorganisations, références sans URL unique,
+changements mixtes et métadonnées absentes restent hors de ce parcours.
+Une correction de lien de citation historique peut être incluse
 dans `reference_corrections.quotes.review` uniquement après une demande
 utilisateur explicite et spécifique. Recopier l'instruction réelle dans
 `citation_change_authorization: {"decision":"explicit_user_request",
