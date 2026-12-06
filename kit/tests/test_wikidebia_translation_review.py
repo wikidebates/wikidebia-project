@@ -1938,3 +1938,56 @@ def test_reconstructed_insertion_review_uses_locked_argument_fields_without_retr
     assert draft["arguments"][0]["translation"] == ordinary["translation"]
     assert draft["arguments"][0]["review_risk"] == ordinary["review_risk"]
     assert all(row in normal["vocabulary"] for row in draft["vocabulary"])
+
+
+def test_reconstructed_insertion_validation_keeps_independent_ready_arguments(tmp_path):
+    import copy
+
+    project, workspace, work_id = make_french_locked(tmp_path)
+    mark_existing_english_argument(workspace)
+    source = workspace / "content-reviewed-copy"
+    locked = common.load_json(source / "data/fr_page_metadata_lock.json", "metadata")
+    metadata = {row["entity_id"]: row for row in locked["arguments"]}
+    ids = ["A0001", "A0002", "A0003"]
+    scope = {
+        "translation_candidate_ids": ids,
+        "arguments": [
+            {"page_id": pid, "fr_title": (metadata[pid].get("canonical_title") or metadata[pid].get("titre_canonique"))}
+            for pid in ids
+        ],
+    }
+    draft = translation.prepare_reconstructed_insertion_review(project, "debat_test", work_id, scope)
+    saved_meta = (workspace / "workspace.json").read_bytes()
+    prepare_fixture_translation(project, "debat_test", work_id)
+    complete_translation_review(workspace, stage_quote_index=False)
+    ordinary = common.load_json(workspace / "reviews/en/translation_review.json", "review")
+    # Use the same reviewed rows as the ordinary translation path. Insertion
+    # never changes the French-applied state or opens a full translation.
+    (workspace / "workspace.json").write_bytes(saved_meta)
+    selected_keywords = {row["fr"] for row in draft["vocabulary"]}
+    draft["vocabulary"] = [row for row in ordinary["vocabulary"] if row["fr"] in selected_keywords]
+    draft["arguments"] = ordinary["arguments"]
+    draft["sources_en_working"] = common.load_json(workspace / "data/sources_en_working.json", "sources")
+    before = common.full_tree_sha256(workspace)
+    checked = translation.validate_reconstructed_insertion_review(project, "debat_test", work_id, scope, draft)
+    assert checked["locally_ready"] == ids
+    assert checked["blocked"] == []
+    assert checked["final_values"]["debate"] is None
+    assert checked["publication_authorized"] is False
+    assert common.full_tree_sha256(workspace) == before
+
+    damaged = copy.deepcopy(draft)
+    rows = {row["id"]: row["translation"] for row in damaged["arguments"]}
+    rows["A0002"]["french"]["content"]["summary"] = "Source forged"
+    rows["A0003"]["page_origin"] = "preexisting"
+    checked = translation.validate_reconstructed_insertion_review(project, "debat_test", work_id, scope, damaged)
+    assert checked["locally_ready"] == ["A0001"]
+    assert {row["page_id"] for row in checked["blocked"]} == {"A0002", "A0003"}
+    assert common.full_tree_sha256(workspace) == before
+
+    damaged = copy.deepcopy(draft)
+    damaged["arguments"].append(copy.deepcopy(damaged["arguments"][1]))
+    checked = translation.validate_reconstructed_insertion_review(project, "debat_test", work_id, scope, damaged)
+    assert checked["locally_ready"] == ["A0001", "A0003"]
+    assert {row["page_id"] for row in checked["blocked"]} == {"A0002"}
+    assert common.full_tree_sha256(workspace) == before
