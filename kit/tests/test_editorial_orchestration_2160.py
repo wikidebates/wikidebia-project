@@ -3257,6 +3257,7 @@ def test_editorial_parent_insertions_reuse_completed_ordinary_plan_when_pair_app
                         lambda project, debate, projection, directory, languages: {
                             "project_root": str(project), "corpus_root": str(projection), "validator": {}})
     calls = []
+    published = {}
 
     class Publisher:
         def __init__(self, config, adapter, config_path):
@@ -3264,17 +3265,21 @@ def test_editorial_parent_insertions_reuse_completed_ordinary_plan_when_pair_app
 
         def build_plan(self):
             calls.append([row["page_id"] for row in self.manifest["pages"]])
-            actions = [{"language": "en", "operation": "update", "page_id": row["page_id"],
-                        "title": row["canonical_title"], "local_file_sha256": row["sha256"]}
+            actions = [{"language": "en",
+                        "operation": "skip" if published.get(row["page_id"]) == row["sha256"] else "update",
+                        "page_id": row["page_id"], "title": row["canonical_title"], "local_file_sha256": row["sha256"]}
                        for row in self.manifest["pages"]]
-            plan = {"actions": actions, "counts": {"en": {"update": len(actions)}}, "deferred_actions": []}
+            plan = {"actions": actions, "counts": {"en": {
+                "update": sum(action["operation"] == "update" for action in actions),
+                "skip": sum(action["operation"] == "skip" for action in actions)}}, "deferred_actions": []}
             plan["plan_sha256"] = wikidebia_publish.sha_object(plan)
             return plan
 
         def publish(self, *, plan, confirmation):
             assert plan["plan_sha256"] == confirmation
             calls.append(confirmation)
-            return {"updated": len(plan["actions"]), "skipped": 0, "created": 0}
+            published.update({action["page_id"]: action["local_file_sha256"] for action in plan["actions"]})
+            return {"updated": plan["counts"]["en"]["update"], "skipped": plan["counts"]["en"]["skip"], "created": 0}
 
     monkeypatch.setattr(wikidebia_publish, "GenericPublisher", Publisher)
     first = wf._publish_editorial_classification(tmp_path, state, adapter=object())
@@ -3306,6 +3311,32 @@ def test_editorial_parent_insertions_reuse_completed_ordinary_plan_when_pair_app
     # not authorize an edit to these preexisting English parents.
     assert wf._publish_editorial_classification(tmp_path, second, adapter=object())["editorial_publication"]["status"] == "prepared"
     assert len(calls) == 3
+
+
+    # The second lot resolves the parents but must not close while another
+    # missing translation remains unpublished.
+    second = wf._publish_editorial_classification(tmp_path, second, publication["plan_sha256"], adapter=object())
+    assert second["phase"] == "en_editorial_review"
+    assert second["editorial_publication"]["status"] == "classification_completed"
+    assert any(row["page_id"] == "A0003" for row in second["editorial_publication"]["deferred"])
+
+    # Once that final child has been published, the previous parent writes
+    # are reused as skips. No new confirmation or full bilingual release.
+    child_title = "Another new argument"
+    child_digest = wikidebia_publish.sha_text("{{Argument|summary=Another reviewed translation.}}")
+    context["titles"]["A0003"] = child_title
+    context["pairs"]["A0003"] = {
+        "fr": {"page_id": "A0003", "language": "fr", "page_type": "argument", "canonical_title": "Argument 3"},
+        "en": {"page_id": "A0003", "language": "en", "page_type": "argument",
+               "canonical_title": child_title, "publication_sha256": child_digest}}
+    context["marker"]["A0003"] = {"title": child_title, "sha256": child_digest}
+    finished = wf._publish_editorial_classification(tmp_path, second, adapter=object())
+    assert finished["editorial_publication"]["status"] == "no_changes_required"
+    assert finished["editorial_publication"]["deferred"] == []
+    assert finished["phase"] == "en_editorial_complete" and finished["status"] == "work_closed"
+    assert finished["completion_scope"] == "reviewed_editorial_delta"
+    assert common.load_json(workspace / "workspace.json")["status"] == "work_closed"
+    assert wf._mechanical_advance(tmp_path, finished) == finished
 
 
 @pytest.mark.parametrize("verify_only", [False, True])
