@@ -521,7 +521,7 @@ def test_remote_comparison_applies_signed_publication_url_replacement(tmp_path: 
     assert old_url not in effective.read_text(encoding="utf-8")
 
 
-def _with_reconstructed_english_import(project, workspace, work_id, pages):
+def _with_reconstructed_english_import(project, workspace, work_id, pages, *, reconstructed=False):
     release = workspace / "release-copy"
     provenance_path = release / "data/import_provenance.json"
     provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
@@ -538,6 +538,8 @@ def _with_reconstructed_english_import(project, workspace, work_id, pages):
                      "revision_id": revision, "import_path": rel, "sha256": remote.sha256_file(path)})
         pages[("en", title)] = (revision, text)
     provenance["existing_english_pages"] = rows
+    if reconstructed:
+        provenance["reconstruction_identity"] = {"node_ids": {"Ancien argument": "A0001"}, "reserved_ids": ["A0001", "A0002"], "conflicts": [], "warnings": []}
     remote.write_json(provenance_path, provenance)
     (release / "output/en/arguments/A0001.wiki").write_text(
         "{{Argument|summary=Revised argument|keywords=example}}\n", encoding="utf-8")
@@ -593,3 +595,43 @@ def test_reconstructed_english_comparison_respects_human_changes(tmp_path, monke
     assert result["counts"]["update"] == 0
     assert result["counts"]["blocked"] + result["counts"]["manual_review"] == 1
     assert adapter.write_calls == 0
+
+def test_reconstruction_comparison_uses_current_titles_not_stale_local_ids(tmp_path, monkeypatch):
+    _stub_corpus_validation(monkeypatch)
+    project, workspace, work_id, _, pages = make_release(tmp_path)
+    release_sha = _with_reconstructed_english_import(project, workspace, work_id, pages, reconstructed=True)
+    # The historic inventory belonged to a different ordering of the graph.
+    old = {
+        "debate_id": "debat_test", "language": "en", "pages": [{
+            "page_id": "A0001", "page_type": "argument", "canonical_title": "A reused argument",
+            "revision_id": 51, "content_sha256": update.sha_text(pages[("en", "A reused argument")][1]),
+            "status": "published",
+        }],
+    }
+    old["state_sha256"] = update.sha_object(old)
+    state_path = project / ".state/published/debat_test/en/latest.json"
+    remote.write_json(state_path, old)
+    old_bytes = state_path.read_bytes()
+    result = remote.compare_workspace(
+        project, "debat_test", work_id, release_sha, scope="en",
+        comparison_id="REMOTE-20261206-003", adapter=FakeReadAdapter(pages),
+        validate_plan_fn=fake_validate_plan,
+    )
+    assert result["status"] == "plan_ready"
+    assert result["counts"]["update"] == 1
+    assert result["counts"]["move"] == result["counts"]["delete"] == 0
+    assert state_path.read_bytes() == old_bytes
+    run = project / ".state/remote-comparisons/debat_test" / work_id / "REMOTE-20261206-003"
+    plan = json.loads((run / "update-plan.json").read_text())
+    assert plan["scope_mode"] == "no_delete"
+    assert plan["state_source"]["kind"] == "remote_inventory"
+    assert plan["operations"]["update"][0]["title"] == "Improved argument"
+    # An unreadable historical receipt cannot block a new read-only observation.
+    state_path.write_text("not JSON", encoding="utf-8")
+    result = remote.compare_workspace(
+        project, "debat_test", work_id, release_sha, scope="en",
+        comparison_id="REMOTE-20261206-004", adapter=FakeReadAdapter(pages),
+        validate_plan_fn=fake_validate_plan,
+    )
+    assert result["status"] == "plan_ready"
+    assert result["counts"]["update"] == 1
