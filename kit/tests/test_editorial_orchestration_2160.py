@@ -3365,3 +3365,41 @@ def test_completed_ordinary_parent_outputs_survive_insertion_only_plan_and_json_
                      "A0003": ("Another corrected parent", "c" * 64)}
     assert wf._completed_ordinary_parent_rows(tmp_path, workspace,
         {"status": "nothing_prepared", "completed_ordinary_parents": json.loads(json.dumps(known))}) == known
+
+
+@pytest.mark.parametrize("interrupted_handoff", [False, True])
+def test_start_workflow_resumes_parent_plan_after_paired_publication(tmp_path, monkeypatch, interrupted_handoff):
+    state = make_state(tmp_path, tmp_path, review_type="en_editorial_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="both", short_code="TEST")
+    workspace = wf._workspace_path(tmp_path, "debat_test", state["work_id"])
+    path = workspace / "audits/en_editorial_delta.json"
+    state["editorial_delta_path"] = str(path.relative_to(tmp_path))
+    common.write_json(path, {"insertion_translation": {"status": "draft"}})
+    wf._save_workflow(tmp_path, state)
+    if interrupted_handoff:
+        # Only the existing journal's presence is a wake-up signal here.
+        # The real differential publisher independently loads its history.
+        receipt = tmp_path / ".state/final-publication/debat_test" / state["work_id"] / "progressive-plans/lot/publication-receipt.json"
+        common.write_json(receipt, {})
+    calls = []
+
+    def progressive(project, current, *, resume_only):
+        assert resume_only
+        calls.append("progressive")
+        if interrupted_handoff:
+            return None
+        return {**current, "progressive_publication": {
+            "status": "progressive_published", "page_ids": ["A0001"]}}
+
+    def correction(project, current, confirmed=None):
+        assert confirmed is None
+        calls.append("correction")
+        return {**current, "editorial_publication": {"status": "prepared", "plan_sha256": "c" * 64}}
+
+    monkeypatch.setattr(wf, "_progressive_workflow_request", progressive)
+    monkeypatch.setattr(wf, "_publish_editorial_classification", correction)
+    monkeypatch.setattr(wf, "_mechanical_advance", lambda *a, **k: pytest.fail("The completed lot must hand off to the parent plan"))
+    result = wf.start_workflow(tmp_path, "Débat test ?", debate_id="debat_test")
+    assert result["editorial_publication"]["status"] == "prepared"
+    assert calls == ["progressive", "correction"]
+    assert bool(result.get("progressive_publication")) == (not interrupted_handoff)
