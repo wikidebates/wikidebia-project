@@ -342,7 +342,10 @@ def verify_extraction(inp: ExtractionInput) -> tuple[dict[str, Any], dict[str, A
     snapshot = json.loads(read_checked(inp.snapshot_manifest_path))
     if snapshot.get("schema") != "wikidebia-graph-snapshot-1.0":
         raise CorpusInitError("Schéma de snapshot non pris en charge")
-    rows = [snapshot.get("debate") or {}, *(snapshot.get("arguments") or [])]
+    english_rows = snapshot.get("existing_english_pages", [])
+    if not isinstance(english_rows, list):
+        raise CorpusInitError("Inventaire anglais du snapshot invalide")
+    rows = [snapshot.get("debate") or {}, *(snapshot.get("arguments") or []), *english_rows]
     snapshot_root = inp.snapshot_manifest_path.parent
     resolved_snapshot_root = snapshot_root.resolve()
     for row in rows:
@@ -394,7 +397,34 @@ def verify_extraction(inp: ExtractionInput) -> tuple[dict[str, Any], dict[str, A
             raise CorpusInitError("Le graphe récursif n'est pas couvert par le manifeste audité")
         if inp.snapshot_manifest_path.resolve() not in verified_package_files:
             raise CorpusInitError("Le manifeste de snapshot n'est pas couvert par le manifeste audité")
+    if "existing_english_pages" in snapshot:
+        _verify_bilingual_pairs(graph, snapshot)
     return graph, snapshot
+
+
+def _verify_bilingual_pairs(graph: Mapping[str, Any], snapshot: Mapping[str, Any]) -> None:
+    """Verify the correspondence recorded by the existing bilingual extraction."""
+    metadata = graph.get("metadata") or {}
+    expected: dict[str, tuple[str, Any]] = {}
+    if metadata.get("traduction_anglaise_débat_vérifiée") is True:
+        expected[str(snapshot["debate"]["canonical_title"])] = (
+            metadata.get("traduction_anglaise_débat_existante"),
+            metadata.get("revision_traduction_anglaise_débat"),
+        )
+    for row in graph.get("noeuds") or []:
+        if row.get("traduction_anglaise_existante_vérifiée") is True:
+            expected[str(row["titre"])] = (
+                row.get("traduction_anglaise_existante"),
+                row.get("revision_traduction_anglaise_existante"),
+            )
+    observed = {}
+    for row in snapshot["existing_english_pages"]:
+        fr_title = row.get("fr_title")
+        if not isinstance(fr_title, str) or fr_title in observed:
+            raise CorpusInitError("Correspondance française du snapshot anglais absente ou dupliquée")
+        observed[fr_title] = (row.get("canonical_title"), row.get("revision_id"))
+    if observed != expected:
+        raise CorpusInitError("Correspondances ou révisions anglaises divergentes du graphe")
 
 
 def source_fingerprint(
@@ -419,6 +449,11 @@ def source_fingerprint(
         "snapshot_manifest_sha256": sha256_file(inp.snapshot_manifest_path),
         "pages": page_fingerprints,
     }
+    if "existing_english_pages" in snapshot:
+        value["existing_english_pages"] = [
+            {key: row.get(key) for key in ("fr_title", "canonical_title", "relative_path", "revision_id", "sha256")}
+            for row in snapshot["existing_english_pages"]
+        ]
     value["sha256"] = canonical_json_sha256(value)
     return value
 
@@ -846,7 +881,7 @@ def copy_import_pages(inp: ExtractionInput, snapshot: Mapping[str, Any], output_
     imported: dict[str, dict[str, Any]] = {}
     provenance_rows: list[dict[str, Any]] = []
 
-    def copy_verified(row: Mapping[str, Any], target: Path, *, debate: bool) -> dict[str, Any]:
+    def copy_payload(row: Mapping[str, Any], target: Path) -> bytes:
         # verify_extraction checked the source earlier, but it may change
         # before the import is copied. Hash exactly the bytes that are written
         # and parsed here, rather than trusting a previous path-based check.
@@ -862,7 +897,10 @@ def copy_import_pages(inp: ExtractionInput, snapshot: Mapping[str, Any], output_
         target.write_bytes(payload)
         # Keep metadata derived from the *same verified bytes* we just wrote.
         # This also removes a redundant read of the imported target page.
-        return extract_page_metadata(payload.decode("utf-8"), debate=debate)
+        return payload
+
+    def copy_verified(row: Mapping[str, Any], target: Path, *, debate: bool) -> dict[str, Any]:
+        return extract_page_metadata(copy_payload(row, target).decode("utf-8"), debate=debate)
 
     debate_row = snapshot["debate"]
     debate_target = output_root / "imports/fr/debate/debate.wiki"
@@ -912,6 +950,49 @@ def copy_import_pages(inp: ExtractionInput, snapshot: Mapping[str, Any], output_
         "imported_at": now_iso(),
         "pages": provenance_rows,
     }
+    if "existing_english_pages" in snapshot:
+        english_imports = []
+        findings = []
+        for title, metadata in [(str(debate_row["canonical_title"]), debate_meta), *imported.items()]:
+            missing = [field for field in ("rubriques", "keywords") if not metadata.get(field)]
+            if missing:
+                findings.append({"language": "fr", "title": title, "fields": missing})
+        # Keep English imports separate from the historical FR-only pages list.
+        # Both language versions share the new corpus node ID, not an invented
+        # ID from a lost historical Work.
+        targets = Counter(row["canonical_title"] for row in snapshot["existing_english_pages"])
+        for row in snapshot["existing_english_pages"]:
+            fr_title = row["fr_title"]
+            is_debate = fr_title == debate_row["canonical_title"]
+            node_id = None if is_debate else title_to_id.get(fr_title)
+            if not is_debate and node_id is None:
+                raise CorpusInitError(f"Correspondance anglaise hors graphe : {fr_title}")
+            target = output_root / (
+                "imports/en/debate/debate.wiki" if is_debate
+                else f"imports/en/arguments/{node_id}.wiki"
+            )
+            text = copy_payload(row, target).decode("utf-8")
+            outer = _find_outer(iter_templates(text), DEBATE_TEMPLATE_KEYS if is_debate else ARGUMENT_TEMPLATE_KEYS)
+            fields = []
+            if outer is None:
+                fields.append("main_template")
+            else:
+                fields.extend(
+                    field for field in ("sections", "keywords")
+                    if not _split_metadata(outer.get(field))
+                )
+            if targets[row["canonical_title"]] > 1:
+                fields.append("ambiguous_correspondence")
+            if fields:
+                findings.append({"language": "en", "title": row["canonical_title"], "fields": fields})
+            english_imports.append({
+                **row, "page_id": node_id,
+                "kind": "debate" if is_debate else "argument",
+                "import_path": target.relative_to(output_root).as_posix(),
+                "source_graph_title": fr_title,
+            })
+        provenance["existing_english_pages"] = english_imports
+        provenance["reconstruction_findings"] = findings
     return imported, {"debate_metadata": debate_meta, "provenance": provenance}
 
 
@@ -1317,6 +1398,18 @@ def build_corpus(
                 f"- Pages sources importées : {len(provenance['pages'])}",
                 f"- Normalisations ou replis consignés : {len(provenance['normalizations'])}", "",
                 "Les fichiers `imports/fr/` ne sont pas des pages de sortie validées.",
+                *(
+                    [
+                        "", "## Reconstruction bilingue", "",
+                        f"- Pages anglaises existantes conservées : {len(provenance['existing_english_pages'])}",
+                        "- Les imports anglais restent des sources historiques non validées.",
+                        "- Champs manquants ou correspondances à examiner (diagnostic mécanique, non revue complète) :",
+                        *[
+                            f"  - {row['language'].upper()} — {row['title']} : {', '.join(row['fields'])}"
+                            for row in provenance["reconstruction_findings"]
+                        ],
+                    ] if "existing_english_pages" in provenance else []
+                ),
             ]) + "\n", encoding="utf-8", newline="\n"
         )
 
