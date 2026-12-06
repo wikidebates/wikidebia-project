@@ -5152,16 +5152,18 @@ class PlanExecutor:
             raise PlanConflict("Écriture de l’état publié interdite : aucune opération exécutable n’a été appliquée")
 
         previous_state: dict[tuple[str, str], StatePage] = {}
-        if preserve_pending_deletes:
-            inventory_root = self.config.get("state_inventory_root")
-            resolved_inventory_root = self._resolve(inventory_root) if inventory_root else None
-            previous_state, _ = StateResolver(
-                self.project_root, self.debate_id, self.corpus_root, resolved_inventory_root
-            ).resolve(self.languages)
         pending_delete_ids = {
             (str(row.get("language")), str(row.get("page_id")))
             for row in operations.get("delete") or []
         }
+        if preserve_pending_deletes and pending_delete_ids:
+            inventory_root = self.config.get("state_inventory_root")
+            resolved_inventory_root = self._resolve(inventory_root) if inventory_root else None
+            previous_state, _ = StateResolver(
+                self.project_root, self.debate_id, self.corpus_root, resolved_inventory_root,
+                prefer_inventory=(self.config.get("reconstructed_snapshot_baseline") is True
+                                  and resolved_inventory_root is not None and self.languages == ("fr",)),
+            ).resolve(self.languages)
 
         # Read and verify the final remote state in bounded API batches. This
         # captures exact revision IDs while avoiding one HTTP request per page.
