@@ -395,6 +395,8 @@ def editorial_delta_edit_summary(before: str, after: str, row: Mapping[str, Any]
         relation_diff_edit_summary, content_diff_edit_summary, changed_top_level_parameters,
     )
     page_type = row["page_type"]
+    if row.get("language") == "fr":
+        return "Actualisation du lien interlangue après renommage anglais"
     changed = set(changed_top_level_parameters(before, after, "en", page_type))
     reference_count = sum(len(edit["replacements"]) for field, edit in
                           (row.get("reference_edits") or {}).items() if field in changed)
@@ -1041,8 +1043,11 @@ class GenericPublisher:
         if classification or "editorial-delta" in (validator.get("scopes") or []):
             allowed = {"id", "kind", "languages", "page_types", "page_type_order",
                        "source_path_field", "create_missing", "update_existing", "edit_summaries"}
+            french_retargets = any(row.get("language") == "fr" for row in self.manifest.get("pages") or [])
+            expected_languages = ("en", "fr") if french_retargets else ("en",)
             if (not classification or self.manifest.get("global_status") != "editorial_delta"
-                    or self.languages != ("en",) or self.publication_profile not in DIRECT_PROFILES
+                    or self.languages != expected_languages or self.publication_profile not in DIRECT_PROFILES
+                    or (french_retargets and (self.manifest.get("publication_scope") or {}).get("editorial_scope") == "en")
                     or self.operation.get("id") != "workflow_editorial_update_en"
                     or self.operation.get("kind") != "full_page"
                     or self.operation.get("source_path_field", "file_path") != "file_path"
@@ -1933,9 +1938,9 @@ class GenericPublisher:
                 self.adapter.close_language()
         deferred_actions = []
         if self._classification_delta():
-            blocked_ids = {row["page_id"] for row in blockers}
+            blocked_ids = {row["page_id"] for row in blockers if row["language"] == "en"}
             for action in actions:
-                row = self._manifest_page("en", action["page_id"])
+                row = self._manifest_page(action["language"], action["page_id"])
                 if action["operation"] != "block" and any(
                         dep["page_id"] in blocked_ids for dep in row.get("link_retargets") or []):
                     action.update(operation="block", classification="rename_dependency",
@@ -1945,7 +1950,8 @@ class GenericPublisher:
             deferred_actions = blockers
             actions = [item for item in actions if item["operation"] != "block"]
             # Moves and their exact skips precede any dependent link edit.
-            actions.sort(key=lambda action: not bool(self._manifest_page("en", action["page_id"]).get("title_edit")))
+            actions.sort(key=lambda action: (self.languages.index(action["language"]),
+                         not bool(self._manifest_page(action["language"], action["page_id"]).get("title_edit"))))
             blockers = []
         counts: dict[str, dict[str, int]] = {}
         for language in self.languages:
@@ -1994,6 +2000,15 @@ class GenericPublisher:
         value is a conflict, not a reason to overwrite that field.
         """
         from wikidebia_update import top_level_parameter_map, UpdateError
+
+        if row.get("language") == "fr":
+            from wikidebia_update import retarget_existing_french_interlanguage
+            dep = row["link_retargets"][0]
+            try:
+                return retarget_existing_french_interlanguage(current, row["page_type"],
+                                                              dep["old_title"], dep["new_title"])
+            except (UpdateError, ValueError) as exc:
+                raise PageRevisionConflict(str(exc)) from exc
 
         original = (self.root / row["baseline_path"]).read_text(encoding="utf-8")
         page_type = str(row["page_type"])
@@ -2401,21 +2416,21 @@ class GenericPublisher:
         if self._classification_delta():
             if plan.get("publication_scope") != self.manifest["publication_scope"]:
                 raise PublicationError("Périmètre de correction différentielle divergent")
-            rows = {row["page_id"]: row for row in self.manifest["pages"]}
+            rows = {(row["language"], row["page_id"]): row for row in self.manifest["pages"]}
             actions = plan.get("actions") or []
             deferred = plan.get("deferred_actions") or []
-            identities = [a.get("page_id") for a in [*actions, *deferred]]
+            identities = [(a.get("language"), a.get("page_id")) for a in [*actions, *deferred]]
             if len(identities) != len(set(identities)) or set(identities) != set(rows):
                 raise PublicationError("Sélection différentielle divergente")
             verified_move_ids = set()
             for action in actions:
-                row = rows[action["page_id"]]
+                row = rows[(action["language"], action["page_id"])]
                 if any(dep["page_id"] not in verified_move_ids for dep in row.get("link_retargets") or []):
                     raise PublicationError("Ordre ou périmètre des dépendances de renommage divergent")
                 if row.get("title_edit"):
                     verified_move_ids.add(row["page_id"])
                 after = self._source_path(row).read_text(encoding="utf-8")
-                expected = {"language": "en", "page_type": row["page_type"],
+                expected = {"language": row["language"], "page_type": row["page_type"],
                             "title": row["canonical_title"], "source_path": row["file_path"],
                             "local_file_sha256": row["sha256"],
                             "local_target_sha256": sha_text(after), "parameter": None,
@@ -2988,6 +3003,9 @@ class GenericPublisher:
         if getattr(self, "_progressive_report", None) is not None and any(
                 value is not None for value in (language, page_id, page_type)):
             raise PublicationError("Le périmètre progressif approuvé ne peut pas être filtré à l'exécution")
+        if self._classification_delta() and "fr" in self.languages and any(
+                value is not None for value in (language, page_id, page_type)):
+            raise PublicationError("Le différentiel bilingue ne peut être filtré à l'exécution")
         self._verify_debate_test_receipt(plan, debate_test_receipt)
         self._validate_local()
         self._prepare_logging()
@@ -3038,6 +3056,21 @@ class GenericPublisher:
         execution_started = False
         emit_stride = max(1, int(self.config.get("progress_emit_every_operations", 25)))
         grouped_progress = getattr(self, "_progressive_report", None) is not None
+        completed_moves = set()
+
+        def raise_deferred():
+            ids = ", ".join(str(row["page_id"]) for row in deferred[:20])
+            if len(deferred) > 20:
+                ids += ", …"
+            scope = "bilingue" if "fr" in self.languages else "anglaise"
+            raise PartialPublicationError(
+                f"Publication {scope} partielle : {len(deferred)} argument(s) à reprendre "
+                f"({ids}). {len(progress)}/{total_count} pages traitées ; "
+                "les autres arguments autorisés ont été traités sans écraser les pages en conflit.",
+                deferred_page_ids=list(dict.fromkeys(row["page_id"] for row in deferred)),
+                deferred_reasons=deferred_reasons,
+            )
+
         try:
             for current_language in self.languages:
                 language_actions = [item for item in actions if item["language"] == current_language]
@@ -3048,7 +3081,6 @@ class GenericPublisher:
                 try:
                     self.adapter.assert_identity(user)
                     self._change_tag_gate(current_language)
-                    completed_moves = set()
                     for action in language_actions:
                         current_action = action
                         if not grouped_progress or not execution_started:
@@ -3106,21 +3138,19 @@ class GenericPublisher:
                         delay = max(0.0, float(self.config.get("write_delay_seconds", 0.5)))
                         if result in {"created", "updated", "moved"} and delay:
                             time.sleep(delay)
-                    if deferred:
+                    if deferred and not self._classification_delta():
                         current_action = deferred[0]
-                        ids = ", ".join(str(row["page_id"]) for row in deferred[:20])
-                        if len(deferred) > 20:
-                            ids += ", …"
-                        raise PartialPublicationError(
-                            f"Publication anglaise partielle : {len(deferred)} argument(s) à reprendre "
-                            f"({ids}). {len(progress)}/{total_count} pages traitées ; "
-                            "les autres arguments autorisés ont été traités sans écraser les pages en conflit.",
-                            deferred_page_ids=[row["page_id"] for row in deferred],
-                            deferred_reasons=deferred_reasons,
-                        )
-                    self._save_published_state(current_language, language_actions, plan)
+                        raise_deferred()
+                    # Keep the existing per-language inventory only for a
+                    # complete language lot. Other languages may still advance
+                    # where their individual move dependencies succeeded.
+                    if not any(row["language"] == current_language for row in deferred):
+                        self._save_published_state(current_language, language_actions, plan)
                 finally:
                     self.adapter.close_language()
+            if deferred:
+                current_action = deferred[0]
+                raise_deferred()
             current_action = None
             phase = "completed"
             self._write_progress(
@@ -3215,7 +3245,7 @@ class GenericPublisher:
                 raise PublicationError("Action progressive hors du plan bilingue autorisé")
         action_tags = self._tags_for_action(action)
         if self._classification_delta():
-            row = self._manifest_page("en", action["page_id"])
+            row = self._manifest_page(action["language"], action["page_id"])
             if row and row.get("title_edit"):
                 return self._execute_editorial_move(action, row, user, summary)
         exists, revision_id, remote_text = self.adapter.read_page(action["title"])
@@ -3299,7 +3329,7 @@ class GenericPublisher:
         if desired_sha != action["desired_sha256"]:
             raise PublicationError(f"Résultat local divergent du plan : {action['title']}")
         if self._classification_delta():
-            row = self._manifest_page("en", action["page_id"])
+            row = self._manifest_page(action["language"], action["page_id"])
             if summary != editorial_delta_edit_summary(remote_text, desired_text, row):
                 raise PublicationError("Résumé de correction différentielle divergent du contenu effectivement modifié")
         decision = (self.operation.get("approved_existing_updates") or {}).get(action.get("page_id")) or {}
