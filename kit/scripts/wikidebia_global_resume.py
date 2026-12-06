@@ -589,10 +589,13 @@ def _continuity_candidate(
             return None
         copies = ("working-copy", "reviewed-copy", "content-reviewed-copy", "translated-copy",
                   "rendered-copy", "release-copy")
-        if not any((runtime / directory / "workspace.json").is_file()
-                   and (runtime / directory / copy / "manifest.json").is_file()
-                   for directory in ("editorial-workspace", "workspace") for copy in copies):
-            return None
+        has_workspace = any((runtime / directory / "workspace.json").is_file()
+                            and (runtime / directory / copy / "manifest.json").is_file()
+                            for directory in ("editorial-workspace", "workspace") for copy in copies)
+        if not has_workspace:
+            from wikidebia_continuity import _english_editorial_files
+            if not _english_editorial_files(runtime / "corpus-build", runtime / "workflow", workflow):
+                return None
     except (WorkspaceError, CorpusBuildError, OSError, ValueError, KeyError, TypeError):
         return None
     return {
