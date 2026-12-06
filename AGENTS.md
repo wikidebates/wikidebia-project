@@ -49,7 +49,7 @@ Ces règles s’appliquent à toutes les sessions. Les procédures spécifiques 
 
 ## Entrée par type de tâche
 
-- **Reprise d’un Work :** `./wikidebia resume` avec `--debate-id` et `--work-id` si connus, puis exécuter la prochaine action utile. Ne pas exporter le registre historique (`--machine-readable`) pour une reprise ordinaire. Voir [SESSION_HANDOFF](docs/SESSION_HANDOFF.md).
+- **Reprise d’un Work :** `./wikidebia resume` avec `--debate-id` et `--work-id` si connus, puis exécuter la prochaine action utile. Si aucun Work actif n'est découvert, examiner la sauvegarde proposée par `resume` (checkpoint portable ou `continuity/`). L'absence locale ne signifie pas une déconnexion GitHub : distinguer accès au dépôt, accès au système de fichiers du Work et accès aux wikis. En l'absence de sauvegarde exploitable, commencer par l'extraction publique en lecture seule lorsque l'intervention le nécessite. Ne pas inventer d'anciens reçus ni redemander une reconnexion GitHub sans constat d'échec de cet accès. Ne pas exporter le registre historique (`--machine-readable`) pour une reprise ordinaire. Voir [SESSION_HANDOFF](docs/SESSION_HANDOFF.md).
 - **Création française :** `creation-context --stage …` ; pour la suite, `creation-next --corpus …`, puis les guides `kit/GUIDE_CREATION_*.md`. Les recherches, sources, revues et imports restent séparés et vérifiés.
 - **Traduction / édition :** sélectionner uniquement les unités et guides pertinents ; appliquer les validations linguistiques et éditoriales prévues.
 - **Publication ou mise à jour distante :** lire les guides `kit/GUIDE_PUBLICATION.md`, `kit/GUIDE_REMOTE_EXECUTION.md` et les consignes détaillées applicables **avant** toute action.
