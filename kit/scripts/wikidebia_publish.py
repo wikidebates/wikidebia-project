@@ -384,6 +384,28 @@ def remove_parameter(text: str, parameter: str) -> str:
     return text[:start] + text[span.value_end:]
 
 
+def editorial_delta_edit_summary(before: str, after: str, row: Mapping[str, Any]) -> str:
+    """Describe the actual live diff using the ordinary relation summary rules."""
+    from wikidebia_update import (
+        _removed_relation_targets, _relation_title_events, _title_event_key,
+        relation_diff_edit_summary, content_diff_edit_summary,
+    )
+    page_type = row["page_type"]
+    removed = _removed_relation_targets(before, after, "en", page_type, {})
+    events = _relation_title_events(before, after, "en", page_type, {})
+    if not removed and not events:
+        return content_diff_edit_summary(before, after, "en", page_type)
+    reason = str(((row.get("relation_edits") or {}).get("review") or {}).get("note") or "").strip()
+    if not reason:
+        raise PublicationError("Motif de correction relationnelle absent")
+    context = {
+        "renames": {},
+        "reasons": {field: {title: reason for title in counts} for field, counts in removed.items()},
+        "title_reasons": {_title_event_key(event): reason for event in events},
+    }
+    return relation_diff_edit_summary(before, after, "en", page_type, context)
+
+
 def _same_work_relation_desired_text(decision, local_text, remote_text, page_type):
     from wikidebia_update import UpdateError, same_work_relation_overlay
     try:
@@ -1281,11 +1303,10 @@ class GenericPublisher:
 
     def _summary_for_page(self, language: str, page_id: str, page_type: str) -> str:
         if self._classification_delta():
-            from wikidebia_update import content_diff_edit_summary
             row = self._manifest_page(language, page_id)
             before = (self.root / row["baseline_path"]).read_text(encoding="utf-8")
             after = self._source_path(row).read_text(encoding="utf-8")
-            return content_diff_edit_summary(before, after, language, page_type)
+            return editorial_delta_edit_summary(before, after, row)
         completion = (self.operation.get("approved_existing_updates") or {}).get(page_id) or {}
         if language == "en" and completion.get("decision") == "same_work_relation_retarget":
             return "Correction of argument link targets following title review"
@@ -2025,8 +2046,7 @@ class GenericPublisher:
                 operation, classification, note = (("skip", "already_equivalent", None)
                     if current_sha == desired_sha else ("update", "content_differs", None))
                 if operation == "update":
-                    from wikidebia_update import content_diff_edit_summary
-                    common["edit_summary"] = content_diff_edit_summary(remote_text, desired, language, page_type)
+                    common["edit_summary"] = editorial_delta_edit_summary(remote_text, desired, row)
             except PageRevisionConflict as exc:
                 operation, classification, note = "block", "revision_conflict", str(exc)
             return PageAction(**common, remote_revision_id=revision_id,
@@ -3116,8 +3136,8 @@ class GenericPublisher:
         if desired_sha != action["desired_sha256"]:
             raise PublicationError(f"Résultat local divergent du plan : {action['title']}")
         if self._classification_delta():
-            from wikidebia_update import content_diff_edit_summary
-            if summary != content_diff_edit_summary(remote_text, desired_text, "en", action["page_type"]):
+            row = self._manifest_page("en", action["page_id"])
+            if summary != editorial_delta_edit_summary(remote_text, desired_text, row):
                 raise PublicationError("Résumé de correction différentielle divergent du contenu effectivement modifié")
         decision = (self.operation.get("approved_existing_updates") or {}).get(action.get("page_id")) or {}
         if decision.get("decision") == "same_work_relation_retarget":
