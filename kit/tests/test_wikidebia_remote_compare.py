@@ -1660,3 +1660,89 @@ def test_reference_metadata_english_only_refuses_role_labels_without_blocking_cl
     assert remote.render_reconstructed_classification_delta(checkpoint, review, refused, english_only=True)["pages"] == 1
     assert update.changed_top_level_parameters(en, (refused / "output/en/A0001.wiki").read_text(),
                                                "en", "argument") == ["keywords", "sections"]
+
+
+def _reference_membership_fixture(tmp_path, *, remove=False, english_field=True):
+    checkpoint, old, _, en = _reference_delta_fixture(tmp_path, english_only=True)
+    target = checkpoint / "output/fr/A0001.wiki"
+    text = target.read_text()
+    added_link = "https://example.org/new-document"
+    if remove:
+        text = text.replace("|références-sitographiques={{Référence sitographique|lien=" + old +
+                            "|site=Site historique|auteurs=Nom}}\n", "")
+    else:
+        text = text.replace(
+            "|site=Site historique|auteurs=Nom}}", "|site=Site historique|auteurs=Nom}}" +
+            "{{Référence sitographique|lien=" + added_link + "|site=New publication}}")
+    target.write_text(text, encoding="utf-8")
+    manifest = json.loads((checkpoint / "manifest.json").read_text())
+    manifest["pages"][0]["sha256"] = remote.sha256_file(target)
+    remote.write_json(checkpoint / "manifest.json", manifest)
+    if not english_field:
+        path = checkpoint / "imports/en/A0001.wiki"
+        from wikidebia_publish import remove_parameter
+        en = remove_parameter(en, "webliography")
+        path.write_text(en, encoding="utf-8")
+        provenance = json.loads((checkpoint / "data/import_provenance.json").read_text())
+        provenance["existing_english_pages"][0]["sha256"] = remote.sha256_file(path)
+        remote.write_json(checkpoint / "data/import_provenance.json", provenance)
+    return checkpoint, old, added_link, en
+
+
+def test_reference_membership_addition_preserves_existing_references_and_quotes(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.validator import validate_package
+    checkpoint, old, link, en = _reference_membership_fixture(tmp_path)
+    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    context = review["pages"][0]["reference_corrections"]["webliography"]
+    assert context["membership"]["added"][0]["link"] == link
+    context["review"].update(decision="approved", note="Reviewed the added publication.",
+                             additions=[{"link": link, "site": "New publication"}])
+    projection = tmp_path / "projection"
+    assert remote.render_reconstructed_classification_delta(checkpoint, review, projection)["pages"] == 1
+    output = projection / "output/en/A0001.wiki"
+    assert output.read_text() == en.replace(
+        "|site=Independent}}", "|site=Independent}}{{Web reference|link=" + link + "|site=New publication}}")
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
+    manifest = json.loads((projection / "manifest.json").read_text())
+    assert manifest["pages"][0]["edit_summary"].startswith("Added 1 reviewed reference")
+    output.write_text(output.read_text().replace("site=Independent", "site=Changed"), encoding="utf-8")
+    manifest["pages"][0]["sha256"] = remote.sha256_file(output)
+    remote.write_json(projection / "manifest.json", manifest)
+    assert validate_package(projection, scopes=["editorial-delta"]).errors
+
+
+def test_reference_membership_adds_missing_field_and_requires_specific_removal_request(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.validator import validate_package
+    from wikidebia_publish import extract_parameter
+    add_root = tmp_path / "add"
+    add_root.mkdir()
+    checkpoint, old, link, en = _reference_membership_fixture(add_root, english_field=False)
+    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    context = review["pages"][0]["reference_corrections"]["webliography"]
+    context["review"].update(decision="approved", note="Reviewed new publication.",
+                             additions=[{"link": link, "site": "New publication"}])
+    projection = add_root / "projection"
+    assert remote.render_reconstructed_classification_delta(checkpoint, review, projection)["pages"] == 1
+    assert extract_parameter((projection / "output/en/A0001.wiki").read_text(), "webliography") == (
+        "{{Web reference|link=" + link + "|site=New publication}}")
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
+    remove_root = tmp_path / "remove"
+    remove_root.mkdir()
+    checkpoint, old, link, en = _reference_membership_fixture(remove_root, remove=True)
+    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    context = review["pages"][0]["reference_corrections"]["webliography"]
+    context["review"].update(decision="approved", note="Reviewed removal.", removals=[{"link": old}])
+    assert remote.render_reconstructed_classification_delta(checkpoint, review, remove_root / "refused")["pages"] == 0
+    context["review"]["removals"][0]["instruction"] = "Test fixture: remove only the named reference."
+    projection = remove_root / "projection"
+    assert remote.render_reconstructed_classification_delta(checkpoint, review, projection)["pages"] == 1
+    output = projection / "output/en/A0001.wiki"
+    assert output.read_text() == en.replace(
+        "{{Web reference|link=" + old + "|site=Historical site|authors=Name|warnings=Preserve}}", "")
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
+    manifest = json.loads((projection / "manifest.json").read_text())
+    manifest["pages"][0]["reference_edits"]["webliography"]["removals"][0].pop("instruction")
+    remote.write_json(projection / "manifest.json", manifest)
+    assert validate_package(projection, scopes=["editorial-delta"]).errors
