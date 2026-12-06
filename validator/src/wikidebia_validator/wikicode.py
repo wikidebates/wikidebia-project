@@ -2806,6 +2806,17 @@ def _validate_editorial_relation_delta(old, new, french_old, french, page_type, 
               if page_type == "debate" else
               {"justifications": ("justifications", "Justification", "Justification"),
                "objections": ("objections", "Objection", "Objection")})
+    transfers = {}
+    for field in edits["fields"]:
+        name = field["en_field"]
+        if name not in layout:
+            raise ValueError("Famille relationnelle inconnue")
+        en_model = layout[name][2]
+        source_rows = _editorial_relation_rows(old, name, en_model, "displayed-title")
+        for op in field.get("operations") or []:
+            key = _editorial_relation_key(op["en_title"])
+            if op.get("kind") == "remove" and key in source_rows:
+                transfers[key] = source_rows[key][0]
     seen_fields = set()
     for field in edits["fields"]:
         name = field["en_field"]
@@ -2865,9 +2876,18 @@ def _validate_editorial_relation_delta(old, new, french_old, french, page_type, 
             if not prior:
                 expected.add(key)
                 added.append(key)
-                if after[1]["title"] != title or set(dict(after[0].params)) - {"page", "displayed-title"}:
+                transfer = transfers.get(key) if kind == "add" else None
+                if transfer:
+                    before_params = {k: v for k, v in transfer.params if k != "displayed-title"}
+                    after_params = {k: v for k, v in after[0].params if k != "displayed-title"}
+                    if before_params != after_params:
+                        raise ValueError("Paramètres historiques perdus lors du changement de placement")
+                elif after[1]["title"] != title or set(dict(after[0].params)) - {"page", "displayed-title"}:
                     raise ValueError("Nouvelle relation contenant des paramètres non revus")
             else:
+                transfer = transfers.get(key) if kind == "add" else None
+                if transfer and any(transfer.one(field) != prior[0].one(field) for field in ("warnings", "avertissements")):
+                    raise ValueError("Avertissements de relation divergents entre les placements")
                 before_params = {k: v for k, v in prior[0].params if k != "displayed-title"}
                 after_params = {k: v for k, v in after[0].params if k != "displayed-title"}
                 if before_params != after_params:
