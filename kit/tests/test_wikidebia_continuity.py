@@ -485,3 +485,62 @@ def test_preserved_french_resolver_uses_signed_import_revisions(monkeypatch, tmp
     assert source["reason"] == "preserved_french_import"
     assert calls == [True]
     assert update.StateResolver(tmp_path, "debat_test", tmp_path)._workflow_release_language_state("fr") is None
+
+
+def _editorial_snapshot(root: Path):
+    from wikidebia_editorial_workspace import workspace_receipt_hash
+
+    debate, work = "debat_test", "EDIT-20261206-001"
+    snapshot = root / "private-backup" / debate / "latest"
+    runtime = snapshot / "runtime"
+    _write(runtime / "workflow/workflow.json", {
+        "schema": "wikidebia-editorial-orchestration-1.0", "debate_id": debate,
+        "work_id": work, "phase": "en_translation_review", "status": "awaiting_review",
+    })
+    meta = {"schema": "wikidebia-editorial-workspace-1.0", "debate_id": debate,
+            "work_id": work, "status": "en_translation_review_ready"}
+    meta["workspace_sha256"] = workspace_receipt_hash(meta)
+    workspace = runtime / "editorial-workspace"
+    _write(workspace / "workspace.json", meta)
+    _write(workspace / "content-reviewed-copy/manifest.json", {"debate_id": debate})
+    _write(workspace / "reviews/en/translation_review.json", {"arguments": [{"id": "A0001"}]})
+    continuity._refresh_sha256sums(snapshot)
+    return debate, work, snapshot
+
+
+def test_restore_editorial_snapshot_without_publication_receipts(tmp_path: Path):
+    debate, work, snapshot = _editorial_snapshot(tmp_path)
+    project = tmp_path / "restored"
+    result = continuity.restore_editorial_snapshot(project, debate, work_id=work, snapshot_root=snapshot)
+    assert result["status"] == "restored_available_files"
+    assert result["restored_files"] == 4
+    assert result["remote_write_performed"] is False
+    assert result["historical_publication_chain_reverified"] is False
+    target = project / ".state/editorial-workspaces" / debate / work
+    assert (target / "reviews/en/translation_review.json").is_file()
+    assert not (project / ".state/published").exists()
+    assert continuity.restore_editorial_snapshot(project, debate, snapshot_root=snapshot)["restored_files"] == 0
+
+
+def test_restore_does_not_overwrite_newer_work(tmp_path: Path):
+    debate, work, snapshot = _editorial_snapshot(tmp_path)
+    project = tmp_path / "restored"
+    target = project / ".state/editorial-workspaces" / debate / work
+    _write(target / "workspace.json", {"newer": True})
+    result = continuity.restore_editorial_snapshot(project, debate, snapshot_root=snapshot)
+    assert result["status"] == "local_state_diverged"
+    assert result["restored_files"] == 0
+    assert json.loads((target / "workspace.json").read_text()) == {"newer": True}
+    assert not (project / ".state/workflows" / debate / "workflow.json").exists()
+
+
+def test_restore_does_not_install_publication_only_projection(tmp_path: Path):
+    debate, work, snapshot = _editorial_snapshot(tmp_path)
+    workspace = snapshot / "runtime/editorial-workspace"
+    (workspace / "content-reviewed-copy/manifest.json").unlink()
+    continuity._refresh_sha256sums(snapshot)
+    project = tmp_path / "restored"
+    result = continuity.restore_editorial_snapshot(project, debate, snapshot_root=snapshot)
+    assert result["status"] == "snapshot_without_editorial_workspace"
+    assert result["restored_files"] == 0
+    assert not (project / ".state/workflows").exists()
