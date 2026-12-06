@@ -537,6 +537,39 @@ def _checkpoint_candidates(
     return candidates
 
 
+def _continuity_candidate(
+    project_root: Path, snapshot: Path, debate_id: str, work_id: str | None,
+) -> dict[str, Any] | None:
+    """Check only identity and available editorial context, not the full archive."""
+    if not snapshot.is_dir() or any(path.is_symlink() for path in (snapshot, *snapshot.parents)):
+        return None
+    if not (snapshot / "SHA256SUMS").is_file():
+        return None
+    runtime = snapshot / "runtime"
+    try:
+        workflow = load_json(runtime / "workflow/workflow.json", "workflow de sauvegarde")
+        archived_work = validate_work_id(str(workflow.get("work_id") or ""))
+        if (workflow.get("schema") != WORKFLOW_SCHEMA or workflow.get("debate_id") != debate_id
+                or (work_id is not None and work_id != archived_work)
+                or workflow.get("phase") in {"published", "already_translated"}
+                or workflow.get("status") in {"published", "completed_existing_translation"}):
+            return None
+        copies = ("working-copy", "reviewed-copy", "content-reviewed-copy", "translated-copy",
+                  "rendered-copy", "release-copy")
+        if not any((runtime / directory / "workspace.json").is_file()
+                   and (runtime / directory / copy / "manifest.json").is_file()
+                   for directory in ("editorial-workspace", "workspace") for copy in copies):
+            return None
+    except (WorkspaceError, CorpusBuildError, OSError, ValueError, KeyError, TypeError):
+        return None
+    return {
+        "snapshot_path": relative_to_project(snapshot, project_root),
+        "work_id": archived_work,
+        "next_command": (f"./wikidebia continuity-sync {shlex.quote(debate_id)} --restore"
+                         f" --work-id {shlex.quote(archived_work)}"),
+    }
+
+
 def _recovery_options(
     project_root: Path, debate_id: str, work_id: str | None,
     entries: Sequence[Mapping[str, Any]],
@@ -566,15 +599,9 @@ def _recovery_options(
             return {**result, "mode": "portable_checkpoint_candidate",
                     "checkpoint_candidates": candidates}
         snapshot = project_root / "continuity" / debate_id / "latest"
-        if snapshot.is_dir() and not any(
-            path.is_symlink() for path in (snapshot, snapshot.parent, snapshot.parent.parent)
-        ):
-            command = f"./wikidebia continuity-sync {shlex.quote(debate_id)} --restore"
-            if work_id:
-                command += f" --work-id {shlex.quote(work_id)}"
-            return {**result, "mode": "continuity_snapshot_candidate",
-                    "snapshot_path": relative_to_project(snapshot, project_root),
-                    "next_command": command}
+        candidate = _continuity_candidate(project_root, snapshot, debate_id, work_id)
+        if candidate:
+            return {**result, "mode": "continuity_snapshot_candidate", **candidate}
     return {**result, "mode": "public_wiki_reconstruction_required"}
 
 
