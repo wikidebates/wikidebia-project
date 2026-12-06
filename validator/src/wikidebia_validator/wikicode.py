@@ -3005,6 +3005,64 @@ def _validate_editorial_reference_links(old, new, french_old, french, field, fr_
         raise ValueError("Références proposées divergentes des seules corrections de liens")
 
 
+def _validate_editorial_link_retargets(old, new, page_type, changed, dependencies, move_rows, pid):
+    """Independently reconstruct the exact direct-link substitution."""
+    if not isinstance(dependencies, list) or not dependencies:
+        raise ValueError("Dépendances de renommage absentes")
+    aliases, used, ids = {}, set(), set()
+    for dep in dependencies:
+        if not isinstance(dep, dict) or set(dep) != {"page_id", "old_title", "new_title", "note"}:
+            raise ValueError("Dépendance de renommage illisible")
+        target = dep["page_id"]
+        move = move_rows.get(target)
+        if (target == pid or target in ids or not move or move.get("page_type") != "argument"
+                or move.get("title_edit") != {key: value for key, value in dep.items() if key != "page_id"}
+                or move.get("canonical_title") != dep["new_title"]):
+            raise ValueError("Dépendance étrangère au renommage examiné")
+        ids.add(target)
+        previous = dep["old_title"]
+        for alias in {previous, previous.replace(" ", "_"), previous.replace("_", " ")}:
+            if alias in aliases and aliases[alias][0] != target:
+                raise ValueError("Ancienne cible ambiguë")
+            aliases[alias] = (target, dep["new_title"])
+    layout = ({"pro-arguments": "Pro argument", "con-arguments": "Con argument"}
+              if page_type == "debate" else {"justifications": "Justification", "objections": "Objection"})
+    actual_fields = set()
+    for field, model in layout.items():
+        before, after = old.one(field) or "", new.one(field) or ""
+        if field not in changed:
+            continue
+        _editorial_relation_rows(old, field, model, "displayed-title")
+        _editorial_relation_rows(new, field, model, "displayed-title")
+        fragments, cursor = [], 0
+        for link in parse_template_sequence(before):
+            start = before.index(link.raw, cursor)
+            fragments.append(before[cursor:start])
+            cursor = start + len(link.raw)
+            title = link.one("page")
+            if title not in aliases:
+                fragments.append(link.raw)
+                continue
+            target, replacement = aliases[title]
+            used.add(target)
+            parts = _split_top_level(link.raw[2:-2])
+            for i in range(1, len(parts)):
+                key, raw_value = parts[i].split("=", 1)
+                if key.strip() == "page":
+                    prefix = raw_value[:len(raw_value) - len(raw_value.lstrip())]
+                    suffix = raw_value[len(raw_value.rstrip()):]
+                    parts[i] = key + "=" + prefix + replacement + suffix
+                    break
+            fragments.append("{{" + "|".join(parts) + "}}")
+        fragments.append(before[cursor:])
+        rendered = "".join(fragments)
+        if rendered != after or rendered == before:
+            raise ValueError("Correction des liens différente des seuls renommages examinés")
+        actual_fields.add(field)
+    if actual_fields != changed or used != ids:
+        raise ValueError("Dépendance ou champ de renommage sans lien correspondant")
+
+
 def validate_classification_delta(ctx: PackageContext) -> None:
     """Validate reviewed existing-page edits, not a release or translation.
 
@@ -3035,6 +3093,8 @@ def validate_classification_delta(ctx: PackageContext) -> None:
 
     selected_titles = {title_key(row["canonical_title"]) for row in rows
                        if isinstance(row, dict) and isinstance(row.get("canonical_title"), str)}
+    move_rows = {row["page_id"]: row for row in rows
+                 if isinstance(row, dict) and isinstance(row.get("page_id"), str) and row.get("title_edit")}
 
     def read(row, field, digest_field):
         rel = row[field]
@@ -3110,8 +3170,10 @@ def validate_classification_delta(ctx: PackageContext) -> None:
             references = _editorial_reference_layout(row["page_type"])
             if kind == EDITORIAL_DELTA_KIND:
                 allowed.update({prose_field, *references})
-                if not english_only:
+                if not english_only or row.get("link_retargets"):
                     allowed.update(relation_fields)
+            if row.get("link_retargets") and (kind != EDITORIAL_DELTA_KIND or title_edit or row.get("relation_edits")):
+                raise ValueError("Actualisation des liens incompatible avec la correction structurelle du parent")
             if (not isinstance(fields, list) or len(fields) != len(set(fields))
                     or (not changed and (not title_edit or before != after))
                     or changed != set(fields) or changed - allowed
@@ -3133,7 +3195,10 @@ def validate_classification_delta(ctx: PackageContext) -> None:
             for field in changed & set(references):
                 _validate_editorial_reference_links(old, new, french_old, french, field,
                                                    references[field], reference_edits[field], english_only)
-            if changed & relation_fields:
+            if row.get("link_retargets"):
+                _validate_editorial_link_retargets(old, new, row["page_type"], changed & relation_fields,
+                                                  row["link_retargets"], move_rows, pid)
+            elif changed & relation_fields:
                 _validate_editorial_relation_delta(old, new, french_old, french, row["page_type"],
                                                    changed & relation_fields, row.get("relation_edits"))
             elif row.get("relation_edits"):
