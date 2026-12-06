@@ -683,6 +683,109 @@ def _reviewed_canonical_title(title):
     return title
 
 
+def _project_renamed_argument_links(checkpoint, output, provenance, pages, deferred, *, english_only):
+    """Reuse the imported English graph, including parents not otherwise edited.
+
+    Only direct argument targets are changed. A combined structural review or
+    simultaneous parent move is left for a later pass, with its redirect intact.
+    """
+    from collections import Counter
+    from wikidebia_update import retarget_argument_links, changed_top_level_parameters, RELATION_PARAMETER_LAYOUT
+    from wikidebia_publish import editorial_delta_edit_summary, PublicationError
+
+    moves = [row for row in pages if row.get("title_edit") and row["page_type"] == "argument"]
+    if not moves:
+        return
+    by_old = {}
+    replacements = {}
+    for move in moves:
+        old, new = move["title_edit"]["old_title"], move["canonical_title"]
+        for alias in {old, old.replace(" ", "_"), old.replace("_", " ")}:
+            replacements[alias] = new
+            by_old[alias] = move
+    manifest = load_corpus_json(checkpoint / "manifest.json", "manifest du checkpoint français")
+    debate_id = manifest["debate_id"]
+
+    def logical_id(row):
+        return debate_id if row.get("kind") == "debate" else str(row.get("page_id") or "")
+
+    fr_original = {logical_id(row): row for row in provenance.get("pages") or []
+                   if row.get("language", "fr") == "fr"}
+    fr_current = {row["page_id"]: row for row in manifest.get("pages") or [] if row.get("language") == "fr"}
+    imported = provenance.get("existing_english_pages") or []
+    ids = Counter(logical_id(row) for row in imported)
+    titles = Counter(_editorial_title_key(row["canonical_title"]) for row in imported)
+    projected = {row["page_id"]: row for row in pages}
+    for parent in imported:
+        pid = logical_id(parent)
+        entry = projected.get(pid)
+        page_type = parent["kind"]
+        try:
+            if not re.fullmatch(r"[a-zA-Z0-9_-]+", pid):
+                raise RemoteComparisonError("Identifiant de parent invalide")
+            baseline = _delta_text(checkpoint, parent["import_path"], parent["sha256"])
+            current = (output / entry["file_path"]).read_bytes().decode("utf-8") if entry else baseline
+            if not any(alias in current for alias in replacements):
+                continue
+            candidate = retarget_argument_links(current, "en", page_type, replacements)
+            if candidate == current:
+                continue
+            if (ids[pid] != 1 or titles[_editorial_title_key(parent["canonical_title"])] != 1
+                    or type(parent["revision_id"]) is not int or parent["revision_id"] <= 0):
+                raise RemoteComparisonError("Correspondance anglaise du parent ambiguë")
+            if entry and (entry.get("title_edit") or entry.get("relation_edits")):
+                raise RemoteComparisonError("Actualisation des liens après la correction structurelle du parent")
+            fields = changed_top_level_parameters(current, candidate, "en", page_type)
+            deps = {}
+            for field, model, label in RELATION_PARAMETER_LAYOUT[("en", page_type)]:
+                if field not in fields:
+                    continue
+                _, before_rows = _relation_rows(current, "en", page_type, field, model, label)
+                # Refuse duplicate or noncanonical resulting relations locally.
+                _relation_rows(candidate, "en", page_type, field, model, label)
+                for relation in before_rows.values():
+                    move = by_old.get(relation["title"])
+                    if move:
+                        deps[move["page_id"]] = {"page_id": move["page_id"], **move["title_edit"]}
+            if not deps or pid in deps:
+                raise RemoteComparisonError("Dépendance de renommage non résolue")
+            note = "Update direct argument links following the reviewed canonical title correction."
+            fr = fr_original[pid]
+            source = fr if english_only else fr_current[pid]
+            fr_before = _delta_text(checkpoint, fr["import_path"], fr.get("sha256"))
+            fr_after = _delta_text(checkpoint, source["import_path"] if english_only else source["file_path"],
+                                   source.get("sha256"))
+            if english_only and not fr.get("sha256"):
+                raise RemoteComparisonError("Empreinte de la source française importée absente")
+            if not entry:
+                entry = {"page_id": pid, "language": "en", "page_type": page_type,
+                         "canonical_title": parent["canonical_title"], "page_origin": "preexisting",
+                         "baseline_revision_id": parent["revision_id"], "review_note": "",
+                         "fr_title": source["canonical_title"]}
+            entry = dict(entry)
+            entry["link_retargets"] = [deps[key] for key in sorted(deps)]
+            entry["changed_fields"] = changed_top_level_parameters(baseline, candidate, "en", page_type)
+            entry["review_note"] = "\n".join(filter(None, (entry["review_note"], note)))
+            entry["edit_summary"] = editorial_delta_edit_summary(baseline, candidate, entry)
+            for key, digest, rel, text in (
+                ("baseline_path", "baseline_sha256", f"imports/en/{pid}.wiki", baseline),
+                ("fr_source_path", "fr_source_sha256", f"imports/fr/{pid}.wiki", fr_after),
+                ("fr_baseline_path", "fr_baseline_sha256", f"imports/fr-before/{pid}.wiki", fr_before),
+                ("file_path", "sha256", f"output/en/{pid}.wiki", candidate),
+            ):
+                target = output / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(text.encode("utf-8"))
+                entry[key], entry[digest] = rel, sha256_file(target)
+            if pid in projected:
+                pages[pages.index(projected[pid])] = entry
+            else:
+                pages.append(entry)
+            projected[pid] = entry
+        except (RemoteComparisonError, UpdateError, PublicationError, OSError, ValueError, KeyError, TypeError) as exc:
+            deferred.append({"page_id": pid, "reason": str(exc), "fields": ["canonical_link_targets"]})
+
+
 def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[str, Any], output: Path, *, english_only: bool = False) -> dict[str, Any]:
     """Materialize reviewed editorial changes, not a new bilingual release.
 
@@ -934,6 +1037,7 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
             pages.append(entry)
         except (RemoteComparisonError, UpdateError, PublicationError, OSError, ValueError, KeyError, TypeError) as exc:
             deferred.append({"page_id": pid, "reason": str(exc)})
+    _project_renamed_argument_links(checkpoint, output, provenance, pages, deferred, english_only=english_only)
     manifest = {"debate_id": expected["debate_id"], "global_status": "editorial_delta",
                 "translation_status": {"en": "published"},
                 "publication_scope": {"kind": EDITORIAL_DELTA_KIND,
