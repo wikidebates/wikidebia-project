@@ -896,3 +896,100 @@ def test_reviewed_prose_delta_cannot_inject_wikicode_or_replace_ambiguous_text(t
         before = (checkpoint / f"imports/en/{pid}.wiki").read_text()
         after = (projection / f"output/en/{pid}.wiki").read_text()
         assert update.changed_top_level_parameters(before, after, "en", "argument") == ["keywords", "sections"]
+
+
+def _relation_delta_fixture(tmp_path, *, move=False, unknown=False):
+    checkpoint = _classification_checkpoint(tmp_path)
+    fr_before = checkpoint / "imports/fr/A0001.wiki"
+    fr_after = checkpoint / "output/fr/A0001.wiki"
+    en_before = checkpoint / "imports/en/A0001.wiki"
+    old_fr = fr_before.read_text().replace("|rubriques=", "|justifications={{Justification|page=Argument 2|titre-affiché=Ancien libellé}}\n|rubriques=")
+    if move:
+        new_fr = old_fr.replace("|justifications={{Justification|page=Argument 2|titre-affiché=Ancien libellé}}",
+                                "|objections={{Objection|page=Argument 2|titre-affiché=Nouvelle objection}}")
+    else:
+        new_fr = old_fr.replace("Ancien libellé}}", "Libellé corrigé}}\n{{Justification|page=" +
+                               ("Unknown argument" if unknown else "Argument 3") + "|titre-affiché=Autre justification}}")
+    fr_before.write_text(old_fr, encoding="utf-8")
+    fr_after.write_text(new_fr, encoding="utf-8")
+    old_en = en_before.read_text().replace("{{Justification|page=Existing justification}}",
+                    "{{Justification|page=Existing argument 2|displayed-title=Old label|warnings=Keep warning}}" +
+                    ("" if move else "\n{{Justification|page=English-only argument|displayed-title=Independent link}}"))
+    en_before.write_text(old_en, encoding="utf-8")
+    provenance = json.loads((checkpoint / "data/import_provenance.json").read_text())
+    provenance["existing_english_pages"][0]["sha256"] = remote.sha256_file(en_before)
+    remote.write_json(checkpoint / "data/import_provenance.json", provenance)
+    manifest = json.loads((checkpoint / "manifest.json").read_text())
+    manifest["pages"][0]["sha256"] = remote.sha256_file(fr_after)
+    remote.write_json(checkpoint / "manifest.json", manifest)
+    return checkpoint
+
+
+def _approve_relation_review(review, labels):
+    page = review["pages"][0]
+    page["relation_corrections"]["review"] = {
+        "decision": "approved", "labels": labels, "note": "Apply the reviewed French placement and contextual wording.",
+    }
+    return page
+
+
+def test_reconstructed_relation_delta_preserves_independent_english_links(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.validator import validate_package
+    checkpoint = _relation_delta_fixture(tmp_path)
+    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    page = _approve_relation_review(review, {"justifications": {
+        "Existing argument 2": "Corrected label", "Existing argument 3": "Another justification",
+    }})
+    operations = page["relation_corrections"]["fields"][0]["operations"]
+    assert [op["kind"] for op in operations] == ["relabel", "add"]
+    projection = tmp_path / "projection"
+    result = remote.render_reconstructed_classification_delta(checkpoint, review, projection)
+    assert result["pages"] == 1
+    original = (checkpoint / "imports/en/A0001.wiki").read_text()
+    actual = (projection / "output/en/A0001.wiki").read_text()
+    assert update.changed_top_level_parameters(original, actual, "en", "argument") == ["justifications"]
+    assert "{{Justification|page=Existing argument 2|displayed-title=Corrected label|warnings=Keep warning}}" in actual
+    assert "{{Justification|page=English-only argument|displayed-title=Independent link}}" in actual
+    assert "{{Justification|page=Existing argument 3|displayed-title=Another justification}}" in actual
+    manifest = json.loads((projection / "manifest.json").read_text())
+    assert "displayed title" in manifest["pages"][0]["edit_summary"]
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
+    path = projection / manifest["pages"][0]["file_path"]
+    path.write_text(actual.replace("Independent link", "Unreviewed change"), encoding="utf-8")
+    manifest["pages"][0]["sha256"] = remote.sha256_file(path)
+    remote.write_json(projection / "manifest.json", manifest)
+    assert validate_package(projection, scopes=["editorial-delta"]).errors
+
+
+def test_reconstructed_relation_delta_moves_between_families_and_omits_empty_parameter(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.validator import validate_package
+    checkpoint = _relation_delta_fixture(tmp_path, move=True)
+    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    _approve_relation_review(review, {"objections": {"Existing argument 2": "New objection"}})
+    projection = tmp_path / "projection"
+    assert remote.render_reconstructed_classification_delta(checkpoint, review, projection)["pages"] == 1
+    actual = (projection / "output/en/A0001.wiki").read_text()
+    assert "|justifications=" not in actual
+    assert "{{Objection|page=Existing argument 2|displayed-title=New objection}}" in actual
+    manifest = json.loads((projection / "manifest.json").read_text())
+    assert "Removal of the justification" in manifest["pages"][0]["edit_summary"]
+    assert "Apply the reviewed French placement" in manifest["pages"][0]["edit_summary"]
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
+
+
+def test_unknown_relation_correspondence_does_not_block_classification(tmp_path):
+    checkpoint = _relation_delta_fixture(tmp_path, unknown=True)
+    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    page = review["pages"][0]
+    assert "relation_corrections" not in page
+    assert "justifications" in page["fr_changed_fields"]
+    page["classification"]["review"] = {
+        "decision": "approved", "keywords": ["communism", "equality"], "note": "Reviewed concepts.",
+    }
+    projection = tmp_path / "projection"
+    assert remote.render_reconstructed_classification_delta(checkpoint, review, projection)["pages"] == 1
+    before = (checkpoint / "imports/en/A0001.wiki").read_text()
+    after = (projection / "output/en/A0001.wiki").read_text()
+    assert update.changed_top_level_parameters(before, after, "en", "argument") == ["keywords", "sections"]
