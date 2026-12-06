@@ -1638,7 +1638,8 @@ def validate_graph_placement_review_data(
     graph = registry.get('graph') or {}
     active_nodes = {n.get('id') for n in graph.get('nodes', []) if n.get('status') == 'active'}
     occurrences = [o for o in graph.get('occurrences', []) if o.get('node_id') in active_nodes]
-    occ_by_id = {o.get('id'): o for o in occurrences}
+    occ_by_id = {o.get('id'): o for o in occurrences
+                 if o.get('depth') != 1 or o.get('branch') != 'context'}
     edge_by_id = {e.get('id'): e for e in graph.get('edges', []) if e.get('status') == 'active'}
     by_id: dict[str, dict[str, Any]] = {}
     for entry in entries:

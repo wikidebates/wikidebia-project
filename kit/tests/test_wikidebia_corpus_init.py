@@ -884,3 +884,87 @@ def test_reconstruction_uses_current_snapshot_even_if_old_state_is_invalid(tmp_p
     initial = mod.compute_build_contract(ordinary, debate_id="debat_test", short_code="TEST",
                                          scope_summary=None, project_root=project)
     assert "reconstruction_identity" not in initial
+
+
+def test_scoped_reconstruction_preserves_detached_pages_and_checks_internal_cycles(tmp_path):
+    source = make_extraction(tmp_path / "source")
+    inp = mod.resolve_extraction_input(source)
+    graph = json.loads(inp.graph_path.read_text())
+    graph["metadata"]["graphe_sans_cycle"] = False
+    graph["relations"].extend([
+        {"source": "Argument C", "relation": "objection", "cible": "Argument B", "ordre": 1},
+    ])
+    mod.write_json(inp.graph_path, graph)
+    manifest_path = next(source.glob("*_manifest_sha256_*.json"))
+    manifest = json.loads(manifest_path.read_text())
+    manifest["audit_status"] = "failed"
+    for row in manifest["files"]:
+        if source / row["path"] == inp.graph_path:
+            row.update(sha256=mod.sha256_file(inp.graph_path), size_bytes=inp.graph_path.stat().st_size)
+    mod.write_json(manifest_path, manifest)
+
+    with pytest.raises(mod.CorpusInitError, match="n'a pas réussi son audit"):
+        mod.verify_extraction(inp)
+    with pytest.raises(mod.CorpusInitError, match="Cycle dans le périmètre"):
+        mod.verify_extraction(inp, editorial_pages=["Débat test", "Argument B", "Argument C"])
+
+    pages = ["Débat test", "Argument C"]
+    build = tmp_path / "build"
+    mod.build_corpus(source, build, debate_id="debat_test", short_code="TEST",
+                     scope_summary=None, overwrite=False, editorial_pages=pages)
+    registry = json.loads((build / "data/registre_debat.json").read_text())
+    assert registry["graph"]["edges"] == []
+    assert [row["branch"] for row in registry["graph"]["occurrences"]] == ["context"]
+    assert registry["graph"]["derived_counts"]["main_pro"] == 0
+    assert not registry["graph"]["nodes"][0]["derived"]["is_main_argument_anywhere"]
+    provenance = json.loads((build / "data/import_provenance.json").read_text())
+    assert {row["canonical_title"] for row in provenance["pages"]} == set(pages)
+    assert provenance["editorial_page_scope"]["exploration_has_cycles"] is True
+    assert "Argument B" in (build / "imports/fr/debate/debate.wiki").read_text()
+
+    from wikidebia_corpus_build import prepare_placement_review
+    assert prepare_placement_review(registry, "debat_test")["entries"] == []
+
+    # The source fingerprint is still verified with a selected scope.
+    inp.graph_path.write_text("{}")
+    with pytest.raises(mod.CorpusInitError, match="Taille invalide|Empreinte invalide"):
+        mod.verify_extraction(inp, editorial_pages=pages)
+
+
+def test_scoped_relation_overlay_preserves_raw_external_occurrences():
+    from wikidebia_graph_actions import set_scoped_french_relation
+
+    external = "{{Justification|page=Externe|titre-affiché=Ancien<!-- {{opaque}} -->|avertissements=Historique}}"
+    internal = "{{Justification|page=L'interne''|titre-affiché=Libellé}}"
+    text = "{{Argument\n|justifications=" + external + "\n" + internal + "\n" + external + "\n}}"
+    assert set_scoped_french_relation(text, "argument", "justifications", internal, {"L'interne''"}) == text
+    new_link = "{{Justification|page=L'interne renommé|titre-affiché=Libellé}}"
+    result = set_scoped_french_relation(text, "argument", "justifications", new_link, {"L'interne''"})
+    assert result == text.replace(internal, new_link)
+
+
+def test_scoped_validator_accepts_opaque_external_link_but_detects_a_change(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_corpus_build import VALIDATOR_VERSION
+    from wikidebia_validator.package import PackageContext
+    from wikidebia_validator.report import Report
+    from wikidebia_validator.wikicode import _internal_relation_calls, parse_template
+
+    field = "justifications"
+    external = "{{Justification|page=Page externe|titre-affiché=Texte extérieur|avertissements=Ancien}}"
+    internal = "{{Justification|page=Page interne|titre-affiché=Libellé}}"
+    before = "{{Argument|justifications=" + external + "<!-- espacement d'origine -->" + internal + "}}"
+    mod.write_json(tmp_path / "data/import_provenance.json", {
+        "editorial_page_scope": {"pages": ["Débat test", "Page interne"], "aliases": []},
+        "pages": [{"kind": "argument", "page_id": "A0001", "import_path": "source.wiki",
+                   "sha256": mod.sha256_bytes(before.encode("utf-8"))}],
+    })
+    (tmp_path / "source.wiki").write_text(before)
+    rel = "output/fr/arguments/A0001.wiki"
+    report = Report(VALIDATOR_VERSION, str(tmp_path), ["wikicode"])
+    ctx = PackageContext(tmp_path, report)
+    assert [sub.raw for sub in _internal_relation_calls(ctx, parse_template(before), field, "fr", "A0001", rel)] == [internal]
+    assert not report.findings
+    after = before.replace("Texte extérieur", "Autre libellé")
+    assert [sub.raw for sub in _internal_relation_calls(ctx, parse_template(after), field, "fr", "A0001", rel)] == [internal]
+    assert [item.code for item in report.findings] == ["WDV-MWK-008"]
