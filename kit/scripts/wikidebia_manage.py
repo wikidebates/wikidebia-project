@@ -1667,7 +1667,11 @@ def graph_extract_debate(
         raise ManagementError("Les options de reprise et de progression ne peuvent pas être négatives")
 
     selected_slug = slug or graph_output_slug(debate_title)
-    selected_output = output_dir or (root / ".state" / "graph-extract" / selected_slug)
+    # The full reconstruction snapshot must not replace the ordinary
+    # translation-preflight snapshot consumed by workflow.
+    output_family = ("graph-extract-bilingual" if follow_local_relations_at_existing_english_translation
+                     else "graph-extract")
+    selected_output = output_dir or (root / ".state" / output_family / selected_slug)
     if not selected_output.is_absolute():
         selected_output = root / selected_output
     selected_output = selected_output.resolve()
