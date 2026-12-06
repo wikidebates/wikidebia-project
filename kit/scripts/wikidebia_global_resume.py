@@ -334,9 +334,24 @@ def _workflow_entry(project_root: Path, workflow_path: Path) -> dict[str, Any]:
     terminal = phase in {"published", "already_translated"} or status in {
         "published", "completed_existing_translation",
     }
+    # The Work can be assigned before graph promotion completes. After
+    # promotion, however, these stages require its actual workspace, not just
+    # the surviving orchestration JSON.
+    missing_workspace = bool(not terminal and phase in {
+        "graph_publication_resume", "fr_metadata_review", "fr_content_review",
+        "en_translation_review", "en_translation_correction", "en_documentation_correction",
+        "semantic_convergence_1", "semantic_convergence_2", "en_translation_finalize",
+        "quote_documentary_deferred", "apply_render_release",
+        "release_ready", "publication_prepared", "final_publication",
+        "final_publication_resume", "checkpoint_recovery",
+    })
     pending = workflow.get("pending_review")
     pending_type = str(pending.get("review_type") or "") if isinstance(pending, dict) else ""
-    if isinstance(pending, dict):
+    if missing_workspace:
+        next_action = "recover_missing_workspace"
+        next_command = None
+        edit_path = None
+    elif isinstance(pending, dict):
         next_action = "complete_pending_review"
         next_command = f"./wikidebia review-import {debate_id}"
         edit_path = str(pending.get("package_path") or "") or None
@@ -368,14 +383,15 @@ def _workflow_entry(project_root: Path, workflow_path: Path) -> dict[str, Any]:
         "workflow_sha256": sha256_bytes(canonical_json(workflow)),
         "status": status,
         "phase": phase,
-        "active": not terminal,
+        "active": not terminal and not missing_workspace,
+        **({"resume_warning": "workspace_missing"} if missing_workspace else {}),
         "next_action": next_action,
         "next_command": next_command,
         # Continuing orchestration may refresh the access preflight or graph
         # snapshot even though this discovery function itself stays local.
-        "next_remote_read_possible": not terminal,
+        "next_remote_read_possible": not terminal and not missing_workspace,
         "next_remote_write_possible": bool(
-            not terminal and (
+            not terminal and not missing_workspace and (
                 pending_type in {"graph_review", "fr_metadata_review", "fr_content_review"}
                 or phase in {
                     "promote_and_workspace", "graph_publication_resume",
@@ -534,7 +550,11 @@ def _recovery_options(
                    or row.get("status") in {"published", "completed_existing_translation", "work_closed"}
                    for row in matching)
     result: dict[str, Any] = {
-        "local_status": "terminal_work" if terminal else "no_usable_active_work",
+        "local_status": (
+            "terminal_work" if terminal else
+            "workspace_missing" if any(row.get("resume_warning") == "workspace_missing" for row in matching)
+            else "no_usable_active_work"
+        ),
         "github_access_checked": False,
         "wiki_access_checked": False,
     }
@@ -692,6 +712,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("Work local : " + (
                 "terminé ; une nouvelle demande éditoriale reste possible"
                 if recovery["local_status"] == "terminal_work"
+                else "workflow présent, mais workspace nécessaire absent"
+                if recovery["local_status"] == "workspace_missing"
                 else "aucun Work actif exploitable trouvé pour cette sélection"
             ))
             print("Ce constat local ne diagnostique pas une déconnexion GitHub ou une panne des wikis.")
