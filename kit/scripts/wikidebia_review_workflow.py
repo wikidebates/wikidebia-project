@@ -4458,7 +4458,7 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
                 "id": "workflow_editorial_update_en", "kind": "full_page",
                 "languages": ["en"], "page_types": ["debate", "argument"],
                 "source_path_field": "file_path", "create_missing": False, "update_existing": True,
-                "edit_summaries": {"en": "Correction of classification"},
+                "edit_summaries": {"en": "Editorial correction"},
             }
             write_json(config_path, config)
             publisher = GenericPublisher(config, adapter if adapter is not None else build_adapter(config, project_root), config_path)
