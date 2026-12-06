@@ -1516,3 +1516,84 @@ def test_existing_french_interlanguage_retarget_never_creates_or_overwrites_a_li
     with pytest.raises(update.UpdateError):
         update.retarget_existing_french_interlanguage(before.replace("Old_argument", "Independent target"),
                                                       "argument", old, new)
+
+
+def _quote_link_delta_fixture(tmp_path, *, english_only=False):
+    checkpoint = _classification_checkpoint(tmp_path)
+    old, new = "https://example.org/quote-old", "https://example.org/quote-new"
+    fr_path = checkpoint / "imports/fr/A0001.wiki"
+    fr_after = checkpoint / "output/fr/A0001.wiki"
+    en_path = checkpoint / "imports/en/A0001.wiki"
+    fr = fr_path.read_text().replace("|rubriques=", "|citations={{Citation|citation=Passage historique|auteurs=Nom|lien=" + old +
+        "}}\n|rubriques=")
+    en = en_path.read_text().replace("{{Quote|quote=Preserve this quotation}}",
+        "{{Quote|quote=Preserve this quotation|authors=Name|link=" + old +
+        "}}{{Quote|quote=Independent quotation|link=https://example.net/independent}}")
+    fr_path.write_text(fr, encoding="utf-8")
+    fr_after.write_text(fr if english_only else fr.replace(old, new), encoding="utf-8")
+    en_path.write_text(en, encoding="utf-8")
+    manifest = json.loads((checkpoint / "manifest.json").read_text())
+    manifest["pages"][0]["sha256"] = remote.sha256_file(fr_after)
+    remote.write_json(checkpoint / "manifest.json", manifest)
+    provenance = json.loads((checkpoint / "data/import_provenance.json").read_text())
+    provenance["existing_english_pages"][0]["sha256"] = remote.sha256_file(en_path)
+    for row in provenance["pages"]:
+        row["sha256"] = remote.sha256_file(checkpoint / row["import_path"])
+    remote.write_json(checkpoint / "data/import_provenance.json", provenance)
+    return checkpoint, old, new, en
+
+
+def test_quote_link_delta_needs_specific_consent_and_preserves_every_other_quote_byte(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.validator import validate_package
+    checkpoint, old, new, en = _quote_link_delta_fixture(tmp_path)
+    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    row = review["pages"][0]
+    context = row["reference_corrections"]["quotes"]
+    assert context["expected_replacements"] == [{"old": old, "new": new}]
+    context["review"].update(decision="approved", note="Reviewed identical quotation in the corrected source.")
+    refused = tmp_path / "refused"
+    assert remote.render_reconstructed_classification_delta(checkpoint, review, refused)["pages"] == 0
+    context["review"]["citation_change_authorization"] = {
+        "decision": "explicit_user_request", "action": "edit",
+        "instruction": "Test fixture: correct only this quotation source URL."}
+    projection = tmp_path / "projection"
+    assert remote.render_reconstructed_classification_delta(checkpoint, review, projection)["pages"] == 1
+    output = projection / "output/en/A0001.wiki"
+    assert output.read_text() == en.replace(old, new)
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
+    manifest = json.loads((projection / "manifest.json").read_text())
+    assert manifest["pages"][0]["edit_summary"].startswith("Corrected 1 quotation source URL")
+    auth = manifest["pages"][0].pop("citation_change_authorization")
+    remote.write_json(projection / "manifest.json", manifest)
+    assert validate_package(projection, scopes=["editorial-delta"]).errors
+    manifest["pages"][0]["citation_change_authorization"] = auth
+    output.write_text(output.read_text().replace("authors=Name", "authors=Other name"), encoding="utf-8")
+    manifest["pages"][0]["sha256"] = remote.sha256_file(output)
+    remote.write_json(projection / "manifest.json", manifest)
+    assert validate_package(projection, scopes=["editorial-delta"]).errors
+
+
+def test_english_only_quote_review_is_optional_and_does_not_block_independent_classification(tmp_path):
+    checkpoint, old, new, en = _quote_link_delta_fixture(tmp_path, english_only=True)
+    review = remote.prepare_reconstructed_english_delta(checkpoint, english_only=True)
+    row = review["pages"][0]
+    context = row["reference_corrections"]["quotes"]
+    assert context["review"]["decision"] == "not_requested"
+    assert "quotes" not in row["en_findings"]
+    row["classification"]["review"].update(decision="approved", keywords=["communism", "equality"],
+                                          note="Reviewed concepts.")
+    projection = tmp_path / "projection"
+    result = remote.render_reconstructed_classification_delta(checkpoint, review, projection, english_only=True)
+    assert result["pages"] == 1
+    assert update.changed_top_level_parameters(en, (projection / "output/en/A0001.wiki").read_text(),
+                                               "en", "argument") == ["keywords", "sections"]
+    assert not any("quotes" in finding.get("fields", []) or "quotes" in finding.get("en_fields", [])
+                   for finding in result["deferred"])
+    context["review"].update(decision="approved", replacements=[{"old": old, "new": new}],
+                             note="Reviewed URL.", citation_change_authorization={
+                                 "decision": "explicit_user_request", "action": "edit",
+                                 "instruction": "Test fixture: correct only this quotation source URL."})
+    assert remote.render_reconstructed_classification_delta(checkpoint, review, tmp_path / "approved",
+                                                             english_only=True)["pages"] == 1
+    assert "|link=" + new in (tmp_path / "approved/output/en/A0001.wiki").read_text()
