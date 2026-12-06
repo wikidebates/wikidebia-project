@@ -398,12 +398,17 @@ def editorial_delta_edit_summary(before: str, after: str, row: Mapping[str, Any]
     if row.get("language") == "fr":
         return "Actualisation du lien interlangue après renommage anglais"
     changed = set(changed_top_level_parameters(before, after, "en", page_type))
-    reference_count = sum(len(edit["replacements"]) for field, edit in
-                          (row.get("reference_edits") or {}).items() if field in changed)
+    reference_edits = row.get("reference_edits") or {}
+    reference_count = sum(len(edit["replacements"]) for field, edit in reference_edits.items()
+                          if field in changed and field != "quotes")
+    quote_count = len(reference_edits.get("quotes", {}).get("replacements", [])) if "quotes" in changed else 0
     def with_reference_detail(summary):
-        if not reference_count:
-            return summary
-        return f"Corrected {reference_count} reference URL" + ("s" if reference_count != 1 else "") + "; " + summary
+        parts = []
+        if reference_count:
+            parts.append(f"Corrected {reference_count} reference URL" + ("s" if reference_count != 1 else ""))
+        if quote_count:
+            parts.append(f"Corrected {quote_count} quotation source URL" + ("s" if quote_count != 1 else ""))
+        return "; ".join([*parts, summary])
 
     renames = {_relation_target_key(dep["old_title"]): _relation_target_key(dep["new_title"])
                for dep in row.get("link_retargets") or []}
@@ -1999,7 +2004,7 @@ class GenericPublisher:
         the reviewed target after an interrupted or earlier lot. Any other
         value is a conflict, not a reason to overwrite that field.
         """
-        from wikidebia_update import top_level_parameter_map, UpdateError
+        from wikidebia_update import top_level_parameter_map, UpdateError, assert_citation_change_authorized
 
         if row.get("language") == "fr":
             from wikidebia_update import retarget_existing_french_interlanguage
@@ -2042,8 +2047,14 @@ class GenericPublisher:
                 raise PageRevisionConflict(f"Champ anglais modifié depuis la revue : {field}")
         for field in fields:
             if live[field] != after[field]:
-                current = (remove_parameter(current, field) if after[field] is None
-                           else replace_parameter(current, field, after[field], insert_if_missing=live[field] is None))
+                candidate = (remove_parameter(current, field) if after[field] is None
+                             else replace_parameter(current, field, after[field], insert_if_missing=live[field] is None))
+                try:
+                    assert_citation_change_authorized(current, candidate,
+                        row.get("citation_change_authorization") if field == "quotes" else None)
+                except UpdateError as exc:
+                    raise PageRevisionConflict(str(exc)) from exc
+                current = candidate
         return current
 
     def _plan_editorial_move(self, row, proposed, common, destination):
