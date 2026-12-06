@@ -4837,8 +4837,7 @@ def _insertion_translation_preview(project_root: Path, state: Mapping[str, Any])
         raise WorkflowError("Contexte d'insertion absent du checkpoint")
     checked = validate_reconstructed_insertion_review(
         project_root, str(state["debate_id"]), str(state["work_id"]), scope, draft)
-    titles = {row["id"]: row["canonical_title"] for row in checked["final_values"]["arguments"]}
-    placements = prepare_reconstructed_insertion_relations(checkpoint, titles)
+    placements = prepare_reconstructed_insertion_relations(checkpoint, checked["reviewed_link_titles"])
     from wikidebia_render import preview_reconstructed_insertion_pages
     rendered = preview_reconstructed_insertion_pages(
         project_root, str(state["debate_id"]), str(state["work_id"]), scope, draft, checked, placements)
@@ -4850,6 +4849,8 @@ def _insertion_translation_preview(project_root: Path, state: Mapping[str, Any])
     return {
         "status": checked["status"],
         "locally_ready": checked["locally_ready"],
+        "reviewed_link_titles": placements["translated_titles"],
+        "title_findings": checked["title_findings"],
         "blocked": checked["blocked"],
         "documentary_findings": checked["documentary_findings"],
         "pending_quotation_page_ids": [row["id"] for row in checked["deferred_quote_candidates"]],
