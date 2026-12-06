@@ -1611,12 +1611,13 @@ class StateResolver:
     therefore had an intentionally empty baseline.
     """
 
-    def __init__(self, project_root: Path, debate_id: str, corpus_root: Path, inventory_root: Path | None = None, *, allow_preserved: bool = False) -> None:
+    def __init__(self, project_root: Path, debate_id: str, corpus_root: Path, inventory_root: Path | None = None, *, allow_preserved: bool = False, prefer_inventory: bool = False) -> None:
         self.project_root = project_root.resolve()
         self.debate_id = debate_id
         self.corpus_root = corpus_root.resolve()
         self.inventory_root = inventory_root.resolve() if inventory_root is not None else None
         self.allow_preserved = allow_preserved
+        self.prefer_inventory = prefer_inventory
 
     def resolve(self, languages: Iterable[str]) -> tuple[dict[tuple[str, str], StatePage], dict[str, Any]]:
         wanted = sorted(set(languages))
@@ -1625,6 +1626,18 @@ class StateResolver:
         missing: list[str] = []
 
         for language in wanted:
+            if self.prefer_inventory:
+                # Explicit current-snapshot inventory already contains the
+                # reconstructed logical IDs. Historical states can be stale
+                # or use a different assignment. Never rebind them by ID.
+                inventory = self._remote_inventory_language_state(language)
+                if inventory is None:
+                    missing.append(language)
+                else:
+                    pages, source = inventory
+                    result.update(pages)
+                    per_language[language] = source
+                continue
             explicit = self._latest_state_file(language)
             if explicit is not None:
                 pages, source = explicit
@@ -2118,7 +2131,10 @@ class RemoteUpdatePlanner:
         resolved_inventory_root = self._resolve(inventory_root) if inventory_root else None
         resolver = StateResolver(
             self.project_root, self.debate_id, self.corpus_root, resolved_inventory_root,
-            allow_preserved=self.config.get("preserved_source_publication") is True)
+            allow_preserved=self.config.get("preserved_source_publication") is True,
+            prefer_inventory=(self.config.get("reconstructed_snapshot_baseline") is True
+                              and self.config.get("comparison_mode") == "read_only"
+                              and resolved_inventory_root is not None))
         if self._progressive_report is not None:
             # The actual selected remote pages are always read below. A missing
             # published-state file is not evidence that any remote page is absent.
@@ -3011,6 +3027,8 @@ class RemoteUpdatePlanner:
         return matches[0] if matches else None
 
     def build_plan(self, *, mode: str = "all") -> dict[str, Any]:
+        if self.config.get("reconstructed_snapshot_baseline") is True and mode != "no_delete":
+            raise UpdateError("Reconstruction : aucune opération de retrait implicite")
         if getattr(self, "_progressive_report", None) is not None and mode != "no_delete":
             raise UpdateError("Lot progressif : aucune opération de retrait")
         report = self._validate_new_corpus()
