@@ -3152,14 +3152,16 @@ def test_insertion_status_uses_current_checkpoint_without_changing_review(tmp_pa
         calls.append("validate")
         return {"status": "local_review_checked", "locally_ready": ["A0001"],
                 "blocked": [{"page_id": "A0002", "error": "Pending"}],
+                "reviewed_link_titles": {"A0001": "Reviewed argument", "A0002": "Reviewed destination title"},
+                "title_findings": [],
                 "documentary_findings": [], "deferred_quote_candidates": [], "reviewed_relation_labels": [],
                 "final_values": {"arguments": [{"id": "A0001", "canonical_title": "Reviewed argument"}]}}
 
     def relations(checkpoint, titles):
         assert checkpoint == tmp_path / "checkpoint"
-        assert titles == {"A0001": "Reviewed argument"}
+        assert titles == {"A0001": "Reviewed argument", "A0002": "Reviewed destination title"}
         calls.append("placements")
-        return {"parents": {"debat_test": {}}, "publication_authorized": False}
+        return {"parents": {"debat_test": {}}, "translated_titles": titles, "publication_authorized": False}
 
     def render(project, debate, work, scope, provided, checked, placements):
         calls.append("render")
@@ -3195,3 +3197,36 @@ def test_insertion_status_uses_current_checkpoint_without_changing_review(tmp_pa
     assert result["insertion_translation_preview"]["status"] == "unavailable"
     assert result["phase"] == "en_editorial_review"
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("mode", ["new_lot", "no_lot", "confirmed_correction", "english_only", "authorized_correction"])
+def test_workflow_publish_routes_insertions_without_discarding_ordinary_corrections(tmp_path, monkeypatch, mode):
+    state = make_state(tmp_path, tmp_path, review_type="en_editorial_review")
+    state.update(work_id="EDIT-20261206-001", editorial_scope="en" if mode == "english_only" else "both")
+    workspace = wf._workspace_path(tmp_path, "debat_test", state["work_id"])
+    path = workspace / "audits/en_editorial_delta.json"
+    state["editorial_delta_path"] = str(path.relative_to(tmp_path))
+    confirmation = "a" * 64 if mode == "confirmed_correction" else None
+    if mode in {"confirmed_correction", "authorized_correction"}:
+        state["editorial_publication"] = {"status": "prepared" if confirmation else "authorized", "plan_sha256": "a" * 64}
+    common.write_json(path, {"insertion_translation": {"status": "draft"}})
+    wf._save_workflow(tmp_path, state)
+    calls = []
+
+    def progressive(project, current, confirmed, **kwargs):
+        calls.append("progressive")
+        assert confirmed is None
+        return {**current, "progressive_publication": {
+            "status": "no_progressive_publication_prepared" if mode == "no_lot" else "progressive_publication_prepared"}}
+
+    def correction(project, current, confirmed):
+        calls.append("correction")
+        assert confirmed == confirmation
+        return {**current, "editorial_publication": {"status": "prepared"}}
+
+    monkeypatch.setattr(wf, "_progressive_workflow_request", progressive)
+    monkeypatch.setattr(wf, "_publish_editorial_classification", correction)
+    result = wf.publish_prepared_workflow(tmp_path, "debat_test", confirmation)
+    expected = ["progressive"] if mode == "new_lot" else ["progressive", "correction"] if mode == "no_lot" else ["correction"]
+    assert calls == expected
+    assert result["phase"] == "en_editorial_review"
