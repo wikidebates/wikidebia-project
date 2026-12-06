@@ -4353,6 +4353,24 @@ def import_review(
         return advanced
 
 
+
+def _insertion_progressive_available(project_root, state):
+    """Recognize the same open Work; never start an insertion for an EN-only edit."""
+    if (state.get("phase") != "en_editorial_review" or state.get("editorial_scope") != "both"
+            or not state.get("work_id") or not state.get("editorial_delta_path")
+            or (state.get("editorial_publication") or {}).get("status") in {"prepared", "authorized", "partial"}):
+        return False
+    path = (project_root / str(state["editorial_delta_path"])).resolve()
+    workspace = _workspace_path(project_root, state["debate_id"], str(state["work_id"]))
+    if not path.is_relative_to(workspace.resolve()) or not path.is_file():
+        return False
+    try:
+        report = load_json(path, "revue différentielle anglaise")
+    except (RuntimeError, ValueError, OSError):
+        return False
+    return isinstance(report.get("insertion_translation"), dict)
+
+
 def _progressive_workflow_once(project_root, state, confirmation=None, *,
                                   verify_only=False, resume_only=False,
                                   authorize_remaining_lots=False, _excluded_page_ids=()):
@@ -4392,7 +4410,8 @@ def _progressive_workflow_once(project_root, state, confirmation=None, *,
         return {**state, "progressive_publication": result}
     if resume_only or final_started:
         return None
-    if (phase not in _EN_PENDING_REVIEW_TYPES | {QUOTE_DOCUMENTARY_PHASE, "en_translation_finalize"}
+    if not _insertion_progressive_available(project_root, state) and (
+            phase not in _EN_PENDING_REVIEW_TYPES | {QUOTE_DOCUMENTARY_PHASE, "en_translation_finalize"}
             or not (_workspace_path(project_root, debate, work) / PARTIAL_SEMANTIC_PATH).is_file()):
         return None
     if confirmation is None:
@@ -4450,7 +4469,8 @@ def _progressive_workflow_request(project_root, state, confirmation=None, *,
 
     work = state.get("work_id")
     phase = state.get("phase")
-    if not work or phase not in _EN_PENDING_REVIEW_TYPES | {QUOTE_DOCUMENTARY_PHASE, "en_translation_finalize"}:
+    if not work or (phase not in _EN_PENDING_REVIEW_TYPES | {QUOTE_DOCUMENTARY_PHASE, "en_translation_finalize"}
+                    and not _insertion_progressive_available(project_root, state)):
         return result
     try:
         work = validate_work_id(str(work))
@@ -4774,8 +4794,23 @@ def publish_prepared_workflow(
     if preflight_sha256 is not None and len(preflight_sha256) != 64:
         raise WorkflowError("Empreinte SHA-256 du préflight obligatoire pour la première autorisation")
     if state.get("phase") == "en_editorial_review":
+        # A prepared or authorized existing-page correction retains priority.
+        # Otherwise the ordinary paired writer may create missing translations.
+        # Never route a correction-plan confirmation to another operation.
+        editorial = state.get("editorial_publication") or {}
+        if (editorial.get("status") in {"prepared", "authorized", "partial"}
+                or (preflight_sha256 is not None and preflight_sha256 == editorial.get("plan_sha256"))):
+            if verify_only or authorize_remaining_lots:
+                raise WorkflowError("Ces options ne concernent pas un plan de correction différentielle")
+            return _publish_editorial_classification(project_root, state, preflight_sha256)
+        if _insertion_progressive_available(project_root, state):
+            progressive = _progressive_workflow_request(
+                project_root, state, preflight_sha256, verify_only=verify_only,
+                **({"authorize_remaining_lots": True} if authorize_remaining_lots else {}))
+            if progressive is not None and progressive["progressive_publication"].get("status") != "no_progressive_publication_prepared":
+                return progressive
         if verify_only or authorize_remaining_lots:
-            raise WorkflowError("Ces options sont réservées à la publication bilingue initiale")
+            raise WorkflowError("Aucun lot progressif d'insertion préparé ou autorisé")
         return _publish_editorial_classification(project_root, state, preflight_sha256)
     progressive = _progressive_workflow_request(
         project_root, state, preflight_sha256, verify_only=verify_only,
