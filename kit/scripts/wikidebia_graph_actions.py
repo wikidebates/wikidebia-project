@@ -452,6 +452,63 @@ def _set_optional_parameter_value(text: str, page_type: str, parameter: str, new
     return text
 
 
+def scoped_french_relation_titles(provenance: Mapping[str, Any]) -> set[str] | None:
+    scope = provenance.get("editorial_page_scope")
+    if scope is None:
+        return None
+    from wikidebia_graph_extract import _strip_markup
+
+    debate = next(row["canonical_title"] for row in provenance["pages"] if row["kind"] == "debate")
+    return {
+        _strip_markup(title, page_title=True)
+        for title in (*scope["pages"], *scope["aliases"]) if title != debate
+    }
+
+
+def set_scoped_french_relation(
+    text: str, page_type: str, parameter: str, new_value: str,
+    internal_titles: set[str] | None,
+) -> str:
+    """Replace only internal link slots in an imported relation parameter."""
+    if internal_titles is None:
+        return _set_optional_parameter_value(text, page_type, parameter, new_value)
+    from wikidebia_update import _direct_link_templates, _link_edit_mask
+
+    model = next(normalize_key(name) for (kind, family), name in _RELATION_TEMPLATE.items()
+                 if kind == page_type and _RELATION_PARAMETER[kind, family] == parameter)
+
+    def links(value: str):
+        masked = _link_edit_mask(value)
+        for start, end in _direct_link_templates(masked):
+            call = parse_template(masked[start:end])
+            if call and normalize_key(call.name) == model:
+                yield start, end, call
+
+    old_value = _parameter_value(text, page_type, parameter)
+    replacements = iter(links(new_value))
+    parts = []
+    cursor = 0
+    for start, end, call in links(old_value):
+        if title_from_template(call) not in internal_titles:
+            continue
+        parts.append(old_value[cursor:start])
+        replacement = next(replacements, None)
+        if replacement is not None:
+            first, last, desired = replacement
+            if (call.get("page") == desired.get("page")
+                    and call.get("titre-affiché") == desired.get("titre-affiché")):
+                parts.append(old_value[start:end])
+            else:
+                parts.append(new_value[first:last])
+        cursor = end
+    parts.append(old_value[cursor:])
+    parts.extend(new_value[first:last] for first, last, _ in replacements)
+    result = "".join(parts)
+    if result == old_value:
+        return text
+    return _set_optional_parameter_value(text, page_type, parameter, result)
+
+
 def _find_link_model(value: str, template_name: str, child_title: str) -> tuple[int, int, str]:
     matches: list[tuple[int, int, str]] = []
     for start, end in _template_spans(value):
@@ -652,6 +709,8 @@ def _normalize_actions(actions: Sequence[Mapping[str, Any]], registry: Mapping[s
             raise GraphActionError(f"Action de graphe inconnue : {action!r}")
         if oid not in occ_by_id or nid not in node_by_id or str(occ_by_id[oid].get("node_id")) != nid:
             raise GraphActionError(f"Action sur occurrence/nœud inconnu : {oid}/{nid}")
+        if occ_by_id[oid].get("depth") == 1 and occ_by_id[oid].get("branch") == "context":
+            raise GraphActionError(f"Le point de parcours {oid} ne représente aucun lien à modifier")
         if oid in seen_occ:
             raise GraphActionError(f"Plusieurs actions visent la même occurrence : {oid}")
         seen_occ.add(oid)

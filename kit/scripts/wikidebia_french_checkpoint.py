@@ -42,7 +42,10 @@ from wikidebia_render import (
     _write_aggregate,
     _copy_active_norm,
 )
-from wikidebia_graph_actions import _set_optional_parameter_value
+from wikidebia_graph_actions import (
+    _parameter_value, _set_optional_parameter_value,
+    scoped_french_relation_titles, set_scoped_french_relation,
+)
 from wikidebia_content_review import _outer_template, _page_lifecycle_snapshot
 from wikidebia_update import (
     PlanExecutor,
@@ -196,11 +199,13 @@ def _graph_checkpoint_baseline(
 def _retain_baseline_parameters(
     rendered: str, baseline: Path, *, page_type: str, parameters: tuple[str, ...],
 ) -> str:
+    source_text = baseline.read_text(encoding="utf-8")
     template = _outer_template(baseline, {"debat" if page_type == "debate" else "argument"})
     for parameter in parameters:
-        rendered = _set_optional_parameter_value(
-            rendered, page_type, parameter, template.get(parameter),
-        )
+        value = (_parameter_value(source_text, page_type, parameter)
+                 if parameter in {"arguments-pour", "arguments-contre", "justifications", "objections"}
+                 else template.get(parameter))
+        rendered = _set_optional_parameter_value(rendered, page_type, parameter, value)
     return rendered
 
 
@@ -506,6 +511,9 @@ def _verify_graph_checkpoint_delta(target: Path, registry: dict[str, Any], rows:
     """
     from wikidebia_translation_source import relation_labels_from_source
     contextual_labels = relation_labels_from_source(target, correct_title_ligatures=True)
+    internal_titles = scoped_french_relation_titles(
+        load_json(target / "data/import_provenance.json", "provenance d'import")
+    )
     debate_relation_labels = [row for row in contextual_labels if row["source_page_id"] == "debate"]
     argument_relation_labels: dict[str, list[dict[str, Any]]] = {}
     for row in contextual_labels:
@@ -529,19 +537,21 @@ def _verify_graph_checkpoint_delta(target: Path, registry: dict[str, Any], rows:
         text = imported.read_text(encoding="utf-8")
         if kind == "debate":
             rel = "output/fr/debate/debate.wiki"
-            text = _set_optional_parameter_value(
+            text = set_scoped_french_relation(
                 text, "debate", "arguments-pour",
                 _main_arguments(
                     registry, "pro", "fr", debate_relation_labels,
                     require_contextual_labels=True,
                 ),
+                internal_titles,
             )
-            text = _set_optional_parameter_value(
+            text = set_scoped_french_relation(
                 text, "debate", "arguments-contre",
                 _main_arguments(
                     registry, "con", "fr", debate_relation_labels,
                     require_contextual_labels=True,
                 ),
+                internal_titles,
             )
             allowed = ["arguments-pour", "arguments-contre"]
             proof_id = str((registry.get("debate") or {}).get("id") or debate_id)
@@ -553,19 +563,21 @@ def _verify_graph_checkpoint_delta(target: Path, registry: dict[str, Any], rows:
             allowed = []
             if page_id not in depth_frontiers and not bool(template.get("débat-dédié", "débat-détaillé").strip()):
                 labels = argument_relation_labels.get(page_id, [])
-                text = _set_optional_parameter_value(
+                text = set_scoped_french_relation(
                     text, "argument", "justifications",
                     _relations(
                         registry, page_id, "justification", "fr", labels,
                         require_contextual_labels=True,
                     ),
+                    internal_titles,
                 )
-                text = _set_optional_parameter_value(
+                text = set_scoped_french_relation(
                     text, "argument", "objections",
                     _relations(
                         registry, page_id, "objection", "fr", labels,
                         require_contextual_labels=True,
                     ),
+                    internal_titles,
                 )
                 allowed = ["justifications", "objections"]
             proof_id = page_id
@@ -624,6 +636,9 @@ def _build_graph_checkpoint_copy(project_root: Path, source: Path, target: Path,
     rows = _import_rows(target)
     from wikidebia_translation_source import relation_labels_from_source
     contextual_labels = relation_labels_from_source(target, correct_title_ligatures=True)
+    internal_titles = scoped_french_relation_titles(
+        load_json(target / "data/import_provenance.json", "provenance d'import")
+    )
     debate_relation_labels = [row for row in contextual_labels if row["source_page_id"] == "debate"]
     argument_relation_labels: dict[str, list[dict[str, Any]]] = {}
     for row in contextual_labels:
@@ -661,19 +676,21 @@ def _build_graph_checkpoint_copy(project_root: Path, source: Path, target: Path,
     if not debate_import.is_file():
         raise FrenchCheckpointError("Import de la page Débat absent")
     debate_text = debate_import.read_text(encoding="utf-8")
-    debate_text = _set_optional_parameter_value(
+    debate_text = set_scoped_french_relation(
         debate_text, "debate", "arguments-pour",
         _main_arguments(
             registry, "pro", "fr", debate_relation_labels,
             require_contextual_labels=True,
         ),
+        internal_titles,
     )
-    debate_text = _set_optional_parameter_value(
+    debate_text = set_scoped_french_relation(
         debate_text, "debate", "arguments-contre",
         _main_arguments(
             registry, "con", "fr", debate_relation_labels,
             require_contextual_labels=True,
         ),
+        internal_titles,
     )
     debate_id_actual = str((registry.get("debate") or {}).get("id") or debate_id)
     debate_rel = "output/fr/debate/debate.wiki"
@@ -692,19 +709,21 @@ def _build_graph_checkpoint_copy(project_root: Path, source: Path, target: Path,
         dedicated = bool(template.get("débat-dédié", "débat-détaillé").strip())
         if node_id not in depth_frontiers and not dedicated:
             labels = argument_relation_labels.get(node_id, [])
-            text = _set_optional_parameter_value(
+            text = set_scoped_french_relation(
                 text, "argument", "justifications",
                 _relations(
                     registry, node_id, "justification", "fr", labels,
                     require_contextual_labels=True,
                 ),
+                internal_titles,
             )
-            text = _set_optional_parameter_value(
+            text = set_scoped_french_relation(
                 text, "argument", "objections",
                 _relations(
                     registry, node_id, "objection", "fr", labels,
                     require_contextual_labels=True,
                 ),
+                internal_titles,
             )
         rel = f"output/fr/arguments/{node_id}.wiki"
         text = _set_optional_parameter_value(text, "argument", "date-création", "")

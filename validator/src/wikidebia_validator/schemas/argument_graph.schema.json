@@ -613,7 +613,8 @@
             "type": "string",
             "enum": [
               "pro",
-              "con"
+              "con",
+              "context"
             ]
           },
           "depth": {

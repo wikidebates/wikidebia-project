@@ -15,10 +15,10 @@ import sys
 import threading
 import time
 import uuid
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 
 from wikidebia_graph_extract import _split_top_level, iter_templates, normalize_key, parse_template
 from wikidebia_workflow_baseline import WorkflowBaselineError, resolve_workflow_release_baseline
@@ -318,6 +318,59 @@ def retarget_argument_links(text: str, language: str, page_type: str,
     return text
 
 
+def relabel_argument_links(
+    before: str, language: str, page_type: str,
+    changes: Sequence[tuple[str, str, str, str]],
+) -> str:
+    """Replace reviewed literal display labels on uniquely identified occurrences."""
+    if not changes:
+        return before
+    mask = _link_edit_mask(before)
+    model = "debat" if (language, page_type) == ("fr", "debate") else page_type
+    spans = [(a, b) for a, b in _direct_link_templates(mask)
+             if normalize_key(mask[a + 2:b - 2].split("|", 1)[0].strip()) == model]
+    if len(spans) != 1:
+        raise UpdateError("Modèle principal absent ou ambigu pour la correction des libellés")
+    start, stop = spans[0]
+    models = {field: (name, label) for field, name, label in RELATION_PARAMETER_LAYOUT[language, page_type]}
+    edits = []
+    grouped = defaultdict(dict)
+    for field, target, old, new in changes:
+        if (field not in models or target in grouped[field] or not isinstance(new, str)
+                or not new or new != new.strip() or re.search(r"[{}\[\]<>|\r\n]", new) or old == new):
+            raise UpdateError(f"Libellé invalide ou en double : {target}")
+        grouped[field][target] = (old, new)
+    for field, wanted in grouped.items():
+        name, label = models[field]
+        a, b = (start + index for index in _unique_link_parameter(mask[start:stop], field))
+        value = mask[a:b]
+        found = set()
+        for first, last in _direct_link_templates(value):
+            if normalize_key(value[first + 2:last - 2].split("|", 1)[0].strip()) != normalize_key(name):
+                continue
+            link = value[first:last]
+            ix, iy = _unique_link_parameter(link, "page")
+            target = link[ix:iy].strip()
+            if target not in wanted:
+                continue
+            if target in found:
+                raise UpdateError(f"Occurrence ambiguë : {target}")
+            found.add(target)
+            old, new = wanted[target]
+            ix, iy = _unique_link_parameter(link, label)
+            left, right = a + first + ix, a + first + iy
+            raw = before[left:right]
+            if raw.strip() != old:
+                raise UpdateError(f"Libellé source divergent : {target}")
+            edits.append((left + len(raw) - len(raw.lstrip()), left + len(raw.rstrip()), new))
+        if found != set(wanted):
+            raise UpdateError(f"Occurrences manquantes : {set(wanted) - found}")
+    after = before
+    for a, b, replacement in sorted(edits, reverse=True):
+        after = after[:a] + replacement + after[b:]
+    return after
+
+
 def same_work_relation_overlay(local_text: str, remote_text: str, page_type: str,
                                decision: dict[str, Any]) -> str:
     """Apply the reviewed canonical relation delta to the current wiki bytes."""
@@ -442,6 +495,8 @@ def assert_relation_rendering_safe(
     new_text: str,
     language: str,
     page_type: str,
+    *,
+    reviewed_labels: Sequence[tuple[str, str, str, str]] = (),
 ) -> None:
     """Block empty relation parameters and silent French label rewrites.
 
@@ -450,6 +505,10 @@ def assert_relation_rendering_safe(
     equal counts the multisets must be identical; a pure addition must retain
     all old labels; and a pure removal may only remove old labels.
     """
+    if reviewed_labels:
+        if old_text is None or relabel_argument_links(old_text, language, page_type, reviewed_labels) != new_text:
+            raise UpdateError("Le différentiel diverge des seuls libellés explicitement revus")
+        old_text = new_text
     new = _relation_displayed_titles(new_text, language, page_type)
     if language == "fr":
         _, _, params = top_level_parameter_map(new_text, language, page_type)

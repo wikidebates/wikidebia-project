@@ -69,6 +69,26 @@ def test_relation_rendering_guard_allows_target_change_with_preserved_label():
     module.assert_relation_rendering_safe(old, moved, "fr", "argument")
 
 
+def test_only_explicit_reviewed_occurrence_can_change_its_label():
+    before = (
+        "{{Argument\n|résumé=Libellé historique\n"
+        "|objections={{Objection|page=Cible|titre-affiché= Libellé historique }}\n"
+        "<!-- {{Objection|page=Cible|titre-affiché=Libellé historique}} -->"
+        "{{Objection|page=Page extérieure|titre-affiché=Libellé historique}}\n}}\n"
+    )
+    changes = [("objections", "Cible", "Libellé historique", "Libellé corrigé")]
+    after = before.replace("titre-affiché= Libellé historique ", "titre-affiché= Libellé corrigé ")
+    assert module.relabel_argument_links(before, "fr", "argument", changes) == after
+    module.assert_relation_rendering_safe(before, after, "fr", "argument", reviewed_labels=changes)
+    with pytest.raises(module.UpdateError, match="des seuls libellés explicitement revus"):
+        module.assert_relation_rendering_safe(
+            before, after.replace("page=Page extérieure", "page=Autre page"),
+            "fr", "argument", reviewed_labels=changes,
+        )
+    with pytest.raises(module.UpdateError, match="Libellé source divergent"):
+        module.relabel_argument_links(after, "fr", "argument", changes)
+
+
 def test_relation_retarget_preserves_current_wikitext():
     remote = (
         "{{Argument\n|summary=Human edit {{Objection|page=Old title}}\n"

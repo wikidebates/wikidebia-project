@@ -160,6 +160,22 @@ les fichiers historiques ne sont pas modifiés par la comparaison. Les
 modifications humaines postérieures au snapshot restent examinées par
 les contrôles ordinaires du moteur de mise à jour.
 
+Pour limiter une reconstruction à des pages déjà identifiées, ajouter
+`--editorial-scope-file titres-fr.json` au workflow `--edit`, avec
+`--snapshot` pour réutiliser une extraction locale. Le fichier contient une
+liste JSON de titres canoniques français, dont celui du débat. Le périmètre
+est enregistré dans le Work lors de l'initialisation. Les reprises
+réutilisent cette sélection.
+
+Le kit vérifie les empreintes de l'extraction complète et contrôle les
+relations entre les seules pages retenues. Un cycle interne bloque le Work.
+Un cycle du parcours extérieur est signalé dans le rapport d'import.
+Une page retenue accessible uniquement par des liens extérieurs reste
+disponible pour la revue des titres et du contenu. Aucun argument principal
+n'est ajouté au débat pour la rattacher. Les liens extérieurs sont conservés
+dans le wikicode historique, avec leur cible et leur libellé. Les pages
+extérieures ne figurent pas dans le plan de mise à jour.
+
 Le workflow `--edit fr` réutilise les revues et checkpoints français
 ordinaires à partir de cette extraction. Avec `--edit both`, le checkpoint
 français fournit aussi un rapport différentiel de préparation anglaise.

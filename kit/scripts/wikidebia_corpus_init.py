@@ -31,9 +31,11 @@ from typing import Any, Iterable, Mapping, Sequence
 from wikidebia_graph_extract import (
     ARGUMENT_TEMPLATE_KEYS,
     DEBATE_TEMPLATE_KEYS,
+    RelationDraft,
     TemplateCall,
     _find_outer,
     _strip_markup,
+    _topological_order,
     iter_templates,
     normalize_key,
 )
@@ -297,7 +299,7 @@ def _snapshot_page_path(
     return path
 
 
-def verify_extraction(inp: ExtractionInput) -> tuple[dict[str, Any], dict[str, Any]]:
+def verify_extraction(inp: ExtractionInput, *, editorial_pages: Sequence[str] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     # Snapshot pages and the audited package manifest often name the same files.
     # Reuse a digest *only within this invocation*, and only while the file
     # identity and change timestamps still match. No persistent trust cache.
@@ -359,6 +361,8 @@ def verify_extraction(inp: ExtractionInput) -> tuple[dict[str, Any], dict[str, A
             raise CorpusInitError(f"Empreinte invalide dans le snapshot : {rel}")
     package_manifests = list(inp.root.rglob("*_manifest_sha256_*.json"))
     verified_package_files: set[Path] = set()
+    verified_manifests = 0
+    exploration_audit = set()
     for path in package_manifests:
         try:
             path.resolve().relative_to(source_root)
@@ -369,8 +373,11 @@ def verify_extraction(inp: ExtractionInput) -> tuple[dict[str, Any], dict[str, A
         data = json.loads(path.read_text(encoding="utf-8"))
         if data.get("schema") != "wikidebia-graph-extraction-package-1.0":
             continue
-        if data.get("audit_status") != "passed":
+        audit_status = data.get("audit_status")
+        if audit_status != "passed" and (editorial_pages is None or audit_status != "failed"):
             raise CorpusInitError("Le paquet d'extraction n'a pas réussi son audit")
+        verified_manifests += 1
+        exploration_audit.add(audit_status)
         files = data.get("files") or []
         if data.get("declared_file_count") != len(files):
             raise CorpusInitError("Le manifeste du paquet d'extraction a un compteur de fichiers incohérent")
@@ -397,9 +404,85 @@ def verify_extraction(inp: ExtractionInput) -> tuple[dict[str, Any], dict[str, A
             raise CorpusInitError("Le graphe récursif n'est pas couvert par le manifeste audité")
         if inp.snapshot_manifest_path.resolve() not in verified_package_files:
             raise CorpusInitError("Le manifeste de snapshot n'est pas couvert par le manifeste audité")
+    if editorial_pages is not None:
+        if not verified_manifests or not verified_package_files:
+            raise CorpusInitError("Le périmètre éditorial exige un manifeste d'extraction vérifiable")
+        return project_editorial_scope(graph, snapshot, editorial_pages, exploration_audit)
     if "existing_english_pages" in snapshot:
         _verify_bilingual_pairs(graph, snapshot)
     return graph, snapshot
+
+
+def project_editorial_scope(
+    graph: Mapping[str, Any], snapshot: Mapping[str, Any],
+    editorial_pages: Sequence[str], exploration_audit: set[str],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Induce the work graph from a verified exploration, without altering the source."""
+    if (not isinstance(editorial_pages, (list, tuple))
+            or any(not isinstance(title, str) or not title for title in editorial_pages)
+            or len(set(editorial_pages)) != len(editorial_pages)):
+        raise CorpusInitError("Le périmètre doit être une liste de titres canoniques distincts")
+    debate = snapshot["debate"]["canonical_title"]
+    selected = set(editorial_pages)
+    titles = selected - {debate}
+    nodes = [row for row in graph["noeuds"] if row["titre"] in titles]
+    if debate not in editorial_pages or {row["titre"] for row in nodes} != titles:
+        raise CorpusInitError("Le périmètre doit contenir le débat et uniquement des arguments de l'extraction")
+    missing = titles.intersection((graph.get("metadata") or {}).get("pages_manquantes") or [])
+    if missing:
+        raise CorpusInitError("Pages du périmètre absentes : " + ", ".join(sorted(missing)))
+    relations = [row for row in graph["relations"]
+                 if row["source"] in titles and row["cible"] in titles]
+    topology, blocked = _topological_order(titles, [
+        RelationDraft(row["source"], row["relation"], row["cible"], row["ordre"])
+        for row in relations
+    ])
+    if blocked:
+        raise CorpusInitError("Cycle dans le périmètre éditorial : " + ", ".join(blocked[:5]))
+    metadata = dict(graph["metadata"])
+    # These are observations of the exploration, which may contain a cycle.
+    # The corpus computes its own occurrence counts from the induced graph.
+    metadata["occurrences_argumentatives_depliees_par_chemins"] = None
+    metadata["occurrences_argumentatives"] = None
+    metadata["frontières_débat_détaillé"] = {
+        key: value for key, value in (metadata.get("frontières_débat_détaillé") or {}).items()
+        if key in titles
+    }
+    scoped_graph = {
+        **graph, "metadata": metadata, "noeuds": nodes, "relations": relations,
+        "editorial_topology": topology,
+        "editorial_page_scope": {
+            "pages": sorted(selected),
+            "aliases": sorted(
+                alias for alias, canonical in (graph.get("aliases_et_redirections_observés") or {}).items()
+                if canonical in titles
+            ),
+            "exploration_audit": sorted(exploration_audit),
+            "exploration_has_cycles": metadata.get("graphe_sans_cycle") is False,
+            "missing_external_pages": len(set(metadata.get("pages_manquantes") or ()) - selected),
+            "explored_arguments": len(graph["noeuds"]),
+        },
+    }
+    for key in ("arguments_pour_niveau_1", "arguments_contre_niveau_1"):
+        scoped_graph[key] = [title for title in graph[key] if title in titles]
+    roots = scoped_graph["arguments_pour_niveau_1"] + scoped_graph["arguments_contre_niveau_1"]
+    if len(set(roots)) != len(roots):
+        raise CorpusInitError("Racines dupliquées dans le périmètre éditorial")
+    scoped_graph["frontières_profondeur"] = {
+        title: data for title, data in (graph.get("frontières_profondeur") or {}).items()
+        if title in titles
+    }
+    metadata["relations_ignorees_limite_profondeur"] = sum(scoped_graph["frontières_profondeur"].values())
+    page_rows = [row for row in snapshot["arguments"] if row["canonical_title"] in titles]
+    if Counter(row["canonical_title"] for row in page_rows) != dict.fromkeys(titles, 1):
+        raise CorpusInitError("Le snapshot français ne couvre pas exactement les arguments sélectionnés")
+    scoped_snapshot = {**snapshot, "arguments": page_rows}
+    if "existing_english_pages" in snapshot:
+        scoped_snapshot["existing_english_pages"] = [
+            row for row in snapshot["existing_english_pages"] if row["fr_title"] in selected
+        ]
+        _verify_bilingual_pairs(scoped_graph, scoped_snapshot)
+    return scoped_graph, scoped_snapshot
 
 
 def _verify_bilingual_pairs(graph: Mapping[str, Any], snapshot: Mapping[str, Any]) -> None:
@@ -593,6 +676,8 @@ def make_build_contract(
         "scope_summary": scope_summary,
         "source": source_fingerprint(inp, graph, snapshot),
     }
+    if "editorial_page_scope" in graph:
+        result["editorial_pages"] = graph["editorial_page_scope"]["pages"]
     if project_root is not None and "existing_english_pages" in snapshot:
         result["reconstruction_identity"] = reconstruction_node_ids(project_root, debate_id, graph, snapshot)
     return result
@@ -605,11 +690,13 @@ def compute_build_contract(
     short_code: str | None,
     scope_summary: str | None,
     project_root: Path | None = None,
+    editorial_pages: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Verify an extraction and compute the contract without building output."""
     inp = resolve_extraction_input(source)
     try:
-        graph, snapshot = verify_extraction(inp)
+        graph, snapshot = (verify_extraction(inp) if editorial_pages is None
+                           else verify_extraction(inp, editorial_pages=editorial_pages))
         debate_title_source = str(
             graph.get("metadata", {}).get("débat")
             or snapshot["debate"]["canonical_title"]
@@ -727,7 +814,7 @@ def compute_derived(nodes: list[dict[str, Any]], edges: list[dict[str, Any]], oc
             "occurrence_count": len(occs),
             "minimum_depth": min(occ["depth"] for occ in occs),
             "maximum_depth": max(occ["depth"] for occ in occs),
-            "is_main_argument_anywhere": any(occ["depth"] == 1 for occ in occs),
+            "is_main_argument_anywhere": any(occ["depth"] == 1 and occ["branch"] in {"pro", "con"} for occ in occs),
             "is_reused": len(occs) >= 2,
             "primary_occurrence_id": primaries[0]["id"] if len(primaries) == 1 else None,
         }
@@ -904,22 +991,32 @@ def build_graph_objects(graph: Mapping[str, Any], page_metadata: Mapping[str, di
     for order, node_id in enumerate(roots_con, start=1):
         add_occ(node_id, None, None, "con", order)
 
-    queue = deque([*roots_pro, *roots_con])
     processed: set[str] = set()
-    while queue:
-        parent_id = queue.popleft()
-        if parent_id in processed:
-            continue
-        processed.add(parent_id)
-        parent_occ = primary_by_node.get(parent_id)
-        if parent_occ is None:
-            raise CorpusInitError(f"Occurrence primaire absente pour {parent_id}")
-        for edge in outgoing.get(parent_id, []):
-            child_id = edge["child_node_id"]
-            was_new = child_id not in primary_by_node
-            add_occ(child_id, parent_occ, edge, parent_occ["branch"], edge["order"])
-            if was_new:
-                queue.append(child_id)
+
+    def expand(queue: deque[str]) -> None:
+        while queue:
+            parent_id = queue.popleft()
+            if parent_id in processed:
+                continue
+            processed.add(parent_id)
+            parent_occ = primary_by_node.get(parent_id)
+            if parent_occ is None:
+                raise CorpusInitError(f"Occurrence primaire absente pour {parent_id}")
+            for edge in outgoing.get(parent_id, []):
+                child_id = edge["child_node_id"]
+                was_new = child_id not in primary_by_node
+                add_occ(child_id, parent_occ, edge, parent_occ["branch"], edge["order"])
+                if was_new:
+                    queue.append(child_id)
+
+    expand(deque([*roots_pro, *roots_con]))
+    context_order = 0
+    for title in graph.get("editorial_topology", ()):
+        node_id = title_to_id[title]
+        if node_id not in primary_by_node:
+            context_order += 1
+            add_occ(node_id, None, None, "context", context_order)
+            expand(deque([node_id]))
 
     missing_occ = [node["id"] for node in nodes if node["id"] not in primary_by_node]
     if missing_occ:
@@ -949,6 +1046,11 @@ def _markdown_graph(debate_title: str, nodes: list[dict[str, Any]], edges: list[
         lines.append("")
         for occ in [item for item in occurrences if item["depth"] == 1 and item["branch"] == branch]:
             lines.append(f"- `{occ['node_id']}` {title_by_id[occ['node_id']]}")
+        lines.append("")
+    contextual = [occ for occ in occurrences if occ["depth"] == 1 and occ["branch"] == "context"]
+    if contextual:
+        lines.extend(["## Arguments sélectionnés reliés par des pages extérieures", ""])
+        lines.extend(f"- `{occ['node_id']}` {title_by_id[occ['node_id']]}" for occ in contextual)
         lines.append("")
     lines.extend(["## Relations", ""])
     for edge in edges:
@@ -1365,6 +1467,7 @@ def build_corpus(
     scope_summary: str | None,
     overwrite: bool,
     project_root: Path | None = None,
+    editorial_pages: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     output_dir = output_dir.expanduser().absolute()
     symlink = _first_symlink_component(output_dir)
@@ -1383,7 +1486,8 @@ def build_corpus(
 
     inp = resolve_extraction_input(source)
     try:
-        graph, snapshot = verify_extraction(inp)
+        graph, snapshot = (verify_extraction(inp) if editorial_pages is None
+                           else verify_extraction(inp, editorial_pages=editorial_pages))
         debate_title_source = str(graph.get("metadata", {}).get("débat") or snapshot["debate"]["canonical_title"])
         debate_title, debate_title_changes = normalize_title(debate_title_source)
         debate_id = canonical_debate_id(debate_id or debate_title)
@@ -1487,6 +1591,8 @@ def build_corpus(
         # Provenance is written first because scope.json references its hash.
         provenance = import_data["provenance"]
         provenance["debate_id"] = debate_id
+        if "editorial_page_scope" in graph:
+            provenance["editorial_page_scope"] = graph["editorial_page_scope"]
         if identity is not None:
             provenance["reconstruction_identity"] = identity
         provenance["normalizations"] = ([{"source_title": debate_title_source, "registry_title": debate_title, "changes": debate_title_changes}] if debate_title_changes else []) + normalizations
@@ -1531,6 +1637,26 @@ def build_corpus(
                    *[f"- {row['title']} : identifiants historiques ambigus ({', '.join(row['historical_ids'])}) ; nouvel ID attribué." for row in identity["conflicts"]],
                    *[f"- {warning}" for warning in identity["warnings"]], ""] if identity else []),
                 "Les fichiers `imports/fr/` ne sont pas des pages de sortie validées.",
+                *(
+                    [
+                        "", "## Périmètre éditorial", "",
+                        f"- Pages retenues : {len(provenance['pages'])}, débat compris.",
+                        f"- Arguments parcourus lors de l'extraction : {graph['editorial_page_scope']['explored_arguments']}.",
+                        "- Les liens extérieurs sont conservés dans le wikicode des pages retenues.",
+                        *(
+                            ["- L'audit du parcours complet a relevé des anomalies. Son rapport reste disponible dans l'extraction d'origine."]
+                            if "failed" in graph["editorial_page_scope"]["exploration_audit"] else []
+                        ),
+                        *(
+                            [f"- Pages extérieures manquantes : {graph['editorial_page_scope']['missing_external_pages']}."]
+                            if graph["editorial_page_scope"]["missing_external_pages"] else []
+                        ),
+                        *(
+                            ["- L'exploration contient des cycles historiques. Le graphe interne est acyclique."]
+                            if graph["editorial_page_scope"]["exploration_has_cycles"] else []
+                        ),
+                    ] if "editorial_page_scope" in graph else []
+                ),
                 *(
                     [
                         "", "## Reconstruction bilingue", "",

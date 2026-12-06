@@ -167,26 +167,32 @@ def _render_graph_aligned_french_source(
     the interlanguage link.  Every other byte remains sourced from the locked
     import, and empty relation parameters are removed rather than materialized.
     """
-    from wikidebia_graph_actions import _set_optional_parameter_value
+    from wikidebia_graph_actions import scoped_french_relation_titles, set_scoped_french_relation
+
+    provenance_path = source / "data/import_provenance.json"
+    provenance = load_json(provenance_path, "provenance d'import") if provenance_path.is_file() else {}
+    internal_titles = scoped_french_relation_titles(provenance)
 
     path = source / str(content.get("import_path") or "")
     if not path.is_file() or sha256_file(path) != content.get("import_sha256"):
         raise RenderError("Import français historique absent ou modifié")
     text = path.read_text(encoding="utf-8")
     if page_type == "debate":
-        text = _set_optional_parameter_value(
+        text = set_scoped_french_relation(
             text, "debate", "arguments-pour",
             _main_arguments(
                 registry, "pro", "fr", contextual_labels,
                 require_contextual_labels=True,
             ),
+            internal_titles,
         )
-        text = _set_optional_parameter_value(
+        text = set_scoped_french_relation(
             text, "debate", "arguments-contre",
             _main_arguments(
                 registry, "con", "fr", contextual_labels,
                 require_contextual_labels=True,
             ),
+            internal_titles,
         )
         return text.rstrip("\n") + "\n"
     if page_type != "argument" or not page_id:
@@ -198,19 +204,21 @@ def _render_graph_aligned_french_source(
     } if depth_policy.get("limit_policy") == "bounded" else set()
     dedicated_present, _ = _optional_preserved_parameter(content, "débat-dédié")
     if page_id not in frontier_ids and not dedicated_present:
-        text = _set_optional_parameter_value(
+        text = set_scoped_french_relation(
             text, "argument", "justifications",
             _relations(
                 registry, page_id, "justification", "fr", contextual_labels,
                 require_contextual_labels=True,
             ),
+            internal_titles,
         )
-        text = _set_optional_parameter_value(
+        text = set_scoped_french_relation(
             text, "argument", "objections",
             _relations(
                 registry, page_id, "objection", "fr", contextual_labels,
                 require_contextual_labels=True,
             ),
+            internal_titles,
         )
     text = _normalize_legacy_french_quote_warnings(text)
     return text.rstrip("\n") + "\n"
