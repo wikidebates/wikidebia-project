@@ -228,10 +228,21 @@ def _build_baseline(project_root: Path, release_copy: Path, run_dir: Path, debat
     baseline_dir = run_dir / "baseline"
     baseline_dir.mkdir(parents=True, exist_ok=False)
     imported = _import_baseline(release_copy, debate_id)
+    provenance = load_corpus_json(release_copy / "data/import_provenance.json", "provenance d’import")
+    reconstructed = "reconstruction_identity" in provenance and "existing_english_pages" in provenance
+    manifest = load_corpus_json(release_copy / "manifest.json", "manifest de libération")
     summary: dict[str, Any] = {"languages": {}}
     for language in languages:
-        published = _published_state(project_root, debate_id, language)
-        if published:
+        selected = {str(row.get("page_id") or "") for row in manifest.get("pages") or []
+                    if row.get("language") == language}
+        published = None if reconstructed else _published_state(project_root, debate_id, language)
+        if reconstructed:
+            pages = ([dict(row) for row in imported if row["page_id"] in selected] if language == "fr"
+                     else _import_baseline(release_copy, debate_id, language="en", selected_ids=selected))
+            source = {"kind": "bilingual_graph_extraction_snapshot",
+                      "path": "data/import_provenance.json",
+                      "scope": "pages_selected_for_release"}
+        elif published:
             pages = []
             for row in published["data"].get("pages") or []:
                 pages.append({
@@ -248,13 +259,7 @@ def _build_baseline(project_root: Path, release_copy: Path, run_dir: Path, debat
             pages = [dict(row) for row in imported]
             source = {"kind": "graph_extraction_snapshot", "path": "data/import_provenance.json"}
         else:
-            manifest = load_corpus_json(release_copy / "manifest.json", "manifest de libération")
-            selected = {
-                str(row.get("page_id") or "") for row in manifest.get("pages") or []
-                if row.get("language") == "en"
-            }
             pages = _import_baseline(release_copy, debate_id, language="en", selected_ids=selected)
-            provenance = load_corpus_json(release_copy / "data/import_provenance.json", "provenance d’import")
             if "existing_english_pages" in provenance:
                 source = {"kind": "bilingual_graph_extraction_snapshot",
                           "path": "data/import_provenance.json",
@@ -718,13 +723,19 @@ def compare_workspace(
     try:
         baseline_summary = _build_baseline(project_root, release_copy, run_dir, debate_id, languages)
         config = _config(project_root, release_copy, run_dir, debate_id, languages)
+        reconstructed = any(
+            row["source"].get("scope") == "pages_selected_for_release"
+            for row in baseline_summary["languages"].values()
+        )
+        if reconstructed:
+            config["reconstructed_snapshot_baseline"] = True
         config_path = run_dir / "config.json"
         write_json(config_path, config)
         base_adapter = adapter if adapter is not None else build_adapter(config, project_root)
         recorder = ReadOnlyRecordingAdapter(base_adapter, checkpoint, previous_pages)
         with _working_directory(project_root):
             planner = RemoteUpdatePlanner(config, recorder, config_path)
-            plan = planner.build_plan(mode="all")
+            plan = planner.build_plan(mode="no_delete" if reconstructed else "all")
         inventory = recorder.inventory(debate_id, comparison_id)
         inventory_path = run_dir / "remote-inventory.json"
         write_json(inventory_path, inventory)
