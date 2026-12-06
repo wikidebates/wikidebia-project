@@ -1587,6 +1587,91 @@ def prepare_french_normalization(
     return prepare_normalization(project_root, workspace, source, meta, overwrite=overwrite)
 
 
+
+def _draft_translation_fields(translation_ids, fr_meta_by_id, fr_content_by_id, entries):
+    """Common argument/vocabulary draft for initial translation and insertions."""
+    arguments = [
+        {"id": node_id, "review_risk": _translation_risk_profile(fr_meta_by_id[node_id], fr_content_by_id[node_id]),
+         "translation": _blank_argument(fr_meta_by_id[node_id], fr_content_by_id[node_id])}
+        for node_id in translation_ids
+    ]
+    units = _build_translation_review_units(arguments)
+    unit_by_page = {page_id: unit["id"] for unit in units for page_id in unit["page_ids"]}
+    for item in arguments:
+        item["review_unit_id"] = unit_by_page[item["id"]]
+    return {
+        "section_mapping": copy.deepcopy(SECTION_MAP),
+        "vocabulary": [
+            {
+                "concept_id": row.get("concept_id"), "fr": row.get("fr"), "en": row.get("en") or "", "definition_en": "",
+                "kind": row.get("kind"), "capitalization_policy": row.get("capitalization_policy"),
+                "capitalization_verified": False, "capitalization_rationale_en": "",
+                "status": "pending", "idiomatic_equivalent": False, "same_concept": False,
+                "reviewer": "", "reviewed_at": None, "note": "",
+                "usages": copy.deepcopy(row.get("usages") or []),
+            }
+            for row in entries
+        ],
+        "arguments": arguments, "review_units": units,
+    }
+
+
+def _draft_english_sources(debate_id, work_id, now):
+    return {
+        "schema": EN_SOURCES_WORKING_SCHEMA,
+        "source_registry_version": "1.0",
+        "debate_id": debate_id,
+        "work_id": work_id,
+        "status": "draft",
+        "prepared_at": now,
+        "sources": [],
+    }
+
+
+def prepare_reconstructed_insertion_review(project_root: Path, debate_id: str, work_id: str,
+                                           scope: Mapping[str, Any]) -> dict[str, Any]:
+    """Prepare only the missing Argument rows inside the existing editorial delta.
+
+    Reuse the ordinary translation fields, source locks and workload units.
+    The existing English Debate is an anchor, not an editable translation.
+    This is a draft, not a finalized review, release or authorization.
+    """
+    workspace, meta = _load_workspace(project_root, debate_id, work_id)
+    if meta.get("status") != "fr_content_applied":
+        raise TranslationReviewError("La revue française de contenu doit être appliquée")
+    source = _assert_content_copy(workspace, meta)
+    registry, metadata_lock, content_lock, vocabulary = _source_snapshot(source)
+    provenance = load_json(source / "data/import_provenance.json", "provenance bilingue")
+    imported = {str(row.get("page_id")) for row in provenance.get("existing_english_pages") or []
+                if row.get("kind") == "argument"}
+    fr_meta = {str(row.get("entity_id")): row for row in metadata_lock.get("arguments") or []}
+    fr_content = {str(row.get("id")): row for row in content_lock.get("arguments") or []}
+    nodes = {str(node.get("id")): node for node in registry["graph"]["nodes"]
+             if node.get("status") == "active"}
+    context = {row["page_id"]: row for row in scope.get("arguments") or []}
+    candidate_ids = scope.get("translation_candidate_ids") or []
+    if len(candidate_ids) != len(set(candidate_ids)) or not set(candidate_ids) <= set(context):
+        raise TranslationReviewError("Population de traduction d'insertion ambiguë")
+    selected, deferred = [], []
+    for pid in candidate_ids:
+        node = nodes.get(pid)
+        if (node is None or pid in imported or _reuses_existing_english_page(node)
+                or pid not in fr_meta or pid not in fr_content
+                or (fr_meta[pid].get("canonical_title") or fr_meta[pid].get("titre_canonique")) != context[pid]["fr_title"]):
+            deferred.append({"page_id": pid, "reason": "Source verrouillée ou identité anglaise divergente"})
+            continue
+        selected.append(pid)
+    needed = {keyword for pid in selected for keyword in fr_meta[pid].get("keywords") or []}
+    entries = [entry for entry in vocabulary.get("entries") or [] if entry.get("fr") in needed]
+    return {
+        "status": "draft", "source_language": "fr", "target_language": "en",
+        "prepared_content_reviewed_copy_sha256": meta["content_reviewed_copy"]["tree_sha256"],
+        **_draft_translation_fields(selected, fr_meta, fr_content, entries),
+        "sources_en_working": _draft_english_sources(debate_id, work_id, now_iso()),
+        "deferred": deferred, "publication_authorized": False,
+    }
+
+
 def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrite: bool = False) -> dict[str, Any]:
     workspace, meta = _load_workspace(project_root, debate_id, work_id)
     if meta.get("status") not in {"fr_content_applied", "fr_source_preserved", "en_translation_review_ready"}:
@@ -1648,28 +1733,11 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
         "french_normalization_receipt_sha256": normalization_sha,
         "french_metadata_review_sha256": metadata_lock.get("review_sha256"),
         "french_content_review_sha256": content_lock.get("review_sha256"),
-        "section_mapping": copy.deepcopy(SECTION_MAP),
-        "vocabulary": [
-            {
-                "concept_id": row.get("concept_id"), "fr": row.get("fr"), "en": row.get("en") or "", "definition_en": "",
-                "kind": row.get("kind"), "capitalization_policy": row.get("capitalization_policy"),
-                "capitalization_verified": False, "capitalization_rationale_en": "",
-                "status": "pending", "idiomatic_equivalent": False, "same_concept": False,
-                "reviewer": "", "reviewed_at": None, "note": "",
-                "usages": copy.deepcopy(row.get("usages") or []),
-            }
-            for row in vocabulary.get("entries") or []
-        ],
+        **_draft_translation_fields(translation_ids, fr_meta_by_id, fr_content_by_id, vocabulary.get("entries") or []),
         "debate": _blank_debate(metadata_lock.get("debate") or {}, content_lock.get("debate") or {}),
-        "arguments": [],
-        "review_units": [],
         "global_review": {"blocking_issues": []},
         "review_sha256": None,
     }
-    review["arguments"] = [
-        {"id": node_id, "review_risk": _translation_risk_profile(fr_meta_by_id[node_id], fr_content_by_id[node_id]), "translation": _blank_argument(fr_meta_by_id[node_id], fr_content_by_id[node_id])}
-        for node_id in translation_ids
-    ]
     if (
         _requires_relation_label_review(metadata_lock, content_lock)
         or _historical_relation_labels_required(content_lock)
@@ -1682,21 +1750,9 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
                 source, exclude_target_node_ids=reused_ids
             )
         ]
-    review["review_units"] = _build_translation_review_units(review["arguments"])
-    unit_by_page = {page_id: unit["id"] for unit in review["review_units"] for page_id in unit["page_ids"]}
-    for item in review["arguments"]:
-        item["review_unit_id"] = unit_by_page[item["id"]]
     write_json(workspace / FRENCH_NORMALIZATION_RECEIPT, normalization)
     write_json(review_path, review)
-    write_json(sources_path, {
-        "schema": EN_SOURCES_WORKING_SCHEMA,
-        "source_registry_version": "1.0",
-        "debate_id": debate_id,
-        "work_id": work_id,
-        "status": "draft",
-        "prepared_at": now,
-        "sources": [],
-    })
+    write_json(sources_path, _draft_english_sources(debate_id, work_id, now))
     write_json(workspace / "audits/en_translation_inventory.json", {
         "schema": "wikidebia-en-translation-inventory-1.0",
         "debate_id": debate_id, "work_id": work_id, "generated_at": now,
