@@ -209,6 +209,81 @@ def _import_baseline(
     return rows
 
 
+def prepare_reconstructed_english_delta(checkpoint: Path) -> dict[str, Any]:
+    """List pages requiring English review, retaining the actual published prose.
+
+    Derived from the French checkpoint, not a publication plan or an
+    assertion that the existing English text is equivalent.
+    """
+    from collections import Counter
+    from wikidebia_update import changed_top_level_parameters
+    from wikidebia_graph_extract import parse_argument_wikitext, parse_debate_wikitext
+
+    provenance = load_corpus_json(checkpoint / "data/import_provenance.json", "provenance d’import")
+    manifest = load_corpus_json(checkpoint / "manifest.json", "manifest du checkpoint français")
+    debate_id = manifest["debate_id"]
+
+    def logical_id(row: Mapping[str, Any]) -> str:
+        return debate_id if row.get("kind") == "debate" else str(row.get("page_id") or "")
+
+    original = {logical_id(row): row for row in provenance.get("pages") or [] if row.get("language", "fr") == "fr"}
+    english = {logical_id(row): row for row in provenance.get("existing_english_pages") or []}
+    target_counts = Counter(str(row.get("canonical_title") or "").replace("_", " ").casefold() for row in english.values())
+    findings: dict[str, set[str]] = {}
+    for row in provenance.get("reconstruction_findings") or []:
+        if row.get("language") == "en":
+            findings.setdefault(str(row.get("title")), set()).update(row.get("fields") or [])
+    rows = []
+    unchanged = 0
+    for proposed in manifest.get("pages") or []:
+        if proposed.get("language") != "fr":
+            continue
+        pid = str(proposed["page_id"])
+        before, target = original.get(pid), english.get(pid)
+        changed: set[str] = set()
+        reason = None
+        declared_english = ""
+        if before is None:
+            changed.add("new_page")
+        else:
+            try:
+                before_text = (checkpoint / before["import_path"]).read_text(encoding="utf-8")
+                after_text = (checkpoint / proposed["file_path"]).read_text(encoding="utf-8")
+                parser = parse_debate_wikitext if proposed["page_type"] == "debate" else parse_argument_wikitext
+                declared_english = parser(before_text).existing_english_title
+                changed.update(changed_top_level_parameters(before_text, after_text, "fr", proposed["page_type"]))
+                changed.discard("date-création")
+                if before.get("canonical_title") != proposed.get("canonical_title"):
+                    changed.add("canonical_title")
+            except (UpdateError, OSError, KeyError, ValueError) as exc:
+                reason = str(exc)
+        en_fields = sorted(findings.get(str((target or {}).get("canonical_title")), set()))
+        if target is None:
+            status = "correspondence_review" if declared_english or reason else "translation_required"
+        elif target_counts[str(target.get("canonical_title") or "").replace("_", " ").casefold()] != 1:
+            status = "correspondence_review"
+        elif reason:
+            status = "source_review"
+        elif changed or en_fields:
+            status = "existing_page_review"
+        else:
+            unchanged += 1
+            continue
+        rows.append({
+            "page_id": pid, "page_type": proposed["page_type"], "status": status,
+            "fr_title": proposed["canonical_title"], "fr_changed_fields": sorted(changed),
+            "en_findings": en_fields,
+            "fr_before": (before or {}).get("import_path"), "fr_after": proposed["file_path"],
+            "en_title": (target or {}).get("canonical_title") or declared_english or None,
+            "en_revision_id": (target or {}).get("revision_id"),
+            "en_source": (target or {}).get("import_path"),
+            **({"detail": reason} if reason else {}),
+        })
+    return {"debate_id": debate_id,
+            "unchanged_pages": unchanged, "counts": dict(Counter(row["status"] for row in rows)),
+            "pages": rows, "remote_write_performed": False}
+
+
 def _write_inventory(path: Path, *, debate_id: str, language: str, pages: list[dict[str, Any]], source: dict[str, Any]) -> dict[str, Any]:
     value = {
         "inventory_version": INVENTORY_SCHEMA,
