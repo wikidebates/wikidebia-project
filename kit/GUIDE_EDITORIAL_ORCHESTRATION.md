@@ -48,6 +48,18 @@ registre du corpus. Les checkpoints français acquis ne sont pas répétés.
 Une page anglaise du débat déjà publiée, une correspondance incertaine
 ou une autre correction anglaise encore nécessaire exclut cette
 réorientation automatique : le différentiel reste ouvert.
+
+Lorsqu'un débat anglais est déjà publié et que des arguments manquent,
+le même rapport contient maintenant `missing_translation_scope` :
+l'ancrage du débat anglais importé, les arguments à traduire, leurs
+placements français exacts, les parents anglais réutilisables et les
+titres des enfants déjà traduits. Un parent lui-même à traduire est une
+dépendance de traduction, non une correction d'une page existante.
+Les correspondances ambiguës ou les imports divergents sont différés
+localement ; ils ne changent pas les autres candidats. Ce contexte ne
+génère ni nouveau titre ni nouvelle page, et n'autorise aucune
+publication. Son raccordement à la revue de traduction et aux lots
+progressifs reste à terminer.
 Le rapport dérivé est dans `audits/en_editorial_delta.json` du Work.
 Pour les pages anglaises existantes, les rubriques et les mots-clés
 manquants ou divergents sont traités à partir du texte publié. Compléter
