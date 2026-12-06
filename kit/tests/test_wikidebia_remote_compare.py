@@ -1079,3 +1079,90 @@ def test_english_only_delta_reuses_publisher_without_touching_french_pages(tmp_p
     assert update.changed_top_level_parameters(original, after, "en", "argument") == ["keywords", "sections", "summary"]
     assert writer.publish(plan=plan, confirmation=plan["plan_sha256"])["skipped"] == 1
     assert len(adapter.revisions) == 1
+
+
+def _reference_delta_fixture(tmp_path, *, english_only=False, extra_fr_change=False):
+    checkpoint = _classification_checkpoint(tmp_path)
+    fr_path = checkpoint / "imports/fr/A0001.wiki"
+    fr_after = checkpoint / "output/fr/A0001.wiki"
+    en_path = checkpoint / "imports/en/A0001.wiki"
+    old = "https://example.org/old"
+    new = "https://example.org/corrected"
+    fr = fr_path.read_text().replace("|rubriques=", "|références-sitographiques={{Référence sitographique|lien=" + old +
+        "|site=Site historique|auteurs=Nom}}\n|rubriques=")
+    en = en_path.read_text().replace("|sections=", "|webliography={{Web reference|link=" + old +
+        "|site=Historical site|authors=Name|warnings=Preserve}}{{Web reference|link=https://example.net/independent|site=Independent}}\n|sections=")
+    after = fr if english_only else fr.replace(old, new)
+    if extra_fr_change:
+        after = after.replace("Site historique", "Autre site")
+    fr_path.write_text(fr, encoding="utf-8")
+    fr_after.write_text(after, encoding="utf-8")
+    en_path.write_text(en, encoding="utf-8")
+    manifest = json.loads((checkpoint / "manifest.json").read_text())
+    manifest["pages"][0]["sha256"] = remote.sha256_file(fr_after)
+    remote.write_json(checkpoint / "manifest.json", manifest)
+    provenance = json.loads((checkpoint / "data/import_provenance.json").read_text())
+    provenance["existing_english_pages"][0]["sha256"] = remote.sha256_file(en_path)
+    for row in provenance["pages"]:
+        row["sha256"] = remote.sha256_file(checkpoint / row["import_path"])
+    remote.write_json(checkpoint / "data/import_provenance.json", provenance)
+    return checkpoint, old, new, en
+
+
+def test_reference_delta_corrects_only_reviewed_links_and_preserves_independent_references(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.validator import validate_package
+    checkpoint, old, new, en = _reference_delta_fixture(tmp_path)
+    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    row = review["pages"][0]
+    context = row["reference_corrections"]["webliography"]
+    assert context["expected_replacements"] == [{"old": old, "new": new}]
+    context["review"].update(decision="approved", note="The corrected URL identifies the same reviewed resource.")
+    projection = tmp_path / "projection"
+    result = remote.render_reconstructed_classification_delta(checkpoint, review, projection)
+    assert result["pages"] == 1
+    output = projection / "output/en/A0001.wiki"
+    assert output.read_text() == en.replace(old, new)
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
+    manifest = json.loads((projection / "manifest.json").read_text())
+    output.write_text(output.read_text().replace("Historical site", "Unreviewed site"))
+    manifest["pages"][0]["sha256"] = remote.sha256_file(output)
+    remote.write_json(projection / "manifest.json", manifest)
+    assert validate_package(projection, scopes=["editorial-delta"]).errors
+
+
+def test_reference_delta_english_only_and_invalid_url_are_independent(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.validator import validate_package
+    checkpoint, old, new, en = _reference_delta_fixture(tmp_path, english_only=True)
+    review = remote.prepare_reconstructed_english_delta(checkpoint, english_only=True)
+    row = review["pages"][0]
+    context = row["reference_corrections"]["webliography"]
+    assert context["expected_replacements"] is None
+    context["review"].update(decision="approved", replacements=[{"old": old, "new": new}],
+                             note="Correct the reviewed resource URL in English only.")
+    projection = tmp_path / "projection"
+    assert remote.render_reconstructed_classification_delta(checkpoint, review, projection, english_only=True)["pages"] == 1
+    assert (projection / "output/en/A0001.wiki").read_text() == en.replace(old, new)
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
+    context["review"]["replacements"][0]["new"] = "file:///private/secret"
+    row["classification"]["review"].update(decision="approved", keywords=["communism", "equality"], note="Reviewed concepts.")
+    invalid = tmp_path / "invalid"
+    assert remote.render_reconstructed_classification_delta(checkpoint, review, invalid, english_only=True)["pages"] == 1
+    assert update.changed_top_level_parameters(en, (invalid / "output/en/A0001.wiki").read_text(),
+                                               "en", "argument") == ["keywords", "sections"]
+
+
+def test_reference_delta_defers_other_metadata_and_preserves_quotes(tmp_path):
+    checkpoint, old, new, en = _reference_delta_fixture(tmp_path, extra_fr_change=True)
+    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    row = review["pages"][0]
+    assert "reference_corrections" not in row
+    assert "références-sitographiques" in row["fr_changed_fields"]
+    row["classification"]["review"].update(decision="approved", keywords=["communism", "equality"], note="Reviewed concepts.")
+    projection = tmp_path / "projection"
+    result = remote.render_reconstructed_classification_delta(checkpoint, review, projection)
+    assert result["pages"] == 1
+    assert update.changed_top_level_parameters(en, (projection / "output/en/A0001.wiki").read_text(),
+                                               "en", "argument") == ["keywords", "sections"]
+    assert any("références-sitographiques" in item.get("fields", []) for item in result["deferred"])
