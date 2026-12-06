@@ -703,3 +703,18 @@ class SafetyTests(unittest.TestCase):
             "password": "managed-password", "login_name": "ChatGPT@Codex-FR",
         })
         self.assertIs(fake.login.ClientLoginManager, FakeLoginManager)
+
+
+def test_page_lookup_preserves_literal_apostrophes_in_relation_targets():
+    child = "Courtois collabore à ''un journal''"
+    client = BatchTrackingClient({
+        "Débat": "{{Débat|arguments-pour={{Argument pour|page=Parent}}}}",
+        "Parent": "{{Argument|objections={{Objection|page=" + child
+                  + "|titre-affiché=Courtois collabore à ''un journal''}}}}",
+        child: "{{Argument|résumé=Un argument publié}}",
+    })
+    result = mod.crawl_graph(client, debate_title="Débat")
+    assert result.missing_pages == []
+    assert any(child in batch for batch in client.batches)
+    assert result.relations[0].target == child
+    assert result.relations[0].displayed_titles == {"Courtois collabore à un journal"}

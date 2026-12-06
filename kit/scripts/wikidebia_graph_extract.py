@@ -230,14 +230,16 @@ def iter_templates(text: str) -> list[TemplateCall]:
     return calls
 
 
-def _strip_markup(value: str) -> str:
+def _strip_markup(value: str, *, page_title: bool = False) -> str:
     value = _remove_comments(html.unescape(value)).strip()
     # Prefer the target of a single wikilink over its displayed text.
     match = re.fullmatch(r"\s*\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]*)?\]\]\s*", value, re.DOTALL)
     if match:
         value = match.group(1)
     value = re.sub(r"<[^>]+>", "", value)
-    value = value.replace("'''", "").replace("''", "")
+    # Apostrophes can be literal characters in a MediaWiki page title.
+    if not page_title:
+        value = value.replace("'''", "").replace("''", "")
     value = re.sub(r"\s+", " ", value).strip().replace("_", " ")
     return unicodedata.normalize("NFC", value)
 
@@ -246,7 +248,7 @@ def title_from_template(call: TemplateCall) -> str:
     value = call.get("page", "argument", "titre", "title")
     if not value and call.positional:
         value = call.positional[0]
-    return _strip_markup(value)
+    return _strip_markup(value, page_title=True)
 
 
 def displayed_title_from_template(call: TemplateCall) -> str:
@@ -361,7 +363,7 @@ def _detailed_debate_from_value(value: str) -> str:
             page = title_from_template(call)
             if page:
                 return page
-    return _strip_markup(value)
+    return _strip_markup(value, page_title=True)
 
 
 def _english_translation_from_value(value: str) -> str:
@@ -672,7 +674,7 @@ class PywikibotPageClient:
         )
 
     def fetch(self, title: str) -> PageRecord:
-        title = _strip_markup(title)
+        title = _strip_markup(title, page_title=True)
         cached = self.cache.get(title)
         if cached is not None:
             return self._remember(title, cached)
@@ -695,7 +697,7 @@ class PywikibotPageClient:
 
     def fetch_many(self, titles: Sequence[str]) -> dict[str, PageRecord]:
         """Read uncached pages through one MediaWiki preload request per API group."""
-        normalized = list(dict.fromkeys(filter(None, (_strip_markup(title) for title in titles))))
+        normalized = list(dict.fromkeys(filter(None, (_strip_markup(title, page_title=True) for title in titles))))
         records: dict[str, PageRecord] = {}
         uncached: list[str] = []
         for title in normalized:
@@ -747,7 +749,7 @@ class PywikibotPageClient:
 
 
 def _fetch_many(client: PageClient, titles: Sequence[str]) -> dict[str, PageRecord]:
-    normalized = list(dict.fromkeys(filter(None, (_strip_markup(title) for title in titles))))
+    normalized = list(dict.fromkeys(filter(None, (_strip_markup(title, page_title=True) for title in titles))))
     batch = getattr(client, "fetch_many", None)
     if callable(batch):
         return batch(normalized)
@@ -902,7 +904,7 @@ def crawl_graph(
         ]
         root_records = _fetch_many(client, [entry.page for entry, _, _ in root_specs])
         for entry, relation, destination in root_specs:
-            record = root_records.get(_strip_markup(entry.page))
+            record = root_records.get(_strip_markup(entry.page, page_title=True))
             if record is None:
                 note_missing(
                     title=entry.page,
@@ -966,7 +968,7 @@ def crawl_graph(
         for record, parsed in preliminary:
             if parsed.existing_english_title and verify_english_links:
                 declared_english_title = parsed.existing_english_title
-                english_record = english_records.get(_strip_markup(declared_english_title))
+                english_record = english_records.get(_strip_markup(declared_english_title, page_title=True))
                 if english_record is None:
                     warnings.append(
                         f"{record.canonical_title}: cible anglaise inexistante; "
@@ -1016,7 +1018,7 @@ def crawl_graph(
 
         child_records = _fetch_many(client, [entry.page for _, _, entry, _, _ in child_specs])
         for parent, relation_type, entry, order, child_depth in child_specs:
-            child_record = child_records.get(_strip_markup(entry.page))
+            child_record = child_records.get(_strip_markup(entry.page, page_title=True))
             if child_record is None:
                 note_missing(
                     title=entry.page,
