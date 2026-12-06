@@ -209,6 +209,155 @@ def _import_baseline(
     return rows
 
 
+CLASSIFICATION_DELTA_KIND = "existing_english_classification_delta"
+
+
+def _delta_text(root: Path, relative: str, expected_sha: str | None = None) -> str:
+    path = root / relative
+    if (not relative or Path(relative).is_absolute() or ".." in Path(relative).parts
+            or not path.resolve().is_relative_to(root.resolve()) or path.is_symlink()
+            or not path.is_file()):
+        raise RemoteComparisonError(f"Source du différentiel invalide : {relative}")
+    if expected_sha and sha256_file(path) != expected_sha:
+        raise RemoteComparisonError(f"Source du différentiel modifiée : {relative}")
+    return path.read_bytes().decode("utf-8")
+
+
+def _classification_context(fr: str, en: str, page_type: str, changed: set[str]):
+    from wikidebia_corpus_init import _split_metadata
+    from wikidebia_translation_review import SECTION_MAP
+    from wikidebia_update import top_level_parameter_map
+    from wikidebia_publish import _main_template_parameter_spans
+
+    def values(text, language, names):
+        model, positional, params = top_level_parameter_map(text, language, page_type)
+        expected = "Débat" if language == "fr" and page_type == "debate" else ("Debate" if page_type == "debate" else "Argument")
+        if positional or model.casefold() != expected.casefold() or not text.lstrip().startswith("{{" + model):
+            raise RemoteComparisonError("Modèle principal du différentiel ambigu")
+        spans = _main_template_parameter_spans(text)
+        if any(sum(span.name == name for span in spans) > 1 for name in names):
+            raise RemoteComparisonError("Paramètre de classification dupliqué")
+        result = [_split_metadata(params.get(name, "")) for name in names]
+        return [[value for value in items if value.casefold() not in {"aucun", "aucune", "none", "n/a"}] for items in result]
+
+    fr_sections, fr_keywords = values(fr, "fr", ("rubriques", "mots-clés"))
+    en_sections, en_keywords = values(en, "en", ("sections", "keywords"))
+    fields = []
+    expected_sections = []
+    if fr_sections and all(value in SECTION_MAP for value in fr_sections):
+        expected_sections = sorted({SECTION_MAP[value] for value in fr_sections}, key=str.casefold)
+        if en_sections != expected_sections:
+            fields.append("sections")
+    if fr_keywords and ("mots-clés" in changed or not en_keywords
+                        or len(en_keywords) != len(fr_keywords)
+                        or len({value.casefold() for value in en_keywords}) != len(en_keywords)):
+        fields.append("keywords")
+    if not fields:
+        return None
+    return {"fields": fields, "fr_sections": fr_sections, "en_sections": en_sections,
+            "expected_sections": expected_sections, "fr_keywords": fr_keywords,
+            "en_keywords": en_keywords,
+            "review": {"decision": "pending", "keywords": en_keywords if len(en_keywords) == len(fr_keywords) else [], "note": ""}}
+
+
+def _reviewed_keywords(value: Any, source: list[str]) -> list[str]:
+    if (not isinstance(value, list) or not source or len(value) != len(source)
+            or any(not isinstance(item, str) or not item.strip() or item != item.strip()
+                   or not any(c.isalpha() for c in item) or re.search(r"[,|{}\[\]<>\r\n]", item)
+                   or item.casefold() in {"aucun", "aucune", "none", "n/a"}
+                   for item in value)
+            or len({item.casefold() for item in value}) != len(value)):
+        raise RemoteComparisonError("Mots-clés anglais : un équivalent idiomatique distinct par concept français, dans le même ordre")
+    return value
+
+
+def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[str, Any], output: Path) -> dict[str, Any]:
+    """Materialize reviewed classification changes, not a new bilingual release.
+
+    Only the review decisions are mutable. The page identities, revisions and
+    source values are recomputed from the checkpoint. Each invalid page is
+    deferred independently. The independent validator checks the output again.
+    """
+    from wikidebia_publish import replace_parameter, PublicationError
+    from wikidebia_update import changed_top_level_parameters, content_diff_edit_summary
+
+    expected = prepare_reconstructed_english_delta(checkpoint)
+    if review.get("debate_id") != expected["debate_id"] or not isinstance(review.get("pages"), list):
+        raise RemoteComparisonError("Revue différentielle d'un autre débat ou illisible")
+    provided = {}
+    for row in review["pages"]:
+        if not isinstance(row, dict) or row.get("page_id") in provided:
+            raise RemoteComparisonError("Page de revue différentielle absente ou dupliquée")
+        provided[row.get("page_id")] = row
+    if set(provided) - {row["page_id"] for row in expected["pages"]}:
+        raise RemoteComparisonError("Page étrangère au différentiel")
+    if output.exists() or output.is_symlink():
+        raise RemoteComparisonError("La projection de correction existe déjà")
+    output.mkdir(parents=True)
+    pages, deferred = [], []
+    for row in expected["pages"]:
+        pid = row["page_id"]
+        context = row.get("classification")
+        provided_row = provided.get(pid, {})
+        given = provided_row.get("classification")
+        if not context:
+            deferred.append({"page_id": pid, "reason": row["status"]})
+            continue
+        try:
+            if (not isinstance(given, dict)
+                    or {k: v for k, v in given.items() if k != "review"} != {k: v for k, v in context.items() if k != "review"}
+                    or any(provided_row.get(key) != row.get(key) for key in
+                           ("en_title", "en_revision_id", "fr_after_sha256", "en_source_sha256", "page_type"))):
+                raise RemoteComparisonError("Contexte de classification divergent")
+            decision = given.get("review") or {}
+            if not isinstance(decision, dict) or decision.get("decision") != "approved" or not isinstance(decision.get("note"), str) or not decision["note"].strip():
+                raise RemoteComparisonError("Revue de classification non approuvée")
+            fr = _delta_text(checkpoint, row["fr_after"], row.get("fr_after_sha256"))
+            before = _delta_text(checkpoint, row["en_source"], row.get("en_source_sha256"))
+            after = before
+            fields = context["fields"]
+            if "sections" in fields:
+                after = replace_parameter(after, "sections", ", ".join(context["expected_sections"]), insert_if_missing=True)
+            if "keywords" in fields:
+                words = _reviewed_keywords(decision.get("keywords"), context["fr_keywords"])
+                if words != context["en_keywords"]:
+                    after = replace_parameter(after, "keywords", ", ".join(words), insert_if_missing=True)
+            changed = changed_top_level_parameters(before, after, "en", row["page_type"])
+            if set(changed) - set(fields):
+                raise RemoteComparisonError("Le rendu dépasse les champs de classification examinés")
+            residual = sorted(set(row["fr_changed_fields"]) - {"rubriques", "mots-clés", "interlangue", "date-création"})
+            if residual or set(row["en_findings"]) - {"sections", "keywords"}:
+                deferred.append({"page_id": pid, "reason": "other_editorial_fields", "fields": residual})
+            if not changed:
+                continue
+            if type(row["en_revision_id"]) is not int or row["en_revision_id"] <= 0:
+                raise RemoteComparisonError("Révision anglaise de départ absente")
+            if not re.fullmatch(r"[a-zA-Z0-9_-]+", pid):
+                raise RemoteComparisonError("Identifiant de page invalide")
+            entry = {"page_id": pid, "language": "en", "page_type": row["page_type"],
+                     "canonical_title": row["en_title"], "page_origin": "preexisting",
+                     "baseline_revision_id": row["en_revision_id"], "changed_fields": changed,
+                     "review_note": decision["note"].strip(), "fr_title": row["fr_title"],
+                     "edit_summary": content_diff_edit_summary(before, after, "en", row["page_type"])}
+            for field, sha_field, rel, text in (
+                ("baseline_path", "baseline_sha256", f"imports/en/{pid}.wiki", before),
+                ("fr_source_path", "fr_source_sha256", f"imports/fr/{pid}.wiki", fr),
+                ("file_path", "sha256", f"output/en/{pid}.wiki", after),
+            ):
+                path = output / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(text.encode("utf-8"))
+                entry[field], entry[sha_field] = rel, sha256_file(path)
+            pages.append(entry)
+        except (RemoteComparisonError, UpdateError, PublicationError, OSError, ValueError, KeyError, TypeError) as exc:
+            deferred.append({"page_id": pid, "reason": str(exc)})
+    manifest = {"debate_id": expected["debate_id"], "global_status": "editorial_delta",
+                "translation_status": {"en": "published"},
+                "publication_scope": {"kind": CLASSIFICATION_DELTA_KIND}, "pages": pages}
+    write_json(output / "manifest.json", manifest)
+    return {"pages": len(pages), "deferred": deferred}
+
+
 def prepare_reconstructed_english_delta(checkpoint: Path) -> dict[str, Any]:
     """List pages requiring English review, retaining the actual published prose.
 
@@ -218,6 +367,7 @@ def prepare_reconstructed_english_delta(checkpoint: Path) -> dict[str, Any]:
     from collections import Counter
     from wikidebia_update import changed_top_level_parameters
     from wikidebia_graph_extract import parse_argument_wikitext, parse_debate_wikitext
+    from wikidebia_publish import PublicationError
 
     provenance = load_corpus_json(checkpoint / "data/import_provenance.json", "provenance d’import")
     manifest = load_corpus_json(checkpoint / "manifest.json", "manifest du checkpoint français")
@@ -258,6 +408,19 @@ def prepare_reconstructed_english_delta(checkpoint: Path) -> dict[str, Any]:
             except (UpdateError, OSError, KeyError, ValueError) as exc:
                 reason = str(exc)
         en_fields = sorted(findings.get(str((target or {}).get("canonical_title")), set()))
+        classification = None
+        fr_sha = en_sha = None
+        if target and target_counts[str(target.get("canonical_title") or "").replace("_", " ").casefold()] == 1 and not reason:
+            try:
+                fr_text = _delta_text(checkpoint, proposed["file_path"], proposed.get("sha256"))
+                en_text = _delta_text(checkpoint, target["import_path"], target.get("sha256"))
+                fr_sha = sha256_file(checkpoint / proposed["file_path"])
+                en_sha = sha256_file(checkpoint / target["import_path"])
+                classification = _classification_context(fr_text, en_text, proposed["page_type"], changed)
+                if classification:
+                    en_fields = sorted(set(en_fields) | set(classification["fields"]))
+            except (RemoteComparisonError, UpdateError, PublicationError, OSError, ValueError, KeyError, TypeError) as exc:
+                reason = str(exc)
         if target is None:
             status = "correspondence_review" if declared_english or reason else "translation_required"
         elif target_counts[str(target.get("canonical_title") or "").replace("_", " ").casefold()] != 1:
@@ -277,6 +440,8 @@ def prepare_reconstructed_english_delta(checkpoint: Path) -> dict[str, Any]:
             "en_title": (target or {}).get("canonical_title") or declared_english or None,
             "en_revision_id": (target or {}).get("revision_id"),
             "en_source": (target or {}).get("import_path"),
+            **({"classification": classification, "fr_after_sha256": fr_sha, "en_source_sha256": en_sha}
+               if classification and status == "existing_page_review" else {}),
             **({"detail": reason} if reason else {}),
         })
     return {"debate_id": debate_id,
