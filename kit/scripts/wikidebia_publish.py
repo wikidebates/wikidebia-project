@@ -370,6 +370,20 @@ def replace_parameter(
         + text[span.value_end:]
     )
 
+def remove_parameter(text: str, parameter: str) -> str:
+    """Omit one optional named parameter while preserving surrounding bytes."""
+    matches = [span for span in _main_template_parameter_spans(text) if span.name == parameter]
+    if not matches:
+        return text
+    if len(matches) != 1:
+        raise PublicationError(f"Paramètre {parameter} ambigu")
+    span = matches[0]
+    start = text.rfind("|", 0, span.value_start)
+    if start < 0:
+        raise PublicationError(f"Paramètre {parameter} illisible")
+    return text[:start] + text[span.value_end:]
+
+
 def _same_work_relation_desired_text(decision, local_text, remote_text, page_type):
     from wikidebia_update import UpdateError, same_work_relation_overlay
     try:
@@ -1957,11 +1971,13 @@ class GenericPublisher:
         # Compare *all* selected fields before constructing the overlay. A
         # conflict on one field defers only this page; no partial rewrite.
         for field in fields:
-            if after[field] is None or live[field] not in (before[field], after[field]):
+            if ((after[field] is None and field not in {"pro-arguments", "con-arguments", "justifications", "objections"})
+                    or live[field] not in (before[field], after[field])):
                 raise PageRevisionConflict(f"Champ anglais modifié depuis la revue : {field}")
         for field in fields:
             if live[field] != after[field]:
-                current = replace_parameter(current, field, after[field], insert_if_missing=live[field] is None)
+                current = (remove_parameter(current, field) if after[field] is None
+                           else replace_parameter(current, field, after[field], insert_if_missing=live[field] is None))
         return current
 
     def _plan_row(
