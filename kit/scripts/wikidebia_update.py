@@ -1547,6 +1547,19 @@ def is_redirect(text: str) -> bool:
     return bool(re.match(r"^\s*#(?:REDIRECTION|REDIRECT)\s*\[\[", text, flags=re.I))
 
 
+def _move_redirect_matches(text: str, target: str) -> bool:
+    """Recognize only a direct, plain redirect left at the old title."""
+    match = re.fullmatch(r"\s*#(?:REDIRECTION|REDIRECT)\s*\[\[([^\[\]|#\r\n]+)\]\]\s*",
+                         text or "", flags=re.I)
+    if not match:
+        return False
+
+    def title_key(value):
+        return " ".join(value.replace("_", " ").split())
+
+    return title_key(match.group(1)) == title_key(target)
+
+
 def redirect_text(language: str, target: str) -> str:
     keyword = "REDIRECTION" if language == "fr" else "REDIRECT"
     return f"#{keyword} [[{target}]]\n"
@@ -3509,8 +3522,10 @@ class RemoteUpdatePlanner:
                 "original_local_file_sha256": effective["original_file_sha256"],
                 "original_new_sha256": effective["original_content_sha256"],
             })
-        if not source_exists:
-            if target_exists and sha_text(target_text) == effective["content_sha256"]:
+        moved_redirect = (source_exists and op["leave_redirect"]
+                          and _move_redirect_matches(source_text, effective["title"]))
+        if not source_exists or moved_redirect:
+            if target_exists and target_rev is not None and sha_text(target_text) == effective["content_sha256"]:
                 op["title"] = effective["title"]
                 op["justification"] = "Déplacement déjà effectué et cible équivalente"
                 op["phase"] = 0
@@ -4059,7 +4074,9 @@ class PlanExecutor:
                 for row in checked:
                     source = row.get("old_title", row["title"])
                     exists, revision, text = observed[str(source)]
-                    if row["operation"] == "move" and not exists:
+                    if row["operation"] == "move" and (not exists or (
+                            row.get("leave_redirect", True)
+                            and _move_redirect_matches(text, row["new_title"]))):
                         exists, revision, text = observed[str(row["new_title"])]
                     if exists:
                         desired = self._source_text(row)
@@ -4804,8 +4821,10 @@ class PlanExecutor:
             source_exists, source_rev, source_text = self.adapter.read_page(old_title)
             target_exists, target_rev, target_text = self.adapter.read_page(new_title)
             desired = self._source_text(row)
-            if not source_exists:
-                if target_exists and sha_text(target_text) == row["new_sha256"]:
+            moved_redirect = (source_exists and row.get("leave_redirect", True)
+                              and _move_redirect_matches(source_text, new_title))
+            if not source_exists or moved_redirect:
+                if target_exists and target_rev is not None and sha_text(target_text) == row["new_sha256"]:
                     result.update(status="already_done", title=new_title, revision_id=target_rev)
                     return result
                 if target_exists and sha_text(target_text) == row.get("old_sha256") and target_rev is not None:
