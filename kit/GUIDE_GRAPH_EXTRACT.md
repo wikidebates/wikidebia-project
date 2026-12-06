@@ -104,12 +104,29 @@ L'option suivante suit les relations locales d'une page frontière, sans ouvrir 
 --follow-local-relations-at-dedicated-debate
 ```
 
-Le contrôle des traductions existantes est actif par défaut. L'option suivante
-est réservée au diagnostic et force le parcours sous ces frontières :
+Le contrôle des traductions existantes est actif par défaut. Pour reconstruire
+un débat déjà publié, l'option suivante poursuit le parcours français au-delà
+de ces frontières tout en vérifiant les cibles anglaises déclarées :
 
 ```text
 --follow-local-relations-at-existing-english-translation
 ```
+
+Exemple de reprise depuis les pages publiques :
+
+```bash
+./wikidebia graph-extract "Titre exact du débat" --follow-local-relations-at-existing-english-translation --force-refresh
+```
+
+Le dossier par défaut est alors `.state/graph-extract-bilingual/<slug>/`.
+Le snapshot conserve les pages françaises et, dans `snapshot/pages/english/`,
+le wikicode et la révision des pages anglaises liées et vérifiées. La liste
+`existing_english_pages` du manifeste associe ces pages à leur titre français
+canonique. Les cibles anglaises inexistantes restent des traductions manquantes ;
+une cible existante ne certifie pas l'achèvement de sa revue éditoriale.
+Les frontières des débats dédiés restent inchangées. Ce mode est en lecture
+seule ; il ne valide ni ne publie de corrections. Ne pas le confondre avec
+le snapshot ordinaire utilisé pour une première traduction.
 
 ## Authentification
 
@@ -146,7 +163,8 @@ les occurrences réutilisées par plusieurs chemins restent présentées sépar�
 
 Chaque nœud expose aussi `traduction_anglaise_requise`. Le compteur
 `pages_arguments_a_traduire` exclut les frontières dont la cible anglaise a été
-vérifiée ; ces nœuds sont conservés uniquement pour maintenir le lien entrant.
+vérifiée. En mode ordinaire, ces nœuds servent à maintenir le lien entrant ;
+en mode reconstruction, leurs relations locales sont également parcourues.
 
 Une ligne de niveau contenant des occurrences mais aucune page unique est normale lorsque toutes ces occurrences réutilisent des pages déjà rencontrées à un niveau inférieur.
 
