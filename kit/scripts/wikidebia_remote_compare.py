@@ -1729,7 +1729,7 @@ def preview_reconstructed_insertion_parents(checkpoint: Path, placements: Mappin
 
 
 
-def overlay_published_translation_insertions(text: str, page_type: str, edits: Mapping[str, Any]) -> str:
+def overlay_published_translation_insertions(text: str, page_type: str, edits: Mapping[str, Any]) -> tuple[str, set[str]]:
     """Append only missing reviewed links; never relabel a live occurrence.
 
     Unlike a replacement of a relation field, an additive insertion does not
@@ -1741,6 +1741,7 @@ def overlay_published_translation_insertions(text: str, page_type: str, edits: M
     if positional or name.casefold() != model.casefold() or not re.match(
             r"\s*\{\{\s*" + model + r"\s*(?:\||\}\})", text, re.I):
         raise RemoteComparisonError("Modèle principal du parent ambigu")
+    added = set()
     for field in edits["fields"]:
         name = field["en_field"]
         _, rows = _relation_rows(text, "en", page_type, name, field["model"], "displayed-title")
@@ -1756,12 +1757,13 @@ def overlay_published_translation_insertions(text: str, page_type: str, edits: M
             if op["kind"] != "add":
                 raise RemoteComparisonError("Insertion non additive")
             operations.append(op)
+            added.add(title)
         if operations:
             text = _apply_reviewed_relation_edits(text, page_type,
                 {"fields": [{**field, "operations": operations}]},
                 {"labels": {name: {op["en_title"]: edits["review"]["labels"][name][op["en_title"]]
                                    for op in operations}}})
-    return text
+    return text, added
 
 
 def render_reconstructed_insertion_delta(checkpoint: Path, translated_titles: Mapping[str, str],
@@ -1796,11 +1798,11 @@ def render_reconstructed_insertion_delta(checkpoint: Path, translated_titles: Ma
                 or en.get("language") != "en" or fr.get("language") != "fr"
                 or en.get("page_type") != "argument" or fr.get("page_type") != "argument"
                 or en.get("canonical_title") != title or fr.get("canonical_title") != item["fr_title"]
-                or not re.fullmatch(r"[a-f0-9]{64}", str(en.get("sha256") or ""))):
+                or not re.fullmatch(r"[a-f0-9]{64}", str(en.get("publication_sha256") or ""))):
             deferred.append({"page_id": pid, "reason": "Couple FR/EN non publié au titre revu"})
             continue
         published[pid] = {"page_id": pid, "fr_title": item["fr_title"], "en_title": title,
-                          "sha256": en["sha256"]}
+                          "sha256": en["publication_sha256"]}
 
     preview = preview_reconstructed_insertion_parents(checkpoint, placements, reviewed_labels, published)
     deferred.extend(preview["deferred"])
