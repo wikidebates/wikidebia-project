@@ -1152,7 +1152,8 @@ def preview_reconstructed_insertion_pages(project_root: Path, debate_id: str, wo
         "status": "partial_semantic_ready", "debate_id": debate_id, "work_id": work_id,
         "prepared_content_reviewed_copy_sha256": checked["prepared_content_reviewed_copy_sha256"],
         "argument_population": sorted(nodes),
-        "arguments": [item for item in draft["arguments"] if item["id"] in semantic_ids],
+        "arguments": [item for item in draft["arguments"]
+                      if isinstance(item, dict) and item.get("id") in semantic_ids],
         "final_values": {"debate": None, "arguments": semantic_arguments},
         "publication_authorized": False,
     }
@@ -1164,7 +1165,7 @@ def preview_reconstructed_insertion_pages(project_root: Path, debate_id: str, wo
     pages = [row for row in pages if row["page_id"] not in failures]
     # Reuse the same quotation audit as initial progressive publication, with
     # no requirement that the existing Debate be present in the candidate lot.
-    quote_arguments = list(ready.values())
+    quote_arguments = [row for pid, row in ready.items() if pid in placements["translated_titles"]]
     page_ids = [row["page_id"] for row in pages]
     audit = (None if _defer_quote_preflight else
              _progressive_quote_preflight(workspace, source, draft, quote_arguments, page_ids))
@@ -1530,7 +1531,12 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
 
     defer_quote_audit = bool(_completed_pairs or _excluded_page_ids)
     insertion_anchor = None
-    workspace, meta = _load_workspace(project_root, debate_id, work_id)
+    report_path = (project_root / ".state/editorial-workspaces" / validate_debate_id(debate_id)
+                   / validate_work_id(work_id) / "audits/en_editorial_delta.json")
+    if report_path.is_file():
+        _, meta = _load_workspace(project_root, debate_id, work_id)
+    else:
+        meta = {}
     if meta.get("status") == "fr_content_applied":
         from wikidebia_review_workflow import _load_workflow, _insertion_translation_preview
         state = _load_workflow(project_root, debate_id)
