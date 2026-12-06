@@ -147,25 +147,52 @@ def _published_state(project_root: Path, debate_id: str, language: str) -> dict[
     return {"path": path, "data": data}
 
 
-def _import_baseline(release_copy: Path, debate_id: str) -> list[dict[str, Any]]:
+def _import_baseline(
+    release_copy: Path, debate_id: str, *, language: str = "fr",
+    selected_ids: set[str] | None = None,
+) -> list[dict[str, Any]]:
     provenance_path = release_copy / "data/import_provenance.json"
     provenance = load_corpus_json(provenance_path, "provenance d’import")
     rows: list[dict[str, Any]] = []
-    for source in provenance.get("pages") or []:
-        language = str(source.get("language") or "fr")
-        if language != "fr":
+    sources = (provenance.get("existing_english_pages") if language == "en"
+               else provenance.get("pages")) or []
+    seen_ids: set[str] = set()
+    seen_titles: set[str] = set()
+    if language == "en":
+        # An existing translation outside the release is reused, not retired.
+        # Ambiguous targets are never adopted as two independent pages.
+        from collections import Counter
+        title_counts = Counter(str(row.get("canonical_title") or "") for row in sources)
+    for source in sources:
+        if language == "fr" and str(source.get("language") or "fr") != "fr":
+            continue
+        page_type = "debate" if source.get("kind") == "debate" else "argument"
+        page_id = debate_id if page_type == "debate" else str(source.get("page_id") or "")
+        if selected_ids is not None and page_id not in selected_ids:
             continue
         rel = str(source.get("import_path") or "")
         path = release_copy / rel
         if not rel or not path.is_file():
             raise RemoteComparisonError(f"Source importée absente : {rel or '<vide>'}")
-        page_type = "debate" if source.get("kind") == "debate" else "argument"
-        page_id = debate_id if page_type == "debate" else str(source.get("page_id") or "")
         if not page_id:
             raise RemoteComparisonError("page_id absent dans la provenance d’import")
         title = str(source.get("canonical_title") or source.get("requested_title") or "").strip()
         if not title:
             raise RemoteComparisonError("Titre historique absent dans la provenance d’import")
+        if language == "en":
+            try:
+                path.resolve().relative_to((release_copy / "imports/en").resolve())
+            except ValueError as exc:
+                raise RemoteComparisonError(f"Import anglais extérieur à imports/en : {rel}") from exc
+            if (source.get("kind") not in {"debate", "argument"}
+                    or type(source.get("revision_id")) is not int
+                    or source["revision_id"] <= 0
+                    or source.get("sha256") != sha256_file(path)):
+                raise RemoteComparisonError(f"Provenance anglaise divergente : {page_id}")
+            if page_id in seen_ids or title in seen_titles or title_counts[title] != 1:
+                raise RemoteComparisonError(f"Correspondance anglaise ambiguë : {title}")
+            seen_ids.add(page_id)
+            seen_titles.add(title)
         text = path.read_text(encoding="utf-8")
         rows.append({
             "page_id": page_id,
@@ -177,7 +204,7 @@ def _import_baseline(release_copy: Path, debate_id: str) -> list[dict[str, Any]]
             "source_path": rel,
             "content": text,
         })
-    if not rows:
+    if language == "fr" and not rows:
         raise RemoteComparisonError("La provenance d’import ne contient aucune page française")
     return rows
 
@@ -221,8 +248,20 @@ def _build_baseline(project_root: Path, release_copy: Path, run_dir: Path, debat
             pages = [dict(row) for row in imported]
             source = {"kind": "graph_extraction_snapshot", "path": "data/import_provenance.json"}
         else:
-            pages = []
-            source = {"kind": "new_language_empty_baseline", "reason": "Aucun état anglais signé ni import anglais n’existe."}
+            manifest = load_corpus_json(release_copy / "manifest.json", "manifest de libération")
+            selected = {
+                str(row.get("page_id") or "") for row in manifest.get("pages") or []
+                if row.get("language") == "en"
+            }
+            pages = _import_baseline(release_copy, debate_id, language="en", selected_ids=selected)
+            provenance = load_corpus_json(release_copy / "data/import_provenance.json", "provenance d’import")
+            if "existing_english_pages" in provenance:
+                source = {"kind": "bilingual_graph_extraction_snapshot",
+                          "path": "data/import_provenance.json",
+                          "scope": "english_pages_selected_for_release"}
+            else:
+                source = {"kind": "new_language_empty_baseline",
+                          "reason": "Aucun état anglais signé ni import anglais n’existe."}
         inventory = _write_inventory(baseline_dir / f"{language}.json", debate_id=debate_id, language=language, pages=pages, source=source)
         summary["languages"][language] = {
             "source": source,
