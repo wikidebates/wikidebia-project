@@ -4446,6 +4446,45 @@ def _finish_editorial_delta(project_root: Path, state: dict[str, Any], *,
     return state
 
 
+def _editorial_delta_runtime_config(config: dict[str, Any], project_root: Path,
+                                    directory: Path) -> dict[str, Any]:
+    """Resolve the same saved plan in a relocated Work without changing its bytes."""
+    old_root = Path(config["project_root"])
+    project_root = project_root.resolve()
+    if old_root.resolve() == project_root:
+        return config
+    if not old_root.is_absolute():
+        raise WorkflowError("Racine historique du plan différentiel invalide")
+    result = copy.deepcopy(config)
+    result["project_root"] = str(project_root)
+    expected_paths = {
+        "corpus_root": directory / "projection",
+        "logs_dir": directory / "logs",
+        "family_file": project_root / "kit/families/wikidebates_family.py",
+        "pywikibot_dir": project_root / "private/pywikibot",
+        "published_state_dir": project_root / ".state/published",
+        "receipts_dir": project_root / ".state/receipts",
+    }
+
+    def relocate(value: str, expected: Path) -> str:
+        relative = expected.absolute().relative_to(project_root)
+        previous = Path(value)
+        if previous != old_root / relative:
+            raise WorkflowError("Chemin de publication non portable : " + relative.as_posix())
+        return str(expected.absolute())
+
+    for field, expected in expected_paths.items():
+        result[field] = relocate(config[field], expected)
+    validator = result["validator"]
+    validator["fingerprint_path"] = relocate(validator["fingerprint_path"], project_root / "validator")
+    command = validator["command"]
+    if len(command) != 3 or command[-1] != "validate":
+        raise WorkflowError("Commande de validation non portable")
+    command[0] = relocate(command[0], project_root / ".venv/bin/python")
+    command[1] = relocate(command[1], project_root / "validator/scripts/wikidebia_validate.py")
+    return result
+
+
 def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
                                       confirmation: str | None = None, *, adapter=None) -> dict[str, Any]:
     """Reuse the ordinary publication plan and progress for a reviewed EN delta."""
@@ -4595,7 +4634,11 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
             raise WorkflowError("Empreinte du plan différentiel divergente")
         if not plan["actions"]:
             return state
-        publisher = GenericPublisher(config, adapter if adapter is not None else build_adapter(config, project_root), config_path)
+        # Rebind only the standard local paths; leave the saved configuration
+        # and its fingerprint intact. The ordinary publisher still checks the
+        # projection, current validator, authorization and live revisions.
+        runtime_config = _editorial_delta_runtime_config(config, project_root, directory)
+        publisher = GenericPublisher(runtime_config, adapter if adapter is not None else build_adapter(runtime_config, project_root), config_path)
         state["editorial_publication"]["status"] = "authorized"
         _save_workflow(project_root, state)
         try:
