@@ -786,6 +786,61 @@ def _project_renamed_argument_links(checkpoint, output, provenance, pages, defer
             deferred.append({"page_id": pid, "reason": str(exc), "fields": ["canonical_link_targets"]})
 
 
+def _project_renamed_french_interlanguage(checkpoint, output, provenance, pages, deferred):
+    """The bilingual scope may retarget existing links, never create new ones."""
+    from wikidebia_update import retarget_existing_french_interlanguage, top_level_parameter_map
+    from wikidebia_publish import editorial_delta_edit_summary
+
+    moves = [row for row in pages if row.get("title_edit")]
+    if not moves:
+        return
+    manifest = load_corpus_json(checkpoint / "manifest.json", "manifest du checkpoint français")
+    debate_id = manifest["debate_id"]
+    sources = {}
+    for row in provenance.get("pages") or []:
+        if row.get("language", "fr") == "fr":
+            pid = debate_id if row.get("kind") == "debate" else str(row.get("page_id") or "")
+            sources.setdefault(pid, []).append(row)
+    current = {row["page_id"]: row for row in manifest.get("pages") or [] if row.get("language") == "fr"}
+    for move in moves:
+        pid = move["page_id"]
+        try:
+            if len(sources.get(pid, [])) != 1:
+                raise RemoteComparisonError("Correspondance française du renommage ambiguë")
+            source = sources[pid][0]
+            before = _delta_text(checkpoint, source["import_path"], source.get("sha256"))
+            _, _, params = top_level_parameter_map(before, "fr", move["page_type"])
+            if not params.get("interlangue"):
+                # No existing link to retarget. Missing translations belong
+                # to the ordinary translation/interlanguage workflow.
+                continue
+            if (not source.get("sha256") or type(source.get("revision_id")) is not int
+                    or source["revision_id"] <= 0 or current[pid]["canonical_title"] != move["fr_title"]):
+                raise RemoteComparisonError("Source française du lien non identifiée")
+            decision = move["title_edit"]
+            after = retarget_existing_french_interlanguage(before, move["page_type"],
+                                                            decision["old_title"], decision["new_title"])
+            if before == after:
+                continue
+            entry = {"page_id": pid, "language": "fr", "page_type": move["page_type"],
+                     "canonical_title": move["fr_title"], "page_origin": "preexisting",
+                     "baseline_revision_id": source["revision_id"], "changed_fields": ["interlangue"],
+                     "link_retargets": [{"page_id": pid, **decision}],
+                     "review_note": "Actualisation du lien interlangue après le renommage anglais examiné."}
+            entry["edit_summary"] = editorial_delta_edit_summary(before, after, entry)
+            for field, sha_field, rel, text in (
+                ("baseline_path", "baseline_sha256", f"imports/fr-interlanguage/{pid}.wiki", before),
+                ("file_path", "sha256", f"output/fr/{pid}.wiki", after),
+            ):
+                target = output / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(text.encode("utf-8"))
+                entry[field], entry[sha_field] = rel, sha256_file(target)
+            pages.append(entry)
+        except (RemoteComparisonError, UpdateError, OSError, ValueError, KeyError, TypeError) as exc:
+            deferred.append({"language": "fr", "page_id": pid, "reason": str(exc), "fields": ["interlangue"]})
+
+
 def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[str, Any], output: Path, *, english_only: bool = False) -> dict[str, Any]:
     """Materialize reviewed editorial changes, not a new bilingual release.
 
@@ -1038,6 +1093,8 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
         except (RemoteComparisonError, UpdateError, PublicationError, OSError, ValueError, KeyError, TypeError) as exc:
             deferred.append({"page_id": pid, "reason": str(exc)})
     _project_renamed_argument_links(checkpoint, output, provenance, pages, deferred, english_only=english_only)
+    if not english_only:
+        _project_renamed_french_interlanguage(checkpoint, output, provenance, pages, deferred)
     manifest = {"debate_id": expected["debate_id"], "global_status": "editorial_delta",
                 "translation_status": {"en": "published"},
                 "publication_scope": {"kind": EDITORIAL_DELTA_KIND,
