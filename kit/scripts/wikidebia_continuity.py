@@ -545,6 +545,26 @@ def verify_committed_snapshot(snapshot_root: Path, debate_id: str | None = None)
     }
 
 
+def _editorial_sections(project_root: Path, debate_id: str, work_id: str) -> dict[str, Path]:
+    """Use the historical continuity layout for both directions of copying."""
+    state = project_root / ".state"
+    return {
+        "editorial-workspace": state / "editorial-workspaces" / debate_id / work_id,
+        "corpus": project_root / "corpus" / debate_id,
+        "corpus-promotion": state / "corpus-promotions" / debate_id,
+        "fr-publication": state / "fr-publication" / debate_id / work_id,
+        "final-publication": state / "final-publication" / debate_id / work_id,
+        "published": state / "published" / debate_id,
+        "receipts": state / "receipts" / debate_id,
+        "external-deletions/registry.json": state / "external-deletions" / f"{debate_id}.json",
+        "corpus-releases": state / "corpus-releases" / debate_id / work_id,
+        "remote-comparisons": state / "remote-comparisons" / debate_id / work_id,
+        "remote-plan-reviews": state / "remote-plan-reviews" / debate_id / work_id,
+        "remote-executions": state / "remote-executions" / debate_id / work_id,
+        "workflow": state / "workflows" / debate_id,
+    }
+
+
 def restore_editorial_snapshot(
     project_root: Path,
     debate_id: str,
@@ -625,18 +645,9 @@ def restore_editorial_snapshot(
 
     for source in workspace_sources:
         add(source, workspace)
-    for source, target in (
-        (runtime / "corpus", project_root / "corpus" / debate_id),
-        (runtime / "corpus-promotion", state / "corpus-promotions" / debate_id),
-        (runtime / "fr-publication", state / "fr-publication" / debate_id / work_id),
-        (runtime / "final-publication", state / "final-publication" / debate_id / work_id),
-        (runtime / "published", state / "published" / debate_id),
-        (runtime / "receipts", state / "receipts" / debate_id),
-        (runtime / "external-deletions/registry.json", state / "external-deletions" / f"{debate_id}.json"),
-        (runtime / "corpus-releases", state / "corpus-releases" / debate_id / work_id),
-        (runtime / "workflow", state / "workflows" / debate_id),
-    ):
-        add(source, target)
+    for section, target in _editorial_sections(project_root, debate_id, work_id).items():
+        if section != "editorial-workspace":
+            add(runtime / section, target)
     # Only the pending package, not arbitrary historical ZIPs, is restored to
     # outgoing. It remains a review package, never an approved incoming result.
     pending = workflow.get("pending_review") or {}
@@ -686,6 +697,128 @@ def restore_editorial_snapshot(
     return {**result, "status": "restored_available_files",
             "resume_command": f"./wikidebia resume --debate-id {debate_id} --work-id {work_id}",
             "historical_publication_chain_reverified": False}
+
+def save_editorial_snapshot(
+    project_root: Path,
+    debate_id: str,
+    *,
+    work_id: str | None = None,
+    snapshot_root: Path | None = None,
+) -> dict[str, Any]:
+    """Save the active Work to explicitly chosen private storage, locally.
+
+    Reuse the continuity projection and its existing SHA256SUMS. Do not
+    require or validate the historical publication chain to make a backup.
+    """
+    import os
+    import tempfile
+
+    from wikidebia_corpus_build import exclusive_lock, load_json, validate_debate_id
+    from wikidebia_editorial_workspace import validate_work_id, workspace_receipt_hash
+
+    project_root = project_root.expanduser().resolve()
+    debate_id = validate_debate_id(debate_id)
+    if snapshot_root is None:
+        raise ContinuityError("--save exige --snapshot-root vers un stockage privé explicite")
+    destination = snapshot_root.expanduser().absolute()
+    if any(path.is_symlink() for path in (destination, *destination.parents)):
+        raise ContinuityError("Chemin de sauvegarde symbolique interdit")
+    destination = destination.resolve()
+    if (destination == project_root or destination.is_relative_to(project_root)
+            or project_root.is_relative_to(destination)):
+        raise ContinuityError("La sauvegarde privée doit être extérieure au dépôt de travail")
+    if not destination.parent.is_dir():
+        raise ContinuityError("Le répertoire parent du stockage privé doit être disponible")
+    workflow_path = project_root / ".state/workflows" / debate_id / "workflow.json"
+    workflow = load_json(workflow_path, "workflow local")
+    if (workflow.get("schema") != "wikidebia-editorial-orchestration-1.0"
+            or workflow.get("debate_id") != debate_id):
+        raise ContinuityError("Workflow local rattaché à un autre débat ou schéma")
+    current_work = validate_work_id(str(workflow.get("work_id") or ""))
+    if work_id and validate_work_id(work_id) != current_work:
+        raise ContinuityError("Work demandé différent du workflow courant")
+    work_id = current_work
+    sections = _editorial_sections(project_root, debate_id, work_id)
+    workspace = sections["editorial-workspace"]
+    meta_path = workspace / "workspace.json"
+    meta = load_json(meta_path, "workspace local")
+    if (meta.get("schema") != "wikidebia-editorial-workspace-1.0"
+            or meta.get("debate_id") != debate_id or meta.get("work_id") != work_id
+            or meta.get("workspace_sha256") != workspace_receipt_hash(meta)):
+        raise ContinuityError("Identité ou empreinte du workspace local divergente")
+    if destination.exists():
+        if not destination.is_dir() or not (destination / "SHA256SUMS").is_file():
+            raise ContinuityError("La destination existante n'est pas une sauvegarde de continuité")
+        previous = load_json(destination / "runtime/workflow/workflow.json", "sauvegarde précédente")
+        if previous.get("debate_id") != debate_id or previous.get("work_id") != work_id:
+            raise ContinuityError("La destination contient une sauvegarde d'un autre Work")
+
+    excluded = {"private", ".venv", ".git", "__pycache__", ".pytest_cache", ".cache_pages",
+                "user-config.py", "user-password.cfg", ".env"}
+    staging = Path(tempfile.mkdtemp(prefix=f".{destination.name}-save-", dir=destination.parent))
+    old: Path | None = None
+    copied = 0
+
+    def copy_available(source: Path, target: Path, *, section: str) -> None:
+        nonlocal copied
+        if not source.exists() and not source.is_symlink():
+            return
+        if any(path.is_symlink() for path in (source, *source.parents)):
+            raise ContinuityError(f"Source de sauvegarde symbolique : {source}")
+        if source.is_file():
+            _copy_exact(source, target)
+            copied += 1
+            return
+        for path in sorted(source.rglob("*")):
+            relative = path.relative_to(source)
+            if excluded.intersection(relative.parts):
+                continue
+            # These are recovery copies of superseded local transactions, not
+            # the canonical sealed corpus copies referenced by workspace.json.
+            if section == "editorial-workspace" and relative.parts[0] == "backups":
+                continue
+            if path.is_symlink():
+                raise ContinuityError(f"Source de sauvegarde symbolique : {path}")
+            if path.is_file():
+                _copy_exact(path, target / relative)
+                copied += 1
+
+    try:
+        with exclusive_lock(project_root, debate_id, "continuity_save"):
+            for section, source in sections.items():
+                copy_available(source, staging / "runtime" / section, section=section)
+            pending = workflow.get("pending_review") or {}
+            package = pending.get("package_path")
+            if isinstance(package, str):
+                relative = Path(package)
+                if not relative.is_absolute() and relative.parts[:1] == ("outgoing",) and ".." not in relative.parts:
+                    source = project_root / relative
+                    if source.is_file() and hashlib.sha256(source.read_bytes()).hexdigest() == pending.get("archive_sha256"):
+                        copy_available(source, staging / "reviews" / relative.name, section="reviews")
+            if (load_json(workflow_path) != workflow or load_json(meta_path) != meta
+                    or load_json(staging / "runtime/workflow/workflow.json") != workflow
+                    or load_json(staging / "runtime/editorial-workspace/workspace.json") != meta):
+                raise ContinuityError("Le Work a changé pendant la sauvegarde ; reprendre après l'opération courante")
+            _refresh_sha256sums(staging)
+            if destination.exists():
+                old = Path(tempfile.mkdtemp(prefix=f".{destination.name}-previous-", dir=destination.parent))
+                os.replace(destination, old)
+            try:
+                os.replace(staging, destination)
+            except OSError:
+                if old is not None and not destination.exists():
+                    os.replace(old, destination)
+                    old = None
+                raise
+            if old is not None:
+                shutil.rmtree(old)
+                old = None
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging)
+    return {"status": "saved_available_files", "debate_id": debate_id, "work_id": work_id,
+            "snapshot_root": str(destination), "saved_files": copied,
+            "remote_access_performed": False, "remote_write_performed": False}
 
 def sync_signed_french_history(
     project_root: Path,
