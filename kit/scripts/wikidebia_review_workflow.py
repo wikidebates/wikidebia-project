@@ -693,6 +693,7 @@ def _instructions(review_type: str, debate_id: str, work_id: str | None, editabl
             "",
             "Cette revue couvre en une seule étape les positions/relations du graphe, les suppressions/fusions/déplacements éventuels, les titres canoniques et les titres affichés.",
             "Complétez aussi `reviews/fr/graph_title_review.json` pour tous les titres ; les rubriques, mots-clés, résumés et références restent hors de cette première revue.",
+            "Les libellés historiques sont conservés par défaut. Pour une correction explicite d'une occurrence interne, ajoutez dans `relation_label_changes` son identifiant `root:<occurrence_id>` ou `edge:<edge_id>`, les champs `source_text`, `proposed_text` et `rationale`. Laissez la liste vide sinon.",
             "Si la revue exige une modification structurelle, renseignez pour l'occurrence concernée l'objet `correction`.",
             "Actions prises en charge : `remove`, `merge_redirect`, `move` et `relation_change`.",
             "Pour `merge_redirect`, indiquez `target_node_id` : la page doublon deviendra `#REDIRECTION [[Titre de destination]]` et son lien sera retiré de la page mère.",
@@ -1555,6 +1556,7 @@ def _make_graph_title_review(
         "status": "pending",
         "generated_at": now_iso(),
         "items": items,
+        "relation_label_changes": [],
     }
     review_path = build / GRAPH_TITLE_REVIEW
     if review_path.exists() and not overwrite:
@@ -1563,6 +1565,7 @@ def _make_graph_title_review(
         comparable_expected = dict(ledger)
         comparable_existing.pop("generated_at", None)
         comparable_expected.pop("generated_at", None)
+        comparable_existing.setdefault("relation_label_changes", [])
         if comparable_existing == comparable_expected and existing.get("generated_at"):
             return existing
         raise WorkflowError(

@@ -968,3 +968,35 @@ def test_scoped_validator_accepts_opaque_external_link_but_detects_a_change(tmp_
     after = before.replace("Texte extérieur", "Autre libellé")
     assert [sub.raw for sub in _internal_relation_calls(ctx, parse_template(after), field, "fr", "A0001", rel)] == [internal]
     assert [item.code for item in report.findings] == ["WDV-MWK-008"]
+
+def test_reviewed_relation_labels_keep_other_occurrences_and_import_bytes(tmp_path):
+    from wikidebia_translation_source import relation_labels_from_source, approved_relation_label_edits
+    from wikidebia_translation_review import TranslationReviewError
+    from wikidebia_editorial_review import review_sha256
+
+    source = make_extraction(tmp_path / "source")
+    build = tmp_path / "build"
+    mod.build_corpus(source, build, debate_id="debat_test", short_code="TEST",
+                     scope_summary=None, overwrite=False)
+    initial = relation_labels_from_source(build)
+    first = next(row for row in initial if row["source_text"] == "C soutient A")
+    change = {"id": first["id"], "source_text": "C soutient A",
+              "proposed_text": "C confirme A", "rationale": "Correction explicite du libellé"}
+    imports_before = {path: path.read_bytes() for path in (build / "imports").rglob("*.wiki")}
+    corrected = relation_labels_from_source(build, relation_label_changes=[change])
+    assert [row["source_text"] for row in corrected if row["id"] == first["id"]] == ["C confirme A"]
+    assert [row for row in corrected if row["id"] != first["id"]] == [
+        row for row in initial if row["id"] != first["id"]]
+    with pytest.raises(TranslationReviewError):
+        relation_labels_from_source(build, relation_label_changes=[{**change, "source_text": "Autre texte"}])
+    review = {"status": "approved", "review_scope": "graph_and_titles",
+              "debate_id": "debat_test", "work_id": "EDIT-20261206-001",
+              "relation_label_changes": [change]}
+    review["review_sha256"] = review_sha256(review)
+    mod.write_json(build / "reviews/fr/page_metadata_review.json", review)
+    mod.write_json(build / "data/fr_page_metadata_lock.json",
+                   {key: review[key] for key in ("debate_id", "work_id", "review_sha256")})
+    assert relation_labels_from_source(build) == corrected
+    assert approved_relation_label_edits(build)[first["source_page_id"]] == [
+        ("justifications", "Argument C", "C soutient A", "C confirme A", "Argument C")]
+    assert all(path.read_bytes() == original for path, original in imports_before.items())

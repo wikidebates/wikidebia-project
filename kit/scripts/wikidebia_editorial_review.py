@@ -810,6 +810,18 @@ def finalize_title_review(project_root: Path, debate_id: str, work_id: str) -> d
     final_items = [_validate_title_item(item, preserve_imported_source=preservation is not None) for item in raw_items]
     summary = _validate_title_corpus_rules(final_items)
     _coverage_against_registry(working, final_items)
+    changes = review.get("relation_label_changes", [])
+    if not isinstance(changes, list):
+        raise EditorialReviewError("Corrections relationnelles : liste attendue")
+    if changes:
+        if preservation is not None:
+            raise EditorialReviewError("Les corrections relationnelles sont interdites en traduction préservée")
+        from wikidebia_translation_source import relation_labels_from_source
+        from wikidebia_translation_review import TranslationReviewError
+        try:
+            relation_labels_from_source(working, relation_label_changes=changes)
+        except TranslationReviewError as exc:
+            raise EditorialReviewError(str(exc)) from exc
     finalized = copy.deepcopy(review)
     finalized.update({
         "schema": REVIEW_SCHEMA,

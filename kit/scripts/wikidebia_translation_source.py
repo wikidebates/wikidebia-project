@@ -307,13 +307,51 @@ def _sha_text(text: str) -> str:
 def _csv(value: str) -> list[str]:
     return [v.strip() for v in value.split(',') if v.strip()]
 
+def _approved_relation_label_changes(source: Path) -> list[dict[str, Any]]:
+    """Read optional occurrence corrections from the existing finalized title review."""
+    path = source / "reviews/fr/page_metadata_review.json"
+    if not path.is_file():
+        return []
+    review = load_json(path, "revue française des titres")
+    changes = review.get("relation_label_changes", [])
+    if changes == []:
+        return []
+    from wikidebia_editorial_review import review_sha256 as title_review_sha256
+    from wikidebia_translation_review import TranslationReviewError
+    lock_path = source / "data/fr_page_metadata_lock.json"
+    if (not isinstance(changes, list) or review.get("status") != "approved"
+            or review.get("review_scope") != "graph_and_titles"
+            or review.get("review_sha256") != title_review_sha256(review)
+            or not lock_path.is_file()):
+        raise TranslationReviewError("Corrections relationnelles sans revue de titres finalisée")
+    lock = load_json(lock_path, "verrou français des titres")
+    if any(lock.get(key) != review.get(key) for key in ("debate_id", "work_id", "review_sha256")):
+        raise TranslationReviewError("Corrections relationnelles divergentes du verrou des titres")
+    return changes
+
+
+def approved_relation_label_edits(source: Path) -> dict[str, list[tuple[str, str, str, str, str]]]:
+    """Resolve approved source/target labels once for the graph checkpoint."""
+    changes = _approved_relation_label_changes(source)
+    edits: dict[str, list[tuple[str, str, str, str, str]]] = {}
+    if changes:
+        relation_labels_from_source(source, relation_label_changes=changes, label_edits=edits)
+    return edits
+
+
 def relation_labels_from_source(
     source: Path,
     *,
     exclude_target_node_ids: set[str] | None = None,
     correct_title_ligatures: bool = False,
+    relation_label_changes: Any = None,
+    label_edits: dict[str, list[tuple[str, str, str, str, str]]] | None = None,
 ) -> list[dict[str,Any]]:
     from wikidebia_translation_review import TranslationReviewError
+    changes = (_approved_relation_label_changes(source)
+               if relation_label_changes is None else relation_label_changes)
+    if not isinstance(changes, list):
+        raise TranslationReviewError("Corrections relationnelles : liste attendue")
     registry,debate,arguments=_source_imports(source)
     provenance=load_json(source/'data/import_provenance.json','provenance française')
     nodes={str(node.get('id')):node for node in (registry.get('graph') or {}).get('nodes') or [] if node.get('status')=='active'}
@@ -334,17 +372,18 @@ def relation_labels_from_source(
     # overwrite the first label when the same page appeared twice with two
     # contextual labels; the later render then rewrote both occurrences with
     # the last value.  Ordered queues preserve every imported occurrence.
-    historical_roots: dict[tuple[str, str], collections.deque[str]] = {}
+    historical_roots: dict[tuple[str, str], collections.deque[tuple[str, str, bool]]] = {}
     debate_template=_outer_template(source/debate['import_path'],{'debat'})
     for branch,param,name in [('pro','arguments-pour','argument pour'),('con','arguments-contre','argument contre')]:
         calls=[c for c in iter_templates(debate_template.get(param)) if normalize_key(c.name)==name]
         for call in calls:
             page=call.get('page').strip();node_id=title_to_id.get(_strip_markup(page, page_title=True))
             if node_id:
+                label = call.get('titre-affiché').strip()
                 historical_roots.setdefault((branch,node_id),collections.deque()).append(
-                    call.get('titre-affiché').strip() or page
+                    (label or page, page, bool(label))
                 )
-    historical_edges: dict[tuple[str, str, str], collections.deque[str]] = {}
+    historical_edges: dict[tuple[str, str, str], collections.deque[tuple[str, str, bool]]] = {}
     for arg in arguments:
         template=_outer_template(source/arg['import_path'],{'argument'})
         for relation,param in [('justification','justifications'),('objection','objections')]:
@@ -352,17 +391,21 @@ def relation_labels_from_source(
             for call in calls:
                 page=call.get('page').strip();child_id=title_to_id.get(_strip_markup(page, page_title=True))
                 if child_id:
+                    label = call.get('titre-affiché').strip()
                     historical_edges.setdefault(
                         (arg['id'],relation,child_id),collections.deque()
-                    ).append(call.get('titre-affiché').strip() or page)
+                    ).append((label or page, page, bool(label)))
     result=[]
+    locations: dict[str, tuple[str, str, str]] = {}
     for branch in ('pro','con'):
         occs=sorted([o for o in registry['graph']['occurrences'] if o.get('depth')==1 and o.get('branch')==branch],key=lambda o:(int(o.get('order') or 0),str(o.get('id') or '')))
         for occ in occs:
             node_id=str(occ['node_id'])
             labels=historical_roots.get((branch,node_id))
             if labels:
-                source_text=labels.popleft()
+                source_text, literal_target, explicit = labels.popleft()
+                if explicit:
+                    locations['root:'+occ['id']] = ('debate', 'arguments-pour' if branch == 'pro' else 'arguments-contre', literal_target)
             else:
                 # A reviewed graph edit may introduce a genuinely new
                 # occurrence that has no imported historical counterpart.
@@ -377,10 +420,12 @@ def relation_labels_from_source(
         parent_id=str(edge['parent_node_id']);child_id=str(edge['child_node_id']);relation=str(edge['relation'])
         labels=historical_edges.get((parent_id,relation,child_id))
         if labels:
-            source_text=labels.popleft()
+            source_text, literal_target, explicit = labels.popleft()
+            if explicit:
+                locations['edge:'+str(edge['id'])] = (parent_id, 'justifications' if relation == 'justification' else 'objections', literal_target)
         else:
             previous_labels={
-                label
+                label[0]
                 for (parent,_,child),values in historical_edges.items()
                 if parent==parent_id and child==child_id
                 for label in values
@@ -392,6 +437,48 @@ def relation_labels_from_source(
             )
         if not source_text:raise TranslationReviewError('Titre affiché français relationnel absent : '+str(edge.get('id')))
         result.append(dict(id='edge:'+str(edge['id']),source_page_id=parent_id,target_node_id=child_id,relation=relation,source_text=source_text))
+    if changes:
+        from wikidebia_title_structure import split_title_ligatures
+        from wikidebia_update import relabel_argument_links, UpdateError
+        by_id = {row['id']: row for row in result}
+        edits: dict[str, list[tuple[str, str, str, str, str]]] = {}
+        selected = set()
+        for change in changes:
+            if (not isinstance(change, dict)
+                    or set(change) != {"id", "source_text", "proposed_text", "rationale"}):
+                raise TranslationReviewError("Correction relationnelle : id, source_text, proposed_text et rationale attendus")
+            oid = change.get("id")
+            if not isinstance(oid, str) or oid not in locations or oid in selected:
+                raise TranslationReviewError(f"Occurrence relationnelle non historique, absente ou ambiguë : {oid}")
+            row = by_id[oid]
+            before, after = change.get("source_text"), change.get("proposed_text")
+            rationale = change.get("rationale")
+            if (before != row["source_text"] or not isinstance(after, str) or not after
+                    or after != after.strip() or before == after
+                    or split_title_ligatures(after) != after
+                    or not isinstance(rationale, str) or not rationale.strip()):
+                raise TranslationReviewError(f"Correction relationnelle non justifiée ou divergente : {oid}")
+            parent, field, literal_target = locations[oid]
+            canonical_target = str((nodes[row["target_node_id"]].get("fr") or {}).get("canonical_title") or "")
+            if not canonical_target:
+                raise TranslationReviewError(f"Cible canonique absente : {oid}")
+            edits.setdefault(parent, []).append((field, literal_target, before, after, canonical_target))
+            row["source_text"] = after
+            selected.add(oid)
+        imports = {"debate": debate, **{arg["id"]: arg for arg in arguments}}
+        for parent, planned in edits.items():
+            row = imports[parent]
+            raw = (source / row["import_path"]).read_bytes()
+            if hashlib.sha256(raw).hexdigest() != row["import_sha256"]:
+                raise TranslationReviewError(f"Import historique divergent : {parent}")
+            kind = "debate" if parent == "debate" else "argument"
+            try:
+                # Require a unique explicit literal occurrence on the real source.
+                relabel_argument_links(raw.decode("utf-8"), "fr", kind, [edit[:4] for edit in planned])
+            except (UpdateError, UnicodeDecodeError) as exc:
+                raise TranslationReviewError(f"Correction relationnelle impossible pour {parent} : {exc}") from exc
+        if label_edits is not None:
+            label_edits.update(edits)
     if correct_title_ligatures:
         from wikidebia_title_structure import split_title_ligatures
         for row in result:
