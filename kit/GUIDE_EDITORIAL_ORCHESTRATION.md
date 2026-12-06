@@ -76,7 +76,7 @@ et corrections de prose anglaise simple en regard de la source française
 inchangée ; une décision explicite demeure nécessaire pour chaque correction.
 Les mots-clés anglais de même nombre peuvent aussi être revus dans ce mode.
 Le moteur de publication reste celui des corrections différentielles, limité
-aux pages anglaises existantes. Les traductions absentes, renommages, relations
+aux pages anglaises existantes. Les traductions absentes, les réorganisations de relations
 à corriger uniquement en anglais et documents structurés restent à traiter
 par les extensions correspondantes ; la préparation ne clôt pas le Work.
 
@@ -98,6 +98,23 @@ nouveau lien doit être une URL publique HTTP(S). Une URL ambiguë,
 un ajout, un retrait ou une modification d'autres métadonnées restent
 différés. Les citations, y compris leurs liens et métadonnées historiques,
 gardent le parcours documentaire dédié.
+
+Un changement du titre canonique français ouvre une revue du titre anglais
+(`title_correction`). En mode `--edit en`, cette revue est facultative :
+ne pas renseigner de décision si le titre n'est pas concerné. Pour un
+renommage, choisir `decision: approved`, `new_title` et une note
+éditoriale précise. Pour conserver le titre après examen, choisir
+`decision: keep` et une note. Le plan différentiel ordinaire contient
+le déplacement de la page existante, éventuellement suivi des corrections
+de contenu déjà examinées. Aucun nouveau circuit d'autorisation n'est
+nécessaire. La redirection directe conservée à l'ancien titre maintient
+les liens entrants fonctionnels, y compris les liens français en
+intervention anglaise seule. Le remplacement de toutes ces cibles par le
+nouveau titre n'est pas effectué automatiquement dans cette première
+tranche. Une collision de titre ou un conflit local est différé, sans
+suppression ni recréation de la page. Pour le moment, les titres de
+destination contenant un séparateur d'espace de noms (deux-points)
+sont différés par prudence.
 
 Lorsque la revue française change une relation, `relation_corrections`
 propose les ajouts, retraits et changements de titres affichés dont les
@@ -133,7 +150,7 @@ Une nouvelle revue ou un nouveau périmètre d'écriture exige le plan
 ordinaire correspondant. Les champs différés restent dans le plan.
 Lorsque toutes les corrections examinées sont résolues, le Work se clôt
 sans créer de release bilingue fictive ; une revue sans changement à
-publier n'exige pas d'autorisation d'écriture. Les renommages canoniques des pages anglaises, les
+publier n'exige pas d'autorisation d'écriture. L'actualisation directe des liens entrants après un renommage anglais, les
 relations nécessitant une correspondance nouvelle ou une réorganisation
 complexe, la prose structurée, les citations, les références et les
 traductions manquantes restent à raccorder.
