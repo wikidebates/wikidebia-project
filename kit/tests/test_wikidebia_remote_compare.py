@@ -824,3 +824,75 @@ def test_classification_delta_rejects_replaced_remote_model(tmp_path):
     plan = writer.build_plan()
     assert [row["page_id"] for row in plan["actions"]] == ["A0002"]
     assert {row["page_id"] for row in plan["deferred_actions"]} == {"A0001", "A0003"}
+
+
+def _changed_french_summary(checkpoint, pid="A0001"):
+    path = checkpoint / f"output/fr/{pid}.wiki"
+    path.write_text(path.read_text().replace("Un résumé français", "Un résumé français corrigé"), encoding="utf-8")
+    manifest = json.loads((checkpoint / "manifest.json").read_text())
+    next(row for row in manifest["pages"] if row["page_id"] == pid)["sha256"] = remote.sha256_file(path)
+    remote.write_json(checkpoint / "manifest.json", manifest)
+
+
+def test_reviewed_prose_delta_can_advance_independently_of_pending_classification(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.validator import validate_package
+    checkpoint = _classification_checkpoint(tmp_path)
+    _changed_french_summary(checkpoint)
+    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    page = review["pages"][0]
+    assert page["text_corrections"]["summary"]["fr_after"] == "Un résumé français corrigé"
+    page["text_corrections"]["summary"]["review"] = {
+        "decision": "approved",
+        "replacements": [{"old": "Historical", "new": "Corrected"}],
+        "note": "The French source correction is reflected in the English wording.",
+    }
+    projection = tmp_path / "projection"
+    result = remote.render_reconstructed_classification_delta(checkpoint, review, projection)
+    assert result["pages"] == 1
+    original = (checkpoint / "imports/en/A0001.wiki").read_text()
+    actual = (projection / "output/en/A0001.wiki").read_text()
+    assert actual == original.replace("Historical English summary", "Corrected English summary")
+    assert not validate_package(projection, scopes=["editorial-delta"]).errors
+    assert {row["page_id"] for row in result["deferred"]} == {"A0001", "A0002", "A0003"}
+    manifest = json.loads((projection / "manifest.json").read_text())
+    manifest["pages"][0]["text_edits"]["summary"]["replacements"][0]["new"] = "Unreviewed"
+    remote.write_json(projection / "manifest.json", manifest)
+    assert validate_package(projection, scopes=["editorial-delta"]).errors
+
+
+def test_reviewed_prose_delta_leaves_structured_content_for_documentary_review(tmp_path):
+    checkpoint = _classification_checkpoint(tmp_path)
+    _changed_french_summary(checkpoint)
+    path = checkpoint / "imports/en/A0001.wiki"
+    path.write_text(path.read_text().replace("Historical English summary", "Historical English summary<ref>Source</ref>"), encoding="utf-8")
+    provenance = json.loads((checkpoint / "data/import_provenance.json").read_text())
+    provenance["existing_english_pages"][0]["sha256"] = remote.sha256_file(path)
+    remote.write_json(checkpoint / "data/import_provenance.json", provenance)
+    row = remote.prepare_reconstructed_english_delta(checkpoint)["pages"][0]
+    assert "summary" not in row.get("text_corrections", {})
+    assert "résumé" in row["fr_changed_fields"]
+
+
+def test_reviewed_prose_delta_cannot_inject_wikicode_or_replace_ambiguous_text(tmp_path):
+    checkpoint = _classification_checkpoint(tmp_path)
+    _changed_french_summary(checkpoint, "A0001")
+    _changed_french_summary(checkpoint, "A0002")
+    review = remote.prepare_reconstructed_english_delta(checkpoint)
+    for row, substitution in zip(review["pages"][:2], [
+        {"old": "Historical", "new": "{{Quote|quote=Inserted}}"},
+        {"old": "not present", "new": "Something else"},
+    ]):
+        row["text_corrections"]["summary"]["review"] = {
+            "decision": "approved", "replacements": [substitution], "note": "Reviewed wording.",
+        }
+        row["classification"]["review"] = {
+            "decision": "approved", "keywords": ["communism", "equality"], "note": "Reviewed concepts.",
+        }
+    projection = tmp_path / "projection"
+    result = remote.render_reconstructed_classification_delta(checkpoint, review, projection)
+    assert result["pages"] == 2
+    for pid in ("A0001", "A0002"):
+        before = (checkpoint / f"imports/en/{pid}.wiki").read_text()
+        after = (projection / f"output/en/{pid}.wiki").read_text()
+        assert update.changed_top_level_parameters(before, after, "en", "argument") == ["keywords", "sections"]
