@@ -583,6 +583,7 @@ def _new_reference_wikicode(model, params):
 
 def _apply_reference_membership_edits(text, page_type, field, context, decision):
     from wikidebia_publish import replace_parameter, remove_parameter
+    from wikidebia_citation_documentary import _public_http_url
     from collections import Counter
 
     if field == "quotes" or decision.get("replacements") or decision.get("metadata_replacements"):
@@ -607,8 +608,9 @@ def _apply_reference_membership_edits(text, page_type, field, context, decision)
                 or not isinstance(item["instruction"], str) or not item["instruction"].strip()):
             raise RemoteComparisonError("Retrait : demande utilisateur spécifique attendue")
         link = item["link"]
-        if not _literal_reference_link(link) or counts[link] != 1 or link in removed:
-            raise RemoteComparisonError("Référence à retirer non unique")
+        if (not _literal_reference_link(link) or not _public_http_url(link)
+                or counts[link] != 1 or link in removed):
+            raise RemoteComparisonError("Référence à retirer non unique ou sans URL publique")
         removed.add(link)
     if membership is not None:
         expected_add = {item["link"] for item in membership["added"] if not item["already_present"]}
@@ -617,6 +619,8 @@ def _apply_reference_membership_edits(text, page_type, field, context, decision)
             raise RemoteComparisonError("Ajouts ou retraits divergents de la revue française")
     elif not inserted and not removed:
         raise RemoteComparisonError("Aucun changement de liste documentaire")
+    if not inserted and not removed:
+        return text
     fragments, cursor = [], 0
     for raw, params in rows:
         start = value.index(raw, cursor)
