@@ -500,15 +500,22 @@ def reconstruction_node_ids(
             warnings.append(f"Identités historiques illisibles : {path.relative_to(project_root).as_posix()}")
             return None
 
+    def mapping(value: Any) -> Mapping[str, Any]:
+        return value if isinstance(value, dict) else {}
+
+    def rows(value: Any) -> list[Mapping[str, Any]]:
+        return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
     registry = optional_json(project_root / "corpus" / debate_id / "data/registre_debat.json")
-    if registry and (registry.get("debate") or {}).get("id") == debate_id:
-        for row in (registry.get("graph") or {}).get("nodes") or []:
+    if registry and mapping(registry.get("debate")).get("id") == debate_id:
+        for row in rows(mapping(registry.get("graph")).get("nodes")):
             pid = reserve(row.get("id"))
             if row.get("status") != "active":
                 continue
             for language in ("fr", "en"):
-                remember(language, (row.get(language) or {}).get("canonical_title"), pid)
-                remember(language, ((row.get("pages") or {}).get(language) or {}).get("wiki", {}).get("remote_title"), pid)
+                remember(language, mapping(row.get(language)).get("canonical_title"), pid)
+                page = mapping(mapping(row.get("pages")).get(language))
+                remember(language, mapping(page.get("wiki")).get("remote_title"), pid)
     for language in ("fr", "en"):
         state = optional_json(project_root / ".state/published" / debate_id / language / "latest.json")
         if not state or state.get("debate_id") != debate_id or state.get("language") != language:
@@ -518,7 +525,7 @@ def reconstruction_node_ids(
         trusted = signature == canonical_json_sha256(unsigned)
         if not trusted:
             warnings.append(f"État {language} historique non vérifié : identités réservées, non réutilisées.")
-        for row in state.get("pages") or []:
+        for row in rows(state.get("pages")):
             if row.get("page_type") != "argument":
                 continue
             pid = reserve(row.get("page_id"))
