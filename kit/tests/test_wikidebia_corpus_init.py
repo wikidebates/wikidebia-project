@@ -817,3 +817,70 @@ def test_reconstruction_rejects_corrupted_english_source(tmp_path: Path, change)
         path.write_text(json.dumps(value), encoding="utf-8")
     with pytest.raises(mod.CorpusInitError):
         mod.verify_extraction(mod.resolve_extraction_input(source))
+
+
+def _previous_argument_state(project: Path, language: str, rows, *, trusted=True):
+    value = {
+        "debate_id": "debat_test", "language": language,
+        "pages": [{"page_type": "argument", "page_id": pid, "canonical_title": title,
+                   "status": status} for pid, title, status in rows],
+    }
+    value["state_sha256"] = mod.canonical_json_sha256(value) if trusted else "0" * 64
+    path = project / ".state/published/debat_test" / language / "latest.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value), encoding="utf-8")
+
+
+def test_reconstruction_reuses_matching_old_ids_and_never_renumbers_unrelated_pages(tmp_path):
+    project = tmp_path / "project"
+    source = _bilingual_extraction(tmp_path / "source")
+    _previous_argument_state(project, "fr", [
+        ("A0011", "Argument A", "published"), ("A0002", "Outside graph", "published"),
+        ("A0070", "Retired argument", "retired_deleted"),
+    ])
+    _previous_argument_state(project, "en", [("A0033", "Existing C", "published")])
+    expected = mod.compute_build_contract(source, debate_id="debat_test", short_code="TEST",
+                                          scope_summary=None, project_root=project)
+    output = project / ".state/corpus-builds/debat_test"
+    result = mod.build_corpus(source, output, debate_id="debat_test", short_code="TEST",
+                              scope_summary=None, overwrite=False, project_root=project)
+    assert result["build_contract"] == expected
+    identity = expected["reconstruction_identity"]
+    assert identity["node_ids"] == {"Argument A": "A0011", "Argument B": "A0071", "Argument C": "A0033"}
+    provenance = json.loads((output / "data/import_provenance.json").read_text())
+    assert provenance["reconstruction_identity"] == identity
+    assert (output / "imports/fr/arguments/A0071.wiki").is_file()
+    assert (output / "imports/en/arguments/A0033.wiki").is_file()
+    registry = json.loads((output / "data/registre_debat.json").read_text())
+    assert {node["id"] for node in registry["graph"]["nodes"]} == {"A0011", "A0071", "A0033"}
+
+
+def test_reconstruction_conflicting_old_ids_are_local_findings_not_a_global_failure(tmp_path):
+    project = tmp_path / "project"
+    source = _bilingual_extraction(tmp_path / "source")
+    _previous_argument_state(project, "fr", [
+        ("A0010", "Argument C", "published"), ("A0011", "Argument A", "published"),
+    ])
+    _previous_argument_state(project, "en", [("A0012", "Existing C", "published")])
+    contract = mod.compute_build_contract(source, debate_id="debat_test", short_code="TEST",
+                                          scope_summary=None, project_root=project)
+    identity = contract["reconstruction_identity"]
+    assert identity["node_ids"]["Argument A"] == "A0011"
+    assert identity["node_ids"]["Argument C"] not in {"A0010", "A0012"}
+    assert identity["conflicts"] == [{"title": "Argument C", "historical_ids": ["A0010", "A0012"]}]
+
+
+def test_reconstruction_uses_current_snapshot_even_if_old_state_is_invalid(tmp_path):
+    project = tmp_path / "project"
+    source = _bilingual_extraction(tmp_path / "source")
+    _previous_argument_state(project, "fr", [("A0010", "Argument A", "published")], trusted=False)
+    contract = mod.compute_build_contract(source, debate_id="debat_test", short_code="TEST",
+                                          scope_summary=None, project_root=project)
+    identity = contract["reconstruction_identity"]
+    assert "A0010" not in identity["node_ids"].values()
+    assert identity["warnings"]
+    # The ordinary initial translation keeps its historical allocation contract.
+    ordinary = make_extraction(tmp_path / "ordinary")
+    initial = mod.compute_build_contract(ordinary, debate_id="debat_test", short_code="TEST",
+                                         scope_summary=None, project_root=project)
+    assert "reconstruction_identity" not in initial
