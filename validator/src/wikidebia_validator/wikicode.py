@@ -2773,6 +2773,118 @@ CLASSIFICATION_DELTA_KIND = "existing_english_classification_delta"
 EDITORIAL_DELTA_KIND = "existing_english_editorial_delta"
 
 
+def _editorial_relation_key(value: str) -> str:
+    return " ".join(value.replace("_", " ").split())
+
+
+def _editorial_relation_rows(tmpl, field, model, label):
+    rows = {}
+    for link in parse_template_sequence(tmpl.one(field) or ""):
+        names = [name for name, _ in link.params]
+        title = link.one("page")
+        if (link.name.casefold() != model.casefold() or not title
+                or re.search(r"[{}\[\]<>|#\r\n]", title)
+                or len(names) != len(set(names)) or set(names) - {"page", label, "warnings", "avertissements"}):
+            raise ValueError("Relation différentielle invalide ou ambiguë")
+        key = _editorial_relation_key(title)
+        if key in rows:
+            raise ValueError("Relation différentielle dupliquée")
+        rows[key] = (link, {"title": title, "label": link.one(label) or ""})
+    return rows
+
+
+def _validate_editorial_relation_delta(old, new, french_old, french, page_type, changed, edits):
+    """Independently verify the reviewed operations and retained occurrences."""
+    if not isinstance(edits, dict) or not isinstance(edits.get("fields"), list):
+        raise ValueError("Revue relationnelle absente")
+    review = edits.get("review") or {}
+    if (review.get("decision") != "approved" or not isinstance(review.get("note"), str)
+            or not review["note"].strip() or not isinstance(review.get("labels"), dict)):
+        raise ValueError("Revue relationnelle non approuvée")
+    layout = ({"pro-arguments": ("arguments-pour", "Argument pour", "Pro argument"),
+               "con-arguments": ("arguments-contre", "Argument contre", "Con argument")}
+              if page_type == "debate" else
+              {"justifications": ("justifications", "Justification", "Justification"),
+               "objections": ("objections", "Objection", "Objection")})
+    seen_fields = set()
+    for field in edits["fields"]:
+        name = field["en_field"]
+        if name not in layout or name in seen_fields:
+            raise ValueError("Champ de revue relationnelle étranger ou dupliqué")
+        seen_fields.add(name)
+        fr_field, fr_model, en_model = layout[name]
+        if field.get("fr_field") != fr_field or str(field.get("model", "")).casefold() != en_model.casefold():
+            raise ValueError("Famille relationnelle divergente")
+        fr_old = _editorial_relation_rows(french_old, fr_field, fr_model, "titre-affiché")
+        fr_new = _editorial_relation_rows(french, fr_field, fr_model, "titre-affiché")
+        en_old = _editorial_relation_rows(old, name, en_model, "displayed-title")
+        en_new = _editorial_relation_rows(new, name, en_model, "displayed-title")
+        operations = field.get("operations")
+        if not isinstance(operations, list) or not operations:
+            raise ValueError("Opérations relationnelles absentes")
+        labels = review["labels"].get(name, {})
+        if not isinstance(labels, dict):
+            raise ValueError("Titres affichés non renseignés")
+        expected = set(en_old)
+        touched, needed_labels, added, removed = set(), set(), [], set()
+        for op in operations:
+            kind, title = op["kind"], op["en_title"]
+            key = _editorial_relation_key(title)
+            if not key or key in touched or kind not in {"add", "remove", "relabel"}:
+                raise ValueError("Opération relationnelle ambiguë")
+            touched.add(key)
+            previous, proposed = op.get("fr_before"), op.get("fr_after")
+            for source, rows in ((previous, fr_old), (proposed, fr_new)):
+                if source is not None and (not isinstance(source, dict)
+                        or rows.get(_editorial_relation_key(source["title"]), (None, None))[1] != source):
+                    raise ValueError("Relation française de départ ou d'arrivée divergente")
+            if kind == "add":
+                if previous is not None or not proposed or _editorial_relation_key(proposed["title"]) in fr_old:
+                    raise ValueError("Ajout sans modification française correspondante")
+            elif kind == "remove":
+                if proposed is not None or not previous or _editorial_relation_key(previous["title"]) in fr_new:
+                    raise ValueError("Retrait sans modification française correspondante")
+            elif not previous or not proposed or previous["label"] == proposed["label"]:
+                raise ValueError("Changement de titre affiché sans delta français")
+            prior = en_old.get(key)
+            after = en_new.get(key)
+            if op.get("en_before") != (prior[1] if prior else None):
+                raise ValueError("Occurrence anglaise historique divergente")
+            if kind == "remove":
+                expected.discard(key)
+                removed.add(key)
+                if after is not None:
+                    raise ValueError("Retrait relationnel non appliqué")
+                continue
+            needed_labels.add(title)
+            label = labels.get(title)
+            if (not isinstance(label, str) or label != label.strip()
+                    or re.search(r"[{}\[\]<>|]|''|https?://|[\r\n]|^\s*[*#;:=]", label, re.I)
+                    or (page_type == "debate" and not label) or not after or after[1]["label"] != label):
+                raise ValueError("Titre affiché anglais non conforme à la revue")
+            if not prior:
+                expected.add(key)
+                added.append(key)
+                if after[1]["title"] != title or set(dict(after[0].params)) - {"page", "displayed-title"}:
+                    raise ValueError("Nouvelle relation contenant des paramètres non revus")
+            else:
+                before_params = {k: v for k, v in prior[0].params if k != "displayed-title"}
+                after_params = {k: v for k, v in after[0].params if k != "displayed-title"}
+                if before_params != after_params:
+                    raise ValueError("Changement étranger au titre affiché")
+        if set(labels) != needed_labels or set(en_new) != expected:
+            raise ValueError("Sélection relationnelle divergente")
+        if list(en_new) != [key for key in en_old if key not in removed] + added:
+            raise ValueError("Réordonnancement relationnel non examiné")
+        for key in set(en_old) - touched:
+            if en_old[key][0].raw != en_new[key][0].raw:
+                raise ValueError("Occurrence anglaise hors revue modifiée")
+        if not en_new and new.one(name) is not None:
+            raise ValueError("Un champ relationnel vide doit être omis")
+    if changed - seen_fields or set(review["labels"]) - seen_fields:
+        raise ValueError("Champ relationnel modifié hors revue")
+
+
 def validate_classification_delta(ctx: PackageContext) -> None:
     """Validate reviewed existing-page edits, not a release or translation.
 
@@ -2845,8 +2957,10 @@ def validate_classification_delta(ctx: PackageContext) -> None:
             fields = row.get("changed_fields")
             prose_field = "introduction" if row["page_type"] == "debate" else "summary"
             allowed = {"sections", "keywords"}
+            relation_fields = ({"pro-arguments", "con-arguments"} if row["page_type"] == "debate"
+                               else {"justifications", "objections"})
             if kind == EDITORIAL_DELTA_KIND:
-                allowed.add(prose_field)
+                allowed.update({prose_field, *relation_fields})
             if (not isinstance(fields, list) or len(fields) != len(set(fields)) or not changed
                     or changed != set(fields) or changed - allowed
                     or untouched(old, changed) != untouched(new, changed)
@@ -2856,9 +2970,15 @@ def validate_classification_delta(ctx: PackageContext) -> None:
             edits = row.get("text_edits") or {}
             if not isinstance(edits, dict) or set(edits) != (changed & {prose_field}):
                 raise ValueError("Correction de prose non justifiée ou étrangère au différentiel")
-            if prose_field in changed:
+            if changed & ({prose_field} | relation_fields):
                 french_old = parse(read(row, "fr_baseline_path", "fr_baseline_sha256"),
                                    "Débat" if row["page_type"] == "debate" else "Argument")
+            if changed & relation_fields:
+                _validate_editorial_relation_delta(old, new, french_old, french, row["page_type"],
+                                                   changed & relation_fields, row.get("relation_edits"))
+            elif row.get("relation_edits"):
+                raise ValueError("Revue relationnelle sans modification correspondante")
+            if prose_field in changed:
                 fr_field = "introduction" if row["page_type"] == "debate" else "résumé"
                 def plain(value):
                     return (isinstance(value, str) and bool(value.strip())
