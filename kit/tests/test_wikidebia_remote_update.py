@@ -2261,3 +2261,66 @@ def test_local_page_cache_uses_existing_private_validation_directory(tmp_path, m
     disabled = ValidationCache(tmp_path, corpus, {**config, "cache_dir": None}, ["validate"])
     assert disabled.read() is None
     assert "WIKIDEBIA_LOCAL_PAGE_CHECK_CACHE" not in disabled.subprocess_environment()
+
+
+def test_move_with_redirect_can_resume_after_interrupted_content_update(tmp_path):
+    old, new = argument("Ancien"), argument("Nouveau")
+    p, config, path, adapter = plan(
+        tmp_path, old_pages=[("fr", "A1", "Ancien titre", old)],
+        new_pages=[("fr", "A1", "Nouveau titre", new)],
+        remote_pages={("fr", "Ancien titre"): (10, old)},
+    )
+    assert p["counts"]["move"] == 1
+    assert p["operations"]["move"][0]["leave_redirect"]
+    executor = module.PlanExecutor(config, adapter, path)
+    adapter.fail_after_writes = 0
+    with pytest.raises(RuntimeError, match="interruption"):
+        executor.execute(p, p["plan_sha256"])
+    redirect = adapter.pages[("fr", "Ancien titre")]
+    assert redirect[1] == module.redirect_text("fr", "Nouveau titre")
+    assert adapter.pages[("fr", "Nouveau titre")][1] == old
+    adapter.fail_after_writes = None
+    receipt = executor.execute(p, p["plan_sha256"])
+    assert receipt["results"][0]["resumed_after_move"] is True
+    assert adapter.pages[("fr", "Nouveau titre")][1] == new
+    assert adapter.pages[("fr", "Ancien titre")] == redirect
+    assert len([event for event in adapter.events if event[0] == "move"]) == 1
+    assert adapter.write_count == 1
+
+
+@pytest.mark.parametrize("redirect", [
+    "#REDIRECT [[Nouveau_titre]]\n",
+    "#REDIRECTION [[Nouveau titre]]\n",
+])
+def test_move_already_done_with_direct_redirect_is_skipped_in_fresh_plan(tmp_path, redirect):
+    old = argument("Historique")
+    p, *_ = plan(
+        tmp_path, old_pages=[("fr", "A1", "Ancien titre", old)],
+        new_pages=[("fr", "A1", "Nouveau titre", old)],
+        remote_pages={("fr", "Ancien titre"): (20, redirect),
+                      ("fr", "Nouveau titre"): (10, old)},
+    )
+    assert p["counts"]["move"] == 0
+    assert p["counts"]["blocked"] == 0
+    assert p["operations"]["skip"][0]["title"] == "Nouveau titre"
+
+
+@pytest.mark.parametrize("redirect,target_text", [
+    ("#REDIRECT [[Autre titre]]\n", argument("Historique")),
+    ("#REDIRECT [[Nouveau titre#Section]]\n", argument("Historique")),
+    ("#REDIRECT [[Nouveau titre]]\n", argument("Modification humaine")),
+])
+def test_move_resume_never_treats_an_unrelated_redirect_or_target_as_completion(tmp_path, redirect, target_text):
+    old = argument("Historique")
+    p, config, path, adapter = plan(
+        tmp_path, old_pages=[("fr", "A1", "Ancien titre", old)],
+        new_pages=[("fr", "A1", "Nouveau titre", old)],
+        remote_pages={("fr", "Ancien titre"): (10, old)},
+    )
+    adapter.pages[("fr", "Ancien titre")] = (20, redirect)
+    adapter.pages[("fr", "Nouveau titre")] = (21, target_text)
+    with pytest.raises(module.PlanConflict):
+        module.PlanExecutor(config, adapter, path).execute(p, p["plan_sha256"])
+    assert not any(event[0] in {"move", "write"} for event in adapter.events)
+    assert adapter.pages[("fr", "Ancien titre")] == (20, redirect)
+    assert adapter.pages[("fr", "Nouveau titre")] == (21, target_text)
