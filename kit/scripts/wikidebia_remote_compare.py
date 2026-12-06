@@ -313,6 +313,157 @@ def _apply_reviewed_prose_edits(value: str, replacements: Any) -> str:
     return value
 
 
+def _reference_layout(page_type: str):
+    """Existing reference templates only; quotes have their own review contract."""
+    kinds = (
+        ("bibliographiques", "bibliographie", "bibliography", "Référence bibliographique", "Bibliographical reference"),
+        ("sitographiques", "sitographie", "webliography", "Référence sitographique", "Web reference"),
+        ("vidéographiques", "vidéographie", "videography", "Référence vidéographique", "Video reference"),
+    )
+    for plural, fr, en, fr_model, en_model in kinds:
+        if page_type == "argument":
+            yield "références-" + plural, en, fr_model, en_model
+        else:
+            for suffix, prefix, fr_direction, en_direction in (
+                ("-pour", "pro-", " pour", "Pro "),
+                ("-contre", "con-", " contre", "Con "),
+                ("-ni-pour-ni-contre", "", "", ""),
+            ):
+                yield fr + suffix, prefix + en, fr_model + fr_direction, (
+                    en_direction + en_model[0].lower() + en_model[1:] if en_direction else en_model)
+
+
+def _literal_reference_link(value):
+    return (isinstance(value, str) and bool(value)
+            and not re.search(r"[\s{}\[\]<>|\\]", value)
+            and value.casefold().startswith(("http://", "https://", "file://")))
+
+
+def _reference_rows(text, language, page_type, field, model):
+    from wikidebia_update import top_level_parameter_map, _direct_link_templates, _link_edit_mask
+    from wikidebia_graph_extract import parse_template, normalize_key
+    from wikidebia_publish import _main_template_parameter_spans, extract_parameter
+
+    _, positional, _ = top_level_parameter_map(text, language, page_type)
+    spans = [span for span in _main_template_parameter_spans(text)
+             if normalize_key(span.name) == normalize_key(field)]
+    if positional or len(spans) > 1 or (spans and spans[0].name != field):
+        raise RemoteComparisonError("Champ de références ambigu")
+    if not spans:
+        return "", []
+    value = extract_parameter(text, field)
+    rows, cursor = [], 0
+    for start, stop in _direct_link_templates(_link_edit_mask(value)):
+        raw = value[start:stop]
+        call = parse_template(raw)
+        if value[cursor:start].strip() or call is None or call.name != model or call.positional:
+            raise RemoteComparisonError("Référence historique non canonique")
+        names = [span.name for span in _main_template_parameter_spans(raw)]
+        if len(names) != len(set(name.casefold() for name in names)) or set(names) != set(call.params):
+            raise RemoteComparisonError("Paramètres documentaires ambigus")
+        rows.append((raw, dict(call.params)))
+        cursor = stop
+    if value[cursor:].strip():
+        raise RemoteComparisonError("Séquence documentaire non canonique")
+    return value, rows
+
+
+def _reference_link_replacements(old_fr, new_fr, en_rows):
+    """Match only literal source URL corrections; preserve other references."""
+    from wikidebia_citation_documentary import _public_http_url
+
+    if len(old_fr) != len(new_fr):
+        raise RemoteComparisonError("Ajout ou retrait documentaire à examiner séparément")
+    links = [params.get("link") for _, params in en_rows]
+    replacements = []
+    observed = set()
+    for (_, old), (_, new) in zip(old_fr, new_fr):
+        if old == new:
+            continue
+        if ({k: v for k, v in old.items() if k != "lien"} !=
+                {k: v for k, v in new.items() if k != "lien"}):
+            raise RemoteComparisonError("Métadonnées documentaires hors correction de lien")
+        before, after = old.get("lien"), new.get("lien")
+        if (not _literal_reference_link(before) or not _literal_reference_link(after)
+                or not _public_http_url(after) or before == after
+                or before in observed or after in observed):
+            raise RemoteComparisonError("Correction documentaire ambiguë ou non littérale")
+        observed.update((before, after))
+        if links.count(before) == 1 and after not in links:
+            replacements.append({"old": before, "new": after})
+        elif before not in links and links.count(after) == 1:
+            continue
+        else:
+            raise RemoteComparisonError("Correspondance anglaise du lien non unique")
+    if not observed:
+        raise RemoteComparisonError("Aucune correction littérale de lien français")
+    return replacements
+
+
+def _reference_delta_context(fr_before, fr_after, en_before, page_type, changed, *, english_only=False):
+    from wikidebia_update import top_level_parameter_map
+    from wikidebia_publish import PublicationError
+
+    _, _, en_params = top_level_parameter_map(en_before, "en", page_type)
+    contexts, findings = {}, set()
+    for fr_field, en_field, fr_model, en_model in _reference_layout(page_type):
+        if english_only:
+            if not en_params.get(en_field):
+                continue
+            findings.add(en_field)
+        elif fr_field not in changed:
+            continue
+        try:
+            _, rows = _reference_rows(en_before, "en", page_type, en_field, en_model)
+            links = [params["link"] for _, params in rows if "link" in params]
+            if english_only:
+                if not links:
+                    # No existing links to correct by this route.
+                    findings.discard(en_field)
+                    continue
+                replacements = []
+            else:
+                _, old = _reference_rows(fr_before, "fr", page_type, fr_field, fr_model)
+                _, new = _reference_rows(fr_after, "fr", page_type, fr_field, fr_model)
+                replacements = _reference_link_replacements(old, new, rows)
+            contexts[en_field] = {
+                "fr_field": fr_field, "model": en_model, "en_links": links,
+                "expected_replacements": None if english_only else replacements,
+                "review": {"decision": "pending", "replacements": replacements, "note": ""},
+            }
+            findings.add(en_field)
+        except (RemoteComparisonError, UpdateError, PublicationError, ValueError, KeyError, TypeError):
+            # Another field on the same page can still advance.
+            continue
+    return contexts, findings
+
+
+def _apply_reference_link_edits(text, page_type, field, context, decision):
+    from wikidebia_citation_documentary import _public_http_url
+    from wikidebia_publish import replace_parameter
+
+    value, rows = _reference_rows(text, "en", page_type, field, context["model"])
+    links = [params.get("link") for _, params in rows]
+    edits = decision.get("replacements")
+    expected = context["expected_replacements"]
+    if (not isinstance(edits, list) or not edits
+            or (expected is not None and edits != expected)):
+        raise RemoteComparisonError("Remplacements de liens documentaires non conformes à la revue")
+    seen = set()
+    for edit in edits:
+        if not isinstance(edit, dict) or set(edit) != {"old", "new"}:
+            raise RemoteComparisonError("Remplacement documentaire : old et new attendus")
+        old, new = edit["old"], edit["new"]
+        if (not _literal_reference_link(old) or not _literal_reference_link(new)
+                or not _public_http_url(new) or links.count(old) != 1
+                or new in links or old in seen or new in seen):
+            raise RemoteComparisonError("Lien documentaire non unique ou URL publique invalide")
+        seen.update((old, new))
+        raw = next(raw for raw, params in rows if params.get("link") == old)
+        value = value.replace(raw, replace_parameter(raw, "link", new), 1)
+    return replace_parameter(text, field, value)
+
+
 def _relation_title_key(title: str) -> str:
     return " ".join(title.replace("_", " ").split())
 
@@ -537,8 +688,9 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
         classification = row.get("classification")
         text_context = row.get("text_corrections") or {}
         relation_context = row.get("relation_corrections")
+        reference_context = row.get("reference_corrections") or {}
         provided_row = provided.get(pid, {})
-        if not classification and not text_context and not relation_context:
+        if not classification and not text_context and not relation_context and not reference_context:
             deferred.append({"page_id": pid, "reason": row["status"],
                              "fields": row["fr_changed_fields"]})
             continue
@@ -555,6 +707,7 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
             allowed_fields = set()
             notes = []
             text_edits = {}
+            reference_edits = {}
             relation_edits = None
             if classification:
                 try:
@@ -602,6 +755,30 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
                         notes.append(note.strip())
                     elif decision.get("decision") != "keep" or decision.get("replacements"):
                         raise RemoteComparisonError("Correction de prose non approuvée")
+                    resolved_fr.add(context["fr_field"])
+                    resolved_en.add(field)
+                except (RemoteComparisonError, UpdateError, PublicationError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                    deferred.append({"page_id": pid, "reason": str(exc), "fields": [field]})
+            for field, context in reference_context.items():
+                try:
+                    given = (provided_row.get("reference_corrections") or {}).get(field)
+                    if (not isinstance(given, dict)
+                            or {k: v for k, v in given.items() if k != "review"} !=
+                               {k: v for k, v in context.items() if k != "review"}
+                            or provided_row.get("fr_before_sha256") != row.get("fr_before_sha256")):
+                        raise RemoteComparisonError("Contexte documentaire divergent")
+                    decision = given.get("review") or {}
+                    note = decision.get("note")
+                    if not isinstance(note, str) or not note.strip():
+                        raise RemoteComparisonError("Justification de revue documentaire absente")
+                    if decision.get("decision") == "approved":
+                        after = _apply_reference_link_edits(after, row["page_type"], field, context, decision)
+                        allowed_fields.add(field)
+                        reference_edits[field] = {"replacements": decision["replacements"], "note": note.strip()}
+                        notes.append(note.strip())
+                    elif (decision.get("decision") != "keep" or decision.get("replacements")
+                          or context["expected_replacements"] not in (None, [])):
+                        raise RemoteComparisonError("Correction documentaire non approuvée")
                     resolved_fr.add(context["fr_field"])
                     resolved_en.add(field)
                 except (RemoteComparisonError, UpdateError, PublicationError, ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -658,10 +835,12 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
             ]
             if text_edits:
                 entry["text_edits"] = text_edits
+            if reference_edits:
+                entry["reference_edits"] = reference_edits
             if relation_edits:
                 entry["relation_edits"] = relation_edits
             entry["edit_summary"] = editorial_delta_edit_summary(before, after, entry)
-            if text_edits or relation_edits:
+            if text_edits or relation_edits or reference_edits:
                 fr_original = _delta_text(checkpoint, row["fr_before"], row["fr_before_sha256"])
                 files.append(("fr_baseline_path", "fr_baseline_sha256", f"imports/fr-before/{pid}.wiki", fr_original))
             for field, sha_field, rel, text in files:
@@ -747,6 +926,7 @@ def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool 
         en_fields = sorted(findings.get(str((target or {}).get("canonical_title")), set()))
         classification = None
         text_context = {}
+        reference_context = {}
         relation_context = None
         fr_sha = en_sha = fr_before_sha = None
         if target and target_counts[str(target.get("canonical_title") or "").replace("_", " ").casefold()] == 1 and not reason:
@@ -769,7 +949,10 @@ def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool 
                         en_fields = sorted(set(en_fields) | {prose_field})
                     else:
                         relation_context = _relation_delta_context(before_text, fr_text, en_text, proposed["page_type"], changed, title_mapping)
-                    if text_context or relation_context:
+                    reference_context, reference_findings = _reference_delta_context(
+                        before_text, fr_text, en_text, proposed["page_type"], changed, english_only=english_only)
+                    en_fields = sorted(set(en_fields) | reference_findings)
+                    if text_context or relation_context or reference_context:
                         fr_before_sha = sha256_file(checkpoint / before["import_path"])
             except (RemoteComparisonError, UpdateError, PublicationError, OSError, ValueError, KeyError, TypeError) as exc:
                 reason = str(exc)
@@ -793,12 +976,13 @@ def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool 
             "en_revision_id": (target or {}).get("revision_id"),
             "en_source": (target or {}).get("import_path"),
             **({"fr_after_sha256": fr_sha, "en_source_sha256": en_sha}
-               if (classification or text_context or relation_context) and status == "existing_page_review" else {}),
+               if (classification or text_context or relation_context or reference_context) and status == "existing_page_review" else {}),
             **({"classification": classification} if classification and status == "existing_page_review" else {}),
             **({"fr_before_sha256": fr_before_sha}
-               if (text_context or relation_context) and status == "existing_page_review" else {}),
+               if (text_context or relation_context or reference_context) and status == "existing_page_review" else {}),
             **({"text_corrections": text_context} if text_context and status == "existing_page_review" else {}),
             **({"relation_corrections": relation_context} if relation_context and status == "existing_page_review" else {}),
+            **({"reference_corrections": reference_context} if reference_context and status == "existing_page_review" else {}),
             **({"detail": reason} if reason else {}),
         })
     return {"debate_id": debate_id,
