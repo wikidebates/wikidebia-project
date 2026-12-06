@@ -3063,6 +3063,60 @@ def _validate_editorial_link_retargets(old, new, page_type, changed, dependencie
         raise ValueError("Dépendance ou champ de renommage sans lien correspondant")
 
 
+def _validate_french_editorial_retarget(row, before, after, move_rows):
+    """Independently verify the exact existing French interlanguage overlay."""
+    pid = row["page_id"]
+    move = move_rows.get(pid)
+    if (not move or row["canonical_title"] != move.get("fr_title")
+            or row["page_type"] != move.get("page_type")
+            or row.get("changed_fields") != ["interlangue"]
+            or row.get("link_retargets") != [{"page_id": pid, **move["title_edit"]}]
+            or any(row.get(field) for field in ("title_edit", "relation_edits", "reference_edits", "text_edits"))):
+        raise ValueError("Lien interlangue français étranger au renommage examiné")
+    old, new = move["title_edit"]["old_title"], move["title_edit"]["new_title"]
+    main = parse_template(before)
+    model = "Débat" if row["page_type"] == "debate" else "Argument"
+    names = [name.casefold() for name, _ in main.params]
+    if main.name.casefold() != model.casefold() or len(names) != len(set(names)):
+        raise ValueError("Modèle français ambigu")
+    value = main.one("interlangue")
+    if not value:
+        raise ValueError("Lien interlangue de départ absent")
+    link = parse_template(value)
+    names = [name for name, _ in link.params]
+    if (link.name.casefold() != "lien interlangue" or sorted(names) != ["langue", "page"]
+            or link.one("langue") != "en"):
+        raise ValueError("Lien interlangue français non canonique")
+    def key(title):
+        return " ".join(title.replace("_", " ").split())
+    if not link.one("page") or key(link.one("page")) not in {key(old), key(new)}:
+        raise ValueError("Cible interlangue de départ divergente")
+
+    def rewrite(raw, name, transform):
+        parts = _split_top_level(raw[2:-2])
+        matches = []
+        for i in range(1, len(parts)):
+            k, val = parts[i].split("=", 1)
+            if k.strip() == name:
+                matches.append(i)
+                parts[i] = k + "=" + transform(val)
+        if len(matches) != 1:
+            raise ValueError("Paramètre de lien interlangue ambigu")
+        return "{{" + "|".join(parts) + "}}"
+
+    def rewrite_link(raw_value):
+        def rewrite_target(target):
+            prefix = target[:len(target) - len(target.lstrip())]
+            suffix = target[len(target.rstrip()):]
+            return prefix + new + suffix
+        corrected = rewrite(link.raw, "page", rewrite_target)
+        return raw_value.replace(link.raw, corrected, 1)
+
+    expected = before.replace(main.raw, rewrite(main.raw, "interlangue", rewrite_link), 1)
+    if expected != after or before == after:
+        raise ValueError("Correction française différente du seul lien interlangue")
+
+
 def validate_classification_delta(ctx: PackageContext) -> None:
     """Validate reviewed existing-page edits, not a release or translation.
 
@@ -3092,9 +3146,11 @@ def validate_classification_delta(ctx: PackageContext) -> None:
         return " ".join(unicodedata.normalize("NFC", value.replace("_", " ")).split()).casefold()
 
     selected_titles = {title_key(row["canonical_title"]) for row in rows
-                       if isinstance(row, dict) and isinstance(row.get("canonical_title"), str)}
+                       if isinstance(row, dict) and row.get("language") == "en"
+                       and isinstance(row.get("canonical_title"), str)}
     move_rows = {row["page_id"]: row for row in rows
-                 if isinstance(row, dict) and isinstance(row.get("page_id"), str) and row.get("title_edit")}
+                 if isinstance(row, dict) and row.get("language") == "en"
+                 and isinstance(row.get("page_id"), str) and row.get("title_edit")}
 
     def read(row, field, digest_field):
         rel = row[field]
@@ -3129,14 +3185,23 @@ def validate_classification_delta(ctx: PackageContext) -> None:
             if not isinstance(row, dict):
                 raise ValueError("Page différentielle illisible")
             pid, title = row["page_id"], row["canonical_title"]
+            language = row.get("language")
             key = title_key(title)
+            identity = (language, pid)
+            title_identity = (language, key)
             if (not isinstance(pid, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", pid) or not key
-                    or pid in ids or key in titles or row.get("language") != "en"
+                    or identity in ids or title_identity in titles or language not in {"en", "fr"}
+                    or (language == "fr" and (english_only or kind != EDITORIAL_DELTA_KIND))
                     or row.get("page_origin") != "preexisting" or row.get("page_type") not in {"debate", "argument"}
                     or type(row.get("baseline_revision_id")) is not int or row["baseline_revision_id"] <= 0
                     or not isinstance(row.get("review_note"), str) or not row["review_note"].strip()):
                 raise ValueError("Identité, révision ou revue de page invalide")
-            ids.add(pid); titles.add(key)
+            ids.add(identity); titles.add(title_identity)
+            if language == "fr":
+                _validate_french_editorial_retarget(row, read(row, "baseline_path", "baseline_sha256"),
+                                                     read(row, "file_path", "sha256"), move_rows)
+                count += 1
+                continue
             title_edit = row.get("title_edit")
             if title_edit is not None:
                 if (kind != EDITORIAL_DELTA_KIND or not isinstance(title_edit, dict)
