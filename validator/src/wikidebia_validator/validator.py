@@ -15,7 +15,7 @@ from .report import Report, portable_display_path
 from .schema_validation import SchemaStore, validate_all_schemas
 from .sources import validate_sources
 from .resource_registry import validate_resource_registry
-from .wikicode import validate_wikicode
+from .wikicode import validate_classification_delta, validate_wikicode
 from .workflow import validate_workflow
 
 ALL_SCOPES = ["schema", "coherence", "graph", "batches", "sources", "files", "wikicode", "bilingual", "editorial", "workflow"]
@@ -29,6 +29,12 @@ def validate_package(root: str | Path, scopes: list[str] | None = None, previous
         report.error("WDV-FS-001", "Le chemin du paquet n'est pas un dossier", path=portable_display_path(root))
         return report
     ctx = PackageContext(root_path, report)
+    if "editorial-delta" in selected:
+        if selected != ["editorial-delta"]:
+            report.error("WDV-MWK-009", "La validation différentielle est une portée distincte, non une validation de release")
+        else:
+            validate_classification_delta(ctx)
+        return report
     ctx.local_page_checks = LocalPageChecks.from_environment(root_path)
     try:
         if "schema" in selected:
