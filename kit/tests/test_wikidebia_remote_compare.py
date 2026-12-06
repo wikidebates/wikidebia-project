@@ -1948,3 +1948,71 @@ def test_reconstructed_parent_preview_only_adds_reviewed_renderable_placements(t
     assert preview["publication_authorized"] is False
     assert remote.preview_reconstructed_insertion_parents(root, placements, labels, [])["parents"] == []
     assert remote.full_tree_sha256(root) == before
+
+
+def test_published_insertions_use_existing_delta_and_preserve_live_relations(tmp_path, monkeypatch):
+    import pytest
+    monkeypatch.syspath_prepend(str(SCRIPTS.parents[1] / "validator/src"))
+    from wikidebia_validator.validator import validate_package
+    from wikidebia_publish import GenericPublisher, PageRevisionConflict, sha_text
+
+    root = _missing_translation_checkpoint(tmp_path)
+    before = remote.full_tree_sha256(root)
+    title = "New English argument"
+    target = "{{Argument|summary=Reviewed translation.}}"
+    titles = {"A0001": title, "A0003": "Another new argument"}
+    labels = [
+        {"id": "insertion:debat_test:pro-arguments:A0001", "target_node_id": "A0001",
+         "translated_text": "The reviewed debate context"},
+        {"id": "insertion:A0002:justifications:A0001", "target_node_id": "A0001",
+         "translated_text": "The reviewed parent context"},
+    ]
+    pair = {
+        "fr": {"page_id": "A0001", "language": "fr", "page_type": "argument",
+               "canonical_title": "Argument 1"},
+        "en": {"page_id": "A0001", "language": "en", "page_type": "argument",
+               "canonical_title": title, "publication_sha256": sha_text(target)},
+    }
+    empty = remote.render_reconstructed_insertion_delta(root, titles, labels, {}, tmp_path / "empty")
+    assert empty["pages"] == 0
+    assert empty["published_page_ids"] == []
+
+    projection = tmp_path / "projection"
+    result = remote.render_reconstructed_insertion_delta(root, titles, labels, {"A0001": pair}, projection)
+    assert result["pages"] == 2
+    assert result["published_page_ids"] == ["A0001"]
+    assert any(row["page_id"] == "A0003" for row in result["deferred"])
+    report = validate_package(projection, scopes=["editorial-delta"])
+    assert not report.errors
+    manifest_path = projection / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    row = next(row for row in manifest["pages"] if row["page_type"] == "debate")
+    edits = row["relation_edits"]
+    assert edits["insertion_targets"] == {title: {"page_id": "A0001", "fr_title": "Argument 1",
+        "en_title": title, "sha256": sha_text(target)}}
+    original = (projection / row["baseline_path"]).read_text()
+    proposed = (projection / row["file_path"]).read_text()
+    live = original.replace("Preserve the historical debate", "Human introduction").replace(
+        "Independent wording}}", "Independent wording}}\n{{Pro argument|page=Human addition|displayed-title=New wording}}")
+    writer = object.__new__(GenericPublisher)
+    writer.root = projection
+    writer.adapter = BatchFakeReadAdapter({("en", title): (101, target)})
+    writer.adapter.open_language("en", "bot")
+    desired = writer._editorial_delta_overlay(row, proposed, live)
+    assert "Human introduction" in desired and "page=Human addition" in desired
+    assert "page=Independent argument|displayed-title=Independent wording" in desired
+    assert "page=New English argument|displayed-title=The reviewed debate context" in desired
+    assert update.changed_top_level_parameters(live, desired, "en", "debate") == ["pro-arguments"]
+    assert writer.adapter.batch_calls == [("en", [title])]
+    human_label = desired.replace("The reviewed debate context", "Human label")
+    writer.adapter.pages.clear()
+    assert writer._editorial_delta_overlay(row, proposed, human_label) == human_label
+    assert writer.adapter.batch_calls == [("en", [title])]
+    with pytest.raises(PageRevisionConflict, match="cible absente ou divergente"):
+        writer._editorial_delta_overlay(row, proposed, live)
+    assert writer.adapter.write_calls == 0
+
+    edits["insertion_targets"][title]["fr_title"] = "Unrelated French argument"
+    remote.write_json(manifest_path, manifest)
+    assert validate_package(projection, scopes=["editorial-delta"]).errors
+    assert remote.full_tree_sha256(root) == before
