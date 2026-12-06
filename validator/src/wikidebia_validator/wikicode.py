@@ -2905,6 +2905,97 @@ def _validate_editorial_relation_delta(old, new, french_old, french, page_type, 
         raise ValueError("Champ relationnel modifié hors revue")
 
 
+def _editorial_reference_layout(page_type):
+    # Independent mapping from the active model schema, not the producer.
+    if page_type == "argument":
+        return {"bibliography": "références-bibliographiques",
+                "webliography": "références-sitographiques",
+                "videography": "références-vidéographiques"}
+    return {
+        prefix + en: fr + suffix
+        for en, fr in (("bibliography", "bibliographie"), ("webliography", "sitographie"),
+                       ("videography", "vidéographie"))
+        for prefix, suffix in (("pro-", "-pour"), ("con-", "-contre"), ("", "-ni-pour-ni-contre"))
+    }
+
+
+def _validate_editorial_reference_links(old, new, french_old, french, field, fr_field, edit, english_only):
+    from .citation_documentary import _public_http_url
+
+    def literal(value):
+        return (isinstance(value, str) and bool(value)
+                and not re.search(r"[\s{}\[\]<>|\\]", value)
+                and value.casefold().startswith(("http://", "https://", "file://")))
+
+    def sequence(parent, name):
+        value = parent.one(name) or ""
+        templates = parse_template_sequence(value)
+        for sub in templates:
+            names = [key.casefold() for key, _ in sub.params]
+            if sub.name not in PARAM_TEMPLATE_ALLOWED[name] or len(names) != len(set(names)):
+                raise ValueError("Référence documentaire non canonique ou ambiguë")
+        return value, templates
+
+    before, originals = sequence(old, field)
+    after, proposed = sequence(new, field)
+    links = [sub.one("link") for sub in originals]
+    if (not isinstance(edit, dict) or not isinstance(edit.get("note"), str)
+            or not edit["note"].strip() or not isinstance(edit.get("replacements"), list)
+            or not edit["replacements"]):
+        raise ValueError("Revue de lien documentaire absente")
+
+    if not english_only:
+        _, fr_orig = sequence(french_old, fr_field)
+        _, fr_new = sequence(french, fr_field)
+        if len(fr_orig) != len(fr_new):
+            raise ValueError("Ajout ou retrait de référence non autorisé dans cette portée")
+        expected, seen = [], set()
+        for prior, target in zip(fr_orig, fr_new):
+            if prior.params == target.params:
+                continue
+            if (prior.name != target.name
+                    or [(k, v) for k, v in prior.params if k != "lien"] !=
+                       [(k, v) for k, v in target.params if k != "lien"]):
+                raise ValueError("Correction française hors liens documentaires")
+            a, b = prior.one("lien"), target.one("lien")
+            if (not literal(a) or not literal(b) or not _public_http_url(b)
+                    or a == b or a in seen or b in seen):
+                raise ValueError("Correction française de lien ambiguë")
+            seen.update((a, b))
+            if links.count(a) == 1 and b not in links:
+                expected.append({"old": a, "new": b})
+            elif a not in links and links.count(b) == 1:
+                continue
+            else:
+                raise ValueError("Correspondance anglaise de lien ambiguë")
+        if edit["replacements"] != expected:
+            raise ValueError("Liens anglais divergents des corrections françaises")
+
+    # Reconstruct the exact raw sequence, including all untouched submodels
+    # and spacing. Only the single named link value may be changed.
+    value, seen = before, set()
+    for substitution in edit["replacements"]:
+        if not isinstance(substitution, dict) or set(substitution) != {"old", "new"}:
+            raise ValueError("Substitution documentaire invalide")
+        a, b = substitution["old"], substitution["new"]
+        if (not literal(a) or not literal(b) or not _public_http_url(b)
+                or links.count(a) != 1 or b in links or a in seen or b in seen):
+            raise ValueError("Lien documentaire non unique ou invalide")
+        seen.update((a, b))
+        original = next(sub for sub in originals if sub.one("link") == a)
+        parts = _split_top_level(original.raw[2:-2])
+        for i in range(1, len(parts)):
+            key, raw_value = parts[i].split("=", 1)
+            if key.strip() == "link":
+                suffix = raw_value[len(raw_value.rstrip(" \t\r\n")):]
+                parts[i] = key + "=" + b + suffix
+                break
+        updated = "{{" + "|".join(parts) + "}}"
+        value = value.replace(original.raw, updated, 1)
+    if value != after or len(originals) != len(proposed):
+        raise ValueError("Références proposées divergentes des seules corrections de liens")
+
+
 def validate_classification_delta(ctx: PackageContext) -> None:
     """Validate reviewed existing-page edits, not a release or translation.
 
@@ -2984,8 +3075,9 @@ def validate_classification_delta(ctx: PackageContext) -> None:
             allowed = {"sections", "keywords"}
             relation_fields = ({"pro-arguments", "con-arguments"} if row["page_type"] == "debate"
                                else {"justifications", "objections"})
+            references = _editorial_reference_layout(row["page_type"])
             if kind == EDITORIAL_DELTA_KIND:
-                allowed.add(prose_field)
+                allowed.update({prose_field, *references})
                 if not english_only:
                     allowed.update(relation_fields)
             if (not isinstance(fields, list) or len(fields) != len(set(fields)) or not changed
@@ -2997,11 +3089,17 @@ def validate_classification_delta(ctx: PackageContext) -> None:
             edits = row.get("text_edits") or {}
             if not isinstance(edits, dict) or set(edits) != (changed & {prose_field}):
                 raise ValueError("Correction de prose non justifiée ou étrangère au différentiel")
-            if changed & ({prose_field} | relation_fields):
+            reference_edits = row.get("reference_edits") or {}
+            if not isinstance(reference_edits, dict) or set(reference_edits) != (changed & set(references)):
+                raise ValueError("Correction documentaire non justifiée ou étrangère au différentiel")
+            if changed & ({prose_field} | relation_fields | set(references)):
                 source_before = read(row, "fr_baseline_path", "fr_baseline_sha256")
                 french_old = parse(source_before, "Débat" if row["page_type"] == "debate" else "Argument")
                 if english_only and source_before != source:
                     raise ValueError("Une intervention anglaise seule ne modifie pas sa source française")
+            for field in changed & set(references):
+                _validate_editorial_reference_links(old, new, french_old, french, field,
+                                                   references[field], reference_edits[field], english_only)
             if changed & relation_fields:
                 _validate_editorial_relation_delta(old, new, french_old, french, row["page_type"],
                                                    changed & relation_fields, row.get("relation_edits"))
