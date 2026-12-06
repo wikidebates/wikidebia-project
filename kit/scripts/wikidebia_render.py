@@ -1046,7 +1046,8 @@ def _progressive_quote_preflight(workspace, source, draft, arguments, page_ids):
 
 
 def preview_reconstructed_insertion_pages(project_root: Path, debate_id: str, work_id: str,
-                                          scope, draft, checked, placements) -> dict[str, Any]:
+                                          scope, draft, checked, placements, *,
+                                          _include_working_context=False, _defer_quote_preflight=False) -> dict[str, Any]:
     """Render new arguments only, using the ordinary canonical renderer.
 
     Inputs are the checkpoint-derived scope and locally validated review.
@@ -1057,7 +1058,7 @@ def preview_reconstructed_insertion_pages(project_root: Path, debate_id: str, wo
         _assert_content_copy, _partition_documentary_sources,
         _merge_translated_sources_with_existing, _remap_final_source_ids,
         TranslationReviewError, semantic_content_sha256, translation_review_sha256,
-        semantic_known_failures, read_optional_semantic_audit,
+        semantic_known_failures, read_optional_semantic_audit, PLACE_POLICY,
     )
     from wikidebia_remote_compare import RemoteComparisonError, _plain_editorial_prose
 
@@ -1147,6 +1148,7 @@ def preview_reconstructed_insertion_pages(project_root: Path, debate_id: str, wo
     # unresolved findings defer only the pages to which they belong.
     semantic_ids = {row["id"] for row in semantic_arguments}
     projection = {
+        "schema": "wikidebia-en-semantic-working-projection-1.0",
         "status": "partial_semantic_ready", "debate_id": debate_id, "work_id": work_id,
         "prepared_content_reviewed_copy_sha256": checked["prepared_content_reviewed_copy_sha256"],
         "argument_population": sorted(nodes),
@@ -1162,11 +1164,19 @@ def preview_reconstructed_insertion_pages(project_root: Path, debate_id: str, wo
     pages = [row for row in pages if row["page_id"] not in failures]
     # Reuse the same quotation audit as initial progressive publication, with
     # no requirement that the existing Debate be present in the candidate lot.
-    audit = _progressive_quote_preflight(workspace, source, draft, list(ready.values()),
-                                         [row["page_id"] for row in pages])
-    return {"status": "local_preview", "renderable_pages": pages, "deferred_pages": deferred,
-            "quote_preflight": audit, "publication_authorized": False, "remote_checks_performed": False,
-            "semantic_projection": projection}
+    quote_arguments = list(ready.values())
+    page_ids = [row["page_id"] for row in pages]
+    audit = (None if _defer_quote_preflight else
+             _progressive_quote_preflight(workspace, source, draft, quote_arguments, page_ids))
+    result = {"status": "local_preview", "renderable_pages": pages, "deferred_pages": deferred,
+              "quote_preflight": audit, "publication_authorized": False, "remote_checks_performed": False}
+    if _include_working_context:
+        result.update(_working_review=projection, _working_registry=registry, _semantic_ledger=ledger,
+                      _working_quote_context=(workspace, source, draft, quote_arguments),
+                      _working_quote_policy={"citation_place_policy": PLACE_POLICY,
+                          **({"published_quote_contract": draft["published_quote_contract"]}
+                             if draft.get("published_quote_contract") is not None else {})})
+    return result
 
 
 def preview_progressive_english_pages(project_root: Path, debate_id: str, work_id: str,
@@ -1519,9 +1529,27 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
     from wikidebia_translation_review import semantic_page_hashes
 
     defer_quote_audit = bool(_completed_pairs or _excluded_page_ids)
-    preview = preview_progressive_english_pages(
-        project_root, debate_id, work_id, _include_page_text=True,
-        **({"_defer_quote_preflight": True} if defer_quote_audit else {}))
+    insertion_anchor = None
+    workspace, meta = _load_workspace(project_root, debate_id, work_id)
+    if meta.get("status") == "fr_content_applied":
+        from wikidebia_review_workflow import _load_workflow, _insertion_translation_preview
+        state = _load_workflow(project_root, debate_id)
+        if state.get("work_id") != work_id or state.get("phase") != "en_editorial_review":
+            raise RenderError("Aucune revue d'insertion anglaise ouverte pour ce Work")
+        insertion = _insertion_translation_preview(project_root, state, _include_working_context=True,
+                                                   _defer_quote_preflight=defer_quote_audit)
+        if not insertion or not insertion.get("existing_debate_anchor"):
+            return {"status": "no_local_batch", "debate_id": debate_id, "work_id": work_id,
+                    "pages": [], "publication_authorized": False, "remote_checks_performed": False}
+        insertion_anchor = insertion["existing_debate_anchor"]
+        preview = insertion["render_preview"]
+        preview["first_quote_checked_batch_page_ids"] = (
+            [row["page_id"] for row in preview["renderable_pages"]] if defer_quote_audit
+            else preview["quote_preflight"]["quote_checked_page_ids"])
+    else:
+        preview = preview_progressive_english_pages(
+            project_root, debate_id, work_id, _include_page_text=True,
+            **({"_defer_quote_preflight": True} if defer_quote_audit else {}))
     review = preview.pop("_working_review")
     ledger = preview.pop("_semantic_ledger")
     registry = preview.pop("_working_registry")
@@ -1553,7 +1581,7 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
             # full reviewed scope to retain duplicate detection.
             preview["quote_preflight"] = _progressive_quote_preflight(*context, ids)
             checked = preview["quote_preflight"]["quote_checked_page_ids"]
-            ids = checked if "debate" in checked else []
+            ids = checked if insertion_anchor or "debate" in checked else []
         else:
             preview["quote_preflight"] = {
                 "status": "not_required", "index_sha256": None,
@@ -1618,8 +1646,9 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
             deferred_pages=[{"page_id": pid, "reason": "page_wikicode_invalid",
                              "findings": checked_wikicode[pid]["findings"]}
                             for pid in ids if pid not in passed])
-        # Do not bypass Debate-first on an initial batch.
-        ids = passed if "debate" in passed else []
+        # Initial translations still require the Debate; insertions reuse
+        # the already imported English Debate without rewriting it.
+        ids = passed if insertion_anchor or "debate" in passed else []
     else:
         independent = {}
     # Portable evidence is a dependency of selected quotations only.
@@ -1667,11 +1696,12 @@ def prepare_progressive_english_batch(project_root: Path, debate_id: str, work_i
               "page_wikicode_validation": wikicode_check,
               "independent_semantic_check": bool(ids), "full_wikicode_validation": False,
               "publication_authorized": False, "remote_checks_performed": False,
-              "finalization_required": True}
+              "finalization_required": True,
+              **({"existing_debate_anchor": insertion_anchor} if insertion_anchor else {})}
     if _completed_pairs is not None:
         result["already_published_page_ids"] = sorted(
             debate_id if pid == "debate" else pid for pid in already)
-    if _completed_pairs is not None and _page_ids is None:
+    if not insertion_anchor and _completed_pairs is not None and _page_ids is None:
         completion = _editorial_publication_completion(debate_id, preview, by_id, already)
         if completion is not None:
             result["editorial_publication_completion"] = completion
