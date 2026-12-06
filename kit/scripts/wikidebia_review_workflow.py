@@ -4565,15 +4565,21 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
                     "review_sha256": digest, **result,
                 }
                 return _finish_editorial_delta(project_root, state)
-            config = _common_remote(project_root, debate_id, projection, directory, ["en"])
+            projected = load_json(projection / "manifest.json", "projection différentielle")
+            french_retargets = any(row.get("language") == "fr" for row in projected["pages"])
+            if french_retargets and english_only:
+                raise WorkflowError("Écriture française hors périmètre anglais seul")
+            languages = ["en", "fr"] if french_retargets else ["en"]
+            config = _common_remote(project_root, debate_id, projection, directory, languages)
             config["logs_dir"] = str(directory / "logs")
             config["publication_profile"] = DIRECT_INTERLANGUAGE_PROFILE
             config["validator"]["scopes"] = ["editorial-delta"]
             config["operation"] = {
                 "id": "workflow_editorial_update_en", "kind": "full_page",
-                "languages": ["en"], "page_types": ["debate", "argument"],
+                "languages": languages, "page_types": ["debate", "argument"],
                 "source_path_field": "file_path", "create_missing": False, "update_existing": True,
-                "edit_summaries": {"en": "Editorial correction"},
+                "edit_summaries": {"en": "Editorial correction",
+                                   **({"fr": "Actualisation du lien interlangue"} if french_retargets else {})},
             }
             write_json(config_path, config)
             publisher = GenericPublisher(config, adapter if adapter is not None else build_adapter(config, project_root), config_path)
