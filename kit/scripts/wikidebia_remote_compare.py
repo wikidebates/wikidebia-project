@@ -1847,7 +1847,56 @@ def render_reconstructed_insertion_delta(checkpoint: Path, translated_titles: Ma
     write_json(output / "manifest.json", {"debate_id": report["debate_id"],
         "global_status": "editorial_delta", "translation_status": {"en": "published"},
         "publication_scope": {"kind": EDITORIAL_DELTA_KIND}, "pages": pages})
-    return {"pages": len(pages), "deferred": deferred, "published_page_ids": sorted(published)}
+    return {"pages": len(pages), "deferred": deferred, "published_page_ids": sorted(published),
+            "candidate_page_ids": [item["page_id"] for item in scope["arguments"]]}
+
+
+
+def append_reconstructed_insertion_delta(checkpoint: Path, output: Path, ordinary_result: Mapping[str, Any],
+                                         translated_titles, reviewed_labels, completed_pairs,
+                                         *, applied_ordinary=None) -> dict[str, Any]:
+    """Reuse the ordinary projection and defer only overlapping parent edits.
+
+    Previously completed ordinary corrections can yield their place to a
+    later additive insertion when their exact reviewed output is unchanged.
+    Neither an unexecuted plan nor a pending rename qualifies for that reuse.
+    """
+    import tempfile
+
+    manifest_path = output / "manifest.json"
+    manifest = load_corpus_json(manifest_path, "projection différentielle")
+    rows = {(row["language"], row["page_id"]): row for row in manifest["pages"]}
+    applied_ordinary = applied_ordinary or {}
+    with tempfile.TemporaryDirectory(prefix=".insertions-", dir=output.parent) as temp:
+        insertion_root = Path(temp) / "projection"
+        inserted = render_reconstructed_insertion_delta(
+            checkpoint, translated_titles, reviewed_labels, completed_pairs, insertion_root)
+        candidates = set(inserted["candidate_page_ids"])
+        deferred = [row for row in ordinary_result["deferred"]
+                    if not (row["page_id"] in candidates and row["reason"] == "translation_required")]
+        deferred.extend(inserted["deferred"])
+        insertion_manifest = load_corpus_json(insertion_root / "manifest.json", "projection des insertions")
+        for row in insertion_manifest["pages"]:
+            key = (row["language"], row["page_id"])
+            ordinary = rows.get(key)
+            if ordinary is not None:
+                exact = (ordinary["canonical_title"], ordinary["sha256"])
+                if (applied_ordinary.get(row["page_id"]) != exact
+                        or ordinary.get("title_edit") or ordinary.get("link_retargets")):
+                    deferred.append({"page_id": row["page_id"], "reason": "insertion_after_ordinary_parent",
+                                     "child_ids": sorted(target["page_id"] for target in
+                                                         row["relation_edits"]["insertion_targets"].values())})
+                    continue
+            for field in ("file_path", "baseline_path", "fr_source_path"):
+                rel = row[field]
+                dest = output / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(insertion_root / rel, dest)
+            rows[key] = row
+    manifest["pages"] = list(rows.values())
+    write_json(manifest_path, manifest)
+    return {**ordinary_result, "pages": len(rows), "deferred": deferred,
+            "published_insertion_page_ids": inserted["published_page_ids"]}
 
 
 def prepare_reconstructed_english_delta(checkpoint: Path, *, english_only: bool = False) -> dict[str, Any]:
