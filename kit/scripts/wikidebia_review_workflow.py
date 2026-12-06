@@ -2700,6 +2700,20 @@ def _finalize_english_return(project_root: Path, state: dict[str, Any], workspac
         state["status"] = "running"
 
 
+def _finish_english_only_import(project_root: Path, state: dict[str, Any], build_dir: Path) -> None:
+    """Open an English correction review from the verified read-only import."""
+    from wikidebia_remote_compare import prepare_reconstructed_english_delta
+
+    report = prepare_reconstructed_english_delta(build_dir, english_only=True)
+    report_path = _workflow_root(project_root, str(state["debate_id"])) / "en_editorial_delta.json"
+    write_json(report_path, report)
+    state.update(phase="en_editorial_review", status="editorial_delta_ready",
+                 editorial_delta_path=_relative(report_path, project_root),
+                 updated_at=now_iso())
+    state.pop("last_block", None)
+    _save_workflow(project_root, state)
+
+
 def _finish_reconstructed_french(project_root: Path, state: dict[str, Any]) -> dict[str, Any]:
     workspace, meta = _current_workspace_meta(project_root, state)
     if meta.get("status") not in {"fr_content_applied", "work_closed"}:
@@ -3434,6 +3448,9 @@ def _initialize_graph_stage_from_source(
             "build_contract_sha256": expected_contract_sha,
             "receipt_sha256": receipt.get("receipt_sha256"),
         }
+        if state.get("editorial_scope") == "en":
+            _finish_english_only_import(project_root, state, build_dir)
+            return
         if manifest.get("global_status") == "graph_draft":
             state["phase"] = "graph_review"
             state["status"] = "running"
@@ -3464,6 +3481,9 @@ def _initialize_graph_stage_from_source(
         "build_contract_sha256": result["build_contract_sha256"],
         "receipt_sha256": receipt["receipt_sha256"],
     }
+    if state.get("editorial_scope") == "en":
+        _finish_english_only_import(project_root, state, build_dir)
+        return
     state["phase"] = "graph_review"
     state["status"] = "running"
     state.pop("last_block", None)
@@ -3488,7 +3508,7 @@ def _open_editorial_reconstruction(
     Keep old files in the existing archive layout. Build the new corpus while
     the old registry is still available for identity matching.
     """
-    if scope not in {"fr", "both"}:
+    if scope not in {"fr", "en", "both"}:
         raise WorkflowError("Périmètre éditorial inconnu")
     from wikidebia_corpus_build import exclusive_lock
     with _final_publication_lock(project_root, debate_id), exclusive_lock(project_root, debate_id, "editorial_reconstruction"):
@@ -4418,9 +4438,19 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
         state = _load_workflow(project_root, debate_id)
         if state.get("phase") != "en_editorial_review":
             raise WorkflowError("Aucune revue différentielle anglaise ouverte")
-        workspace, _ = _current_workspace_meta(project_root, state)
-        receipt = state.get("french_content_publication") or {}
-        checkpoint = (project_root / str(receipt["checkpoint_path"])).resolve()
+        english_only = state.get("editorial_scope") == "en"
+        if english_only:
+            # This Work has a verified graph import, not a French checkpoint
+            # or a promoted French editorial workspace.
+            workspace = _workflow_root(project_root, debate_id)
+            source = project_root / ".state/corpus-builds" / debate_id
+            if source.is_symlink() or workspace.is_symlink():
+                raise WorkflowError("Source du différentiel symbolique")
+            checkpoint = source.resolve()
+        else:
+            workspace, _ = _current_workspace_meta(project_root, state)
+            receipt = state.get("french_content_publication") or {}
+            checkpoint = (project_root / str(receipt["checkpoint_path"])).resolve()
         report_path = (project_root / str(state["editorial_delta_path"])).resolve()
         if not checkpoint.is_relative_to(project_root.resolve()) or not report_path.is_relative_to(workspace.resolve()):
             raise WorkflowError("Sources du différentiel extérieures au Work")
@@ -4445,7 +4475,8 @@ def _publish_editorial_classification(project_root: Path, state: dict[str, Any],
                 if directory.is_symlink():
                     raise WorkflowError("Répertoire différentiel symbolique")
                 shutil.rmtree(directory)
-            result = render_reconstructed_classification_delta(checkpoint, review, projection)
+            result = render_reconstructed_classification_delta(checkpoint, review, projection,
+                        **({"english_only": True} if english_only else {}))
             if not result["pages"]:
                 state["editorial_publication"] = {"status": "nothing_prepared", **result}
                 _save_workflow(project_root, state)
@@ -4606,17 +4637,19 @@ def _print_user_result(state: Mapping[str, Any]) -> None:
         print("Intervention française terminée ; aucune publication anglaise demandée.")
         return
     if state.get("phase") == "en_editorial_review":
-        print("Corrections françaises publiées. Différentiel anglais à examiner : " + str(state.get("editorial_delta_path")))
+        prefix = ("Source française importée en lecture seule. " if state.get("editorial_scope") == "en"
+                  else "Corrections françaises publiées. ")
+        print(prefix + "Différentiel anglais à examiner : " + str(state.get("editorial_delta_path")))
         print("Les pages anglaises existantes ne sont pas remises en traduction initiale.")
         publication = state.get("editorial_publication") or {}
         if publication.get("status") == "prepared":
-            print("Plan de classification prêt : " + publication["plan_sha256"])
+            print("Plan différentiel prêt : " + publication["plan_sha256"])
             print("Confirmer ce plan avec workflow-publish --confirm-preflight-sha256.")
         elif publication:
             print("Publication différentielle : " + publication["status"])
             print(f"{len(publication.get('deferred', []))} constat(s) restent à traiter.")
         else:
-            print("Compléter classification.review dans le rapport, puis utiliser workflow-publish.")
+            print("Compléter les décisions de revue pertinentes dans le rapport, puis utiliser workflow-publish.")
         return
     progressive = state.get("progressive_publication") or {}
     run = state.get("progressive_publication_run") or {}
@@ -4858,7 +4891,7 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--debate-id")
     start.add_argument("--short-code")
     start.add_argument("--snapshot", type=Path)
-    start.add_argument("--edit", dest="edit_scope", nargs="?", const="both", choices=("fr", "both"),
+    start.add_argument("--edit", dest="edit_scope", nargs="?", const="both", choices=("fr", "en", "both"),
                        help="Ouvrir une nouvelle intervention éditoriale sur les pages existantes")
     start.add_argument("--force-refresh", action="store_true",
                        help="Actualiser l'extraction initiale ou reprendre les citations différées après achèvement éditorial")
