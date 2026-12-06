@@ -2060,3 +2060,67 @@ def test_append_insertions_preserves_pending_parent_correction_then_reuses_compl
     assert all("insertion_targets" in row["relation_edits"] for row in rows.values())
     assert not any(row["reason"] == "insertion_after_ordinary_parent" for row in second["deferred"])
     assert not validate_package(projection, scopes=["editorial-delta"]).errors
+
+
+def test_insertion_reconciliation_clears_only_french_additions_covered_by_translation(tmp_path, monkeypatch):
+    from wikidebia_publish import sha_text, remove_parameter, replace_parameter
+
+    root = _missing_translation_checkpoint(tmp_path)
+    old = root / "imports/fr/debate.wiki"
+    original = old.read_text()
+    old.write_text(remove_parameter(original, "arguments-pour"), encoding="utf-8")
+    provenance_path = root / "data/import_provenance.json"
+    provenance = json.loads(provenance_path.read_text())
+    row = next(row for row in provenance["pages"] if row["kind"] == "debate")
+
+    def refresh():
+        row["sha256"] = remote.sha256_file(old)
+        remote.write_json(provenance_path, provenance)
+        return remote.prepare_reconstructed_english_delta(root)
+
+    titles = {"A0001": "New English argument", "A0003": "Another new argument"}
+    pairs = {pid: {
+        "fr": {"page_id": pid, "language": "fr", "page_type": "argument",
+               "canonical_title": "Argument " + str(int(pid[1:]))},
+        "en": {"page_id": pid, "language": "en", "page_type": "argument",
+               "canonical_title": title, "publication_sha256": sha_text(title)},
+    } for pid, title in titles.items()}
+    labels = [{"id": "insertion:debat_test:pro-arguments:A0001", "target_node_id": "A0001",
+               "translated_text": "The debate context"},
+              {"id": "insertion:A0002:justifications:A0001", "target_node_id": "A0001",
+               "translated_text": "The parent context"}]
+    review = refresh()
+    projection = tmp_path / "pure"
+    ordinary = remote.render_reconstructed_classification_delta(root, review, projection)
+    assert any(row["page_id"] == "debat_test" and "arguments-pour" in row.get("fields", [])
+               for row in ordinary["deferred"])
+    result = remote.append_reconstructed_insertion_delta(root, projection, ordinary, titles, labels, pairs)
+    assert not any(row["page_id"] == "debat_test" and "arguments-pour" in row.get("fields", [])
+                   for row in result["deferred"])
+    assert result["published_insertion_page_ids"] == ["A0001", "A0003"]
+    # A simultaneous French removal still needs independent review.
+    old.write_text(replace_parameter(original, "arguments-pour",
+        "{{Argument pour|page=Argument 3|titre-affiché=Old placement}}"), encoding="utf-8")
+    review = refresh()
+    projection = tmp_path / "mixed"
+    ordinary = remote.render_reconstructed_classification_delta(root, review, projection)
+    result = remote.append_reconstructed_insertion_delta(root, projection, ordinary, titles, labels, pairs)
+    assert any(row["page_id"] == "debat_test" and "arguments-pour" in row.get("fields", [])
+               for row in result["deferred"])
+
+
+def test_completed_ordinary_correction_is_not_replayed_after_an_independent_insertion(tmp_path):
+    root = _missing_translation_checkpoint(tmp_path)
+    review = remote.prepare_reconstructed_english_delta(root)
+    parent_review = next(row for row in review["pages"] if row["page_id"] == "A0002")
+    parent_review["classification"]["review"] = {"decision": "approved",
+        "keywords": ["communism", "equality"], "note": "Reviewed equivalent keywords."}
+    projection = tmp_path / "ordinary"
+    ordinary = remote.render_reconstructed_classification_delta(root, review, projection)
+    manifest = json.loads((projection / "manifest.json").read_text())
+    corrected = next(row for row in manifest["pages"] if row["page_id"] == "A0002")
+    result = remote.append_reconstructed_insertion_delta(root, projection, ordinary, {}, [], {},
+        applied_ordinary={"A0002": (corrected["canonical_title"], corrected["sha256"])})
+    assert result["pages"] == 0
+    assert {row["page_id"] for row in result["deferred"]} >= {"A0001", "A0003"}
+    assert json.loads((projection / "manifest.json").read_text())["pages"] == []
