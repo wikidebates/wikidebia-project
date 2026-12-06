@@ -89,6 +89,30 @@ def test_only_explicit_reviewed_occurrence_can_change_its_label():
         module.relabel_argument_links(after, "fr", "argument", changes)
 
 
+def test_scoped_relation_guard_preserves_external_templates_without_normalizing_them():
+    external = "{{Objection|page=Page extérieure œ|titre-affiché=Texte œ<!-- historique -->}}"
+    before = ("{{Argument\n|objections={{Objection|page=Cible|titre-affiché=Libellé}}"
+              + external + "\n}}")
+    after = before.replace("page=Cible|", "page=Cible corrigée|")
+    scope = ({"Cible"}, {"Cible", "Cible corrigée"})
+    module.assert_relation_rendering_safe(before, after, "fr", "argument", editorial_titles=scope)
+    with pytest.raises(module.UpdateError, match="Relations extérieures"):
+        module.assert_relation_rendering_safe(
+            before, after.replace("<!-- historique -->", "<!-- changé -->"),
+            "fr", "argument", editorial_titles=scope,
+        )
+    with pytest.raises(module.UpdateError, match="Modification silencieuse"):
+        module.assert_relation_rendering_safe(
+            before, after.replace("titre-affiché=Libellé", "titre-affiché=Autre libellé"),
+            "fr", "argument", editorial_titles=scope,
+        )
+    with pytest.raises(module.UpdateError, match="Relations extérieures"):
+        module.assert_relation_rendering_safe(
+            before, after.replace(external, ""),
+            "fr", "argument", editorial_titles=scope,
+        )
+
+
 def test_relation_retarget_preserves_current_wikitext():
     remote = (
         "{{Argument\n|summary=Human edit {{Objection|page=Old title}}\n"
