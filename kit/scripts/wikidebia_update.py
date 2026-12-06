@@ -2097,7 +2097,7 @@ class RemoteUpdatePlanner:
         self.corpus_root = self._resolve(config["corpus_root"])
         self.manifest_path = self.corpus_root / str(config.get("manifest_file") or "manifest.json")
         self.manifest = load_json(self.manifest_path)
-        if ((self.manifest.get("publication_scope") or {}).get("kind") == "existing_english_classification_delta"
+        if ((self.manifest.get("publication_scope") or {}).get("kind") in {"existing_english_classification_delta", "existing_english_editorial_delta"}
                 or "editorial-delta" in ((config.get("validator") or {}).get("scopes") or [])):
             raise UpdateError("Utiliser le moteur de publication de correction différentielle anglaise")
         self.debate_id = str(config["debate_id"])
@@ -3675,7 +3675,7 @@ class PlanExecutor:
         self.project_root = Path(config.get("project_root") or Path.cwd()).resolve()
         self.corpus_root = self._resolve(config["corpus_root"])
         self.manifest = load_json(self.corpus_root / str(config.get("manifest_file") or "manifest.json"))
-        if ((self.manifest.get("publication_scope") or {}).get("kind") == "existing_english_classification_delta"
+        if ((self.manifest.get("publication_scope") or {}).get("kind") in {"existing_english_classification_delta", "existing_english_editorial_delta"}
                 or "editorial-delta" in ((config.get("validator") or {}).get("scopes") or [])):
             raise UpdateError("Utiliser le moteur de publication de correction différentielle anglaise")
         self.debate_id = str(config["debate_id"])
