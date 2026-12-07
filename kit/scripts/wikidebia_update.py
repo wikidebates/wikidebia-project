@@ -15,12 +15,12 @@ import sys
 import threading
 import time
 import uuid
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 
-from wikidebia_graph_extract import _split_top_level, iter_templates, normalize_key, parse_template
+from wikidebia_graph_extract import _split_top_level, _strip_markup, iter_templates, normalize_key, parse_template, title_from_template
 from wikidebia_workflow_baseline import WorkflowBaselineError, resolve_workflow_release_baseline
 from wikidebia_title_structure import canonical_title_structure_issues, split_title_ligatures
 from wikidebia_validation_cache import ValidationCache, ValidationCacheError, source_tree_sha
@@ -318,6 +318,59 @@ def retarget_argument_links(text: str, language: str, page_type: str,
     return text
 
 
+def relabel_argument_links(
+    before: str, language: str, page_type: str,
+    changes: Sequence[tuple[str, str, str, str]],
+) -> str:
+    """Replace reviewed literal display labels on uniquely identified occurrences."""
+    if not changes:
+        return before
+    mask = _link_edit_mask(before)
+    model = "debat" if (language, page_type) == ("fr", "debate") else page_type
+    spans = [(a, b) for a, b in _direct_link_templates(mask)
+             if normalize_key(mask[a + 2:b - 2].split("|", 1)[0].strip()) == model]
+    if len(spans) != 1:
+        raise UpdateError("Modèle principal absent ou ambigu pour la correction des libellés")
+    start, stop = spans[0]
+    models = {field: (name, label) for field, name, label in RELATION_PARAMETER_LAYOUT[language, page_type]}
+    edits = []
+    grouped = defaultdict(dict)
+    for field, target, old, new in changes:
+        if (field not in models or target in grouped[field] or not isinstance(new, str)
+                or not new or new != new.strip() or re.search(r"[{}\[\]<>|\r\n]", new) or old == new):
+            raise UpdateError(f"Libellé invalide ou en double : {target}")
+        grouped[field][target] = (old, new)
+    for field, wanted in grouped.items():
+        name, label = models[field]
+        a, b = (start + index for index in _unique_link_parameter(mask[start:stop], field))
+        value = mask[a:b]
+        found = set()
+        for first, last in _direct_link_templates(value):
+            if normalize_key(value[first + 2:last - 2].split("|", 1)[0].strip()) != normalize_key(name):
+                continue
+            link = value[first:last]
+            ix, iy = _unique_link_parameter(link, "page")
+            target = link[ix:iy].strip()
+            if target not in wanted:
+                continue
+            if target in found:
+                raise UpdateError(f"Occurrence ambiguë : {target}")
+            found.add(target)
+            old, new = wanted[target]
+            ix, iy = _unique_link_parameter(link, label)
+            left, right = a + first + ix, a + first + iy
+            raw = before[left:right]
+            if raw.strip() != old:
+                raise UpdateError(f"Libellé source divergent : {target}")
+            edits.append((left + len(raw) - len(raw.lstrip()), left + len(raw.rstrip()), new))
+        if found != set(wanted):
+            raise UpdateError(f"Occurrences manquantes : {set(wanted) - found}")
+    after = before
+    for a, b, replacement in sorted(edits, reverse=True):
+        after = after[:a] + replacement + after[b:]
+    return after
+
+
 def same_work_relation_overlay(local_text: str, remote_text: str, page_type: str,
                                decision: dict[str, Any]) -> str:
     """Apply the reviewed canonical relation delta to the current wiki bytes."""
@@ -447,11 +500,91 @@ def _relation_displayed_titles(
     return result
 
 
+def _editorial_relation_titles(corpus_root: Path) -> tuple[set[str], set[str]] | None:
+    """Resolve the imported scope and the reviewed canonical names once per plan."""
+    path = corpus_root / "data/import_provenance.json"
+    if not path.is_file():
+        return None
+    provenance = load_json(path)
+    if "editorial_page_scope" not in provenance:
+        return None
+    from wikidebia_graph_actions import scoped_french_relation_titles
+    historical = scoped_french_relation_titles(provenance)
+    if historical is None:
+        return None
+    registry = load_json(corpus_root / "data/registre_debat.json")
+    reviewed = historical | {
+        _strip_markup(str((node.get("fr") or {}).get("canonical_title") or ""), page_title=True)
+        for node in (registry.get("graph") or {}).get("nodes") or []
+        if node.get("status") == "active"
+    }
+    reviewed.discard("")
+    # At the first graph checkpoint the remote page still uses imported names.
+    # Later checkpoints compare the already reviewed graph, including renames.
+    checkpoint = corpus_root / "data/fr_publication_checkpoint.json"
+    if not checkpoint.is_file() or load_json(checkpoint).get("stage") != "graph":
+        historical = reviewed
+    return historical, reviewed
+
+
+def _graph_checkpoint_label_edits(corpus_root: Path) -> dict[str, list[tuple[str, str, str, str, str]]]:
+    checkpoint = corpus_root / "data/fr_publication_checkpoint.json"
+    if not checkpoint.is_file() or load_json(checkpoint).get("stage") != "graph":
+        return {}
+    from wikidebia_translation_source import approved_relation_label_edits
+    return approved_relation_label_edits(corpus_root)
+
+
+def _scoped_relation_view(
+    text: str, language: str, page_type: str, internal_titles: set[str], *, reject_empty: bool,
+) -> tuple[str, dict[str, list[str]]]:
+    """Separate the exact external templates from the internal relation checks."""
+    mask = _link_edit_mask(text)
+    model = "debat" if (language, page_type) == ("fr", "debate") else page_type
+    spans = [(a, b) for a, b in _direct_link_templates(mask)
+             if normalize_key(mask[a + 2:b - 2].split("|", 1)[0].strip()) == model]
+    if len(spans) != 1:
+        raise UpdateError("Modèle principal absent ou ambigu dans le périmètre éditorial")
+    start, stop = spans[0]
+    main = mask[start:stop]
+    external: dict[str, list[str]] = {}
+    internal = ["{{" + model]
+    for field, name, _label in RELATION_PARAMETER_LAYOUT[language, page_type]:
+        external[field] = []
+        ranges = _link_parameter_ranges(main, field)
+        if len(ranges) > 1:
+            raise UpdateError(f"Paramètre relationnel ambigu : {field}")
+        if not ranges:
+            continue
+        a, b = ranges[0]
+        value = text[start + a:start + b]
+        masked_value = main[a:b]
+        if not value.strip() and reject_empty:
+            raise UpdateError(f"Paramètre relationnel vide interdit : {field}; le paramètre doit être omis")
+        retained = []
+        for first, last in _direct_link_templates(masked_value):
+            call = parse_template(masked_value[first:last])
+            if not call or normalize_key(call.name) != normalize_key(name):
+                continue
+            raw = value[first:last]
+            if title_from_template(call) in internal_titles:
+                retained.append(raw)
+            else:
+                external[field].append(raw)
+        if retained:
+            internal.append("|" + field + "=" + "".join(retained))
+    return "\n".join(internal) + "\n}}", external
+
+
 def assert_relation_rendering_safe(
     old_text: str | None,
     new_text: str,
     language: str,
     page_type: str,
+    *,
+    reviewed_labels: Sequence[tuple[str, str, str, str]] = (),
+    editorial_titles: tuple[set[str], set[str]] | None = None,
+    checkpoint_labels: Sequence[tuple[str, str, str, str, str]] = (),
 ) -> None:
     """Block empty relation parameters and silent French label rewrites.
 
@@ -460,6 +593,44 @@ def assert_relation_rendering_safe(
     equal counts the multisets must be identical; a pure addition must retain
     all old labels; and a pure removal may only remove old labels.
     """
+    original_old = old_text
+    if reviewed_labels:
+        if old_text is None or relabel_argument_links(old_text, language, page_type, reviewed_labels) != new_text:
+            raise UpdateError("Le différentiel diverge des seuls libellés explicitement revus")
+    if checkpoint_labels and old_text != new_text:
+        if old_text is None or language != "fr" or reviewed_labels:
+            raise UpdateError("Correction relationnelle hors checkpoint français")
+        # The approved graph checkpoint can also contain renames and other
+        # reviewed graph changes. Check each label on both exact occurrences,
+        # then compare all remaining labels using the ordinary guard.
+        old_text = relabel_argument_links(
+            old_text, language, page_type, [edit[:4] for edit in checkpoint_labels],
+        )
+        relabel_argument_links(new_text, language, page_type, [
+            (field, final_target, new, new + " (vérification)")
+            for field, _target, _old, new, final_target in checkpoint_labels
+        ])
+    if editorial_titles is not None and language == "fr":
+        historical, reviewed = editorial_titles
+        if original_old == new_text:
+            historical = reviewed
+        new_internal, external_after = _scoped_relation_view(
+            new_text, language, page_type, reviewed, reject_empty=True,
+        )
+        if original_old is not None:
+            _, external_before = _scoped_relation_view(
+                original_old, language, page_type, historical, reject_empty=False,
+            )
+            old_internal, _ = _scoped_relation_view(
+                old_text, language, page_type, historical, reject_empty=False,
+            )
+        else:
+            old_internal, external_before = None, {field: [] for field in external_after}
+        if external_before != external_after:
+            raise UpdateError("Relations extérieures au périmètre éditorial modifiées")
+        old_text, new_text = old_internal, new_internal
+    if reviewed_labels:
+        old_text = new_text
     new = _relation_displayed_titles(new_text, language, page_type)
     if language == "fr":
         _, _, params = top_level_parameter_map(new_text, language, page_type)
@@ -2163,6 +2334,8 @@ class RemoteUpdatePlanner:
             raise UpdateError("Utiliser le moteur de publication de correction différentielle anglaise")
         self.debate_id = str(config["debate_id"])
         self.languages = tuple(config.get("languages") or ("fr", "en"))
+        self.editorial_relation_titles = _editorial_relation_titles(self.corpus_root) if "fr" in self.languages else None
+        self.checkpoint_relation_labels = _graph_checkpoint_label_edits(self.corpus_root) if "fr" in self.languages else {}
         self.interlanguage_only = config.get("interlanguage_only") is True
         self.interlanguage_retargets = {
             str(page_id): str(title)
@@ -3346,6 +3519,10 @@ class RemoteUpdatePlanner:
                     effective["content"],
                     language,
                     effective["page_type"],
+                    editorial_titles=self.editorial_relation_titles,
+                    checkpoint_labels=self.checkpoint_relation_labels.get(
+                        "debate" if effective["page_type"] == "debate" else str(effective["page_id"]), (),
+                    ) if language == "fr" else (),
                 )
             except UpdateError as exc:
                 op.update(justification=str(exc), phase=0)
@@ -3599,6 +3776,10 @@ class RemoteUpdatePlanner:
         try:
             assert_relation_rendering_safe(
                 source_text, effective["content"], prior.language, prior.page_type,
+                editorial_titles=self.editorial_relation_titles,
+                checkpoint_labels=self.checkpoint_relation_labels.get(
+                    "debate" if prior.page_type == "debate" else str(prior.page_id), (),
+                ) if prior.language == "fr" else (),
             )
             assert_summary_change_authorized(
                 source_text, effective["content"], prior.language, prior.page_type,
@@ -3743,6 +3924,8 @@ class PlanExecutor:
             raise UpdateError("Utiliser le moteur de publication de correction différentielle anglaise")
         self.debate_id = str(config["debate_id"])
         self.languages = tuple(config.get("languages") or ("fr", "en"))
+        self.editorial_relation_titles = _editorial_relation_titles(self.corpus_root) if "fr" in self.languages else None
+        self.checkpoint_relation_labels = _graph_checkpoint_label_edits(self.corpus_root) if "fr" in self.languages else {}
         self.interlanguage_only = config.get("interlanguage_only") is True
         self._progressive_batch = _progressive_batch
         if _progressive_batch is not None:
@@ -4816,6 +4999,7 @@ class PlanExecutor:
             desired = self._source_text(row)
             assert_relation_rendering_safe(
                 None, desired, row["language"], row["page_type"],
+                editorial_titles=self.editorial_relation_titles,
             )
             if exists:
                 if sha_text(remote_text) == row["new_sha256"]:
@@ -4849,6 +5033,10 @@ class PlanExecutor:
             else:
                 assert_relation_rendering_safe(
                     remote_text, desired, row["language"], row["page_type"],
+                    editorial_titles=self.editorial_relation_titles,
+                    checkpoint_labels=self.checkpoint_relation_labels.get(
+                        "debate" if row["page_type"] == "debate" else str(row["page_id"]), (),
+                    ) if row["language"] == "fr" else (),
                 )
                 self._assert_summary_scope(row, remote_text, desired)
                 self._assert_citation_scope(row, remote_text, desired)
@@ -4880,6 +5068,10 @@ class PlanExecutor:
                     # replacement. Finish the exact signed target update.
                     assert_relation_rendering_safe(
                         target_text, desired, row["language"], row["page_type"],
+                        editorial_titles=self.editorial_relation_titles,
+                        checkpoint_labels=self.checkpoint_relation_labels.get(
+                            "debate" if row["page_type"] == "debate" else str(row["page_id"]), (),
+                        ) if row["language"] == "fr" else (),
                     )
                     self._assert_summary_scope(row, target_text, desired)
                     self._assert_citation_scope(row, target_text, desired)
@@ -4898,6 +5090,10 @@ class PlanExecutor:
                 raise PlanConflict(f"Source du déplacement modifiée : {old_title}")
             assert_relation_rendering_safe(
                 source_text, desired, row["language"], row["page_type"],
+                editorial_titles=self.editorial_relation_titles,
+                checkpoint_labels=self.checkpoint_relation_labels.get(
+                    "debate" if row["page_type"] == "debate" else str(row["page_id"]), (),
+                ) if row["language"] == "fr" else (),
             )
             self._assert_summary_scope(row, source_text, desired)
             self._assert_citation_scope(row, source_text, desired)

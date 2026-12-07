@@ -1493,7 +1493,7 @@ def _reconstructed_insertion_scope(checkpoint, manifest, provenance, report_rows
             raise RemoteComparisonError("Population française d'insertion divergente")
         incoming, outgoing = defaultdict(set), defaultdict(set)
         for occurrence in graph.get("occurrences") or []:
-            if occurrence.get("depth") == 1:
+            if occurrence.get("depth") == 1 and occurrence.get("branch") in {"pro", "con"}:
                 child = str(occurrence["node_id"])
                 if child in missing:
                     family = {"pro": "arguments-pour", "con": "arguments-contre"}[occurrence["branch"]]

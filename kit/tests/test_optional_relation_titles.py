@@ -142,6 +142,21 @@ def test_source_snapshot_integrity_and_mode(tmp_path,monkeypatch):
 	assert 'source_title_automatic' not in by_id['root:C1']
 	assert by_id['edge:E1']['source_text']=='Direct' and by_id['edge:E1']['source_title_automatic'] is True
 	assert by_id['edge:E2']['source_text']=='Alias' and 'source_title_automatic' not in by_id['edge:E2']
+
+	# A reviewed historical label change and an automatic title can coexist
+	# in the same graph checkpoint, without rewriting the automatic relation.
+	edits = {}
+	changes = [{'id': 'root:C1', 'source_text': 'Direct',
+		'proposed_text': 'Libellé corrigé', 'rationale': 'Préciser le sens.'}]
+	reviewed = source.relation_labels_from_source(tmp_path,
+		relation_label_changes=changes, label_edits=edits)
+	by_review = {r['id']: r for r in reviewed}
+	assert by_review['root:P1']['source_title_automatic'] is True
+	assert by_review['root:C1']['source_text'] == 'Libellé corrigé'
+	assert 'source_title_automatic' not in by_review['root:C1']
+	assert edits == {'debate': [('arguments-contre', 'Direct', 'Direct', 'Libellé corrigé', 'Direct')]}
+	assert '|titre-affiché=' not in render_relation(reg, 'pro', 'fr', reviewed, strict=True)
+	assert '|titre-affiché=Libellé corrigé' in render_relation(reg, 'con', 'fr', reviewed, strict=True)
 	for r in result:
 		r.update(translated_text='Translated',equivalent_to_french=True,review_note='Reviewed each label carefully.')
 	accepted,errors=source.partition_relation_labels(result,tmp_path)

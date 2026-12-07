@@ -5,6 +5,7 @@ import re
 import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from html import unescape
 from pathlib import Path
 from typing import Any
 from .graph import state_at_least, split_title_ligatures
@@ -124,7 +125,7 @@ def parse_template(text: str) -> Template:
         params.append((key, value.strip()))
     return Template(name, params, raw)
 
-def parse_template_sequence(value: str) -> list[Template]:
+def parse_template_sequence(value: str, *, allow_comments: bool = False) -> list[Template]:
     templates: list[Template] = []
     i = 0
     while i < len(value):
@@ -132,6 +133,12 @@ def parse_template_sequence(value: str) -> list[Template]:
             i += 1
         if i >= len(value):
             break
+        if allow_comments and value.startswith('<!--', i):
+            end = value.find('-->', i + 4)
+            if end < 0:
+                raise WikiParseError('Commentaire non fermé')
+            i = end + 3
+            continue
         if value[i:i + 2] != '{{':
             raise WikiParseError('Contenu non-modèle inattendu dans une séquence de sous-modèles')
         depth = 0
@@ -1103,7 +1110,11 @@ def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page
         if key not in SEQUENCE_PARAMS:
             continue
         try:
-            subs = _mixed_citations(value)[0] if key in {'citations', 'quotes'} else parse_template_sequence(value)
+            if lang == 'fr' and key in _FR_RELATION_FIELDS and _scoped_relation_imports(ctx) is not None:
+                page_id = 'debate' if page_type == 'debate' else (page_manifest or {}).get('page_id')
+                subs = _internal_relation_calls(ctx, tmpl, key, lang, page_id, rel)
+            else:
+                subs = _mixed_citations(value)[0] if key in {'citations', 'quotes'} else parse_template_sequence(value)
         except WikiParseError as exc:
             ctx.report.error('WDV-MWK-001', f'Sous-modèles invalides dans {key} : {exc}', path=rel)
             continue
@@ -1584,6 +1595,79 @@ def _argument_name_discovery(ctx: PackageContext, page_id: str, lang: str) -> di
     row = next((entry for entry in data.get('entries') or [] if entry.get('language') == lang and str(entry.get('page_id')) == page_id), None)
     return row if isinstance(row, dict) else None
 
+_FR_RELATION_FIELDS = {'arguments-pour', 'arguments-contre', 'justifications', 'objections'}
+
+
+def _scoped_relation_imports(ctx: PackageContext):
+    if not hasattr(ctx, '_scoped_relation_imports'):
+        path = 'data/import_provenance.json'
+        provenance = ctx.load_json(path) if ctx.exists(path) else None
+        scope = (provenance or {}).get('editorial_page_scope')
+        ctx._scoped_relation_imports = None
+        if scope is not None:
+            rows = {('debate' if row['kind'] == 'debate' else row['page_id']): row
+                    for row in provenance['pages'] if row['kind'] in {'debate', 'argument'}}
+            debate = (rows.get('debate') or {}).get('canonical_title')
+            ctx._scoped_relation_imports = (
+                {_scoped_title_key(title) for title in (*scope['pages'], *scope['aliases'])
+                 if title != debate},
+                rows,
+            )
+    return ctx._scoped_relation_imports
+
+
+def _scoped_title_key(title: str) -> str:
+    title = re.sub(r'<!--.*?-->', '', unescape(title), flags=re.S).strip()
+    match = re.fullmatch(r'\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]*)?\]\]', title, re.S)
+    if match:
+        title = match.group(1)
+    return unicodedata.normalize('NFC', ' '.join(re.sub(r'<[^>]+>', '', title).split()).replace('_', ' '))
+
+
+def _internal_relation_calls(ctx, tmpl, field, lang, page_id, rel):
+    scope = _scoped_relation_imports(ctx) if lang == 'fr' and field in _FR_RELATION_FIELDS else None
+    if scope is None:
+        return get_subs(tmpl, field)
+
+    cache = getattr(ctx, '_scoped_relation_calls', None)
+    if cache is None:
+        cache = ctx._scoped_relation_calls = {}
+    key = (page_id, field, tmpl.one(field))
+    if key in cache:
+        return cache[key]
+    titles, imports = scope
+    row = imports.get(page_id)
+    try:
+        subs = parse_template_sequence(tmpl.one(field) or '', allow_comments=True)
+        if row is None:
+            return subs  # A newly created page has no preserved relations.
+        original = ctx.read_bytes(row['import_path'], required=True)
+        if original is None:
+            return subs
+        if hashlib.sha256(original).hexdigest() != row.get('sha256'):
+            ctx.report.error('WDV-MWK-008', 'Import historique divergent du périmètre', path=rel)
+            return subs
+        before = parse_template_sequence(
+            parse_template(original.decode('utf-8')).one(field) or '', allow_comments=True,
+        )
+    except (UnicodeDecodeError, WikiParseError) as exc:
+        ctx.report.error('WDV-MWK-001', f'Champ relationnel illisible dans {field} : {exc}', path=rel)
+        cache[key] = []
+        return []
+
+    def external_title(sub):
+        return _scoped_title_key(sub.one('page') or '')
+
+    external = [sub for sub in before if external_title(sub) and external_title(sub) not in titles]
+    external_titles = {external_title(sub) for sub in external}
+    retained = [sub.raw for sub in subs if external_title(sub) in external_titles]
+    if retained != [sub.raw for sub in external]:
+        ctx.report.error('WDV-MWK-008', f'Relations extérieures historiques modifiées dans {field}', path=rel)
+    internal = [sub for sub in subs if external_title(sub) not in external_titles]
+    cache[key] = internal
+    return internal
+
+
 def _manual_external_relations(ctx: PackageContext, page_id: str, lang: str, relation: str) -> list[tuple[str, str]]:
     manifest = ctx.manifest() or {}
     controls = manifest.get('editorial_controls') or {}
@@ -1614,8 +1698,8 @@ def _validate_argument_content(ctx: PackageContext, tmpl: Template, rel: str, la
         return
     just_param = 'justifications'
     obj_param = 'objections'
-    actual_just = relation_pairs(get_subs(tmpl, just_param), lang)
-    actual_obj = relation_pairs(get_subs(tmpl, obj_param), lang)
+    actual_just = relation_pairs(_internal_relation_calls(ctx, tmpl, just_param, lang, page_id, rel), lang)
+    actual_obj = relation_pairs(_internal_relation_calls(ctx, tmpl, obj_param, lang, page_id, rel), lang)
     contextual = _contextual_relation_labels(ctx, page_id, lang, 'argument')
     expected_just = expected_relations(registry, page_id, lang, 'justification', contextual)
     expected_obj = expected_relations(registry, page_id, lang, 'objection', contextual)
@@ -1680,7 +1764,7 @@ def _validate_debate_content(ctx: PackageContext, tmpl: Template, rel: str, lang
             contextual_key = 'source_text' if lang == 'fr' else 'translated_text'
             label = next((r.get(contextual_key) for r in contextual if r.get('id') == 'root:' + str(occ.get('id')) and r.get('target_node_id') == occ.get('node_id') and r.get(contextual_key)), data.get('displayed_title'))
             expected.append((data.get('canonical_title'), label))
-        actual = relation_pairs(get_subs(tmpl, param), lang)
+        actual = relation_pairs(_internal_relation_calls(ctx, tmpl, param, lang, "debate", rel), lang)
         if actual != expected:
             ctx.report.error('WDV-MWK-008', f'Liste {param} divergente du registre', path=rel, details={'expected': expected, 'actual': actual})
     if page_manifest.get('creation_date'):
@@ -2012,7 +2096,8 @@ def _validate_french_title_ligatures(ctx: PackageContext, tmpl: Template, rel: s
     check(page_manifest.get('canonical_title'), 'canonical_title')
     relation_fields = ('arguments-pour', 'arguments-contre') if page_manifest.get('page_type') == 'debate' else ('justifications', 'objections')
     for field in relation_fields:
-        for sub in get_subs(tmpl, field):
+        page_id = 'debate' if page_manifest.get('page_type') == 'debate' else page_manifest.get('page_id')
+        for sub in _internal_relation_calls(ctx, tmpl, field, 'fr', page_id, rel):
             check(sub.one('page'), field + '.page')
             check(sub.one('titre-affiché'), field + '.titre-affiché')
 
@@ -2036,7 +2121,9 @@ def validate_page(ctx: PackageContext, page_manifest: dict[str, Any], *, overrid
     # These three independent checks use only the parsed text and the
     # explicit context values in their key. All other checks stay live.
     content_sha = hashlib.sha256(text.encode("utf-8")).hexdigest() if ctx.local_page_checks else None
-    if lang == 'fr':
+    if lang == 'fr' and _scoped_relation_imports(ctx) is not None:
+        _validate_french_title_ligatures(ctx, tmpl, rel, page_manifest)
+    elif lang == 'fr':
         ctx.run_local_page_check("french_title_ligatures",
             [content_sha, page_type, page_manifest.get("canonical_title")],
             lambda: _validate_french_title_ligatures(ctx, tmpl, rel, page_manifest))

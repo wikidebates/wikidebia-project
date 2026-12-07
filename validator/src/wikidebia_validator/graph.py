@@ -137,7 +137,7 @@ def compute_derived(registry: dict[str, Any]) -> tuple[dict[str, Any], dict[str,
             "occurrence_count": len(occs),
             "minimum_depth": min(o["depth"] for o in occs),
             "maximum_depth": max(o["depth"] for o in occs),
-            "is_main_argument_anywhere": any(o["depth"] == 1 for o in occs),
+            "is_main_argument_anywhere": any(o["depth"] == 1 and o["branch"] in {"pro", "con"} for o in occs),
             "is_reused": len(occs) >= 2,
             "primary_occurrence_id": primaries[0]["id"] if len(primaries) == 1 else None,
         }
@@ -453,7 +453,12 @@ def validate_graph(ctx: PackageContext) -> None:
             ctx.report.error("WDV-GRA-011", f"Occurrence marquée sans enfants mais possédant des enfants : {oid}", path=ctx.core_paths()["registry"])
 
     roots = [o for o in occurrences if o.get("depth") == 1]
-    if strict and (not any(o.get("branch") == "pro" for o in roots) or not any(o.get("branch") == "con" for o in roots)):
+    provenance_path = "data/import_provenance.json"
+    provenance = ctx.load_json(provenance_path) if ctx.exists(provenance_path) else None
+    scoped = isinstance(provenance, dict) and "editorial_page_scope" in provenance
+    if not scoped and any(o.get("branch") == "context" for o in roots):
+        ctx.report.error("WDV-GRA-017", "Une occurrence de contexte exige un périmètre éditorial explicite", path=ctx.core_paths()["registry"])
+    if strict and not scoped and (not any(o.get("branch") == "pro" for o in roots) or not any(o.get("branch") == "con" for o in roots)):
         ctx.report.error("WDV-GRA-017", "Le graphe validé doit contenir au moins un argument principal dans chaque branche", path=ctx.core_paths()["registry"])
 
     by_node: dict[str, list[dict[str, Any]]] = defaultdict(list)

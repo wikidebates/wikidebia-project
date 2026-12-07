@@ -693,6 +693,7 @@ def _instructions(review_type: str, debate_id: str, work_id: str | None, editabl
             "",
             "Cette revue couvre en une seule étape les positions/relations du graphe, les suppressions/fusions/déplacements éventuels, les titres canoniques et les titres affichés.",
             "Complétez aussi `reviews/fr/graph_title_review.json` pour tous les titres ; les rubriques, mots-clés, résumés et références restent hors de cette première revue.",
+            "Les libellés historiques sont conservés par défaut. Pour une correction explicite d'une occurrence interne, ajoutez dans `relation_label_changes` son identifiant `root:<occurrence_id>` ou `edge:<edge_id>`, les champs `source_text`, `proposed_text` et `rationale`. Laissez la liste vide sinon.",
             "Si la revue exige une modification structurelle, renseignez pour l'occurrence concernée l'objet `correction`.",
             "Actions prises en charge : `remove`, `merge_redirect`, `move` et `relation_change`.",
             "Pour `merge_redirect`, indiquez `target_node_id` : la page doublon deviendra `#REDIRECTION [[Titre de destination]]` et son lien sera retiré de la page mère.",
@@ -1555,6 +1556,7 @@ def _make_graph_title_review(
         "status": "pending",
         "generated_at": now_iso(),
         "items": items,
+        "relation_label_changes": [],
     }
     review_path = build / GRAPH_TITLE_REVIEW
     if review_path.exists() and not overwrite:
@@ -1563,6 +1565,7 @@ def _make_graph_title_review(
         comparable_expected = dict(ledger)
         comparable_existing.pop("generated_at", None)
         comparable_expected.pop("generated_at", None)
+        comparable_existing.setdefault("relation_label_changes", [])
         if comparable_existing == comparable_expected and existing.get("generated_at"):
             return existing
         raise WorkflowError(
@@ -3314,7 +3317,10 @@ def _mechanical_advance(
         raise WorkflowError(f"Phase d'orchestration inconnue : {phase}")
 
 
-def _run_graph_extract(project_root: Path, title: str, *, force_refresh: bool = False, reconstruction: str | None = None) -> Path:
+def _run_graph_extract(
+    project_root: Path, title: str, *, force_refresh: bool = False,
+    reconstruction: str | None = None, scoped: bool = False,
+) -> Path:
     from wikidebia_graph_extract import slugify
     slug = slugify(title)
     output = project_root / ".state" / "graph-extract" / (slug + "-reconstruction" if reconstruction else slug)
@@ -3343,8 +3349,10 @@ def _run_graph_extract(project_root: Path, title: str, *, force_refresh: bool = 
         command.append("--force-refresh")
     if reconstruction:
         command.append("--follow-local-relations-at-existing-english-translation")
+    if scoped:
+        command.append("--allow-missing")
     completed = subprocess.run(command, cwd=project_root, text=True, capture_output=True, check=False)
-    if completed.returncode != 0:
+    if completed.returncode != 0 and not (scoped and completed.returncode == 2):
         raise WorkflowError("graph-extract a échoué : " + (completed.stderr or completed.stdout)[-2000:])
     if not (output / "snapshot" / "snapshot_manifest.json").is_file():
         raise WorkflowError("graph-extract n'a pas produit le snapshot attendu")
@@ -3430,8 +3438,11 @@ def _initialize_graph_stage(project_root: Path, state: dict[str, Any]) -> None:
     if staged:
         source = project_root / str(staged)
     else:
-        source = _run_graph_extract(project_root, str(state["debate_title"]), force_refresh=bool(state.get("force_refresh")),
-                                    **({"reconstruction": str(state["work_id"])} if state.get("editorial_scope") else {}))
+        source = _run_graph_extract(
+            project_root, str(state["debate_title"]), force_refresh=bool(state.get("force_refresh")),
+            **({"reconstruction": str(state["work_id"])} if state.get("editorial_scope") else {}),
+            **({"scoped": True} if "editorial_pages" in state else {}),
+        )
         state["snapshot_path"] = _relative(source, project_root)
         state["updated_at"] = now_iso()
         _save_workflow(project_root, state)
@@ -3492,6 +3503,8 @@ def _initialize_graph_stage_from_source(
     if not reconstruction and _stop_for_existing_english_debate(project_root, state, graph_metadata):
         return
     identity_options = {"project_root": project_root} if reconstruction else {}
+    if "editorial_pages" in state:
+        identity_options["editorial_pages"] = state["editorial_pages"]
     if build_dir.exists():
         # The verified contract is needed to decide whether an EXISTING build
         # can be reused. For a first build, build_corpus itself verifies the
@@ -3721,6 +3734,7 @@ def start_workflow(
     snapshot: Path | None = None,
     force_refresh: bool = False,
     edit_scope: str | None = None,
+    editorial_scope_file: Path | None = None,
 ) -> dict[str, Any]:
     selected_id = validate_debate_id(debate_id or canonical_debate_id(debate_title))
     try:
@@ -3728,6 +3742,18 @@ def start_workflow(
         automatic_short_code = derive_short_code(selected_id)
     except Exception as exc:
         raise WorkflowError(str(exc)) from exc
+    editorial_pages = None
+    if editorial_scope_file is not None:
+        try:
+            editorial_pages = json.loads(editorial_scope_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise WorkflowError(f"Fichier de périmètre illisible : {exc}") from exc
+        if (not isinstance(editorial_pages, list)
+                or any(not isinstance(page, str) or not page for page in editorial_pages)
+                or len(set(editorial_pages)) != len(editorial_pages)
+                or debate_title not in editorial_pages):
+            raise WorkflowError("Le fichier de périmètre doit lister les titres canoniques distincts, débat inclus")
+        editorial_pages = sorted(editorial_pages)
     if edit_scope is not None:
         _open_editorial_reconstruction(project_root, debate_title, selected_id, requested_short_code, snapshot, edit_scope)
     state_path = _workflow_path(project_root, selected_id)
@@ -3735,6 +3761,12 @@ def start_workflow(
         state = _load_workflow(project_root, selected_id)
         if state.get("debate_title") != debate_title:
             raise WorkflowError("Le debate_id demandé appartient déjà à un autre titre")
+        if editorial_pages is not None and editorial_pages != state.get("editorial_pages"):
+            if (state.get("phase") != "initialize_graph" or not state.get("editorial_scope")
+                    or (project_root / ".state/corpus-builds" / selected_id).exists()):
+                raise WorkflowError("Le périmètre des pages se fixe avant l'initialisation du Work éditorial")
+            state["editorial_pages"] = editorial_pages
+            _save_workflow(project_root, state)
         existing_short_code = str(state.get("short_code") or "").strip()
         try:
             existing_valid = validate_short_code(existing_short_code) if existing_short_code else None
@@ -3840,7 +3872,8 @@ def start_workflow(
         # supplied snapshot. Accept it on resume, without replacing an existing
         # snapshot or an already attributed Work.
         if (snapshot is not None and state.get("phase") == "initialize_graph"
-                and not state.get("snapshot_path") and not state.get("work_id")):
+                and not state.get("snapshot_path")
+                and (not state.get("work_id") or state.get("editorial_scope"))):
             state["snapshot_path"] = _stage_snapshot_input(project_root, selected_id, snapshot)
             state["updated_at"] = now_iso()
             _save_workflow(project_root, state)
@@ -3865,6 +3898,8 @@ def start_workflow(
             _save_workflow(project_root, current)
             raise
 
+    if editorial_pages is not None:
+        raise WorkflowError("--editorial-scope-file exige un Work de correction (--edit)")
     state = {
         "schema": WORKFLOW_SCHEMA,
         "schema_version": "1.0",
@@ -5360,6 +5395,7 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--debate-id")
     start.add_argument("--short-code")
     start.add_argument("--snapshot", type=Path)
+    start.add_argument("--editorial-scope-file", type=Path, help="Liste JSON des titres français canoniques à corriger, débat inclus")
     start.add_argument("--edit", dest="edit_scope", nargs="?", const="both", choices=("fr", "en", "both"),
                        help="Ouvrir une nouvelle intervention éditoriale sur les pages existantes")
     start.add_argument("--force-refresh", action="store_true",
@@ -5394,7 +5430,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             snapshot = args.snapshot
             if snapshot is not None and not snapshot.is_absolute():
                 snapshot = (root / snapshot).resolve()
-            state = start_workflow(root, args.debate_title, debate_id=args.debate_id, short_code=args.short_code, snapshot=snapshot, force_refresh=args.force_refresh, edit_scope=args.edit_scope)
+            state = start_workflow(root, args.debate_title, debate_id=args.debate_id, short_code=args.short_code, snapshot=snapshot, force_refresh=args.force_refresh, edit_scope=args.edit_scope,
+                                   editorial_scope_file=args.editorial_scope_file)
         elif args.command == "review-import":
             archive = args.archive if args.archive.is_absolute() else (root / args.archive)
             state = import_review(

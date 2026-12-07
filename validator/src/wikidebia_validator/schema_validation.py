@@ -39,9 +39,9 @@ _ATTESTED_COMMON_SHA256 = "bf5f45de7139956732671f70e7667f0597996f338ac9ac70a4fbc
 _ATTESTED_SCHEMA_SHA256 = {
     "debate_package.schema.json": "427b06822eac847206a5d671f2192cb0423b09ef671b62dc373fb32fb9bc4d01",
     "scope.schema.json": "2ab3761d580bb2b084c4f64bcaf91b49607ac0323070d82e7b02e63de7a8af37",
-    "argument_registry.schema.json": "de90513203042c3829b2c892db4d01b17881bfe0a27ce084c1570ddfd6b36a8d",
+    "argument_registry.schema.json": "84ec38740cb15cf1e677d5f7b925170420d7654bbdb359497054aeebacc0f8a3",
     "source_registry.schema.json": "c1bf72292f6092c1314eeaeb6d9cd2a38128172e7f3ee4ab2d0fdc93a2164e56",
-    "argument_graph.schema.json": "e4466cad35a46a598ffefce94faa7d892483438daf61deabd124cfb332ed209f",
+    "argument_graph.schema.json": "4305590d57a8ccfa39713b2e5eceb6dc6d36aed81ecfc1edfa239e34db673142",
     "keyword_vocabulary.schema.json": "1e1b6aee4a3b160410a19542232a908ef51e1486b08b0ca2e37001e7995ed41e",
 }
 
