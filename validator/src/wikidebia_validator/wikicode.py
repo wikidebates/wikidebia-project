@@ -437,6 +437,8 @@ ACTIVE_TOP = {('fr', 'debate'): {'model': 'Débat',
                                               'objection-warnings',
                                               'dedicated-debate']}}
 SUB = {'Sous-partie': (['titre', 'contenu', 'avertissements'], ['titre', 'contenu']), 'Subsection': (['title', 'content', 'warnings'], ['title', 'content']), 'Article Wikipédia': (['page'], ['page']), 'Wikipedia article': (['page'], ['page']), 'Argument pour': (['page', 'titre-affiché', 'avertissements'], ['page', 'titre-affiché']), 'Argument contre': (['page', 'titre-affiché', 'avertissements'], ['page', 'titre-affiché']), 'Pro argument': (['page', 'displayed-title', 'warnings'], ['page', 'displayed-title']), 'Con argument': (['page', 'displayed-title', 'warnings'], ['page', 'displayed-title']), 'Justification': (['page', 'titre-affiché', 'displayed-title', 'avertissements', 'warnings'], ['page']), 'Objection': (['page', 'titre-affiché', 'displayed-title', 'avertissements', 'warnings'], ['page']), 'Interlangue': (['langue', 'page'], ['langue', 'page']), 'Lien interlangue': (['langue', 'page'], ['langue', 'page']), 'Débat connexe': (['page'], ['page']), 'Related debate': (['page'], ['page']), 'Référence bibliographique': (['auteurs', 'article', 'ouvrage', 'volume', 'numéro', 'localisation', 'page', 'édition', 'lieu', 'date', 'lien', 'avertissements'], ['auteurs']), 'Référence bibliographique pour': (['auteurs', 'article', 'ouvrage', 'volume', 'numéro', 'localisation', 'page', 'édition', 'lieu', 'date', 'lien', 'avertissements'], ['auteurs']), 'Référence bibliographique contre': (['auteurs', 'article', 'ouvrage', 'volume', 'numéro', 'localisation', 'page', 'édition', 'lieu', 'date', 'lien', 'avertissements'], ['auteurs']), 'Bibliographical reference': (['authors', 'article', 'work', 'volume', 'issue', 'location', 'page', 'publisher', 'place', 'date', 'link', 'warnings'], ['authors']), 'Pro bibliographical reference': (['authors', 'article', 'work', 'volume', 'issue', 'location', 'page', 'publisher', 'place', 'date', 'link', 'warnings'], ['authors']), 'Con bibliographical reference': (['authors', 'article', 'work', 'volume', 'issue', 'location', 'page', 'publisher', 'place', 'date', 'link', 'warnings'], ['authors']), 'Référence sitographique': (['lien', 'page', 'auteurs', 'site', 'date', 'avertissements'], ['lien', 'site']), 'Référence sitographique pour': (['lien', 'page', 'auteurs', 'site', 'date', 'avertissements'], ['lien', 'site']), 'Référence sitographique contre': (['lien', 'page', 'auteurs', 'site', 'date', 'avertissements'], ['lien', 'site']), 'Web reference': (['link', 'page', 'authors', 'site', 'date', 'warnings'], ['link', 'site']), 'Pro web reference': (['link', 'page', 'authors', 'site', 'date', 'warnings'], ['link', 'site']), 'Con web reference': (['link', 'page', 'authors', 'site', 'date', 'warnings'], ['link', 'site']), 'Référence vidéographique': (['titre', 'auteurs', 'lien', 'avertissements'], ['titre', 'lien']), 'Référence vidéographique pour': (['titre', 'auteurs', 'lien', 'avertissements'], ['titre', 'lien']), 'Référence vidéographique contre': (['titre', 'auteurs', 'lien', 'avertissements'], ['titre', 'lien']), 'Video reference': (['title', 'authors', 'link', 'warnings'], ['title', 'link']), 'Pro video reference': (['title', 'authors', 'link', 'warnings'], ['title', 'link']), 'Con video reference': (['title', 'authors', 'link', 'warnings'], ['title', 'link']), 'Citation': ([], ['citation']), 'Quote': (['quote', 'authors', 'article', 'work', 'volume', 'issue', 'page', 'location', 'publisher', 'place', 'date', 'link', 'warnings', 'citation', 'auteurs', 'ouvrage', 'numéro', 'localisation', 'édition', 'lieu', 'lien', 'avertissements-citation', 'avertissements'], [])}
+# Keep the historical public schema intact; active relations require only a target.
+ACTIVE_SUB = {name: (list(order), ['page'] if name in {'Argument pour', 'Argument contre', 'Pro argument', 'Con argument'} else list(required)) for name, (order, required) in SUB.items()}
 SEQUENCE_PARAMS = {'introduction', 'articles-Wikipédia', 'arguments-pour', 'arguments-contre', 'bibliographie-pour', 'bibliographie-contre', 'bibliographie-ni-pour-ni-contre', 'sitographie-pour', 'sitographie-contre', 'sitographie-ni-pour-ni-contre', 'vidéographie-pour', 'vidéographie-contre', 'vidéographie-ni-pour-ni-contre', 'débats-connexes', 'wikipedia-articles', 'pro-arguments', 'con-arguments', 'pro-bibliography', 'con-bibliography', 'bibliography', 'pro-webliography', 'con-webliography', 'webliography', 'pro-videography', 'con-videography', 'videography', 'related-debates', 'références-bibliographiques', 'références-sitographiques', 'références-vidéographiques', 'justifications', 'objections', 'interlangue', 'citations', 'quotes'}
 PARAM_TEMPLATE_ALLOWED = {'introduction': {'Sous-partie', 'Subsection'}, 'articles-Wikipédia': {'Article Wikipédia'}, 'wikipedia-articles': {'Wikipedia article'}, 'arguments-pour': {'Argument pour'}, 'arguments-contre': {'Argument contre'}, 'pro-arguments': {'Pro argument'}, 'con-arguments': {'Con argument'}, 'bibliographie-pour': {'Référence bibliographique pour'}, 'bibliographie-contre': {'Référence bibliographique contre'}, 'bibliographie-ni-pour-ni-contre': {'Référence bibliographique'}, 'pro-bibliography': {'Pro bibliographical reference'}, 'con-bibliography': {'Con bibliographical reference'}, 'bibliography': {'Bibliographical reference'}, 'sitographie-pour': {'Référence sitographique pour'}, 'sitographie-contre': {'Référence sitographique contre'}, 'sitographie-ni-pour-ni-contre': {'Référence sitographique'}, 'pro-webliography': {'Pro web reference'}, 'con-webliography': {'Con web reference'}, 'webliography': {'Web reference'}, 'vidéographie-pour': {'Référence vidéographique pour'}, 'vidéographie-contre': {'Référence vidéographique contre'}, 'vidéographie-ni-pour-ni-contre': {'Référence vidéographique'}, 'pro-videography': {'Pro video reference'}, 'con-videography': {'Con video reference'}, 'videography': {'Video reference'}, 'débats-connexes': {'Débat connexe'}, 'related-debates': {'Related debate'}, 'références-bibliographiques': {'Référence bibliographique'}, 'références-sitographiques': {'Référence sitographique'}, 'références-vidéographiques': {'Référence vidéographique'}, 'justifications': {'Justification'}, 'objections': {'Objection'}, 'citations': {'Citation'}, 'quotes': {'Quote'}, 'interlangue': {'Interlangue', 'Lien interlangue'}}
 FR_SECTIONS = ['Aménagement', 'Culture', 'Droit', 'Écologie', 'Économie', 'Éducation', 'Éthique', 'Géopolitique', 'Histoire', 'Philosophie', 'Politique', 'Psychologie', 'Religion et spiritualité', 'Santé', 'Science', 'Société', 'Sport et loisirs', 'Technologie']
@@ -1117,7 +1119,7 @@ def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page
             ctx.report.error('WDV-MWK-001', f'Sous-modèles invalides dans {key} : {exc}', path=rel)
             continue
         for sub in subs:
-            if sub.name not in SUB:
+            if sub.name not in ACTIVE_SUB:
                 ctx.report.error('WDV-MWK-012', f'Sous-modèle inconnu : {sub.name}', path=rel)
                 continue
             expected_models = PARAM_TEMPLATE_ALLOWED.get(key)
@@ -1132,7 +1134,7 @@ def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page
                 found_wrong = sorted({name for name, _value in sub.params} & wrong_names)
                 if found_wrong:
                     ctx.report.error('WDV-MWK-022', f'Paramètres de l’autre langue interdits dans {sub.name}', path=rel, details={'forbidden': found_wrong})
-            order, required = SUB[sub.name]
+            order, required = ACTIVE_SUB[sub.name]
             subkeys = [k for k, _ in sub.params]
             if len(subkeys) != len(set(subkeys)):
                 ctx.report.error('WDV-MWK-012', f'Paramètre dupliqué dans {sub.name}', path=rel)
@@ -1231,10 +1233,7 @@ def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page
                 if author_value and page_value and site_value and (author_value == page_value == site_value):
                     ctx.report.error('WDV-DOC-004', 'Les champs auteur, page et site sont remplis mécaniquement avec la même valeur', path=rel, details={'template': sub.name, 'value': sub.one('site'), 'page_type': page_type})
             if sub.name in {'Justification', 'Objection'}:
-                expected_display = 'titre-affiché' if lang == 'fr' else 'displayed-title'
                 wrong_display = 'displayed-title' if lang == 'fr' else 'titre-affiché'
-                if not sub.one(expected_display):
-                    ctx.report.error('WDV-MWK-012', f'{sub.name} doit contenir {expected_display}', path=rel)
                 if sub.one(wrong_display) is not None:
                     ctx.report.error('WDV-MWK-012', f'{sub.name} mélange les paramètres français et anglais', path=rel)
             if sub.name.startswith('Référence bibliographique') and (not (sub.one('article') or sub.one('ouvrage'))):
@@ -1312,7 +1311,14 @@ def _historically_absent_introduction(ctx: PackageContext, lang: str) -> bool:
 
 def relation_pairs(subs: list[Template], lang: str) -> list[tuple[str | None, str | None]]:
     display = 'titre-affiché' if lang == 'fr' else 'displayed-title'
-    return [(s.one('page'), s.one(display)) for s in subs]
+    result = []
+    for sub in subs:
+        page, label = sub.one('page'), sub.one(display)
+        # Generated pages use canonical targets from the registry. Only an
+        # absent label is accepted as implicit; explicit empty values still
+        # fail WDV-MWK-005. Missing targets still fail WDV-MWK-012.
+        result.append((page, page if label is None and page else label))
+    return result
 QUOTE_PARAMETER_MAP = {'citation': 'quote', 'auteurs': 'authors', 'article': 'article', 'ouvrage': 'work', 'volume': 'volume', 'numéro': 'issue', 'numero': 'issue', 'page': 'page', 'localisation': 'location', 'édition': 'publisher', 'edition': 'publisher', 'lieu': 'place', 'date': 'date', 'lien': 'link', 'avertissements citation': 'warnings', 'avertissements': 'warnings'}
 
 def _quote_parameter_name(name: str) -> str | None:
@@ -2977,7 +2983,8 @@ def _validate_editorial_relation_delta(old, new, french_old, french, page_type, 
             label = labels.get(title)
             if (not isinstance(label, str) or label != label.strip()
                     or re.search(r"[{}\[\]<>|]|''|https?://|[\r\n]|^\s*[*#;:=]", label, re.I)
-                    or (page_type == "debate" and not label) or not after or after[1]["label"] != label):
+                    or not after or after[1]["label"] != label
+                    or (not label and after[0].one("displayed-title") is not None)):
                 raise ValueError("Titre affiché anglais non conforme à la revue")
             if not prior:
                 expected.add(key)
@@ -3161,7 +3168,7 @@ def _validate_editorial_reference_membership(before, after, originals, proposed,
     counts = Counter(sub.one("link") for sub in originals)
     added, removed = {}, set()
     model = next(iter(PARAM_TEMPLATE_ALLOWED[field]))
-    order, required = SUB[model]
+    order, required = ACTIVE_SUB[model]
     for params in additions:
         if (not isinstance(params, dict) or set(params) - (set(order) - {"warnings"})
                 or set(required) - set(params) or not all(plain(value) for value in params.values())

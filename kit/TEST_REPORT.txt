@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.56 — rapport de tests
 
-Tests pytest : 2630 réussis
+Tests pytest : 2790 réussis
 Norme : 1.2.96
 Validateur : 0.4.114
 
