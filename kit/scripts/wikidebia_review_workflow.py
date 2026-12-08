@@ -702,7 +702,7 @@ def _instructions(review_type: str, debate_id: str, work_id: str | None, editabl
             "Les décisions structurelles sont d’abord appliquées localement au graphe puis soumises à une nouvelle revue complète. Aucune page distante n’est modifiée pendant cette boucle.",
             "Après réimport approuvé de ce même ZIP, toutes les mutations structurelles et de titres validées sont publiées immédiatement au premier checkpoint français, avec un résumé MediaWiki individualisé par page.",
             "Pour un doublon, le résumé de la page mère mentionne la page conservée sous la forme `[[Titre de destination]]`.",
-            "Corrigez les titres affichés pendant la génération d’un nouveau débat. Lors de la reprise ou de la traduction d’un débat préexistant, conservez chaque `titre-affiché` historique exactement à l’occurrence où il apparaît ; un même argument peut avoir plusieurs libellés contextuels.",
+            "Relisez tous les titres affichés et corrigez leurs défauts certains, indépendamment de la provenance. Conservez chaque libellé contextuel utile à son occurrence ; un même argument peut avoir plusieurs libellés.",
             "Exception obligatoire à la conservation des titres historiques : dissociez toutes les ligatures des titres français (`œ/Œ → oe/OE`, `æ/Æ → ae/AE`, `ﬀ/ﬁ/ﬂ/ﬃ/ﬄ/ﬅ/ﬆ → ff/fi/fl/ffi/ffl/st/st`). Pour tout nom de page (Débat compris) ou titre affiché du registre concerné, renseignez une décision `change`, la valeur corrigée et sa justification. Le checkpoint 1 corrige aussi chaque libellé contextuel séparément, sans le remplacer par le titre global. Ne touchez pas aux accents, citations ou titres bibliographiques.",
         ]
     if review_type == "fr_metadata_review":
