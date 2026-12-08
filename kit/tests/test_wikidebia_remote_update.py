@@ -1211,11 +1211,11 @@ def test_non_interlanguage_french_update_gets_diff_specific_summary(tmp_path):
     )
     assert p["edit_summary_contract"] == "page_specific_v1"
     row = p["operations"]["update"][0]
-    assert row["edit_summary_policy"] == "content_diff_v1"
-    assert row["edit_summary"] == "Mise à jour du résumé"
+    assert row["edit_summary_policy"] == "content_diff_sections_v2"
+    assert row["edit_summary"] == "/* Résumé */ Modification du contenu"
     executor = module.PlanExecutor(config, adapter, path)
     receipt = executor.execute(p, p["plan_sha256"])
-    assert receipt["results"][0]["edit_summary"] == "Mise à jour du résumé"
+    assert receipt["results"][0]["edit_summary"] == "/* Résumé */ Modification du contenu"
     assert receipt["results"][0]["edit_summary"] != "Corrections"
 
 
@@ -1246,7 +1246,7 @@ def test_citation_fix_preserves_existing_summary_without_summary_permission(tmp_
         old_pages=[("fr", "A1", "Titre", old)], new_pages=[("fr", "A1", "Titre", new)],
         remote_pages={("fr", "Titre"): (10, old)},
     )
-    assert p["operations"]["update"][0]["edit_summary"] == "Mise à jour des citations"
+    assert p["operations"]["update"][0]["edit_summary"] == "/* Citation */ Modification du contenu"
     module.PlanExecutor(config, adapter, path).execute(p, p["plan_sha256"])
     assert module.top_level_parameter_map(adapter.pages[("fr", "Titre")][1], "fr", "argument")[2] == module.top_level_parameter_map(new, "fr", "argument")[2]
 
@@ -2390,3 +2390,29 @@ def test_move_resume_never_treats_an_unrelated_redirect_or_target_as_completion(
     assert not any(event[0] in {"move", "write"} for event in adapter.events)
     assert adapter.pages[("fr", "Ancien titre")] == (20, redirect)
     assert adapter.pages[("fr", "Nouveau titre")] == (21, target_text)
+
+
+def test_sectioned_reference_comment_preserves_reviewed_motive():
+    old = "{{Argument|références-sitographiques={{Référence sitographique|lien=https://example.org/old|site=Exemple}}}}"
+    new = old.replace("/old", "/new")
+    summary = module.sectioned_content_diff_edit_summary(
+        old, new, "fr", "argument", {"références-sitographiques": "Ancienne URL morte"},
+    )
+    assert summary == "/* Référence */ Modification : lien (Ancienne URL morte)"
+    assert module.content_diff_edit_summary(old, new, "fr", "argument") == "Mise à jour des références"
+
+
+def test_sectioned_comments_identify_all_changed_fields():
+    old = "{{Argument|résumé=Ancien|rubriques=Politique|mots-clés=travail}}"
+    new = "{{Argument|résumé=Nouveau|rubriques=Politique, Société|mots-clés=travail, emploi}}"
+    summary = module.sectioned_content_diff_edit_summary(old, new, "fr", "argument")
+    assert "Résumé : Modification du contenu" in summary
+    assert "Rubriques : Ajout : Société" in summary
+    assert "Mots-clés : Ajout : emploi" in summary
+    assert "/*" not in summary
+
+
+def test_sectioned_english_comments_are_localized():
+    old = "{{Argument|summary=Old}}"
+    new = "{{Argument|summary=New}}"
+    assert module.sectioned_content_diff_edit_summary(old, new, "en", "argument") == "/* Summary */ Changed content"
