@@ -2094,10 +2094,10 @@ def test_relation_removal_planner_and_executor_keep_migration_reason(tmp_path):
     )
     row = p["operations"]["update"][0]
     assert row["edit_summary_policy"] == "content_diff_relations_v2"
-    assert row["edit_summary"] == "Suppression de l'objection (hors sujet)"
+    assert row["edit_summary"] == "/* Objection */ Suppression de l'objection (hors sujet)"
     executor = module.PlanExecutor(config, adapter, path)
     receipt = executor.execute(p, p["plan_sha256"])
-    assert any(row.get("edit_summary") == "Suppression de l'objection (hors sujet)" for row in receipt["results"])
+    assert any(row.get("edit_summary") == "/* Objection */ Suppression de l'objection (hors sujet)" for row in receipt["results"])
 
 
 def test_title_summary_uses_sealed_review_and_reaches_parent_and_move(tmp_path):
@@ -2125,7 +2125,7 @@ def test_title_summary_uses_sealed_review_and_reaches_parent_and_move(tmp_path):
     move = planned["operations"]["move"][0]
     update = planned["operations"]["update"][0]
     assert move["edit_summary"] == "Renommage du titre canonique (Précision du raisonnement exposé)"
-    assert update["edit_summary"] == "Actualisation du lien de l'objection après renommage vers [[Nouveau titre]] (Précision du raisonnement exposé)"
+    assert update["edit_summary"] == "/* Objection */ Actualisation du lien de l'objection après renommage vers [[Nouveau titre]] (Précision du raisonnement exposé)"
     assert update["edit_summary_policy"] == "content_diff_titles_v3"
     receipt = module.PlanExecutor(config, adapter, path).execute(planned, planned["plan_sha256"])
     assert any(row.get("edit_summary") == update["edit_summary"] for row in receipt["results"])
