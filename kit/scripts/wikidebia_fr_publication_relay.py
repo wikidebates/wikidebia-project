@@ -152,7 +152,7 @@ def request_editorial_checks(request: dict, request_dir: Path) -> dict[str, str]
     from wikidebia_update import (
         UpdateError, assert_summary_change_authorized, assert_citation_change_authorized,
         assert_relation_rendering_safe, changed_top_level_parameters,
-        content_diff_edit_summary, top_level_parameter_map,
+        content_diff_edit_summary, sectioned_content_diff_edit_summary, top_level_parameter_map,
     )
     summaries = {}
     for row in request["pages"]:
@@ -179,7 +179,22 @@ def request_editorial_checks(request: dict, request_dir: Path) -> dict[str, str]
                                for old, new in corrections.items())
                         or [corrections.get(term, term) for term in before_terms] != after_terms):
                     raise Blocked(f"Correction de casse des mots-clés divergente : {row['new_title']}")
-            summaries[row["page_id"]] = content_diff_edit_summary(before, after, "fr", page_type)
+            # Existing hashed requests retain their original format. New
+            # requests opt into the ordinary sectioned summary contract.
+            summary_format = request.get("edit_summary_format")
+            if summary_format not in (None, "sectioned"):
+                raise Blocked("Format de résumé de modification inconnu")
+            if summary_format == "sectioned":
+                fields = changed_top_level_parameters(before, after, "fr", page_type)
+                reasons = row.get("edit_summary_reasons") or {}
+                if (not isinstance(reasons, dict) or set(reasons) - set(fields)
+                        or any(not isinstance(value, str) or not value.strip() for value in reasons.values())):
+                    raise Blocked("Motifs de modification hors du différentiel réel")
+                summaries[row["page_id"]] = sectioned_content_diff_edit_summary(
+                    before, after, "fr", page_type, reasons,
+                )
+            else:
+                summaries[row["page_id"]] = content_diff_edit_summary(before, after, "fr", page_type)
             if (isinstance(row.get("summary_change_authorization"), dict)
                     and row["summary_change_authorization"].get("action") == "restore"
                     and changed_top_level_parameters(before, after, "fr", page_type) == ["résumé"]):
