@@ -72,26 +72,26 @@ def test_new_english_translation_keeps_historical_source_classification(tmp_path
 @pytest.mark.parametrize("schema", SCHEMAS)
 @pytest.mark.parametrize("origin", (None, {"page_origin": "new"}))
 @pytest.mark.parametrize("language", ("fr", "en"))
-def test_unproven_or_new_classification_still_rejects_five_rubrics(tmp_path, schema, origin, language):
+def test_all_origins_allow_relevant_rubrics_without_numeric_ceiling(tmp_path, schema, origin, language):
     ctx, instance = context_and_instance(tmp_path, schema, language, origin=origin)
-    assert any(f.code == "WDV-SCH-003" and "too long" in f.message for f in findings(ctx, instance, schema))
+    assert not findings(ctx, instance, schema)
 
 
 @pytest.mark.parametrize("schema", SCHEMAS)
-def test_modified_import_is_not_historical_evidence(tmp_path, schema):
+def test_count_does_not_depend_on_import_evidence(tmp_path, schema):
     ctx, instance = context_and_instance(tmp_path, schema, imported=True)
     (tmp_path / "imports/fr/arguments/A0001.wiki").write_text("modified\n")
-    assert any("too long" in f.message for f in findings(ctx, instance, schema))
+    assert not findings(ctx, instance, schema)
 
 
 @pytest.mark.parametrize("schema", SCHEMAS)
-def test_explicit_new_french_page_does_not_inherit_import_exception(tmp_path, schema):
+def test_new_page_uses_same_classification_rule(tmp_path, schema):
     ctx, instance = context_and_instance(tmp_path, schema, origin={"page_origin": "new"}, imported=True)
-    assert any("too long" in f.message for f in findings(ctx, instance, schema))
+    assert not findings(ctx, instance, schema)
 
 
 @pytest.mark.parametrize("schema", SCHEMAS)
-def test_historical_exception_preserves_enum_and_uniqueness_checks(tmp_path, schema):
+def test_uniform_rule_preserves_enum_and_uniqueness_checks(tmp_path, schema):
     ctx, instance = context_and_instance(tmp_path, schema, origin={"page_origin": "preexisting"})
     node = instance["graph"]["nodes"][0] if schema == SCHEMAS[0] else instance["nodes"][0]
     node["fr"]["rubriques"] += ["Unknown", "Droit"]
