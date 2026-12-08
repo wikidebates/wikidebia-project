@@ -999,6 +999,16 @@ def sectioned_content_diff_edit_summary(
             if before_calls and len(before_calls) == len(after_calls) and all(
                 normalize_key(a.name) == normalize_key(b.name) for a, b in zip(before_calls, after_calls)
             ):
+                if label in {"Citation", "Quote"}:
+                    from wikidebia_citation_markup import normalize_citation_markup
+                    body = "citation" if fr else "quote"
+                    def cleaned(call):
+                        return {key: normalize_citation_markup(value) if normalize_key(key) == body else value
+                                for key, value in call.params.items()}
+                    if (any(a.params != b.params for a, b in zip(before_calls, after_calls))
+                            and all(cleaned(a) == b.params for a, b in zip(before_calls, after_calls))):
+                        return ("Nettoyage du wikicode de l’éditeur visuel, sans modification du texte cité"
+                                if fr else "Visual editor markup cleanup, preserving the quoted text")
                 keys = set()
                 for a, b in zip(before_calls, after_calls):
                     keys.update(key for key in set(a.params) | set(b.params) if a.params.get(key) != b.params.get(key))
@@ -1315,7 +1325,7 @@ def assert_citation_change_authorized(
     Count occurrences so removing a duplicate is also an editorial deletion.
     Inspect the whole page, including quotes outside the usual citation field.
     """
-    def authorization_identity(call: Any) -> str:
+    def authorization_identity(call: Any, *, clean_markup: bool, normalize_warning: bool) -> str:
         """Permit only the exact lossless markup cleanup and warning alias fix."""
         from wikidebia_citation_markup import normalize_citation_markup
         model = normalize_key(call.name)
@@ -1328,10 +1338,10 @@ def assert_citation_change_authorized(
             pieces = _split_top_level(segment, "=", maxsplit=1)
             if len(pieces) == 2 and normalize_key(pieces[0]) == body_key:
                 body_slots.append((index, pieces))
-        if len(body_slots) == 1:
+        if clean_markup and len(body_slots) == 1:
             index, pieces = body_slots[0]
             segments[index] = pieces[0] + "=" + normalize_citation_markup(pieces[1])
-        if model == "quote":
+        if model == "quote" or not normalize_warning:
             return "{{" + "|".join(segments) + "}}"
         warning_slots = []
         for index, segment in enumerate(segments[1:], start=1):
@@ -1352,12 +1362,26 @@ def assert_citation_change_authorized(
     old_counts = Counter(call.raw for call in old_calls)
     new_counts = Counter(call.raw for call in new_calls)
     removed, added = old_counts - new_counts, new_counts - old_counts
-    corrected = Counter()
+    pending = []
     for call in old_calls:
         if removed[call.raw]:
             removed[call.raw] -= 1
-            corrected[authorization_identity(call)] += 1
-    if not corrected - added:
+            # A previously signed alias-only change is still admissible.
+            # Do not normalize the NEW body: that would admit new wrappers.
+            variants = {
+                authorization_identity(call, clean_markup=clean, normalize_warning=warning)
+                for clean, warning in ((True, False), (False, True), (True, True))
+            }
+            pending.append(sorted(v for v in variants if added[v]))
+    # Prefer constrained matches when two quotations share a cleanup result.
+    unmatched = 0
+    for variants in sorted(pending, key=len):
+        match = next((v for v in variants if added[v]), None)
+        if match is None:
+            unmatched += 1
+        else:
+            added[match] -= 1
+    if not unmatched:
         return
     if not (
         isinstance(authorization, dict)
