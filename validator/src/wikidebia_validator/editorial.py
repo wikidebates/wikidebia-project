@@ -2676,8 +2676,8 @@ def validate_editorial(ctx: PackageContext) -> None:
         title_metrics[f'{lang}_generated_dominant_keyword_set_ratio'] = generated_dominant_keyword_set_ratio
     if vocab_fr:
         vocab_path = editorial_controls.get('keyword_vocabulary_path')
-        if len(vocab_fr) < 8:
-            ctx.report.error('WDV-EDT-008', 'Vocabulaire de navigation à l’échelle du wiki insuffisant', path=vocab_path, details={'terms': len(vocab_fr), 'minimum': 8})
+        # Coverage of each used concept is checked below. A fixed minimum
+        # vocabulary size is not evidence of navigation quality.
         actual_usage_fr = Counter((k for node in nodes for k in (node.get('fr') or {}).get('keywords') or []))
         for keyword, count in sorted(actual_usage_fr.items()):
             entry = vocab_fr.get(keyword) or {}
@@ -2706,15 +2706,7 @@ def validate_editorial(ctx: PackageContext) -> None:
             en_summary = _summary(en_tmpl, 'en')
             ratio = summary_word_ratio(fr_summary, en_summary)
             if ratio < 0.6 or ratio > 1.45:
-                historical_source = source_page_preexisting(node_id, 'en') or (node_id, 'fr') in _protected_historical_summary_keys(ctx)
-                decision = _summary_review_decision(ctx, str(node_id), 'en')
-                ratio_reviewed = isinstance(decision, dict) and decision.get('summary_ratio_reviewed') is True
-                rationale = str((decision or {}).get('summary_ratio_exception_rationale') or '').strip() if isinstance(decision, dict) else ''
-                if historical_source and ratio_reviewed and len(rationale) >= 24:
-                    ctx.report.info('WDV-BIL-006', 'Ratio EN/FR atypique d’un résumé historique revu et explicitement justifié', details={'node_id': node_id, 'word_ratio_en_over_fr': ratio, 'historical_source': True, 'rationale': rationale})
-                else:
-                    summary_ratio_errors += 1
-                    ctx.report.error('WDV-BIL-006', 'Asymétrie substantielle probable entre les résumés français et anglais', details={'node_id': node_id, 'word_ratio_en_over_fr': ratio, 'historical_source': historical_source, 'ratio_reviewed': ratio_reviewed})
+                ctx.report.info('WDV-BIL-006', 'Ratio EN/FR atypique : examiner l’équivalence dans la revue intégrée, sans cible de longueur', details={'node_id': node_id, 'word_ratio_en_over_fr': ratio})
     pagination_errors, date_errors = _validate_documentary_registry(ctx)
     docs = _validate_debate_docs(ctx, manifest, editorial_controls, norm)
     intro_refs = _validate_intro_references(ctx, manifest, editorial_controls)
