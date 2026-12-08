@@ -803,8 +803,10 @@ def _citation_source_text(source: Mapping[str, Any]) -> str:
             continue
         name = re.sub(r"[ _-]+", " ", str(parameter.get("name") or "").strip().casefold())
         if name == "citation":
-            return str(parameter.get("value") or "")
-    return str(source.get("citation") or "")
+            from wikidebia_citation_markup import normalize_citation_markup
+            return normalize_citation_markup(str(parameter.get("value") or ""))
+    from wikidebia_citation_markup import normalize_citation_markup
+    return normalize_citation_markup(str(source.get("citation") or ""))
 
 
 def _citation_source_parameter(source: Mapping[str, Any], expected_name: str) -> str:
