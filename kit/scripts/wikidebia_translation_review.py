@@ -803,10 +803,8 @@ def _citation_source_text(source: Mapping[str, Any]) -> str:
             continue
         name = re.sub(r"[ _-]+", " ", str(parameter.get("name") or "").strip().casefold())
         if name == "citation":
-            from wikidebia_citation_markup import normalize_citation_markup
-            return normalize_citation_markup(str(parameter.get("value") or ""))
-    from wikidebia_citation_markup import normalize_citation_markup
-    return normalize_citation_markup(str(source.get("citation") or ""))
+            return str(parameter.get("value") or "")
+    return str(source.get("citation") or "")
 
 
 def _citation_source_parameter(source: Mapping[str, Any], expected_name: str) -> str:
@@ -826,9 +824,15 @@ def _lexical_word_count(value: str) -> int:
 def _blank_citation(source: Mapping[str, Any]) -> dict[str, Any]:
     source_date = str(source.get("date") or "").strip()
     source_place = _citation_source_parameter(source, "lieu")
+    from wikidebia_citation_markup import normalize_citation_markup
+    literal = _citation_source_text(source)
+    cleaned = normalize_citation_markup(literal)
     return {
         "id": source.get("id"),
         "source": copy.deepcopy(source),
+        # Derived reading aid only. Documentary validation and receipt
+        # fingerprints continue to use the exact original source.
+        **({"text_for_translation": cleaned} if cleaned != literal else {}),
         "status": "pending",
         "translated_citation": "",
         "translated_date": source_date if re.fullmatch(r"\d{4}", source_date) else "",
