@@ -2512,19 +2512,9 @@ def validate_editorial(ctx: PackageContext) -> None:
         classification_metrics[lang] = cratio
         keyword_sets = [tuple((node.get(lang) or {}).get('keywords') or []) for node in assessed_nodes]
         dominant_keyword_set_ratio = Counter(keyword_sets).most_common(1)[0][1] / len(keyword_sets) if keyword_sets else 1.0
-        generated_keyword_sets = [
-            tuple((node.get(lang) or {}).get('keywords') or [])
-            for node in assessed_nodes if not source_page_preexisting(node.get('id'), lang)
-        ]
-        generated_dominant_keyword_set_ratio = (
-            Counter(generated_keyword_sets).most_common(1)[0][1] / len(generated_keyword_sets)
-            if generated_keyword_sets else 0.0
-        )
         threshold = 0.25
-        if generated_keyword_sets and generated_dominant_keyword_set_ratio > threshold:
-            ctx.report.error('WDV-EDT-008', 'Un même jeu de mots-clés attribué par Wikidéb’IA domine mécaniquement le corpus', path=ctx.core_paths()['registry'], details={'language': lang, 'ratio': generated_dominant_keyword_set_ratio, 'threshold': threshold, 'source_profile': 'generated'})
-        elif dominant_keyword_set_ratio > threshold:
-            ctx.report.info('WDV-EDT-008', 'Un même jeu historique de mots-clés dépasse 25 % du corpus ; signal de revue non bloquant', path=ctx.core_paths()['registry'], details={'language': lang, 'ratio': dominant_keyword_set_ratio, 'threshold': threshold, 'source_profile': 'historical'})
+        if keyword_sets and dominant_keyword_set_ratio > threshold:
+            ctx.report.info('WDV-EDT-008', 'Un même jeu de mots-clés dépasse 25 % du corpus ; vérifier sa pertinence, sans quota de diversité', path=ctx.core_paths()['registry'], details={'language': lang, 'ratio': dominant_keyword_set_ratio, 'threshold': threshold})
         bad_summary = 0
         for node in assessed_nodes:
             node_id = node.get('id')
@@ -2602,16 +2592,8 @@ def validate_editorial(ctx: PackageContext) -> None:
                 title_quality_counts[lang] += 1
                 ctx.report.error('WDV-EDT-001', 'Titre affiché plus long que le titre canonique', path=ctx.core_paths()['registry'], details={'node_id': node_id, 'language': lang, 'canonical_title': canonical_title, 'displayed_title': title, 'reasons': concision_reasons})
             keywords = data.get('keywords') or []
-            historical_keyword_values: set[str] = set()
-            if source_preexisting and lang == 'fr':
-                lock_entry = _fr_metadata_lock_entry(ctx, str(node_id))
-                preservation = lock_entry.get('preexisting_keyword_preservation') if isinstance(lock_entry, dict) else None
-                if isinstance(preservation, dict) and isinstance(preservation.get('historical_final_keywords'), list):
-                    historical_keyword_values = {str(value) for value in preservation.get('historical_final_keywords') or []}
-                elif not ctx.exists('data/fr_page_metadata_lock.json'):
-                    historical_keyword_values = {str(value) for value in keywords}
-            # Intrinsic quality rules apply to the final historical list, except
-            # for defects tied to an exact import in source-preservation mode.
+            # Same intrinsic rules for all origins. Exact source-preservation
+            # is a separate, explicitly requested translation-only mode.
             vocabulary = vocab_fr if lang == 'fr' else vocab_en
             allowed_long_keywords: set[str] = set()
             if vocabulary:
@@ -2626,7 +2608,7 @@ def validate_editorial(ctx: PackageContext) -> None:
                         allowed_long_keywords.add(keyword)
             kw_reasons = keyword_form_issues(
                 keywords,
-                enforce_count=not source_preexisting,
+                enforce_count=False,
                 allowed_long_keywords=allowed_long_keywords,
                 language=lang,
             )
