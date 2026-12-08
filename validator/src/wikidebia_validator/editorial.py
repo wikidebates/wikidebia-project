@@ -2512,6 +2512,15 @@ def validate_editorial(ctx: PackageContext) -> None:
         classification_metrics[lang] = cratio
         keyword_sets = [tuple((node.get(lang) or {}).get('keywords') or []) for node in assessed_nodes]
         dominant_keyword_set_ratio = Counter(keyword_sets).most_common(1)[0][1] / len(keyword_sets) if keyword_sets else 1.0
+        # Retain this legacy metric for consumers; it no longer gates validation.
+        generated_keyword_sets = [
+            tuple((node.get(lang) or {}).get('keywords') or [])
+            for node in assessed_nodes if not source_page_preexisting(node.get('id'), lang)
+        ]
+        generated_dominant_keyword_set_ratio = (
+            Counter(generated_keyword_sets).most_common(1)[0][1] / len(generated_keyword_sets)
+            if generated_keyword_sets else 0.0
+        )
         threshold = 0.25
         if keyword_sets and dominant_keyword_set_ratio > threshold:
             ctx.report.info('WDV-EDT-008', 'Un même jeu de mots-clés dépasse 25 % du corpus ; vérifier sa pertinence, sans quota de diversité', path=ctx.core_paths()['registry'], details={'language': lang, 'ratio': dominant_keyword_set_ratio, 'threshold': threshold})
