@@ -32,6 +32,9 @@ def test_safe_cleanup(before, after):
     "<span style=\"font-style:italic\">Texte.</span>",
     "<div>Une phrase &amp; suite.</div>",
     "<nowiki>:</nowiki> élément",
+    "<nowiki>~~~~</nowiki>",
+    "<div>Un.</div><div>* élément</div>",
+    "<nowiki>mailto:foo@example.org</nowiki>",
 ])
 def test_ambiguous_or_literal_markup_is_preserved(before):
     assert normalize_citation_markup(before) == before
@@ -62,3 +65,25 @@ def test_validator_and_kit_use_same_cleanup_implementation():
     if not validator.exists():
         pytest.skip("standalone kit; independent validator distribution absent")
     assert validator.read_bytes() == (root / "kit/scripts/wikidebia_citation_markup.py").read_bytes()
+
+
+def test_literal_template_is_not_a_citation_occurrence():
+    before = "<nowiki>{{Citation|citation=<div>Un.</div>}}</nowiki>"
+    assert normalize_french_citation_markup(before) == before
+
+
+def test_legacy_warning_fix_does_not_require_new_markup_cleanup():
+    before = "{{Argument|citations={{Citation|citation=<div>Un.</div>|avertissements-citation=Note}}}}"
+    after = before.replace("avertissements-citation=", "avertissements=")
+    assert_citation_change_authorized(before, after)
+    with pytest.raises(UpdateError):
+        assert_citation_change_authorized(after.replace("<div>Un.</div>", "Un."), after)
+
+
+def test_cleanup_edit_summary_reports_actual_motive():
+    from wikidebia_update import sectioned_content_diff_edit_summary
+    before = "{{Argument|citations={{Citation|citation=<div>Un.</div>}}}}"
+    after = before.replace("<div>Un.</div>", "Un.")
+    assert sectioned_content_diff_edit_summary(before, after, "fr", "argument") == (
+        "/* Citation */ Nettoyage du wikicode de l’éditeur visuel, sans modification du texte cité"
+    )
