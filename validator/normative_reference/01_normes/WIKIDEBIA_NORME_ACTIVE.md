@@ -168,7 +168,7 @@ Une revue humaine bilingue est obligatoire avant `release_ready`. Les heuristiqu
 
 ### 5.0 Préservation des résumés historiques lors d’une reprise
 
-Lorsqu’une page `Argument` est **préexistante sur le wiki et importée comme source d’une reprise**, la présence et la valeur de son `résumé` constituent un contenu historique protégé. La revue française ordinaire de contenu ne réécrit pas ce résumé, même si une formulation nouvelle satisferait mieux les règles de style applicables aux créations. Si le résumé historique est absent, cette absence est conservée : Wikidéb’IA n’en génère pas un pour remplir un champ, satisfaire un profil de longueur, améliorer l’homogénéité du corpus ou préparer la traduction.
+Lors d'une reprise ordinaire, le résumé d'un Argument existant est relu et corrigé sur la forme, quelle que soit sa provenance. Son sens et ses attributions demeurent protégés. Une absence de résumé n'autorise pas une rédaction non demandée. La source importée reste conservée comme provenance, sans interdire une correction de langue certaine dans le contenu éditorial effectif.
 
 Les exigences des sections 5.1 et 5.2 gouvernent les résumés nouvellement créés ou substantiellement réécrits. Toute revue ordinaire lit intégralement les résumés existants et corrige les défauts linguistiques et de wikicode certains, sans modifier le raisonnement. La délégation permanente du propriétaire du 8 décembre 2026 couvre ces corrections ; le mécanisme historique existant enregistre le delta exact sans nouvelle demande par page. Une réécriture de fond reste soumise à une décision spécifique.
 
