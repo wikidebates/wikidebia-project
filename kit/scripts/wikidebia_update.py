@@ -1316,28 +1316,33 @@ def assert_citation_change_authorized(
     Inspect the whole page, including quotes outside the usual citation field.
     """
     def authorization_identity(call: Any) -> str:
-        """Ignore only the retired French warning parameter spelling.
-
-        Correcting ``Citation.avertissements-citation`` to
-        ``Citation.avertissements`` changes no quotation, attribution or source
-        value. Only this direction is permitted without editorial authorization.
-        All other bytes remain part of the protected citation identity.
-        """
-        if normalize_key(call.name) != "citation":
+        """Permit only the exact lossless markup cleanup and warning alias fix."""
+        from wikidebia_citation_markup import normalize_citation_markup
+        model = normalize_key(call.name)
+        if model not in {"citation", "quote"}:
             return call.raw
         segments = _split_top_level(call.raw[2:-2], "|")
+        body_key = "citation" if model == "citation" else "quote"
+        body_slots = []
+        for index, segment in enumerate(segments[1:], start=1):
+            pieces = _split_top_level(segment, "=", maxsplit=1)
+            if len(pieces) == 2 and normalize_key(pieces[0]) == body_key:
+                body_slots.append((index, pieces))
+        if len(body_slots) == 1:
+            index, pieces = body_slots[0]
+            segments[index] = pieces[0] + "=" + normalize_citation_markup(pieces[1])
+        if model == "quote":
+            return "{{" + "|".join(segments) + "}}"
         warning_slots = []
         for index, segment in enumerate(segments[1:], start=1):
             pieces = _split_top_level(segment, "=", maxsplit=1)
             if len(pieces) == 2 and normalize_key(pieces[0]) in {"avertissements", "avertissements citation"}:
                 warning_slots.append((index, pieces))
-        if len(warning_slots) != 1:
-            return call.raw
-        index, pieces = warning_slots[0]
-        match = re.fullmatch(r"(\s*)avertissements-citation(\s*)", pieces[0], flags=re.I)
-        if match is None:
-            return call.raw
-        segments[index] = f"{match.group(1)}avertissements{match.group(2)}={pieces[1]}"
+        if len(warning_slots) == 1:
+            index, pieces = warning_slots[0]
+            match = re.fullmatch(r"(\s*)avertissements-citation(\s*)", pieces[0], flags=re.I)
+            if match is not None:
+                segments[index] = f"{match.group(1)}avertissements{match.group(2)}={pieces[1]}"
         return "{{" + "|".join(segments) + "}}"
 
     def citations(text: str):
