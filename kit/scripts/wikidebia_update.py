@@ -1262,6 +1262,17 @@ def relation_diff_edit_summary(old_text: str, new_text: str, language: str, page
         summary = render(compact=True)
     if len(summary) > 500:
         raise UpdateError("Résumé des modifications structurelles trop long : préciser des motifs éditoriaux concis")
+    # Old signed contexts have no sectioned_comment marker. Keep their exact
+    # historical wording. A move already has its own meaningful log comment.
+    if context.get("sectioned_comment") is True and not move:
+        if not removed and events and all(event["kind"] == "displayed_title" for event in events) and not changed:
+            label = "Intitulés" if language == "fr" else "Titles"
+            prefix = f"/* {label} */ "
+        else:
+            sectioned = sectioned_content_diff_edit_summary(old_text, new_text, language, page_type)
+            prefix = sectioned.split(" */ ", 1)[0] + " */ " if sectioned.startswith("/* ") else ""
+        if len(prefix + summary) <= 500:
+            summary = prefix + summary
     return summary
 
 
@@ -2958,7 +2969,7 @@ class RemoteUpdatePlanner:
                         reason = ("doublon avec " if language == "fr" else "duplicate of ") + f"[[{target['title']}]]" + (f" ; {reason}" if reason else "")
                 if reason:
                     reasons[parameter][title] = reason
-        context: dict[str, Any] = {"renames": renames, "reasons": reasons}
+        context: dict[str, Any] = {"renames": renames, "reasons": reasons, "sectioned_comment": True}
         if title_events or move:
             reviewed = self._review_title_rationales(language)
             title_reasons = {}
@@ -3022,6 +3033,29 @@ class RemoteUpdatePlanner:
                         and str(replacement["new_url"]) in after_params.get(field, "")):
                     reason = str(replacement["reason"]).strip()
                     reasons[field] = "; ".join(dict.fromkeys(filter(None, (reasons.get(field), reason))))
+        if language == "fr":
+            field = "introduction" if page_type == "debate" else "résumé"
+            if field in changed_top_level_parameters(remote_text, proposed_text, language, page_type):
+                if not hasattr(self, "_content_summary_historical_cache"):
+                    lock_path = self.corpus_root / "data/fr_content_lock.json"
+                    lock = load_json(lock_path) if lock_path.is_file() else {}
+                    decisions = lock.get("historical_text_decisions") or {}
+                    self._content_summary_historical_cache = (
+                        decisions.get("debate") or {},
+                        {str(item.get("id")): item for item in decisions.get("arguments") or []},
+                    )
+                debate_decision, argument_decisions = self._content_summary_historical_cache
+                decision = debate_decision if page_type == "debate" else argument_decisions.get(page_id, {})
+                authorization = decision.get("authorization") or {}
+                reason = str(authorization.get("rationale") or "").strip()
+                # A rationale for a different version of the text is not
+                # evidence for this edit. Reuse only the exact authorized delta.
+                if (reason and decision.get("decision") == "authorized_change"
+                        and decision.get("historical_sha256") == hashlib.sha256(
+                            (before_params.get(field) or "").encode("utf-8")).hexdigest()
+                        and decision.get("final_sha256") == hashlib.sha256(
+                            (after_params.get(field) or "").encode("utf-8")).hexdigest()):
+                    reasons[field] = reason
         if reasons:
             op["content_summary_reasons"] = reasons
         op["edit_summary"] = sectioned_content_diff_edit_summary(
