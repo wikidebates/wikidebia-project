@@ -385,7 +385,8 @@ def remove_parameter(text: str, parameter: str) -> str:
 
 
 def editorial_title_move_summary(row: Mapping[str, Any]) -> str:
-    return "Canonical title correction: " + row["title_edit"]["note"]
+    prefix = "/* Titles */ " if row.get("edit_summary_format") == "sectioned" else ""
+    return prefix + "Canonical title correction: " + row["title_edit"]["note"]
 
 
 def editorial_delta_edit_summary(before: str, after: str, row: Mapping[str, Any]) -> str:
@@ -393,10 +394,13 @@ def editorial_delta_edit_summary(before: str, after: str, row: Mapping[str, Any]
     from wikidebia_update import (
         _removed_relation_targets, _relation_title_events, _title_event_key, _relation_target_key,
         relation_diff_edit_summary, content_diff_edit_summary, changed_top_level_parameters,
+        sectioned_content_diff_edit_summary,
     )
     page_type = row["page_type"]
+    sectioned = row.get("edit_summary_format") == "sectioned"
     if row.get("language") == "fr":
-        return "Actualisation du lien interlangue après renommage anglais"
+        prefix = "/* Lien interlangue */ " if sectioned else ""
+        return prefix + "Actualisation du lien interlangue après renommage anglais"
     changed = set(changed_top_level_parameters(before, after, "en", page_type))
     reference_edits = row.get("reference_edits") or {}
     reference_count = sum(len(edit["replacements"]) for field, edit in reference_edits.items()
@@ -419,6 +423,9 @@ def editorial_delta_edit_summary(before: str, after: str, row: Mapping[str, Any]
             parts.append(f"Added {added_count} reviewed reference" + ("s" if added_count != 1 else ""))
         if removed_count:
             parts.append(f"Removed {removed_count} reference" + ("s" if removed_count != 1 else "") + " at explicit request")
+        if sectioned and summary.startswith("/* ") and " */ " in summary:
+            prefix, body = summary.split(" */ ", 1)
+            return prefix + " */ " + "; ".join([*parts, body])
         return "; ".join([*parts, summary])
 
     renames = {_relation_target_key(dep["old_title"]): _relation_target_key(dep["new_title"])
@@ -426,7 +433,17 @@ def editorial_delta_edit_summary(before: str, after: str, row: Mapping[str, Any]
     removed = _removed_relation_targets(before, after, "en", page_type, renames)
     events = _relation_title_events(before, after, "en", page_type, renames)
     if not removed and not events:
-        return with_reference_detail(content_diff_edit_summary(before, after, "en", page_type))
+        if not sectioned:
+            return with_reference_detail(content_diff_edit_summary(before, after, "en", page_type))
+        reasons = {field: str(edit.get("note") or "").strip()
+                   for edits in (row.get("text_edits") or {}, reference_edits)
+                   for field, edit in edits.items() if field in changed and edit.get("note")}
+        # A single reviewed field may reuse its recorded page-level motive.
+        if len(changed) == 1 and not reasons and row.get("review_note"):
+            reasons[next(iter(changed))] = str(row["review_note"]).strip()
+        return with_reference_detail(sectioned_content_diff_edit_summary(
+            before, after, "en", page_type, reasons,
+        ))
     reason = str(((row.get("relation_edits") or {}).get("review") or {}).get("note") or "").strip()
     if not reason and renames and not removed:
         reason = "Reviewed canonical title correction"
@@ -436,6 +453,7 @@ def editorial_delta_edit_summary(before: str, after: str, row: Mapping[str, Any]
         "renames": renames,
         "reasons": {field: {title: reason for title in counts} for field, counts in removed.items()},
         "title_reasons": {_title_event_key(event): reason for event in events},
+        **({"sectioned_comment": True} if sectioned else {}),
     }
     return with_reference_detail(relation_diff_edit_summary(before, after, "en", page_type, context))
 
