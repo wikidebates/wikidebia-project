@@ -155,7 +155,11 @@ def normalize_french_citation_markup(text: str) -> str:
     from wikidebia_citation_markup import normalize_citation_markup
     from wikidebia_graph_extract import _template_spans, _split_top_level, normalize_key, parse_template
 
-    masked = re.sub(r"<!--.*?-->", lambda match: " " * len(match.group()), text, flags=re.S)
+    # A template displayed literally inside nowiki/pre/etc. is not a
+    # Citation occurrence. Mask literal blocks for discovery, then operate
+    # on the original raw bytes of actual outer templates.
+    masked = re.sub(r"<!--.*?-->|<(nowiki|pre|source|syntaxhighlight|math)\b[^>]*>.*?</\1\s*>",
+                    lambda match: " " * len(match.group()), text, flags=re.S | re.I)
     replacements = []
     for start, end in _template_spans(masked):
         call = parse_template(masked[start:end])
