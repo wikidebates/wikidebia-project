@@ -150,6 +150,39 @@ def _normalize_legacy_french_quote_warnings(text: str) -> str:
     return text
 
 
+def normalize_french_citation_markup(text: str) -> str:
+    """Apply the shared safe transformation to Citation.citation only."""
+    from wikidebia_citation_markup import normalize_citation_markup
+    from wikidebia_graph_extract import _template_spans, _split_top_level, normalize_key, parse_template
+
+    masked = re.sub(r"<!--.*?-->", lambda match: " " * len(match.group()), text, flags=re.S)
+    replacements = []
+    for start, end in _template_spans(masked):
+        call = parse_template(masked[start:end])
+        if call is None or normalize_key(call.name) != "citation":
+            continue
+        raw = text[start:end]
+        segments = _split_top_level(raw[2:-2], "|")
+        slots = []
+        for index, segment in enumerate(segments[1:], start=1):
+            parts = _split_top_level(segment, "=", maxsplit=1)
+            if len(parts) == 2 and normalize_key(parts[0]) == "citation":
+                slots.append((index, parts))
+        if len(slots) != 1:
+            continue
+        index, parts = slots[0]
+        cleaned = normalize_citation_markup(parts[1])
+        if cleaned != parts[1]:
+            segments[index] = parts[0] + "=" + cleaned
+            replacements.append((start, end, "{{" + "|".join(segments) + "}}"))
+    # Nested citation models are deliberately not rewritten by this pass.
+    if any(left[1] > right[0] for left, right in zip(replacements, replacements[1:])):
+        return text
+    for start, end, replacement in reversed(replacements):
+        text = text[:start] + replacement + text[end:]
+    return text
+
+
 def _render_graph_aligned_french_source(
     source: Path,
     content: Mapping[str, Any],
@@ -473,7 +506,7 @@ def _citation_template(citation: Mapping[str, Any], *, lang: str) -> str:
         rows.append((name, value))
     rendered = _template("Citation" if lang == "fr" else "Quote", rows)
     if lang == "fr":
-        rendered = _normalize_legacy_french_quote_warnings(rendered)
+        rendered = normalize_french_citation_markup(_normalize_legacy_french_quote_warnings(rendered))
     collection = citation.get("source_collection") if lang == "en" else None
     if collection:
         rendered += f"\n<small>Collection: {escape(collection, quote=False)}</small>\n"
