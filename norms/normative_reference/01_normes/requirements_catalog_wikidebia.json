@@ -1256,7 +1256,7 @@
     {
       "id": "DFR-022",
       "domain": "debate_fr",
-      "statement": "For a genuinely new Debate or AI-generated Debate classification, keywords are lower-case reusable themes, normally five to eight. A pre-existing Debate preserves its historically validated count; intrinsic keyword-quality rules remain applicable and corrections are traceable.",
+      "statement": "Every Debate page is reviewed for complete, relevant, reusable keywords, normally five to eight. Counts are common editorial guides, not automatic quotas; existing classifications confer no exemption.",
       "disposition": "active",
       "enforcement": "human+automatic heuristics",
       "sources": [
@@ -1828,7 +1828,7 @@
     {
       "id": "CAT-003",
       "domain": "classification",
-      "statement": "New Argument pages normally receive two to four simple site-level navigation concepts. Pre-existing wiki pages preserve historical keyword presence by default even outside that target, but intrinsic quality rules remain active: a bad historical term may be corrected, replaced or decomposed with explicit traceability; removal without replacement requires a page-level finding that it is genuinely irrelevant.",
+      "statement": "Every Argument page is reviewed for complete and relevant simple site-level navigation concepts, normally two to four. Apply the same intrinsic quality and pertinence rules to all origins; add missing concepts, remove irrelevant ones, and correct defective terms without arbitrary quantitative filling or trimming.",
       "disposition": "active",
       "enforcement": "human+automatic",
       "sources": [
@@ -3726,7 +3726,7 @@
     {
       "id": "COR-006",
       "domain": "classification",
-      "statement": "Categories/sections and keywords are assigned individually. Mechanical uniformity remains blocking for newly generated assignments; a dominant pattern inherited from a pre-existing human corpus is a review signal, not by itself a reason to rewrite or delete historical classification.",
+      "statement": "Categories/sections and keywords are assigned and reviewed individually, for all page origins. A dominant exact keyword set is a review signal only; the translated classification follows the validated French concepts without a separate diversity target.",
       "disposition": "active",
       "enforcement": "automatic+human",
       "sources": [
@@ -5733,7 +5733,7 @@
     {
       "id": "RND-003",
       "domain": "citations",
-      "statement": "During English projection each admissible locked French Citation becomes one English Quote model; a pending occurrence may be omitted from a locally validated newly translated English page while its source and documentary working row remain intact; all template parameter names use the declared English contract. In the AI route localize the quote text, date form, and publication place, preserving other documentary values and order subject to reviewed exceptions. A new AI finalization attests the same publication place, explains changes outside the known-place lexicon, and preserves sealed historical reviews. Archive wrappers may only expose their literal original URL; a local file link replacement requires a valid public HTTP(S) target, documented identity evidence and independent validator checks. In the published route use the exact verified English passage and the actual edition's reviewed documentary values, with occurrence-bound provenance, edition and rights reviews. The canonical French Citation warning parameter is avertissements; the incorrect historical alias avertissements-citation is input-only and normalized without changing values or signed source evidence.",
+      "statement": "During English projection each admissible locked French Citation becomes one English Quote model; a pending occurrence may be omitted from a locally validated newly translated English page while its source and documentary working row remain intact; all template parameter names use the declared English contract. In the AI route localize the quote text, date form, and publication place, preserving other documentary values and order subject to reviewed exceptions. A new AI finalization attests the same publication place, explains changes outside the known-place lexicon, and preserves sealed historical reviews. Archive wrappers may only expose their literal original URL; a local file link replacement requires a valid public HTTP(S) target, documented identity evidence and independent validator checks. In the published route use the exact verified English passage and the actual edition's reviewed documentary values, with occurrence-bound provenance, edition and rights reviews. The canonical French Citation warning parameter is avertissements; the incorrect historical alias avertissements-citation is input-only and normalized without changing values or signed source evidence. In ordinary editorial review, remove unambiguous visual-editor markup artefacts from Citation.citation and Quote.quote while preserving quoted wording, significant layout, useful literal protection, attribution and original documentary evidence. The French content checkpoint performs recognized safe transformations without additional owner confirmation.",
       "disposition": "active",
       "enforcement": "validator WDV-MWK-021+tests",
       "sources": [
@@ -6500,7 +6500,7 @@
     {
       "id": "TRN-011",
       "domain": "translation",
-      "statement": "The EN/FR summary ratio is a risk detector rather than a drafting target. For newly authored summaries an out-of-range result may remain blocking; for translation of a historical summary it is a review signal that may be accepted with explicit bilingual equivalence and rationale. English must not introduce metadiscourse absent from the French source.",
+      "statement": "The EN/FR summary length ratio is a risk detector for every translated summary, regardless of provenance, not a blocking drafting target or a separate exception request. The ordinary integrated review verifies substantive equivalence and absence of added metadiscourse.",
       "disposition": "active",
       "enforcement": "kit+validator+human-review",
       "sources": [
@@ -7504,7 +7504,7 @@
     {
       "id": "EDT-072",
       "disposition": "active",
-      "statement": "For a pre-existing wiki page, historical keywords are preserved by default as editorial input and are never removed merely to satisfy creation-count targets. Intrinsic quality rules remain active: case/spelling, canonical form, length, noun form and atomicity may require an explicitly justified correction, replacement or decomposition; removal without replacement is reserved for genuine irrelevance.",
+      "statement": "Existing keywords are editorial input, not a historical exemption. Review every page for classification completeness, pertinence, canonical form, length, noun form and atomicity. Add, remove, replace or decompose terms according to actual navigation value; do not enforce numeric quotas by artificial changes.",
       "sources": [
         "conversation_owner_2026_08_12"
       ],
@@ -7755,7 +7755,7 @@
     {
       "id": "VAL-065",
       "domain": "validation",
-      "statement": "Validation applies creation quotas and generation-style preferences according to source/field provenance, while retaining structural, semantic, intrinsic keyword-quality, canonical-title, documentary and translation-fidelity checks. Historical summary length-ratio exceptions require an explicit bilingual review rationale.",
+      "statement": "Apply intrinsic quality, completeness and classification criteria uniformly to every reviewed page. Translation preserves the validated French concepts and reasoning; generation preferences must not distort a faithful translation. Summary ratios and exact keyword-set dominance are review signals without origin-specific exceptions.",
       "disposition": "active",
       "enforcement": "validator+kit+tests",
       "sources": [
