@@ -2742,8 +2742,8 @@ def _validate_debate(row: Mapping[str, Any], mapping: Mapping[str, str], sources
     expected_keywords = _expected_keywords(fr_meta.get("keywords") or [], mapping)
     if keywords != expected_keywords or row.get("keywords_exactly_mapped") is not True:
         raise TranslationReviewError("Les keywords de Debate ne correspondent pas au vocabulaire contrôlé")
-    if source_page_origin == "new" and not 5 <= len(keywords) <= 8:
-        raise TranslationReviewError("Une Debate issue d’une source française nouvelle doit comporter cinq à huit keywords")
+    if not keywords and not authoritative_source_preservation_policy:
+        raise TranslationReviewError("Classification française incomplète : compléter les mots-clés avant de traduire Debate")
     if row.get("keywords_order_preserved_by_relevance") is not True:
         raise TranslationReviewError("L’ordre de pertinence des keywords de Debate n’est pas attesté")
     historical_intro_absent = bool(
@@ -3080,8 +3080,8 @@ def _validate_argument(item: Mapping[str, Any], mapping: Mapping[str, str], sour
     keywords = _strings(row.get("keywords"), f"keywords de {node_id}", allow_source_duplicates=bool(authoritative_source_preservation_policy))
     if keywords != _expected_keywords(fr_meta.get("keywords") or [], mapping) or row.get("keywords_exactly_mapped") is not True:
         raise TranslationReviewError(f"Keywords anglais divergents pour {node_id}")
-    if source_page_origin == "new" and not 2 <= len(keywords) <= 4:
-        raise TranslationReviewError(f"Un argument issu d’une source française nouvelle doit comporter deux à quatre keywords : {node_id}")
+    if not keywords and not authoritative_source_preservation_policy:
+        raise TranslationReviewError(f"Classification française incomplète : compléter les mots-clés avant traduction : {node_id}")
     if row.get("keywords_order_preserved_by_relevance") is not True:
         raise TranslationReviewError(f"Ordre de pertinence des keywords non attesté pour {node_id}")
     raw_fr_summary = fr_content.get("summary")
@@ -3806,10 +3806,8 @@ def finalize_review(project_root: Path, debate_id: str, work_id: str, *,
                                          scope="individual_and_quote_duplicate_checks")
             raise TranslationReviewError("Doublons exacts de citations anglaises : voir reports/en_quote_duplicate_audit.json")
     exact = sum(row["canonical_title"].casefold() == row["displayed_title"].casefold() for row in final_arguments)
-    generated_arguments = [row for row in final_arguments if row.get("source_page_origin") == "new"]
-    keyword_sets = collections.Counter(tuple(row["keywords"]) for row in generated_arguments)
-    if generated_arguments and max(keyword_sets.values(), default=0) / len(generated_arguments) > 0.25:
-        raise TranslationReviewError("Un même jeu exact de keywords domine plus de 25 % des arguments issus d’une création")
+    # The reviewed French classification is authoritative; translation must
+    # preserve the concepts, not diversify them to meet a frequency threshold.
     # Units are planning data, not separate editorial certificates. Every
     # page and its actual dependencies have already been validated above.
     # Preserve prior unit/global decisions without requiring new generic ones.
