@@ -158,7 +158,7 @@ def rubrique_diagnostics(values: Iterable[str], fallback: bool, *, enforce_creat
     if rows != sorted(rows, key=_alphabetical_key):
         issues.append({"code": "RUBRIQUES_NOT_ALPHABETICAL", "severity": "correction", "field": "rubriques"})
     if enforce_creation_count and len(rows) > 4:
-        issues.append({"code": "RUBRIQUES_TOO_MANY", "severity": "blocking", "field": "rubriques", "count": len(rows)})
+        issues.append({"code": "RUBRIQUES_TOO_MANY", "severity": "review", "field": "rubriques", "count": len(rows)})
     elif enforce_creation_count and len(rows) == 4:
         issues.append({"code": "RUBRIQUES_FOUR_REQUIRE_JUSTIFICATION", "severity": "review", "field": "rubriques"})
     if fallback:
