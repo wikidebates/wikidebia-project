@@ -200,9 +200,9 @@ def keyword_diagnostics(values: Iterable[str], fallback: bool, entity_type: str 
     issues: list[dict[str, Any]] = []
     minimum, maximum = (5, 8) if entity_type == "debate" else (2, 4)
     if len(rows) < minimum:
-        issues.append({"code": "KEYWORDS_TOO_FEW", "severity": "correction", "field": "keywords", "count": len(rows), "minimum": minimum})
+        issues.append({"code": "KEYWORDS_TOO_FEW", "severity": "review", "field": "keywords", "count": len(rows), "minimum": minimum})
     if len(rows) > maximum:
-        issues.append({"code": "KEYWORDS_TOO_MANY", "severity": "correction", "field": "keywords", "count": len(rows), "maximum": maximum})
+        issues.append({"code": "KEYWORDS_TOO_MANY", "severity": "review", "field": "keywords", "count": len(rows), "maximum": maximum})
     keyword_identities = {keyword_identity_fr(value) for value in rows}
     if len(rows) != len(keyword_identities):
         issues.append({"code": "KEYWORDS_DUPLICATE", "severity": "correction", "field": "keywords"})
