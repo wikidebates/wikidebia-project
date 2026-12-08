@@ -154,6 +154,6 @@ def test_suppressed_historic_schema_errors_are_not_trusted(tmp_path: Path):
     # Simulate a historically permitted schema exception: the user-visible
     # report is clean despite raw schema errors in the registry. A clean
     # report is not proof that we may skip validation of the projection.
-    with patch.object(schema_validation, "_historical_classification_count", return_value=True):
+    with patch.object(schema_validation, "_preserved_keyword_duplicates", return_value=True):
         report = _report_comparison(tmp_path, expect_reuse=False)
     assert not any(f["code"] == "WDV-SCH-003" for f in report["findings"])
