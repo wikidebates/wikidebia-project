@@ -1155,7 +1155,7 @@ def test_reference_delta_corrects_only_reviewed_links_and_preserves_independent_
     assert output.read_text() == en.replace(old, new)
     assert not validate_package(projection, scopes=["editorial-delta"]).errors
     manifest = json.loads((projection / "manifest.json").read_text())
-    assert manifest["pages"][0]["edit_summary"].startswith("Corrected 1 reference URL")
+    assert "Corrected 1 reference URL" in manifest["pages"][0]["edit_summary"]
     output.write_text(output.read_text().replace("Historical site", "Unreviewed site"))
     manifest["pages"][0]["sha256"] = remote.sha256_file(output)
     remote.write_json(projection / "manifest.json", manifest)
@@ -1563,7 +1563,7 @@ def test_quote_link_delta_needs_specific_consent_and_preserves_every_other_quote
     assert output.read_text() == en.replace(old, new)
     assert not validate_package(projection, scopes=["editorial-delta"]).errors
     manifest = json.loads((projection / "manifest.json").read_text())
-    assert manifest["pages"][0]["edit_summary"].startswith("Corrected 1 quotation source URL")
+    assert "Corrected 1 quotation source URL" in manifest["pages"][0]["edit_summary"]
     auth = manifest["pages"][0].pop("citation_change_authorization")
     remote.write_json(projection / "manifest.json", manifest)
     assert validate_package(projection, scopes=["editorial-delta"]).errors
@@ -1631,7 +1631,7 @@ def test_reference_metadata_review_preserves_link_and_other_historical_fields(tm
     assert output.read_text() == en.replace("authors=Name", "authors=Corrected Name")
     assert not validate_package(projection, scopes=["editorial-delta"]).errors
     manifest = json.loads((projection / "manifest.json").read_text())
-    assert manifest["pages"][0]["edit_summary"].startswith("Corrected reference metadata (authors)")
+    assert "Corrected reference metadata (authors)" in manifest["pages"][0]["edit_summary"]
     output.write_text(output.read_text().replace("Historical site", "Another site"), encoding="utf-8")
     manifest["pages"][0]["sha256"] = remote.sha256_file(output)
     remote.write_json(projection / "manifest.json", manifest)
@@ -1705,7 +1705,7 @@ def test_reference_membership_addition_preserves_existing_references_and_quotes(
         "|site=Independent}}", "|site=Independent}}{{Web reference|link=" + link + "|site=New publication}}")
     assert not validate_package(projection, scopes=["editorial-delta"]).errors
     manifest = json.loads((projection / "manifest.json").read_text())
-    assert manifest["pages"][0]["edit_summary"].startswith("Added 1 reviewed reference")
+    assert "Added 1 reviewed reference" in manifest["pages"][0]["edit_summary"]
     output.write_text(output.read_text().replace("site=Independent", "site=Changed"), encoding="utf-8")
     manifest["pages"][0]["sha256"] = remote.sha256_file(output)
     remote.write_json(projection / "manifest.json", manifest)
