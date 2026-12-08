@@ -13,7 +13,7 @@ _PLAIN_NOWIKI = re.compile(r"<nowiki>([^<>]+)</nowiki>", re.I)
 _BARE_SPAN = re.compile(r"</?span\s*>", re.I)
 _BARE_BLOCK = re.compile(r"<div\s*>(.*?)</div\s*>", re.I | re.S)
 _BREAK = re.compile(r"<br\s*/?\s*>", re.I)
-_UNSAFE = re.compile(r"[\[\]{}|<>&]|__|''|(?:https?|ftp)://|\b(?:ISBN|PMID|RFC)\s+\d|(?:^|\n)[ \t]*[;:#*=]", re.I)
+_UNSAFE = re.compile(r"[\[\]{}|<>&]|__|''|~{2,}|://|//|\b(?:mailto:|(?:ISBN|PMID|RFC)\s+\d)|(?:^|\n)[ \t]*[;:#*=]", re.I)
 
 
 def normalize_citation_markup(value: str) -> str:
@@ -46,7 +46,7 @@ def normalize_citation_markup(value: str) -> str:
     if depth:
         return value
     candidate = _BARE_SPAN.sub("", candidate)
-    plain = _BREAK.sub("", _BARE_BLOCK.sub(lambda m: m.group(1), candidate))
+    plain = _BREAK.sub("\n", _BARE_BLOCK.sub(lambda m: "\n" + m.group(1) + "\n", candidate))
     if _UNSAFE.search(plain):
         return value
     # Only a complete sequence of sibling div blocks has unambiguous layout.
@@ -58,7 +58,7 @@ def normalize_citation_markup(value: str) -> str:
             if candidate[previous:block.start()].strip():
                 return value
             line = block.group(1).strip()
-            if re.search(r"</?div\b", line, re.I):
+            if re.search(r"</?div\b", line, re.I) or _UNSAFE.search(_BREAK.sub("\n", line)):
                 return value
             # A visual-editor blank block represents an empty line.
             if _BREAK.fullmatch(line):
