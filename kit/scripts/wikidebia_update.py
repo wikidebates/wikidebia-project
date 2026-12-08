@@ -671,6 +671,7 @@ EDIT_SUMMARY_POLICIES = {
     "corpus_page_creation",
     "english_translation_creation",
     "content_diff_v1",
+    "content_diff_sections_v2",
     "content_diff_relations_v2",
     "content_diff_titles_v3",
     "french_interlanguage_addition",
@@ -928,6 +929,108 @@ def content_diff_edit_summary(old_text: str, new_text: str, language: str, page_
         return "Mise à jour " + _join_summary_items(groups or ["du contenu de la page"], language)
     return "Update to " + _join_summary_items(groups or ["the page content"], language)
 
+
+
+def sectioned_content_diff_edit_summary(
+    old_text: str, new_text: str, language: str, page_type: str,
+    reasons: dict[str, str] | None = None,
+) -> str:
+    """Describe real field changes; preserve the legacy signed v1 wording."""
+    _, _, old = _canonical_top_level_parameters(old_text, language, page_type)
+    _, _, new = _canonical_top_level_parameters(new_text, language, page_type)
+    changed = changed_top_level_parameters(old_text, new_text, language, page_type)
+    fr = language == "fr"
+    labels = {
+        "sujet": "Intitulés", "sujet-développé": "Intitulés", "nom-consacré": "Intitulés",
+        "résumé": "Résumé", "introduction": "Pour comprendre le débat",
+        "citations": "Citation", "articles-Wikipédia": "Article Wikipédia",
+        "arguments-pour": "Argument pour", "arguments-contre": "Argument contre",
+        "justifications": "Justification", "objections": "Objection",
+        "rubriques": "Rubriques", "mots-clés": "Mots-clés",
+        "débat-dédié": "Débat dédié", "interlangue": "Lien interlangue",
+    } if fr else {
+        "topic": "Titles", "expanded-topic": "Titles", "established-name": "Titles",
+        "summary": "Summary", "introduction": "Understanding the debate",
+        "quotes": "Quote", "wikipedia-articles": "Wikipedia article",
+        "pro-arguments": "Pro argument", "con-arguments": "Con argument",
+        "justifications": "Justification", "objections": "Objection",
+        "sections": "Sections", "keywords": "Keywords", "dedicated-debate": "Dedicated debate",
+    }
+    reference_label = "Référence" if fr else "Reference"
+    groups: dict[str, list[str]] = {}
+    for field in changed:
+        if field.startswith(("références-", "bibliographie-", "sitographie-", "vidéographie-")) or field in {
+            "bibliography", "webliography", "videography",
+            "pro-bibliography", "con-bibliography", "pro-webliography", "con-webliography",
+            "pro-videography", "con-videography",
+        }:
+            label = reference_label
+        else:
+            label = labels.get(field, "Contenu" if fr else "Content")
+        groups.setdefault(label, []).append(field)
+
+    def brief(value: str, limit: int = 100) -> str:
+        value = " ".join(value.split())
+        if len(value) <= limit:
+            return value
+        value = re.sub(r"\[\[([^\[\]]+)\]\]", r"\1", value)
+        return value[:limit].rsplit(" ", 1)[0].rstrip(" ;,:") + "…"
+
+    def terms(value: str | None) -> list[str]:
+        return [part.strip() for part in (value or "").split(",") if part.strip()]
+
+    def action(label: str, fields: list[str], compact: bool = False) -> str:
+        if len(fields) == 1 and fields[0] in {"rubriques", "mots-clés", "sections", "keywords"}:
+            field = fields[0]
+            before, after = terms(old.get(field)), terms(new.get(field))
+            added = [term for term in after if term not in before]
+            removed = [term for term in before if term not in after]
+            parts = []
+            for items, verb in ((added, "Ajout" if fr else "Added"), (removed, "Retrait" if fr else "Removed")):
+                if items:
+                    parts.append(f"{verb} : {len(items) if compact else brief(', '.join(items), 85)}")
+            if not parts:
+                parts.append("Réorganisation de la liste" if fr else "Reordered the list")
+            return ", ".join(parts)
+
+        if label in {reference_label, "Citation", "Quote"}:
+            before_calls = [call for field in fields for call in iter_templates(old.get(field) or "")]
+            after_calls = [call for field in fields for call in iter_templates(new.get(field) or "")]
+            if before_calls and len(before_calls) == len(after_calls) and all(
+                normalize_key(a.name) == normalize_key(b.name) for a, b in zip(before_calls, after_calls)
+            ):
+                keys = set()
+                for a, b in zip(before_calls, after_calls):
+                    keys.update(key for key in set(a.params) | set(b.params) if a.params.get(key) != b.params.get(key))
+                if keys:
+                    return ("Modification : " if fr else "Changed: ") + brief(", ".join(sorted(keys)), 65)
+
+        if all(not str(old.get(field) or "").strip() for field in fields):
+            return "Ajout du contenu" if fr else "Added content"
+        if all(not str(new.get(field) or "").strip() for field in fields):
+            return "Retrait du contenu" if fr else "Removed content"
+        return "Modification du contenu" if fr else "Changed content"
+
+    if not groups:
+        return content_diff_edit_summary(old_text, new_text, language, page_type)
+
+    def render(compact: bool = False) -> str:
+        parts = []
+        for label, fields in groups.items():
+            detail = action(label, fields, compact)
+            known = [str((reasons or {}).get(field) or "").strip() for field in fields]
+            known = [reason for reason in dict.fromkeys(known) if reason]
+            if known:
+                detail += " (" + brief("; ".join(known), 45 if compact else 100) + ")"
+            parts.append((f"/* {label} */ " if len(groups) == 1 else f"{label} : ") + detail)
+        return "; ".join(parts)
+
+    result = render()
+    if len(result) > 500:
+        result = render(compact=True)
+    if len(result) > 500:
+        result = "; ".join(groups) + (" : modifications" if fr else ": changes")
+    return result
 
 
 _RELATION_FAMILIES = {
@@ -2905,8 +3008,25 @@ class RemoteUpdatePlanner:
 
         if self._apply_relation_removal_summary(op, remote_text, proposed_text):
             return
-        op["edit_summary_policy"] = "content_diff_v1"
-        op["edit_summary"] = content_diff_edit_summary(remote_text, proposed_text, language, page_type)
+        op["edit_summary_policy"] = "content_diff_sections_v2"
+        # Include the documented reason when the authorized URL substitution
+        # actually occurs in the field concerned, not merely on the same page.
+        _, _, before_params = _canonical_top_level_parameters(remote_text, language, page_type)
+        _, _, after_params = _canonical_top_level_parameters(proposed_text, language, page_type)
+        reasons: dict[str, str] = {}
+        for replacement in getattr(self, "publication_url_replacements", []):
+            if replacement.get("language") != language or str(replacement.get("page_id")) != page_id:
+                continue
+            for field in changed_top_level_parameters(remote_text, proposed_text, language, page_type):
+                if (str(replacement["old_url"]) in before_params.get(field, "")
+                        and str(replacement["new_url"]) in after_params.get(field, "")):
+                    reason = str(replacement["reason"]).strip()
+                    reasons[field] = "; ".join(dict.fromkeys(filter(None, (reasons.get(field), reason))))
+        if reasons:
+            op["content_summary_reasons"] = reasons
+        op["edit_summary"] = sectioned_content_diff_edit_summary(
+            remote_text, proposed_text, language, page_type, reasons,
+        )
 
     def _apply_create_summary_policy(self, op: dict[str, Any]) -> None:
         language = str(op.get("language") or "")
@@ -4897,6 +5017,16 @@ class PlanExecutor:
                 raise PlanConflict(f"Politique de diff appliquée à une opération invalide : {page_id}")
             desired = self._source_text(row)
             expected = content_diff_edit_summary(remote_text, desired, language, page_type)
+        elif policy == "content_diff_sections_v2":
+            if operation != "update":
+                raise PlanConflict(f"Politique de diff appliquée à une opération invalide : {page_id}")
+            desired = self._source_text(row)
+            reasons = row.get("content_summary_reasons") or {}
+            changed = changed_top_level_parameters(remote_text, desired, language, page_type)
+            if (not isinstance(reasons, dict) or set(reasons) - set(changed)
+                    or any(not isinstance(note, str) or not note.strip() for note in reasons.values())):
+                raise PlanConflict(f"Motifs de résumé hors du diff : {page_id}")
+            expected = sectioned_content_diff_edit_summary(remote_text, desired, language, page_type, reasons)
         elif policy == "canonical_title_move_v1":
             if operation != "move":
                 raise PlanConflict(f"Politique de renommage appliquée à une opération invalide : {page_id}")
