@@ -42,7 +42,7 @@ La revue distingue le profil de création du profil de reprise. Pour une page `p
 - les mots-clés historiques sont conservés par défaut, même lorsque leur nombre dépasse la cible de création ; leur casse/graphie peut être corrigée, ils peuvent être réordonnés et complétés ;
 - toute suppression d’un mot-clé historique exige une non-pertinence réelle et une justification spécifique.
 
-Les cibles de cinq à huit mots-clés pour une nouvelle page Débat et de deux à quatre pour un nouvel Argument ne servent jamais à supprimer des mots-clés d’une page préexistante.
+Les repères de cinq à huit mots-clés pour un Débat et de deux à quatre pour un Argument valent pour toutes les pages. Examiner les écarts selon la pertinence et la complétude, sans supprimer ni inventer de concepts pour atteindre une quantité. Aucun privilège lié à l'ancienneté.
 
 ## 2. Finaliser sans modifier le corpus
 
@@ -59,9 +59,9 @@ La commande vérifie notamment :
 - la conformité formelle et l’intelligibilité des titres affichés ;
 - l’acceptation sans quota du titre canonique comme titre affiché lorsqu’il est déjà le plus clair ;
 - la justification d’un titre distinct par un gain réel de lisibilité et une équivalence sémantique stricte ;
-- une à quatre rubriques, avec justification individuelle ;
-- cinq à huit mots-clés pour la page Débat et deux à quatre pour chaque argument ;
-- le maximum de 25 % pour un même jeu exact de mots-clés parmi les arguments ;
+- des rubriques autorisées, non vides et pertinentes, normalement une à trois ;
+- des mots-clés non vides, pertinents et complets, normalement cinq à huit pour le débat et deux à quatre pour chaque argument ;
+- le signal indicatif de 25 % pour un même jeu exact de mots-clés, sans blocage numérique ;
 - la couverture et la qualité du vocabulaire contrôlé ;
 - l’intégrité du corpus source et de `working-copy/`.
 
