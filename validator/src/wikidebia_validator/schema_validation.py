@@ -632,28 +632,6 @@ def _historical_classification_ids(ctx: PackageContext, language: str) -> set[st
     return historical
 
 
-def _historical_classification_count(ctx: PackageContext, schema_name: str, instance: Any, err: Any) -> bool:
-    # Only cardinality is contextual. Enum, uniqueness, types and all other
-    # schema constraints remain mandatory, including for historical pages.
-    if err.validator != "maxItems" or err.validator_value != 4:
-        return False
-    path = list(err.absolute_path)
-    if schema_name == "argument_registry.schema.json" and path[:2] == ["graph", "nodes"]:
-        path = path[1:]
-        graph = instance.get("graph") or {}
-    elif schema_name == "argument_graph.schema.json":
-        graph = instance
-    else:
-        return False
-    if len(path) != 4 or path[0] != "nodes" or not isinstance(path[1], int):
-        return False
-    language, field = path[2:]
-    if (language, field) not in {("fr", "rubriques"), ("en", "sections")}:
-        return False
-    node = graph["nodes"][path[1]]
-    return node.get("id") in _historical_classification_ids(ctx, language)
-
-
 def _valid_translation_source_preservation(ctx: PackageContext) -> bool:
     rel = "data/source_preservation_receipt.json"
     if not ctx.exists(rel):
@@ -936,7 +914,7 @@ def validate_instance(
         ctx.report.error("WDV-SCH-002", f"Impossible d'appliquer {schema_name} : {exc}", path=rel)
         return
     for err in errors:
-        if _historical_classification_count(ctx, schema_name, instance, err) or _preserved_keyword_duplicates(ctx, schema_name, instance, err) or _preserved_empty_rubrics(ctx, schema_name, instance, err):
+        if _preserved_keyword_duplicates(ctx, schema_name, instance, err) or _preserved_empty_rubrics(ctx, schema_name, instance, err):
             continue
         ctx.report.error("WDV-SCH-003", err.message, path=rel, pointer=pointer(err.absolute_path), details={"schema": schema_name})
     # The caller must not reuse common fields when raw schema errors were
