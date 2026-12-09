@@ -1928,8 +1928,8 @@
     },
     {
       "path": "scripts/wikidebia_public_visibility.py",
-      "size_bytes": 46007,
-      "sha256": "08af4e4aecb7b76964ad78689a98666ba7a87d42f230dbe4380a57f149cdc17c"
+      "size_bytes": 45944,
+      "sha256": "26ab5536dc0e89746ef8dc7d2fe5a61e8189bd9d586e0d24594ae67cde524c19"
     },
     {
       "path": "scripts/wikidebia_publish.py",
@@ -1978,8 +1978,8 @@
     },
     {
       "path": "scripts/wikidebia_quote_index_stage.py",
-      "size_bytes": 16352,
-      "sha256": "ab1f12e16504c38d6cd9929ff2745b15f0acca1b1778862777f4727ffd35e8b4"
+      "size_bytes": 16256,
+      "sha256": "d9236f5304a4194ead4f7b5cb94509d168224476955041b3f32a70456e97ffa4"
     },
     {
       "path": "scripts/wikidebia_quote_prepare.py",

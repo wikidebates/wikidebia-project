@@ -1,0 +1,110 @@
+# Accès MCP générique à Wikidéb’IA sur Debian
+
+Cette interface ne remplace ni le kit Python, ni Pywikibot, ni les procédures
+de publication. Le collecteur MCP existant appelle le kit installé sous le
+compte propriétaire `webmaster`. Aucun identifiant Pywikibot, token, fichier
+privé ou compte root ne doit être transmis à ChatGPT.
+
+## Une autorisation durable
+
+Le service MCP doit accorder une seule capacité fonctionnelle
+`wikidebates:wikidebia:operate`, qui couvre le travail éditorial local et
+les commandes Pywikibot exposées par la CLI du kit sur FR/EN.
+Elle est distincte de l'autorisation de diagnostic et de l'administration
+GitHub. Ajouter une commande métier au catalogue d'une livraison revue ne
+nécessite ni nouveau scope OAuth, ni nouvelle installation du connecteur.
+
+Cette capacité est une autorisation technique durable, pas une autorisation
+de publier n'importe quel contenu : les demandes éditoriales et contrôles
+de publication du kit restent applicables. Ne pas introduire de reçus,
+certificats ou confirmations supplémentaires propres à MCP.
+
+## Invocation locale par le collecteur existant
+
+Le collecteur authentifie le demandeur, contrôle le scope, puis transmet
+un objet JSON sur stdin à cette commande fixe, sans shell intermédiaire,
+depuis le compte propriétaire du checkout :
+
+    /home/users/webmaster/files/Wikidéb'IA/.venv/bin/python /home/users/webmaster/files/Wikidéb'IA/deploy/mcp_kit.py
+
+Les deux chemins doivent être des arguments littéraux distincts ; l'espace
+ou l'apostrophe dans le nom du dossier ne doit jamais être interprété par
+un shell. Le programme déduit la racine de son propre emplacement.
+Il utilise le même environnement Python et le même point d'entrée
+`kit/scripts/wikidebia_manage.py` que `./wikidebia`, sans déclencher
+une réinstallation des dépendances en cours de travail.
+
+Exemples de requêtes (sans écriture distante) :
+
+    {"operation":"catalog"}
+    {"operation":"command.help","command":"graph-extract"}
+    {"operation":"command.run","argv":["doctor","--check-api","--check-auth"]}
+    {"operation":"command.run","argv":["resume"]}
+    {"operation":"command.run","argv":["graph-extract","TITRE DU DÉBAT","--lang","fr"]}
+    {"operation":"file.list","path":"outgoing"}
+    {"operation":"file.read","path":"outgoing/exemple.json","offset":0}
+    {"operation":"file.put","path":"incoming/exemple.json","content_base64":"e30="}
+
+Le résultat local est une enveloppe JSON `{"ok":true,"result":...}` ou
+`{"ok":false,"error":...}`. Pour `command.run`, le résultat contient
+le code de retour du kit et les sorties standard/erreur bornées à 128 Kio
+chacune, avec indication explicite de troncature. Le code de retour
+non nul du kit n'est pas un succès éditorial.
+
+Les données sont accessibles par chemins de travail relatifs, sans accès
+aux identifiants, fichiers de configuration, code source ou répertoire
+Git. Les lectures de fichiers sont paginées (64 Kio par appel) ; la première
+lecture renvoie l'empreinte du contenu. L'écriture d'un fichier existant
+demande son empreinte précédente pour éviter un écrasement accidentel.
+Le transfert en une requête est limité à 8 Mio ; le raccordement MCP pourra
+ajouter un transfert en flux pour les archives plus volumineuses, sans
+nouveau scope. Les fichiers d'état ou de réception ne doivent pas être
+fabriqués ou modifiés pour déclarer une étape acquise.
+
+Les commandes et l'accès aux fichiers coopèrent avec le verrou de
+déploiement et du relais existant. L'adaptateur n'introduit pas de durée
+maximale pour une commande du kit. Le collecteur doit conserver son
+mécanisme de tâches asynchrones et de consultation du statut, et distinguer
+une interruption d'une fin de commande. Il ne faut pas réexécuter une
+publication parce qu'une réponse est arrivée tardivement : reprendre par
+la commande de statut/reprise prévue par le kit.
+
+## Outils MCP à raccorder
+
+Le service et son collecteur ne sont pas dans ce dépôt. Réutiliser leur
+authentification OAuth et leur file de tâches existantes, en ajoutant :
+
+- `wikidebia_discover` : opération catalog ou command.help ;
+- `wikidebia_execute` : soumettre command.run, renvoyer un identifiant
+  de tâche et conserver le résultat réel ;
+- `wikidebia_process` : statut/résultat d'une tâche, pagination si besoin ;
+- `wikidebia_files` : file.list, file.read et file.put.
+
+Toutes ces opérations utilisent le même scope. Le service doit contrôler
+la propriété des tâches et des résultats, fixer lui-même l'installation
+appelée et ne pas accepter de commande shell, code Python arbitraire,
+variable d'environnement, racine ou endpoint distant fournis par le client.
+Le catalogue éditorial peut évoluer avec les releases du kit : les
+commandes nouvelles sont examinées en même temps que leur contrat
+d'arguments, sans nouvelle autorisation OAuth. Les opérations Git,
+mise à niveau du programme et administration du serveur ne passent pas
+par cette interface. Il ne s'agit pas d'un bac à sable pour du code ou
+des archives de provenance non fiable : exécuter uniquement le kit revu,
+déployé par le circuit Git existant, sur les données du propriétaire.
+
+## Validation et activation
+
+Les tests hors réseau sont dans `deploy/tests/test_mcp_kit.py`.
+Le déploiement Debian normal récupère les fichiers après fusion et
+validation du projet. Cela ne modifie **pas** le service MCP en place :
+le raccordement et l'ajout du scope doivent être livrés dans son propre
+code source, puis l'autorisation accordée par le propriétaire dans ChatGPT.
+
+Vérifier alors catalog, command.help, doctor (sans publication), resume,
+un aller-retour d'un fichier de brouillon, puis une lecture Pywikibot.
+Ne publier une page qu'après une demande éditoriale réelle et les contrôles
+prévus par le kit. L'adaptateur n'accorde aucun droit à lui seul.
+
+## Scripts opérationnels directs
+
+Le catalogue distingue les entrées `cli` et `script`. Pour déclarer un script direct, exposer son propre `build_parser()` et l'ajouter au registre `DIRECT_COMMANDS` de `deploy/mcp_kit.py`. Le kit valide les arguments avec le parseur original et injecte le chemin du projet, qui ne peut pas être redéfini. Les premières entrées directes sont `public-visibility` et `quote-index-stage`. Aucun chemin de script n'est accepté du client et aucun nouveau scope OAuth n'est nécessaire.
