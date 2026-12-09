@@ -6,6 +6,7 @@ owner, using the deployed Python environment, not as root.
 from __future__ import annotations
 
 import argparse
+import ast
 import base64
 import contextlib
 import fcntl
@@ -14,11 +15,15 @@ import io
 import importlib
 import json
 import os
+import re
+import shutil
 from pathlib import Path
 import stat
 import subprocess
 import sys
 import tempfile
+import time
+from urllib.parse import quote, quote_plus
 
 
 SCOPE = "wikidebates:wikidebia:operate"
@@ -78,6 +83,9 @@ MAX_UPLOAD = 8 * 1024 * 1024
 MAX_READ = 64 * 1024
 MAX_OUTPUT = 128 * 1024
 MAX_LIST = 200
+MAX_CHUNK = 512 * 1024
+MAX_ARCHIVE = 1024 * 1024 * 1024
+MAX_ACTIVE_UPLOADS = 8
 
 
 class AdapterError(ValueError):
@@ -108,7 +116,8 @@ def data_path(root, value, roots=PATH_ROOTS, *, relative_only=False):
 		raise AdapterError("Path outside authorized project data")
 	current = root
 	for part in relative.parts:
-		if part.casefold() in BLOCKED_NAMES or part.lower().endswith(".lwp"):
+		if (part.casefold() in BLOCKED_NAMES or part.casefold() in {"cookies", "secrets", ".env"}
+				or part.lower().endswith((".lwp", ".pem", ".key", ".cfg", ".p12", ".pfx", ".env"))):
 			raise AdapterError("Private configuration or runtime file")
 		current /= part
 		if current.is_symlink():
@@ -229,40 +238,188 @@ def project_lock(root):
 		os.close(fd)
 
 
-def output_tail(stream):
-	size = stream.tell()
-	stream.seek(max(0, size - MAX_OUTPUT))
-	text = stream.read().decode("utf-8", errors="replace")
-	# Do not expose known managed credentials if an upstream diagnostic
-	# accidentally includes their literal value. Local credentials stay in
-	# the kit's configuration and must never be printed by a kit command.
-	for name in ("WIKIDEBIA_API_TOKEN", "WIKIDEBIA_FR_BOT_PASSWORD", "WIKIDEBIA_EN_BOT_PASSWORD"):
-		secret = os.environ.get(name)
-		if secret:
-			text = text.replace(secret, "[redacted]")
+class OutputFilter:
+	"""Keep local credential values in memory only; never export private config.
+
+	The trusted kit remains responsible for not writing credentials into data.
+	Raw credential-bearing or unreviewable lines are not returned, even in
+	progress events. This filter is deliberately conservative.
+	"""
+	SENSITIVE = re.compile(
+		r"(?i)(authorization\s*[:=]|(?:set[-_ ]?)?cookie\s*[:=]|"
+		r"(?:password|passwd|botpassword|secret|(?:csrf|login|access|refresh|api)[-_ ]?token)"
+		r"\s*['\"]?\s*[:=]|user-password\.cfg|user-config\.py|"
+		r"(?:expected|actual|login|bot)[-_ ]?user(?:name)?\s*['\"]?\s*[:=]|"
+		r"private[/\\]pywikibot)"
+	)
+
+	def __init__(self, root):
+		values = set()
+		self.raw_allowed = True
+		for name, value in os.environ.items():
+			if name.startswith(("WIKIDEBIA_", "PYWIKIBOT_")) and any(
+				word in name.upper() for word in ("TOKEN", "PASSWORD", "USERNAME", "SECRET", "COOKIE", "KEY")
+			) and value:
+				values.add(value)
+				if "USERNAME" in name:
+					values.add(value.partition("@")[0])
+		# Parse local configuration as syntax, never execute it to obtain secrets.
+		# A dynamic or unreadable local credential file suppresses raw output.
+		private = root / "private/pywikibot"
+		paths = [private / "user-config.py", private / "user-password.cfg"]
+		try:
+			if private.is_dir():
+				for path in private.iterdir():
+					if path.suffix.casefold() in {".cfg", ".password", ".passwd"} and path not in paths:
+						paths.append(path)
+			for path in paths:
+				if not path.exists() and not path.is_symlink():
+					continue
+				if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024 * 1024:
+					raise ValueError("unreviewable credential source")
+				tree = ast.parse(path.read_text(encoding="utf-8"))
+				if path.name == "user-config.py":
+					# Username mappings and other static configuration literals.
+					# Exclude short ordinary language/family codes.
+					values.update(node.value for node in ast.walk(tree)
+						if isinstance(node, ast.Constant) and isinstance(node.value, str)
+						and node.value and node.value not in {"fr", "en", "wikidebates"})
+					for node in ast.walk(tree):
+						if isinstance(node, ast.Call) and not (
+							isinstance(node.func, ast.Name) and node.func.id in {"BotPassword", "set", "dict"}
+						):
+							self.raw_allowed = False
+				else:
+					values.update(node.value for node in ast.walk(tree)
+						if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value)
+					if any(isinstance(node, ast.Call) and not (
+						isinstance(node.func, ast.Name) and node.func.id == "BotPassword"
+					) for node in ast.walk(tree)):
+						self.raw_allowed = False
+			settings = root / "config/wikidebia.local.json"
+			if settings.exists():
+				if settings.is_symlink() or settings.stat().st_size > 1024 * 1024:
+					raise ValueError("unreviewable local settings")
+				users = json.loads(settings.read_text(encoding="utf-8")).get("expected_users", {})
+				values.update(value for value in users.values() if isinstance(value, str) and value)
+		except (OSError, ValueError, SyntaxError, UnicodeError, AttributeError):
+			self.raw_allowed = False
+		variants = set()
+		for value in values:
+			if value:
+				variants.update((value, quote(value, safe=""), quote_plus(value),
+					json.dumps(value, ensure_ascii=False)[1:-1],
+					json.dumps(value, ensure_ascii=True)[1:-1]))
+		self.values = sorted((value for value in variants if value), key=len, reverse=True)
+
+	def text(self, value):
+		if not self.raw_allowed:
+			return "[raw output withheld: local credential configuration could not be statically reviewed]"
+		if self.SENSITIVE.search(value):
+			return "[credential-related line withheld]"
+		for secret in self.values:
+			value = value.replace(secret, "[redacted]")
+		# Prevent control/terminal escape sequences from becoming live UI output.
+		return "".join(c if c in "\n\t" or (ord(c) >= 32 and ord(c) != 127) else " " for c in value)
+
+
+def output_tail(stream, output_filter=None):
+	# A truncated tail must begin at a complete line, not in a secret value.
+	stream.flush()
+	size = os.fstat(stream.fileno()).st_size
+	start = max(0, size - MAX_OUTPUT)
+	stream.seek(start)
+	raw = stream.read(MAX_OUTPUT)
+	if start:
+		_, separator, raw = raw.partition(b"\n")
+		if not separator:
+			raw = b""
+	output_filter = output_filter or OutputFilter(Path.cwd())
+	text = "\n".join(output_filter.text(line) for line in raw.decode("utf-8", errors="replace").split("\n"))
 	return {"text": text, "bytes": size, "truncated": size > MAX_OUTPUT}
 
 
-def run_command(root, parser, argv, fd):
+class ProgressiveOutput:
+	"""Read append-only temp logs with pread; never split a line before filtering."""
+	def __init__(self, stream, name, output_filter, emit):
+		self.stream = stream
+		self.name = name
+		self.output_filter = output_filter
+		self.emit = emit
+		self.offset = 0
+		self.pending = bytearray()
+		self.oversize = False
+		self.last_report = 0
+
+	def send(self):
+		if self.oversize:
+			text = "[oversized output line withheld; final result remains available]"
+		else:
+			text = self.output_filter.text(self.pending.decode("utf-8", errors="replace"))
+		self.pending.clear()
+		self.oversize = False
+		if len(text.encode("utf-8")) > 8192:
+			text = "[oversized output line withheld; final result remains available]"
+		if text:
+			self.emit({"event": "output", "stream": self.name, "text": text})
+
+	def poll(self, final=False):
+		# Limit work per poll; on exit continue to EOF. No deadline on commands.
+		budget = 1024 * 1024
+		while budget > 0 or final:
+			raw = os.pread(self.stream.fileno(), min(65536, max(1, budget)) if not final else 65536, self.offset)
+			if not raw:
+				break
+			self.offset += len(raw)
+			budget -= len(raw)
+			if not self.output_filter.raw_allowed:
+				continue
+			parts = raw.split(b"\n")
+			for i, part in enumerate(parts):
+				if not self.oversize:
+					if len(self.pending) + len(part) > MAX_OUTPUT:
+						self.pending.clear()
+						self.oversize = True
+					else:
+						self.pending.extend(part)
+				if i < len(parts) - 1:
+					self.send()
+		if final and (self.pending or self.oversize):
+			self.send()
+		if not self.output_filter.raw_allowed and self.offset != self.last_report:
+			self.emit({"event": "output", "stream": self.name,
+				"text": f"[{self.offset} bytes produced; raw output withheld]"})
+			self.last_report = self.offset
+
+
+def run_command(root, parser, argv, fd, emit=None):
 	command = validate_command(root, parser, argv)
-	# Use the installed Python and entrypoint directly. Never evaluate shell,
-	# arbitrary scripts, supplied environment variables or Python expressions.
 	direct = direct_entrypoint(root, command)
 	entrypoint = direct or (root / "kit/scripts/wikidebia_manage.py")
 	arguments = ["--project-root", str(root), *argv[1:]] if direct else ["--root", str(root), *argv]
 	python = root / ".venv/bin/python"
 	if not entrypoint.is_file() or not python.is_file():
 		raise AdapterError("Installed kit or runtime missing")
+	output_filter = OutputFilter(root)
 	with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-		result = subprocess.run(
-			[str(python), "-E", "-s", "-u", str(entrypoint), *arguments],
-			cwd=root, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
-			shell=False, pass_fds=(fd,), check=False,
-		)
-		return {
-			"command": command, "returncode": result.returncode,
-			"stdout": output_tail(stdout), "stderr": output_tail(stderr),
-		}
+		args = [str(python), "-E", "-s", "-u", str(entrypoint), *arguments]
+		options = dict(cwd=root, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
+			shell=False, pass_fds=(fd,))
+		if emit is None:
+			code = subprocess.run(args, **options, check=False).returncode
+		else:
+			streams = [ProgressiveOutput(stdout, "stdout", output_filter, emit),
+				ProgressiveOutput(stderr, "stderr", output_filter, emit)]
+			with subprocess.Popen(args, **options) as process:
+				while process.poll() is None:
+					for stream in streams:
+						stream.poll()
+					time.sleep(0.25)
+				for stream in streams:
+					stream.poll(final=True)
+				code = process.wait()
+		return {"command": command, "returncode": code,
+			"stdout": output_tail(stdout, output_filter), "stderr": output_tail(stderr, output_filter)}
 
 
 def file_hash(path):
@@ -298,23 +455,38 @@ def list_files(root, request):
 			"next_offset": offset + limit if offset + limit < len(entries) else None}
 
 
+def file_version(info):
+	return hashlib.sha256(
+		f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}".encode("ascii")
+	).hexdigest()
+
+
 def read_file(root, request):
 	path = data_path(root, request.get("path"), WORK_ROOTS, relative_only=True)
 	info = regular_file(path)
 	offset = number(request.get("offset", 0), 0, info.st_size)
 	limit = number(request.get("limit", MAX_READ), 1, MAX_READ)
-	with path.open("rb") as stream:
+	version = file_version(info)
+	expected = request.get("version")
+	if expected is not None and expected != version:
+		raise AdapterError("File changed; restart the download")
+	with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+		opened = os.fstat(stream.fileno())
+		if not stat.S_ISREG(opened.st_mode) or file_version(opened) != version:
+			raise AdapterError("File changed; restart the download")
 		digest = hashlib.file_digest(stream, "sha256").hexdigest() if offset == 0 else None
 		stream.seek(offset)
 		chunk = stream.read(limit)
+		if file_version(os.fstat(stream.fileno())) != version or file_version(regular_file(path)) != version:
+			raise AdapterError("File changed; restart the download")
 	return {"path": path.relative_to(root).as_posix(), "bytes": info.st_size,
-			"sha256": digest, "offset": offset,
-			"next_offset": offset + len(chunk) if offset + len(chunk) < info.st_size else None,
-			"content_base64": base64.b64encode(chunk).decode("ascii")}
+		"sha256": digest, "version": version, "offset": offset,
+		"next_offset": offset + len(chunk) if offset + len(chunk) < info.st_size else None,
+		"content_base64": base64.b64encode(chunk).decode("ascii")}
 
 
-def put_file(root, request):
-	path = data_path(root, request.get("path"), WRITE_ROOTS, relative_only=True)
+def write_target(root, value):
+	path = data_path(root, value, WRITE_ROOTS, relative_only=True)
 	relative = path.relative_to(root)
 	if within(relative, (".state/editorial-workspaces", ".state/corpus-builds")):
 		# A Work has debate/work identifiers; a graph build has a debate ID.
@@ -326,6 +498,12 @@ def put_file(root, request):
 			raise AdapterError("Use a review, working-copy or working vocabulary path")
 	if path.suffix.lower() not in {".json", ".jsonl", ".txt", ".md", ".wiki", ".wikitext", ".zip", ".csv"}:
 		raise AdapterError("Unsupported editorial data format")
+	return path
+
+
+def put_file(root, request):
+	path = write_target(root, request.get("path"))
+	relative = path.relative_to(root)
 	encoded = request.get("content_base64")
 	if not isinstance(encoded, str) or len(encoded) > ((MAX_UPLOAD + 2) // 3) * 4:
 		raise AdapterError("Invalid or oversized upload")
@@ -357,7 +535,207 @@ def put_file(root, request):
 			"sha256": hashlib.sha256(content).hexdigest()}
 
 
-def handle(root, parser, request):
+def valid_digest(value):
+	return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+
+
+def upload_directory(root):
+	parent = root / "private"
+	if not parent.is_dir() or parent.is_symlink() or parent.resolve() != parent:
+		raise AdapterError("Private upload storage unavailable")
+	directory = parent / "mcp-uploads"
+	directory.mkdir(mode=0o700, exist_ok=True)
+	info = directory.lstat()
+	if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+			or stat.S_IMODE(info.st_mode) != 0o700 or directory.resolve() != directory):
+		raise AdapterError("Unsafe upload storage")
+	return directory
+
+
+def private_record(path):
+	info = regular_file(path)
+	if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1:
+		raise AdapterError("Unsafe upload record")
+	return info
+
+
+def upload_record(path):
+	info = path.lstat()
+	if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+			or stat.S_IMODE(info.st_mode) != 0o700 or path.resolve() != path):
+		raise AdapterError("Unsafe upload session")
+	meta = path / "metadata.json"
+	if private_record(meta).st_size > 8192:
+		raise AdapterError("Invalid upload metadata")
+	row = json.loads(meta.read_text(encoding="utf-8"))
+	if (not isinstance(row, dict) or row.get("upload_id") != path.name
+			or row.get("state") not in {"open", "committed", "aborted"}
+			or not valid_digest(row.get("sha256")) or type(row.get("size")) is not int
+			or not 0 <= row["size"] <= MAX_ARCHIVE):
+		raise AdapterError("Invalid upload metadata")
+	return row
+
+
+def upload_save(path, row):
+	with tempfile.NamedTemporaryFile(dir=path, prefix=".metadata-", delete=False) as stream:
+		tmp = Path(stream.name)
+		try:
+			stream.write((json.dumps(row, ensure_ascii=False) + "\n").encode())
+			stream.flush()
+			os.fsync(stream.fileno())
+			stream.close()
+			os.replace(tmp, path / "metadata.json")
+			dirfd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+			try:
+				os.fsync(dirfd)
+			finally:
+				os.close(dirfd)
+		finally:
+			tmp.unlink(missing_ok=True)
+
+
+def check_previous(path, expected):
+	if path.exists() or path.is_symlink():
+		regular_file(path)
+		if not valid_digest(expected) or file_hash(path) != expected:
+			raise AdapterError("Existing file changed; provide its current sha256")
+	elif expected is not None:
+		raise AdapterError("Expected file is absent")
+
+
+def upload_state(path, row):
+	size = row["size"] if row["state"] == "committed" else 0
+	if row["state"] == "open":
+		size = private_record(path / "data").st_size
+		if size > row["size"]:
+			raise AdapterError("Upload exceeds declared size")
+	return {**row, "received": size}
+
+
+def upload(root, request):
+	op = request["operation"]
+	upload_id = request.get("upload_id")
+	if not isinstance(upload_id, str) or re.fullmatch(r"[a-f0-9]{32}", upload_id) is None:
+		raise AdapterError("Invalid upload identifier")
+	directory = upload_directory(root)
+	session = directory / upload_id
+	if op == "file.upload.begin":
+		target = write_target(root, request.get("path"))
+		size = number(request.get("size"), 0, MAX_ARCHIVE)
+		digest = request.get("sha256")
+		expected = request.get("expected_sha256")
+		if not valid_digest(digest) or (expected is not None and not valid_digest(expected)):
+			raise AdapterError("Invalid upload digest")
+		row = {"upload_id": upload_id, "path": target.relative_to(root).as_posix(),
+			"size": size, "sha256": digest, "expected_sha256": expected, "state": "open"}
+		if session.exists() or session.is_symlink():
+			old = upload_record(session)
+			if any(old.get(key) != row[key] for key in row if key != "state"):
+				raise AdapterError("Upload identifier conflict")
+			return upload_state(session, old)
+		check_previous(target, expected)
+		active = 0
+		for child in directory.iterdir():
+			if re.fullmatch(r"[a-f0-9]{32}", child.name):
+				active += upload_record(child)["state"] == "open"
+		if active >= MAX_ACTIVE_UPLOADS:
+			raise AdapterError("Too many active uploads")
+		if shutil.disk_usage(directory).free < size + 16 * 1024 * 1024:
+			raise AdapterError("Insufficient upload storage")
+		stage = Path(tempfile.mkdtemp(prefix=".upload-", dir=directory))
+		try:
+			fd = os.open(stage / "data", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+			os.close(fd)
+			upload_save(stage, row)
+			os.rename(stage, session)
+			dirfd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+			try:
+				os.fsync(dirfd)
+			finally:
+				os.close(dirfd)
+		finally:
+			if stage.exists():
+				shutil.rmtree(stage)
+		return upload_state(session, row)
+	row = upload_record(session)
+	target = write_target(root, row["path"])
+	if op == "file.upload.status":
+		return upload_state(session, row)
+	if op == "file.upload.abort":
+		if row["state"] == "committed":
+			raise AdapterError("Committed upload cannot be aborted")
+		if row["state"] == "open":
+			row["state"] = "aborted"
+			upload_save(session, row)
+		(session / "data").unlink(missing_ok=True)
+		return upload_state(session, row)
+	if row["state"] != "open":
+		if op == "file.upload.commit" and row["state"] == "committed":
+			# Cleanup is safe even if a crash happened after persisting committed.
+			(session / "data").unlink(missing_ok=True)
+			return upload_state(session, row)
+		raise AdapterError("Upload is not open")
+	data = session / "data"
+	current = private_record(data).st_size
+	if current > row["size"]:
+		raise AdapterError("Invalid upload size")
+	if op == "file.upload.append":
+		offset = number(request.get("offset"), 0, current)
+		encoded = request.get("content_base64")
+		if not isinstance(encoded, str) or len(encoded) > ((MAX_CHUNK + 2) // 3) * 4:
+			raise AdapterError("Invalid or oversized chunk")
+		try:
+			chunk = base64.b64decode(encoded, validate=True)
+		except (ValueError, TypeError) as exc:
+			raise AdapterError("Invalid base64 chunk") from exc
+		if not chunk or len(chunk) > MAX_CHUNK or offset + len(chunk) > row["size"]:
+			raise AdapterError("Invalid chunk size")
+		with os.fdopen(os.open(data, os.O_RDWR | os.O_NOFOLLOW), "r+b") as stream:
+			stream.seek(offset)
+			prefix = stream.read(min(len(chunk), current - offset))
+			if prefix != chunk[:len(prefix)]:
+				raise AdapterError("Upload chunk conflicts with stored data")
+			# Same chunk, including a prefix persisted before interruption, is safe to retry.
+			if len(prefix) < len(chunk):
+				stream.seek(current)
+				stream.write(chunk[len(prefix):])
+				stream.flush()
+				os.fsync(stream.fileno())
+		return upload_state(session, row)
+	if op != "file.upload.commit":
+		raise AdapterError("Unknown upload operation")
+	if current != row["size"] or file_hash(data) != row["sha256"]:
+		raise AdapterError("Upload size or sha256 mismatch")
+	# A lost response after atomic replacement is not a second file write.
+	if not (target.is_file() and not target.is_symlink() and file_hash(target) == row["sha256"]):
+		check_previous(target, row["expected_sha256"])
+		target.parent.mkdir(parents=True, exist_ok=True)
+		if shutil.disk_usage(target.parent).free < row["size"] + 16 * 1024 * 1024:
+			raise AdapterError("Insufficient destination storage")
+		with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".mcp-", delete=False) as stream:
+			temp = Path(stream.name)
+			try:
+				with data.open("rb") as source:
+					shutil.copyfileobj(source, stream, length=1024 * 1024)
+				stream.flush()
+				os.fsync(stream.fileno())
+				stream.close()
+				check_previous(target, row["expected_sha256"])
+				os.replace(temp, target)
+				dirfd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+				try:
+					os.fsync(dirfd)
+				finally:
+					os.close(dirfd)
+			finally:
+				temp.unlink(missing_ok=True)
+	row["state"] = "committed"
+	upload_save(session, row)
+	data.unlink()
+	return upload_state(session, row)
+
+
+def handle(root, parser, request, emit=None):
 	if not isinstance(request, dict):
 		raise AdapterError("A JSON request object is required")
 	op = request.get("operation")
@@ -365,8 +743,13 @@ def handle(root, parser, request):
 		"catalog": {"operation"}, "command.help": {"operation", "command"},
 		"command.run": {"operation", "argv"},
 		"file.list": {"operation", "path", "offset", "limit"},
-		"file.read": {"operation", "path", "offset", "limit"},
+		"file.read": {"operation", "path", "offset", "limit", "version"},
 		"file.put": {"operation", "path", "content_base64", "expected_sha256"},
+		"file.upload.begin": {"operation", "upload_id", "path", "size", "sha256", "expected_sha256"},
+		"file.upload.append": {"operation", "upload_id", "offset", "content_base64"},
+		"file.upload.status": {"operation", "upload_id"},
+		"file.upload.commit": {"operation", "upload_id"},
+		"file.upload.abort": {"operation", "upload_id"},
 	}
 	if not isinstance(op, str) or op not in schemas or set(request) - schemas[op]:
 		raise AdapterError("Unknown operation or request field")
@@ -375,7 +758,8 @@ def handle(root, parser, request):
 		return {"version": 1, "scope": SCOPE, "commands": commands,
 				"entrypoints": {name: "script" if direct_entrypoint(root, name) else "cli" for name in commands},
 				"operations": sorted(schemas), "read_roots": list(WORK_ROOTS),
-				"write_roots": list(WRITE_ROOTS), "max_upload_bytes": MAX_UPLOAD}
+				"write_roots": list(WRITE_ROOTS), "max_upload_bytes": MAX_UPLOAD,
+				"max_chunk_bytes": MAX_CHUNK, "max_archive_bytes": MAX_ARCHIVE}
 	if op == "command.help":
 		command = request.get("command")
 		if not isinstance(command, str) or command not in exposed(parser, root):
@@ -383,17 +767,26 @@ def handle(root, parser, request):
 		return {"command": command, "help": selected_parser(root, parser, command).format_help()}
 	with project_lock(root) as fd:
 		if op == "command.run":
-			return run_command(root, parser, request.get("argv"), fd)
+			return run_command(root, parser, request.get("argv"), fd, emit=emit)
 		if op == "file.list":
 			return list_files(root, request)
 		if op == "file.read":
 			return read_file(root, request)
+		if op.startswith("file.upload."):
+			return upload(root, request)
 		return put_file(root, request)
 
 
 def main():
+	parser = argparse.ArgumentParser(description=__doc__)
+	parser.add_argument("--stream", action="store_true")
+	options = parser.parse_args()
+	def emit(value):
+		print(json.dumps(value, ensure_ascii=False), flush=True)
+	def finish(value):
+		emit({"event": "result", "envelope": value} if options.stream else value)
 	if os.geteuid() == 0:
-		print(json.dumps({"ok": False, "error": "Run as the existing project owner, not root"}))
+		finish({"ok": False, "error": "Run as the existing project owner, not root"})
 		return 2
 	root = Path(__file__).resolve().parents[1]
 	try:
@@ -403,15 +796,15 @@ def main():
 		request = json.loads(request_bytes)
 		sys.path.insert(0, str(root / "kit/scripts"))
 		from wikidebia_manage import build_parser
-		result = handle(root, build_parser(), request)
-	except (AdapterError, json.JSONDecodeError, UnicodeError) as exc:
-		print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+		result = handle(root, build_parser(), request, emit=emit if options.stream else None)
+	except AdapterError as exc:
+		finish({"ok": False, "error": str(exc)})
 		return 2
-	except (OSError, ImportError) as exc:
-		# Avoid echoing environment-dependent or secret-bearing error paths.
-		print(json.dumps({"ok": False, "error": type(exc).__name__}))
+	except (OSError, ImportError, ValueError, UnicodeError, KeyError, TypeError) as exc:
+		# Never echo arbitrary input or an environment-dependent exception.
+		finish({"ok": False, "error": type(exc).__name__})
 		return 2
-	print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
+	finish({"ok": True, "result": result})
 	return 0
 
 
