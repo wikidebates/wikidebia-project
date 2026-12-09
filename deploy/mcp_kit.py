@@ -51,6 +51,9 @@ WORK_ROOTS = (
     ".state/graph-extract", ".state/corpus-builds", ".state/editorial-workspaces",
     ".state/workflows", ".state/final-publication", ".state/resume",
     ".state/resume-checkpoints", ".state/generated-update",
+    ".state/creation-init", ".state/creation-import", ".state/creation-context",
+    ".state/corpus-releases", ".state/corpus-promotions", ".state/fr-publication",
+    ".state/published", ".state/receipts",
 )
 PATH_ROOTS = WORK_ROOTS + ("translation-memory", "continuity")
 WRITE_ROOTS = ("incoming", "corpus", ".state/editorial-workspaces", ".state/corpus-builds")
@@ -275,9 +278,13 @@ def put_file(root, request):
     path = data_path(root, request.get("path"), WRITE_ROOTS, relative_only=True)
     relative = path.relative_to(root)
     if within(relative, (".state/editorial-workspaces", ".state/corpus-builds")):
-        # Only editable work material, not workflow controls or receipts.
-        if not {"reviews", "working-copy"}.intersection(relative.parts):
-            raise AdapterError("Use a review or working-copy directory")
+        # A Work has debate/work identifiers; a graph build has a debate ID.
+        # Allow its actual editable review paths, not audits or control files.
+        parts = relative.parts
+        tail = parts[4:] if parts[1] == "editorial-workspaces" else parts[3:]
+        if not tail or (tail[0] not in {"reviews", "working-copy"}
+                and tail != ("data", "keyword_vocabulary_working.json")):
+            raise AdapterError("Use a review, working-copy or working vocabulary path")
     if path.suffix.lower() not in {".json", ".jsonl", ".txt", ".md", ".wiki", ".wikitext", ".zip", ".csv"}:
         raise AdapterError("Unsupported editorial data format")
     encoded = request.get("content_base64")

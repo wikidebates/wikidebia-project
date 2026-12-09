@@ -5,6 +5,7 @@ import importlib.util
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -50,6 +51,19 @@ class McpKitTests(unittest.TestCase):
         self.assertNotIn("unreviewed-command", catalog["commands"])
         self.assertIn("--check-auth", self.handle(
             {"operation": "command.help", "command": "doctor"})["help"])
+
+    def test_installed_parser_catalog(self):
+        project = Path(__file__).resolve().parents[2]
+        with patch.object(sys, "path", [str(project / "kit/scripts"), *sys.path]):
+            from wikidebia_manage import build_parser
+            actual = build_parser()
+        self.assertEqual(set(mcp.exposed(actual)), mcp.COMMANDS)
+        for argv in (["doctor", "--check-auth"], ["resume"],
+                     ["graph-extract", "Un débat", "--lang", "fr"],
+                     ["creation-context", "--stage", "graphe"],
+                     ["creation-prepare", "--plan", "incoming/plan.json"],
+                     ["corpus-workspace-translation-next", "debate", "--work-id", "EDIT-20261209-001"]):
+            self.assertEqual(mcp.validate_command(self.root, actual, argv), argv[0])
 
     def test_command_arguments(self):
         for argv in (
@@ -122,6 +136,12 @@ class McpKitTests(unittest.TestCase):
         result = self.handle({"operation": "file.put",
             "path": ".state/editorial-workspaces/debate/work/reviews/fr/review.json", "content_base64": "e30="})
         self.assertEqual(result["bytes"], 2)
+        vocabulary = ".state/editorial-workspaces/debate/work/data/keyword_vocabulary_working.json"
+        self.handle({"operation": "file.put", "path": vocabulary, "content_base64": "e30="})
+        with self.assertRaises(mcp.AdapterError):
+            self.handle({"operation": "file.put",
+                "path": ".state/editorial-workspaces/debate/work/audits/reviews/fake.json",
+                "content_base64": "e30="})
         with mcp.project_lock(self.root):
             with self.assertRaises(mcp.AdapterError):
                 self.handle({"operation": "file.list", "path": "incoming"})
