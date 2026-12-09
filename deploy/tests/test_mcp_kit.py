@@ -1,6 +1,7 @@
 """Offline contract tests for the existing kit/MCP boundary."""
 import argparse
 import base64
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
@@ -197,6 +198,71 @@ class McpKitTests(unittest.TestCase):
 			with self.assertRaises(mcp.AdapterError):
 				self.handle({"operation": "file.list", "path": "incoming"})
 		self.assertEqual(self.handle({"operation": "file.list", "path": "incoming"})["entries"], [])
+
+	def test_resumable_upload_and_no_overwrite(self):
+		content = b"first second"
+		begin = {"operation": "file.upload.begin", "upload_id": "a" * 32,
+			"path": "incoming/large.zip", "size": len(content), "sha256": hashlib.sha256(content).hexdigest()}
+		self.assertEqual(self.handle(begin)["received"], 0)
+		append = {"operation": "file.upload.append", "upload_id": begin["upload_id"],
+			"offset": 0, "content_base64": base64.b64encode(content[:5]).decode()}
+		self.assertEqual(self.handle(append)["received"], 5)
+		self.assertEqual(self.handle(append)["received"], 5)
+		self.assertEqual(self.handle(begin)["received"], 5)
+		with self.assertRaises(mcp.AdapterError):
+			self.handle(dict(append, content_base64="YQ=="))
+		with self.assertRaises(mcp.AdapterError):
+			self.handle({"operation": "file.upload.commit", "upload_id": begin["upload_id"]})
+		self.handle(dict(append, offset=5, content_base64=base64.b64encode(content[5:]).decode()))
+		target = self.root / begin["path"]
+		self.assertFalse(target.exists())
+		self.handle({"operation": "file.upload.commit", "upload_id": begin["upload_id"]})
+		self.assertEqual(target.read_bytes(), content)
+		self.assertEqual(self.handle({"operation": "file.upload.commit", "upload_id": begin["upload_id"]})["state"], "committed")
+		self.assertEqual(self.handle(begin)["state"], "committed")
+		with self.assertRaises(mcp.AdapterError):
+			self.handle(dict(begin, upload_id="b" * 32))
+		with self.assertRaises(mcp.AdapterError):
+			self.handle(dict(begin, upload_id="c" * 32, path="private/user-password.cfg"))
+
+	def test_upload_commit_refuses_changed_destination(self):
+		content = b"new"
+		begin = {"operation": "file.upload.begin", "upload_id": "d" * 32,
+			"path": "incoming/file.txt", "size": len(content), "sha256": hashlib.sha256(content).hexdigest()}
+		self.handle(begin)
+		self.handle({"operation": "file.upload.append", "upload_id": begin["upload_id"],
+			"offset": 0, "content_base64": base64.b64encode(content).decode()})
+		target = self.root / begin["path"]
+		target.write_text("external")
+		with self.assertRaises(mcp.AdapterError):
+			self.handle({"operation": "file.upload.commit", "upload_id": begin["upload_id"]})
+		self.assertEqual(target.read_text(), "external")
+		self.assertEqual(self.handle({"operation": "file.upload.abort", "upload_id": begin["upload_id"]})["state"], "aborted")
+
+	def test_progressive_output_filters_complete_lines(self):
+		with patch.dict(os.environ, {"WIKIDEBIA_FR_BOT_PASSWORD": "private-fixture-password"}):
+			filter = mcp.OutputFilter(self.root)
+			with tempfile.TemporaryFile() as stream:
+				events = []
+				progress = mcp.ProgressiveOutput(stream, "stdout", filter, events.append)
+				stream.write(b"progress private-fixture-")
+				stream.flush()
+				progress.poll()
+				self.assertEqual(events, [])
+				stream.write(b"password\nsecond\n")
+				stream.flush()
+				progress.poll()
+				self.assertEqual(events[0]["text"], "progress [redacted]")
+				self.assertEqual(events[1]["text"], "second")
+				self.assertNotIn("private-fixture-password", mcp.output_tail(stream, filter)["text"])
+
+	def test_unreviewable_private_configuration_withholds_raw_output(self):
+		pywikibot = self.root / "private/pywikibot"
+		pywikibot.mkdir()
+		(pywikibot / "user-config.py").write_text("password = load_external()")
+		filter = mcp.OutputFilter(self.root)
+		self.assertFalse(filter.raw_allowed)
+		self.assertNotIn("private fixture", filter.text("private fixture"))
 
 	def test_unknown_request_fields(self):
 		with self.assertRaises(mcp.AdapterError):
