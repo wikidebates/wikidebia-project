@@ -283,7 +283,7 @@ class OutputFilter:
 					# Exclude short ordinary language/family codes.
 					values.update(node.value for node in ast.walk(tree)
 						if isinstance(node, ast.Constant) and isinstance(node.value, str)
-						and len(node.value) >= 4 and node.value not in {"wikidebates"})
+						and node.value and node.value not in {"fr", "en", "wikidebates"})
 					for node in ast.walk(tree):
 						if isinstance(node, ast.Call) and not (
 							isinstance(node.func, ast.Name) and node.func.id in {"BotPassword", "set", "dict"}
@@ -325,6 +325,7 @@ class OutputFilter:
 
 def output_tail(stream, output_filter=None):
 	# A truncated tail must begin at a complete line, not in a secret value.
+	stream.flush()
 	size = os.fstat(stream.fileno()).st_size
 	start = max(0, size - MAX_OUTPUT)
 	stream.seek(start)
@@ -454,19 +455,34 @@ def list_files(root, request):
 			"next_offset": offset + limit if offset + limit < len(entries) else None}
 
 
+def file_version(info):
+	return hashlib.sha256(
+		f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}".encode("ascii")
+	).hexdigest()
+
+
 def read_file(root, request):
 	path = data_path(root, request.get("path"), WORK_ROOTS, relative_only=True)
 	info = regular_file(path)
 	offset = number(request.get("offset", 0), 0, info.st_size)
 	limit = number(request.get("limit", MAX_READ), 1, MAX_READ)
-	with path.open("rb") as stream:
+	version = file_version(info)
+	expected = request.get("version")
+	if expected is not None and expected != version:
+		raise AdapterError("File changed; restart the download")
+	with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+		opened = os.fstat(stream.fileno())
+		if not stat.S_ISREG(opened.st_mode) or file_version(opened) != version:
+			raise AdapterError("File changed; restart the download")
 		digest = hashlib.file_digest(stream, "sha256").hexdigest() if offset == 0 else None
 		stream.seek(offset)
 		chunk = stream.read(limit)
+		if file_version(os.fstat(stream.fileno())) != version or file_version(regular_file(path)) != version:
+			raise AdapterError("File changed; restart the download")
 	return {"path": path.relative_to(root).as_posix(), "bytes": info.st_size,
-			"sha256": digest, "offset": offset,
-			"next_offset": offset + len(chunk) if offset + len(chunk) < info.st_size else None,
-			"content_base64": base64.b64encode(chunk).decode("ascii")}
+		"sha256": digest, "version": version, "offset": offset,
+		"next_offset": offset + len(chunk) if offset + len(chunk) < info.st_size else None,
+		"content_base64": base64.b64encode(chunk).decode("ascii")}
 
 
 def write_target(root, value):
@@ -655,6 +671,8 @@ def upload(root, request):
 		return upload_state(session, row)
 	if row["state"] != "open":
 		if op == "file.upload.commit" and row["state"] == "committed":
+			# Cleanup is safe even if a crash happened after persisting committed.
+			(session / "data").unlink(missing_ok=True)
 			return upload_state(session, row)
 		raise AdapterError("Upload is not open")
 	data = session / "data"
@@ -725,7 +743,7 @@ def handle(root, parser, request, emit=None):
 		"catalog": {"operation"}, "command.help": {"operation", "command"},
 		"command.run": {"operation", "argv"},
 		"file.list": {"operation", "path", "offset", "limit"},
-		"file.read": {"operation", "path", "offset", "limit"},
+		"file.read": {"operation", "path", "offset", "limit", "version"},
 		"file.put": {"operation", "path", "content_base64", "expected_sha256"},
 		"file.upload.begin": {"operation", "upload_id", "path", "size", "sha256", "expected_sha256"},
 		"file.upload.append": {"operation", "upload_id", "offset", "content_base64"},

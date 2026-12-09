@@ -170,6 +170,18 @@ class McpKitTests(unittest.TestCase):
 		self.assertEqual(self.handle({"operation": "file.list", "path": "incoming"})["entries"],
 			[{"name": "data.txt", "kind": "file", "bytes": 6}])
 
+	def test_download_version_refuses_modified_file(self):
+		target = self.root / "incoming/file.txt"
+		target.write_text("abcdef")
+		first = self.handle({"operation": "file.read", "path": "incoming/file.txt", "limit": 2})
+		second = self.handle({"operation": "file.read", "path": "incoming/file.txt",
+			"offset": first["next_offset"], "version": first["version"]})
+		self.assertEqual(base64.b64decode(second["content_base64"]), b"cdef")
+		target.write_text("uvwxyz")
+		with self.assertRaises(mcp.AdapterError):
+			self.handle({"operation": "file.read", "path": "incoming/file.txt",
+				"offset": first["next_offset"], "version": first["version"]})
+
 	def test_no_private_or_symlink_access(self):
 		(self.root / "incoming/link.txt").symlink_to(self.root / "private/user-password.cfg")
 		for path in ("private/user-password.cfg", "incoming/../private/user-password.cfg",
