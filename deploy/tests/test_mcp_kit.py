@@ -11,148 +11,199 @@ import unittest
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location(
-    "mcp_kit", Path(__file__).resolve().parents[1] / "mcp_kit.py")
+	"mcp_kit", Path(__file__).resolve().parents[1] / "mcp_kit.py")
 mcp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mcp)
 
 
 class McpKitTests(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name).resolve()
-        (self.root / ".git").mkdir()
-        (self.root / "incoming").mkdir()
-        (self.root / "private").mkdir()
-        (self.root / "private/user-password.cfg").write_text("private sentinel")
-        self.parser = argparse.ArgumentParser()
-        self.parser.add_argument("--root", type=Path)
-        sub = self.parser.add_subparsers(dest="command", required=True)
-        sub.add_parser("doctor").add_argument("--check-auth", action="store_true")
-        graph = sub.add_parser("graph-extract")
-        graph.add_argument("debate_title")
-        graph.add_argument("--output-dir", type=Path)
-        graph.add_argument("--family", default="wikidebates")
-        graph.add_argument("--lang", default="fr")
-        graph.add_argument("--slug")
-        sub.add_parser("creation-prepare").add_argument("--plan")
-        sub.add_parser("corpus-init-from-snapshot").add_argument("--skip-validation", action="store_true")
-        sub.add_parser("upgrade")
-        sub.add_parser("unreviewed-command")
+	def setUp(self):
+		temporary = tempfile.TemporaryDirectory()
+		self.addCleanup(temporary.cleanup)
+		self.root = Path(temporary.name).resolve()
+		(self.root / ".git").mkdir()
+		(self.root / "incoming").mkdir()
+		(self.root / "private").mkdir()
+		(self.root / "private/user-password.cfg").write_text("private sentinel")
+		self.parser = argparse.ArgumentParser()
+		self.parser.add_argument("--root", type=Path)
+		sub = self.parser.add_subparsers(dest="command", required=True)
+		sub.add_parser("doctor").add_argument("--check-auth", action="store_true")
+		graph = sub.add_parser("graph-extract")
+		graph.add_argument("debate_title")
+		graph.add_argument("--output-dir", type=Path)
+		graph.add_argument("--family", default="wikidebates")
+		graph.add_argument("--lang", default="fr")
+		graph.add_argument("--slug")
+		sub.add_parser("creation-prepare").add_argument("--plan")
+		sub.add_parser("corpus-init-from-snapshot").add_argument("--skip-validation", action="store_true")
+		sub.add_parser("upgrade")
+		sub.add_parser("unreviewed-command")
 
-    def handle(self, request):
-        return mcp.handle(self.root, self.parser, request)
+	def handle(self, request):
+		return mcp.handle(self.root, self.parser, request)
 
-    def test_generic_scope_and_catalog(self):
-        catalog = self.handle({"operation": "catalog"})
-        self.assertEqual(catalog["scope"], "wikidebates:wikidebia:operate")
-        self.assertIn("doctor", catalog["commands"])
-        self.assertNotIn("upgrade", catalog["commands"])
-        self.assertNotIn("unreviewed-command", catalog["commands"])
-        self.assertIn("--check-auth", self.handle(
-            {"operation": "command.help", "command": "doctor"})["help"])
+	def test_generic_scope_and_catalog(self):
+		catalog = self.handle({"operation": "catalog"})
+		self.assertEqual(catalog["scope"], "wikidebates:wikidebia:operate")
+		self.assertIn("doctor", catalog["commands"])
+		self.assertNotIn("upgrade", catalog["commands"])
+		self.assertNotIn("unreviewed-command", catalog["commands"])
+		self.assertIn("--check-auth", self.handle(
+			{"operation": "command.help", "command": "doctor"})["help"])
 
-    def test_installed_parser_catalog(self):
-        project = Path(__file__).resolve().parents[2]
-        with patch.object(sys, "path", [str(project / "kit/scripts"), *sys.path]):
-            from wikidebia_manage import build_parser
-            actual = build_parser()
-        self.assertEqual(set(mcp.exposed(actual)), mcp.COMMANDS)
-        for argv in (["doctor", "--check-auth"], ["resume"],
-                     ["graph-extract", "Un débat", "--lang", "fr"],
-                     ["creation-context", "--stage", "graphe"],
-                     ["creation-prepare", "--plan", "incoming/plan.json"],
-                     ["corpus-workspace-translation-next", "debate", "--work-id", "EDIT-20261209-001"]):
-            self.assertEqual(mcp.validate_command(self.root, actual, argv), argv[0])
+	def test_installed_parser_catalog(self):
+		project = Path(__file__).resolve().parents[2]
+		with patch.object(sys, "path", [str(project / "kit/scripts"), *sys.path]):
+			from wikidebia_manage import build_parser
+			actual = build_parser()
+		self.assertEqual(set(mcp.exposed(actual)), mcp.COMMANDS)
+		for argv in (["doctor", "--check-auth"], ["resume"],
+					 ["graph-extract", "Un débat", "--lang", "fr"],
+					 ["creation-context", "--stage", "graphe"],
+					 ["creation-prepare", "--plan", "incoming/plan.json"],
+					 ["corpus-workspace-translation-next", "debate", "--work-id", "EDIT-20261209-001"]):
+			self.assertEqual(mcp.validate_command(self.root, actual, argv), argv[0])
 
-    def test_command_arguments(self):
-        for argv in (
-            ["upgrade"], ["unreviewed-command"], ["sh", "-c", "anything"],
-            ["doctor", "--root", "/tmp"], ["doctor", "--check-a"],
-            ["graph-extract", "Debate", "--output-dir", "private"],
-            ["graph-extract", "Debate", "--output-dir", "/etc"],
-            ["graph-extract", "Debate", "--family", "wikipedia"],
-            ["graph-extract", "Debate", "--lang", "de"],
-            ["graph-extract", "Debate", "--slug", "../other"],
-            ["creation-prepare", "--plan", "private/user-password.cfg"],
-            ["corpus-init-from-snapshot", "--skip-validation"],
-        ):
-            with self.subTest(argv=argv), self.assertRaises(mcp.AdapterError):
-                mcp.validate_command(self.root, self.parser, argv)
-        self.assertEqual("graph-extract", mcp.validate_command(self.root, self.parser,
-            ["graph-extract", "Un titre avec ; et /", "--output-dir", "outgoing/run"]))
+	def test_direct_script_catalog_and_arguments(self):
+		project = Path(__file__).resolve().parents[2]
+		with patch.object(sys, "path", [str(project / "kit/scripts"), *sys.path]):
+			from wikidebia_manage import build_parser
+			actual = build_parser()
+			catalog = mcp.handle(project, actual, {"operation": "catalog"})
+			for command in mcp.DIRECT_COMMANDS:
+				self.assertIn(command, catalog["commands"])
+				self.assertEqual(catalog["entrypoints"][command], "script")
+				help_text = mcp.handle(project, actual, {"operation": "command.help", "command": command})
+				self.assertIn("--work-id", help_text["help"])
+			for argv in (
+				["public-visibility", "debate", "--work-id", "EDIT-20261209-001"],
+				["quote-index-stage", "debate", "--work-id", "EDIT-20261209-001",
+				 "--index", "incoming/quotes.json", "--sha256", "a" * 64],
+			):
+				self.assertEqual(mcp.validate_command(project, actual, argv), argv[0])
+			for argv in (
+				["public-visibility", "debate", "--work-id", "../secret"],
+				["public-visibility", "debate", "--work-id", "EDIT-20261209-001",
+				 "--project-root", "/tmp"],
+				["public-visibility", "debate", "--work-id", "EDIT-20261209-001",
+				 "--project-r=/tmp"],
+				["quote-index-stage", "debate", "--work-id", "EDIT-20261209-001",
+				 "--index", "/etc/passwd", "--sha256", "a" * 64],
+				["wikidebia_quote_index_stage.py"],
+			):
+				with self.subTest(argv=argv), self.assertRaises(mcp.AdapterError):
+					mcp.validate_command(project, actual, argv)
 
-    def test_run_uses_installed_entrypoint_and_literal_arguments(self):
-        (self.root / ".venv/bin").mkdir(parents=True)
-        (self.root / ".venv/bin/python").touch()
-        (self.root / "kit/scripts").mkdir(parents=True)
-        (self.root / "kit/scripts/wikidebia_manage.py").touch()
-        def fake_run(argv, **kwargs):
-            self.assertFalse(kwargs["shell"])
-            self.assertEqual(kwargs["cwd"], self.root)
-            self.assertEqual(argv[-3:], ["graph-extract", "A; $(echo B)", "--lang=fr"])
-            self.assertEqual(argv[0], str(self.root / ".venv/bin/python"))
-            self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
-            kwargs["stdout"].write(b"result")
-            return subprocess.CompletedProcess(argv, 3)
-        with patch.object(mcp.subprocess, "run", side_effect=fake_run):
-            result = self.handle({"operation": "command.run",
-                "argv": ["graph-extract", "A; $(echo B)", "--lang=fr"]})
-        self.assertEqual(result["returncode"], 3)
-        self.assertEqual(result["stdout"]["text"], "result")
+	def test_direct_run_uses_fixed_entrypoint(self):
+		(self.root / ".venv/bin").mkdir(parents=True)
+		(self.root / ".venv/bin/python").touch()
+		(self.root / "kit/scripts").mkdir(parents=True)
+		entrypoint = self.root / "kit/scripts/wikidebia_public_visibility.py"
+		entrypoint.touch()
+		selected = argparse.ArgumentParser()
+		selected.add_argument("--project-root", type=Path)
+		selected.add_argument("debate_id")
+		selected.add_argument("--work-id", required=True)
+		def fake_run(argv, **kwargs):
+			self.assertEqual(argv[4], str(entrypoint))
+			self.assertEqual(argv[5:], ["--project-root", str(self.root), "debate", "--work-id", "EDIT-1"])
+			self.assertFalse(kwargs["shell"])
+			kwargs["stdout"].write(b"result")
+			return subprocess.CompletedProcess(argv, 0)
+		with patch.object(mcp, "selected_parser", return_value=selected), patch.object(mcp.subprocess, "run", side_effect=fake_run):
+			result = self.handle({"operation": "command.run",
+				"argv": ["public-visibility", "debate", "--work-id", "EDIT-1"]})
+		self.assertEqual(result["returncode"], 0)
 
-    def test_upload_and_paginated_read(self):
-        put = {"operation": "file.put", "path": "incoming/data.txt",
-               "content_base64": base64.b64encode(b"abcdef").decode()}
-        receipt = self.handle(put)
-        with self.assertRaises(mcp.AdapterError):
-            self.handle(put)
-        read = self.handle({"operation": "file.read", "path": put["path"], "limit": 2})
-        self.assertEqual(read["sha256"], receipt["sha256"])
-        self.assertEqual(base64.b64decode(read["content_base64"]), b"ab")
-        self.assertEqual(read["next_offset"], 2)
-        read = self.handle({"operation": "file.read", "path": put["path"], "offset": 2})
-        self.assertEqual(base64.b64decode(read["content_base64"]), b"cdef")
-        self.assertIsNone(read["next_offset"])
-        self.handle(dict(put, expected_sha256=receipt["sha256"]))
-        self.assertEqual(self.handle({"operation": "file.list", "path": "incoming"})["entries"],
-            [{"name": "data.txt", "kind": "file", "bytes": 6}])
+	def test_command_arguments(self):
+		for argv in (
+			["upgrade"], ["unreviewed-command"], ["sh", "-c", "anything"],
+			["doctor", "--root", "/tmp"], ["doctor", "--check-a"],
+			["graph-extract", "Debate", "--output-dir", "private"],
+			["graph-extract", "Debate", "--output-dir", "/etc"],
+			["graph-extract", "Debate", "--family", "wikipedia"],
+			["graph-extract", "Debate", "--lang", "de"],
+			["graph-extract", "Debate", "--slug", "../other"],
+			["creation-prepare", "--plan", "private/user-password.cfg"],
+			["corpus-init-from-snapshot", "--skip-validation"],
+		):
+			with self.subTest(argv=argv), self.assertRaises(mcp.AdapterError):
+				mcp.validate_command(self.root, self.parser, argv)
+		self.assertEqual("graph-extract", mcp.validate_command(self.root, self.parser,
+			["graph-extract", "Un titre avec ; et /", "--output-dir", "outgoing/run"]))
 
-    def test_no_private_or_symlink_access(self):
-        (self.root / "incoming/link.txt").symlink_to(self.root / "private/user-password.cfg")
-        for path in ("private/user-password.cfg", "incoming/../private/user-password.cfg",
-                     "incoming/link.txt", "/etc/passwd"):
-            with self.subTest(path=path), self.assertRaises(mcp.AdapterError):
-                self.handle({"operation": "file.read", "path": path})
-        self.assertEqual(self.handle({"operation": "file.list", "path": "incoming"})["entries"], [])
-        with self.assertRaises(mcp.AdapterError):
-            self.handle({"operation": "file.put", "path": "kit/scripts/new.py", "content_base64": "YQ=="})
-        with self.assertRaises(mcp.AdapterError):
-            self.handle({"operation": "file.put", "path": ".state/workflows/a/workflow.json", "content_base64": "YQ=="})
-        with self.assertRaises(mcp.AdapterError):
-            self.handle({"operation": "file.put", "path": ".state/editorial-workspaces/a/receipt.json", "content_base64": "YQ=="})
+	def test_run_uses_installed_entrypoint_and_literal_arguments(self):
+		(self.root / ".venv/bin").mkdir(parents=True)
+		(self.root / ".venv/bin/python").touch()
+		(self.root / "kit/scripts").mkdir(parents=True)
+		(self.root / "kit/scripts/wikidebia_manage.py").touch()
+		def fake_run(argv, **kwargs):
+			self.assertFalse(kwargs["shell"])
+			self.assertEqual(kwargs["cwd"], self.root)
+			self.assertEqual(argv[-3:], ["graph-extract", "A; $(echo B)", "--lang=fr"])
+			self.assertEqual(argv[0], str(self.root / ".venv/bin/python"))
+			self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+			kwargs["stdout"].write(b"result")
+			return subprocess.CompletedProcess(argv, 3)
+		with patch.object(mcp.subprocess, "run", side_effect=fake_run):
+			result = self.handle({"operation": "command.run",
+				"argv": ["graph-extract", "A; $(echo B)", "--lang=fr"]})
+		self.assertEqual(result["returncode"], 3)
+		self.assertEqual(result["stdout"]["text"], "result")
 
-    def test_review_files_and_lock(self):
-        result = self.handle({"operation": "file.put",
-            "path": ".state/editorial-workspaces/debate/work/reviews/fr/review.json", "content_base64": "e30="})
-        self.assertEqual(result["bytes"], 2)
-        vocabulary = ".state/editorial-workspaces/debate/work/data/keyword_vocabulary_working.json"
-        self.handle({"operation": "file.put", "path": vocabulary, "content_base64": "e30="})
-        with self.assertRaises(mcp.AdapterError):
-            self.handle({"operation": "file.put",
-                "path": ".state/editorial-workspaces/debate/work/audits/reviews/fake.json",
-                "content_base64": "e30="})
-        with mcp.project_lock(self.root):
-            with self.assertRaises(mcp.AdapterError):
-                self.handle({"operation": "file.list", "path": "incoming"})
-        self.assertEqual(self.handle({"operation": "file.list", "path": "incoming"})["entries"], [])
+	def test_upload_and_paginated_read(self):
+		put = {"operation": "file.put", "path": "incoming/data.txt",
+			   "content_base64": base64.b64encode(b"abcdef").decode()}
+		receipt = self.handle(put)
+		with self.assertRaises(mcp.AdapterError):
+			self.handle(put)
+		read = self.handle({"operation": "file.read", "path": put["path"], "limit": 2})
+		self.assertEqual(read["sha256"], receipt["sha256"])
+		self.assertEqual(base64.b64decode(read["content_base64"]), b"ab")
+		self.assertEqual(read["next_offset"], 2)
+		read = self.handle({"operation": "file.read", "path": put["path"], "offset": 2})
+		self.assertEqual(base64.b64decode(read["content_base64"]), b"cdef")
+		self.assertIsNone(read["next_offset"])
+		self.handle(dict(put, expected_sha256=receipt["sha256"]))
+		self.assertEqual(self.handle({"operation": "file.list", "path": "incoming"})["entries"],
+			[{"name": "data.txt", "kind": "file", "bytes": 6}])
 
-    def test_unknown_request_fields(self):
-        with self.assertRaises(mcp.AdapterError):
-            self.handle({"operation": "command.run", "argv": ["doctor"], "env": {"TOKEN": "bad"}})
-        with self.assertRaises(mcp.AdapterError):
-            self.handle({"operation": "command.run", "argv": ["doctor"], "cwd": "/tmp"})
+	def test_no_private_or_symlink_access(self):
+		(self.root / "incoming/link.txt").symlink_to(self.root / "private/user-password.cfg")
+		for path in ("private/user-password.cfg", "incoming/../private/user-password.cfg",
+					 "incoming/link.txt", "/etc/passwd"):
+			with self.subTest(path=path), self.assertRaises(mcp.AdapterError):
+				self.handle({"operation": "file.read", "path": path})
+		self.assertEqual(self.handle({"operation": "file.list", "path": "incoming"})["entries"], [])
+		with self.assertRaises(mcp.AdapterError):
+			self.handle({"operation": "file.put", "path": "kit/scripts/new.py", "content_base64": "YQ=="})
+		with self.assertRaises(mcp.AdapterError):
+			self.handle({"operation": "file.put", "path": ".state/workflows/a/workflow.json", "content_base64": "YQ=="})
+		with self.assertRaises(mcp.AdapterError):
+			self.handle({"operation": "file.put", "path": ".state/editorial-workspaces/a/receipt.json", "content_base64": "YQ=="})
+
+	def test_review_files_and_lock(self):
+		result = self.handle({"operation": "file.put",
+			"path": ".state/editorial-workspaces/debate/work/reviews/fr/review.json", "content_base64": "e30="})
+		self.assertEqual(result["bytes"], 2)
+		vocabulary = ".state/editorial-workspaces/debate/work/data/keyword_vocabulary_working.json"
+		self.handle({"operation": "file.put", "path": vocabulary, "content_base64": "e30="})
+		with self.assertRaises(mcp.AdapterError):
+			self.handle({"operation": "file.put",
+				"path": ".state/editorial-workspaces/debate/work/audits/reviews/fake.json",
+				"content_base64": "e30="})
+		with mcp.project_lock(self.root):
+			with self.assertRaises(mcp.AdapterError):
+				self.handle({"operation": "file.list", "path": "incoming"})
+		self.assertEqual(self.handle({"operation": "file.list", "path": "incoming"})["entries"], [])
+
+	def test_unknown_request_fields(self):
+		with self.assertRaises(mcp.AdapterError):
+			self.handle({"operation": "command.run", "argv": ["doctor"], "env": {"TOKEN": "bad"}})
+		with self.assertRaises(mcp.AdapterError):
+			self.handle({"operation": "command.run", "argv": ["doctor"], "cwd": "/tmp"})
 
 
 if __name__ == "__main__":
-    unittest.main()
+	unittest.main()

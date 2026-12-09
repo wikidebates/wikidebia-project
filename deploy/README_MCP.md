@@ -104,3 +104,7 @@ Vérifier alors catalog, command.help, doctor (sans publication), resume,
 un aller-retour d'un fichier de brouillon, puis une lecture Pywikibot.
 Ne publier une page qu'après une demande éditoriale réelle et les contrôles
 prévus par le kit. L'adaptateur n'accorde aucun droit à lui seul.
+
+## Scripts opérationnels directs
+
+Le catalogue distingue les entrées `cli` et `script`. Pour déclarer un script direct, exposer son propre `build_parser()` et l'ajouter au registre `DIRECT_COMMANDS` de `deploy/mcp_kit.py`. Le kit valide les arguments avec le parseur original et injecte le chemin du projet, qui ne peut pas être redéfini. Les premières entrées directes sont `public-visibility` et `quote-index-stage`. Aucun chemin de script n'est accepté du client et aucun nouveau scope OAuth n'est nécessaire.
