@@ -54,6 +54,22 @@ class McpKitTests(unittest.TestCase):
 		self.assertIn("--check-auth", self.handle(
 			{"operation": "command.help", "command": "doctor"})["help"])
 
+	def test_inherited_project_lock_keeps_exclusive_ownership(self):
+		with mcp.project_lock(self.root) as fd:
+			self.assertTrue(self.handle({"operation": "catalog"})["inherited_project_lock"])
+			result = mcp.handle(self.root, self.parser,
+				{"operation": "file.list", "path": "incoming"}, lock_fd=fd)
+			self.assertEqual(result["entries"], [])
+			with self.assertRaises(mcp.AdapterError):
+				self.handle({"operation": "file.list", "path": "incoming"})
+			with tempfile.TemporaryFile() as other:
+				with self.assertRaises(mcp.AdapterError):
+					mcp.handle(self.root, self.parser,
+						{"operation": "file.list", "path": "incoming"}, lock_fd=other.fileno())
+			with self.assertRaises(mcp.AdapterError):
+				self.handle({"operation": "file.list", "path": "incoming", "lock_fd": fd})
+		self.assertEqual(self.handle({"operation": "file.list", "path": "incoming"})["entries"], [])
+
 	def test_installed_parser_catalog(self):
 		project = Path(__file__).resolve().parents[2]
 		with patch.object(sys, "path", [str(project / "kit/scripts"), *sys.path]):
