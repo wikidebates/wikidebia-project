@@ -54,6 +54,17 @@ class McpKitTests(unittest.TestCase):
 		self.assertIn("--check-auth", self.handle(
 			{"operation": "command.help", "command": "doctor"})["help"])
 
+	def test_private_lock_environment_is_consumed_and_validated(self):
+		with patch.dict(os.environ, {"WIKIDEBIA_MCP_PROJECT_LOCK_FD": "17"}):
+			self.assertEqual(mcp.inherited_lock_option(None), 17)
+			self.assertNotIn("WIKIDEBIA_MCP_PROJECT_LOCK_FD", os.environ)
+		with patch.dict(os.environ, {"WIKIDEBIA_MCP_PROJECT_LOCK_FD": "17"}):
+			with self.assertRaises(mcp.AdapterError):
+				mcp.inherited_lock_option(18)
+		with patch.dict(os.environ, {"WIKIDEBIA_MCP_PROJECT_LOCK_FD": "invalid"}):
+			with self.assertRaises(mcp.AdapterError):
+				mcp.inherited_lock_option(None)
+
 	def test_inherited_project_lock_keeps_exclusive_ownership(self):
 		with mcp.project_lock(self.root) as fd:
 			self.assertTrue(self.handle({"operation": "catalog"})["inherited_project_lock"])
