@@ -86,6 +86,7 @@ MAX_LIST = 200
 MAX_CHUNK = 512 * 1024
 MAX_ARCHIVE = 1024 * 1024 * 1024
 MAX_ACTIVE_UPLOADS = 8
+UPLOAD_IDLE_TTL = 7 * 24 * 60 * 60
 
 
 class AdapterError(ValueError):
@@ -513,6 +514,9 @@ def read_file(root, request):
 	info = regular_file(path)
 	offset = number(request.get("offset", 0), 0, info.st_size)
 	limit = number(request.get("limit", MAX_READ), 1, MAX_READ)
+	encoding = request.get("encoding", "base64")
+	if encoding not in ("base64", "utf-8"):
+		raise AdapterError("Unsupported read encoding")
 	version = file_version(info)
 	expected = request.get("version")
 	if expected is not None and expected != version:
@@ -526,10 +530,22 @@ def read_file(root, request):
 		chunk = stream.read(limit)
 		if file_version(os.fstat(stream.fileno())) != version or file_version(regular_file(path)) != version:
 			raise AdapterError("File changed; restart the download")
+	if encoding == "utf-8":
+		try:
+			text = chunk.decode("utf-8")
+		except UnicodeDecodeError as exc:
+			if (exc.reason != "unexpected end of data" or exc.end != len(chunk)
+					or offset + len(chunk) >= info.st_size or exc.start == 0):
+				raise AdapterError("Invalid UTF-8 data, offset or read limit") from exc
+			chunk = chunk[:exc.start]
+			text = chunk.decode("utf-8")
+		content = {"content_text": text}
+	else:
+		content = {"content_base64": base64.b64encode(chunk).decode("ascii")}
 	return {"path": path.relative_to(root).as_posix(), "bytes": info.st_size,
 		"sha256": digest, "version": version, "offset": offset,
 		"next_offset": offset + len(chunk) if offset + len(chunk) < info.st_size else None,
-		"content_base64": base64.b64encode(chunk).decode("ascii")}
+		**content}
 
 
 def write_target(root, value):
@@ -548,18 +564,34 @@ def write_target(root, value):
 	return path
 
 
+def upload_content(request, limit):
+	if ("content_text" in request) == ("content_base64" in request):
+		raise AdapterError("Supply exactly one content_text or content_base64")
+	if "content_text" in request:
+		value = request["content_text"]
+		if not isinstance(value, str) or len(value) > limit:
+			raise AdapterError("Invalid or oversized text upload")
+		try:
+			content = value.encode("utf-8")
+		except UnicodeError as exc:
+			raise AdapterError("Invalid UTF-8 text upload") from exc
+	else:
+		encoded = request["content_base64"]
+		if not isinstance(encoded, str) or len(encoded) > ((limit + 2) // 3) * 4:
+			raise AdapterError("Invalid or oversized upload")
+		try:
+			content = base64.b64decode(encoded, validate=True)
+		except (ValueError, TypeError) as exc:
+			raise AdapterError("Invalid base64 upload") from exc
+	if len(content) > limit:
+		raise AdapterError("Oversized upload")
+	return content
+
+
 def put_file(root, request):
 	path = write_target(root, request.get("path"))
 	relative = path.relative_to(root)
-	encoded = request.get("content_base64")
-	if not isinstance(encoded, str) or len(encoded) > ((MAX_UPLOAD + 2) // 3) * 4:
-		raise AdapterError("Invalid or oversized upload")
-	try:
-		content = base64.b64decode(encoded, validate=True)
-	except (ValueError, TypeError) as exc:
-		raise AdapterError("Invalid base64 upload") from exc
-	if len(content) > MAX_UPLOAD:
-		raise AdapterError("Oversized upload")
+	content = upload_content(request, MAX_UPLOAD)
 	expected = request.get("expected_sha256")
 	if path.exists():
 		regular_file(path)
@@ -659,6 +691,74 @@ def upload_state(path, row):
 	return {**row, "received": size}
 
 
+def sync_upload_dir(path):
+	fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+	try:
+		os.fsync(fd)
+	finally:
+		os.close(fd)
+
+
+def retire_upload(path, row, now):
+	"""Expire only private payloads, never the destination or upload identity."""
+	data = path / "data"
+	info = private_record(data) if data.exists() or data.is_symlink() else None
+	expired = False
+	if row["state"] == "open":
+		if info is None:
+			raise AdapterError("Missing open upload data")
+		# Byte progress (data mtime), not polling, extends the idle lease.
+		last = max(info.st_mtime, private_record(path / "metadata.json").st_mtime)
+		if now - last < UPLOAD_IDLE_TTL:
+			return row, False, 0
+		row = dict(row, state="aborted", expired_at=int(now))
+		upload_save(path, row)
+		expired = True
+	if info is None:
+		return row, expired, 0
+	data.unlink()
+	sync_upload_dir(path)
+	return row, expired, info.st_size
+
+
+def collect_uploads(root, now=None):
+	"""Called only while holding project_lock, including by idle maintenance."""
+	parent = root / "private"
+	if not (parent / "mcp-uploads").exists() and not (parent / "mcp-uploads").is_symlink():
+		return {"expired": 0, "reclaimed_bytes": 0, "staging_removed": 0, "skipped": 0}
+	directory = upload_directory(root)
+	now = time.time() if now is None else now
+	counts = {"expired": 0, "reclaimed_bytes": 0, "staging_removed": 0, "skipped": 0}
+	for path in directory.iterdir():
+		try:
+			if re.fullmatch(r"[a-f0-9]{32}", path.name):
+				_, expired, size = retire_upload(path, upload_record(path), now)
+				counts["expired"] += expired
+				counts["reclaimed_bytes"] += size
+			elif re.fullmatch(r"\.upload-[a-z0-9_]{8}", path.name):
+				info = path.lstat()
+				if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+						or stat.S_IMODE(info.st_mode) != 0o700 or path.resolve() != path):
+					raise AdapterError("Unsafe staged upload")
+				children = []
+				for child in path.iterdir():
+					if child.name not in {"data", "metadata.json"} and not re.fullmatch(r"\.metadata-[a-z0-9_]{8}", child.name):
+						raise AdapterError("Unexpected staged upload file")
+					children.append((child, private_record(child)))
+				if any(now - item.st_mtime < UPLOAD_IDLE_TTL for item in [info, *(item for _, item in children)]):
+					continue
+				for child, item in children:
+					child.unlink()
+					counts["reclaimed_bytes"] += item.st_size
+				path.rmdir()
+				sync_upload_dir(directory)
+				counts["staging_removed"] += 1
+		except (AdapterError, OSError, ValueError, TypeError):
+			# Unknown or malformed private data is never deleted blindly.
+			counts["skipped"] += 1
+	return counts
+
+
 def upload(root, request):
 	op = request["operation"]
 	upload_id = request.get("upload_id")
@@ -667,6 +767,7 @@ def upload(root, request):
 	directory = upload_directory(root)
 	session = directory / upload_id
 	if op == "file.upload.begin":
+		collect_uploads(root)
 		target = write_target(root, request.get("path"))
 		size = number(request.get("size"), 0, MAX_ARCHIVE)
 		digest = request.get("sha256")
@@ -704,7 +805,7 @@ def upload(root, request):
 			if stage.exists():
 				shutil.rmtree(stage)
 		return upload_state(session, row)
-	row = upload_record(session)
+	row, _, _ = retire_upload(session, upload_record(session), time.time())
 	target = write_target(root, row["path"])
 	if op == "file.upload.status":
 		return upload_state(session, row)
@@ -728,13 +829,7 @@ def upload(root, request):
 		raise AdapterError("Invalid upload size")
 	if op == "file.upload.append":
 		offset = number(request.get("offset"), 0, current)
-		encoded = request.get("content_base64")
-		if not isinstance(encoded, str) or len(encoded) > ((MAX_CHUNK + 2) // 3) * 4:
-			raise AdapterError("Invalid or oversized chunk")
-		try:
-			chunk = base64.b64decode(encoded, validate=True)
-		except (ValueError, TypeError) as exc:
-			raise AdapterError("Invalid base64 chunk") from exc
+		chunk = upload_content(request, MAX_CHUNK)
 		if not chunk or len(chunk) > MAX_CHUNK or offset + len(chunk) > row["size"]:
 			raise AdapterError("Invalid chunk size")
 		with os.fdopen(os.open(data, os.O_RDWR | os.O_NOFOLLOW), "r+b") as stream:
@@ -790,14 +885,19 @@ def handle(root, parser, request, emit=None):
 		"catalog": {"operation"}, "command.help": {"operation", "command"},
 		"command.run": {"operation", "argv"},
 		"file.list": {"operation", "path", "offset", "limit"},
-		"file.read": {"operation", "path", "offset", "limit", "version"},
-		"file.put": {"operation", "path", "content_base64", "expected_sha256"},
+		"file.read": {"operation", "path", "offset", "limit", "version", "encoding"},
+		"file.put": {"operation", "path", "content_base64", "content_text", "expected_sha256"},
 		"file.upload.begin": {"operation", "upload_id", "path", "size", "sha256", "expected_sha256"},
-		"file.upload.append": {"operation", "upload_id", "offset", "content_base64"},
+		"file.upload.append": {"operation", "upload_id", "offset", "content_base64", "content_text"},
 		"file.upload.status": {"operation", "upload_id"},
 		"file.upload.commit": {"operation", "upload_id"},
 		"file.upload.abort": {"operation", "upload_id"},
+		"file.upload.gc": {"operation"},
 	}
+	# Internal optional worker hook, never part of the public operation list.
+	if op == "maintenance" and set(request) == {"operation"}:
+		with project_lock(root):
+			return collect_uploads(root)
 	if not isinstance(op, str) or op not in schemas or set(request) - schemas[op]:
 		raise AdapterError("Unknown operation or request field")
 	if op == "catalog":
@@ -806,7 +906,9 @@ def handle(root, parser, request, emit=None):
 				"entrypoints": {name: "script" if direct_entrypoint(root, name) else "cli" for name in commands},
 				"operations": sorted(schemas), "read_roots": list(WORK_ROOTS),
 				"write_roots": list(WRITE_ROOTS), "max_upload_bytes": MAX_UPLOAD,
-				"max_chunk_bytes": MAX_CHUNK, "max_archive_bytes": MAX_ARCHIVE}
+				"max_chunk_bytes": MAX_CHUNK, "max_archive_bytes": MAX_ARCHIVE,
+				"max_read_bytes": MAX_READ, "text_encoding": "utf-8",
+				"upload_idle_ttl_seconds": UPLOAD_IDLE_TTL, "idle_maintenance": True}
 	if op == "command.help":
 		command = request.get("command")
 		if not isinstance(command, str) or command not in exposed(parser, root):
@@ -819,6 +921,8 @@ def handle(root, parser, request, emit=None):
 			return list_files(root, request)
 		if op == "file.read":
 			return read_file(root, request)
+		if op == "file.upload.gc":
+			return collect_uploads(root)
 		if op.startswith("file.upload."):
 			return upload(root, request)
 		return put_file(root, request)
