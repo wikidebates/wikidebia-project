@@ -54,6 +54,33 @@ class McpKitTests(unittest.TestCase):
 		self.assertIn("--check-auth", self.handle(
 			{"operation": "command.help", "command": "doctor"})["help"])
 
+	def test_private_lock_environment_is_consumed_and_validated(self):
+		with patch.dict(os.environ, {"WIKIDEBIA_MCP_PROJECT_LOCK_FD": "17"}):
+			self.assertEqual(mcp.inherited_lock_option(None), 17)
+			self.assertNotIn("WIKIDEBIA_MCP_PROJECT_LOCK_FD", os.environ)
+		with patch.dict(os.environ, {"WIKIDEBIA_MCP_PROJECT_LOCK_FD": "17"}):
+			with self.assertRaises(mcp.AdapterError):
+				mcp.inherited_lock_option(18)
+		with patch.dict(os.environ, {"WIKIDEBIA_MCP_PROJECT_LOCK_FD": "invalid"}):
+			with self.assertRaises(mcp.AdapterError):
+				mcp.inherited_lock_option(None)
+
+	def test_inherited_project_lock_keeps_exclusive_ownership(self):
+		with mcp.project_lock(self.root) as fd:
+			self.assertTrue(self.handle({"operation": "catalog"})["inherited_project_lock"])
+			result = mcp.handle(self.root, self.parser,
+				{"operation": "file.list", "path": "incoming"}, lock_fd=fd)
+			self.assertEqual(result["entries"], [])
+			with self.assertRaises(mcp.AdapterError):
+				self.handle({"operation": "file.list", "path": "incoming"})
+			with tempfile.TemporaryFile() as other:
+				with self.assertRaises(mcp.AdapterError):
+					mcp.handle(self.root, self.parser,
+						{"operation": "file.list", "path": "incoming"}, lock_fd=other.fileno())
+			with self.assertRaises(mcp.AdapterError):
+				self.handle({"operation": "file.list", "path": "incoming", "lock_fd": fd})
+		self.assertEqual(self.handle({"operation": "file.list", "path": "incoming"})["entries"], [])
+
 	def test_installed_parser_catalog(self):
 		project = Path(__file__).resolve().parents[2]
 		with patch.object(sys, "path", [str(project / "kit/scripts"), *sys.path]):

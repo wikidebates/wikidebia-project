@@ -224,19 +224,30 @@ def validate_command(root, parser, argv):
 
 
 @contextlib.contextmanager
-def project_lock(root):
-	# Reuse the lock of deploy/update.sh and the publication relay. No new
-	# receipt, timer, or per-command authorization is introduced.
+def project_lock(root, inherited=None):
+	# Reuse the lock of deploy/update.sh and the publication relay. A trusted
+	# local worker may hold it before loading this interpreter and hand over
+	# the same open file description. No unlock/relock gap is introduced.
 	lock = root / ".git" / "wikidebia-deploy.lock"
-	fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+	if lock.parent.resolve() != lock.parent:
+		raise AdapterError("Unsafe deployment lock directory")
+	fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600) if inherited is None else inherited
 	try:
+		info = os.fstat(fd)
+		target = lock.lstat()
+		if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+				or info.st_nlink != 1 or info.st_mode & 0o022
+				or (info.st_dev, info.st_ino) != (target.st_dev, target.st_ino)
+				or not stat.S_ISREG(target.st_mode)):
+			raise AdapterError("Unsafe deployment lock")
 		try:
 			fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
 		except BlockingIOError as exc:
 			raise AdapterError("Project busy; retry after the current operation") from exc
 		yield fd
 	finally:
-		os.close(fd)
+		if inherited is None:
+			os.close(fd)
 
 
 def credential_literals(tree, *, configuration):
@@ -877,7 +888,7 @@ def upload(root, request):
 	return upload_state(session, row)
 
 
-def handle(root, parser, request, emit=None):
+def handle(root, parser, request, emit=None, lock_fd=None):
 	if not isinstance(request, dict):
 		raise AdapterError("A JSON request object is required")
 	op = request.get("operation")
@@ -896,7 +907,7 @@ def handle(root, parser, request, emit=None):
 	}
 	# Internal optional worker hook, never part of the public operation list.
 	if op == "maintenance" and set(request) == {"operation"}:
-		with project_lock(root):
+		with project_lock(root, lock_fd):
 			return collect_uploads(root)
 	if not isinstance(op, str) or op not in schemas or set(request) - schemas[op]:
 		raise AdapterError("Unknown operation or request field")
@@ -908,13 +919,14 @@ def handle(root, parser, request, emit=None):
 				"write_roots": list(WRITE_ROOTS), "max_upload_bytes": MAX_UPLOAD,
 				"max_chunk_bytes": MAX_CHUNK, "max_archive_bytes": MAX_ARCHIVE,
 				"max_read_bytes": MAX_READ, "text_encoding": "utf-8",
-				"upload_idle_ttl_seconds": UPLOAD_IDLE_TTL, "idle_maintenance": True}
+				"upload_idle_ttl_seconds": UPLOAD_IDLE_TTL, "idle_maintenance": True,
+				"inherited_project_lock": True}
 	if op == "command.help":
 		command = request.get("command")
 		if not isinstance(command, str) or command not in exposed(parser, root):
 			raise AdapterError("Command not exposed")
 		return {"command": command, "help": selected_parser(root, parser, command).format_help()}
-	with project_lock(root) as fd:
+	with project_lock(root, lock_fd) as fd:
 		if op == "command.run":
 			return run_command(root, parser, request.get("argv"), fd, emit=emit)
 		if op == "file.list":
@@ -928,9 +940,25 @@ def handle(root, parser, request, emit=None):
 		return put_file(root, request)
 
 
+def inherited_lock_option(cli_fd):
+	# A private launcher environment works with old adapters (they ignore it)
+	# and new adapters (they adopt the descriptor) during catalog discovery.
+	value = os.environ.pop("WIKIDEBIA_MCP_PROJECT_LOCK_FD", None)
+	if value is None:
+		return cli_fd
+	if not re.fullmatch(r"[0-9]{1,10}", value):
+		raise AdapterError("Invalid inherited deployment lock")
+	fd = int(value)
+	if cli_fd is not None and cli_fd != fd:
+		raise AdapterError("Conflicting inherited deployment locks")
+	return fd
+
+
 def main():
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument("--stream", action="store_true")
+	# Local process argument only; the JSON request cannot select a descriptor.
+	parser.add_argument("--project-lock-fd", type=int, help=argparse.SUPPRESS)
 	options = parser.parse_args()
 	def emit(value):
 		print(json.dumps(value, ensure_ascii=False), flush=True)
@@ -945,9 +973,10 @@ def main():
 		if len(request_bytes) > MAX_REQUEST:
 			raise AdapterError("Request too large")
 		request = json.loads(request_bytes)
-		sys.path.insert(0, str(root / "kit/scripts"))
-		from wikidebia_manage import build_parser
-		result = handle(root, build_parser(), request, emit=emit if options.stream else None)
+		with project_lock(root, inherited_lock_option(options.project_lock_fd)) as fd:
+			sys.path.insert(0, str(root / "kit/scripts"))
+			from wikidebia_manage import build_parser
+			result = handle(root, build_parser(), request, emit=emit if options.stream else None, lock_fd=fd)
 	except AdapterError as exc:
 		finish({"ok": False, "error": str(exc)})
 		return 2
