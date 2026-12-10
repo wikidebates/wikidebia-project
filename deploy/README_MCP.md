@@ -43,7 +43,7 @@ Exemples de requêtes (sans écriture distante) :
     {"operation":"command.run","argv":["graph-extract","TITRE DU DÉBAT","--lang","fr"]}
     {"operation":"file.list","path":"outgoing"}
     {"operation":"file.read","path":"outgoing/exemple.json","offset":0}
-    {"operation":"file.put","path":"incoming/exemple.json","content_base64":"e30="}
+    {"operation":"file.put","path":"incoming/exemple.json","content_text":"{}"}
 
 Le résultat local est une enveloppe JSON `{"ok":true,"result":...}` ou
 `{"ok":false,"error":...}`. Pour `command.run`, le résultat contient
@@ -107,7 +107,7 @@ prévus par le kit. L'adaptateur n'accorde aucun droit à lui seul.
 
 ## Scripts opérationnels directs
 
-Le catalogue distingue les entrées `cli` et `script`. Pour déclarer un script direct, exposer son propre `build_parser()` et l'ajouter au registre `DIRECT_COMMANDS` de `deploy/mcp_kit.py`. Le kit valide les arguments avec le parseur original et injecte le chemin du projet, qui ne peut pas être redéfini. Les premières entrées directes sont `public-visibility` et `quote-index-stage`. Aucun chemin de script n'est accepté du client et aucun nouveau scope OAuth n'est nécessaire.
+Le catalogue distingue les entrées `cli` et `script`. Pour déclarer un script direct, exposer son propre `build_parser()` et l'ajouter au registre `DIRECT_COMMANDS` de `deploy/mcp_kit.py`. Le kit valide les arguments avec le parseur original et injecte le chemin du projet, qui ne peut pas être redéfini. Les entrées directes comprennent `public-visibility`, `quote-index-stage`, `quote-auto`, `quote-bridge`, `quote-duplicates`, `published-quote-review` et `published-quote-selection`. Les scripts de résolution nécessitant un exécutable ou une racine de résolveur choisis par le client ne sont pas exposés ; employer `quote-auto` avec la configuration locale de confiance. Les revues et sélections passent par les preuves et contrôles déjà prévus par le kit. Aucune commande de gestion Git, de mise à niveau ou de développement n’est ajoutée au catalogue éditorial. Aucun chemin de script n'est accepté du client et aucun nouveau scope OAuth n'est nécessaire.
 
 ## Sorties progressives et transferts reprenables
 
