@@ -109,6 +109,19 @@ class McpKitTests(unittest.TestCase):
 				["public-visibility", "debate", "--work-id", "EDIT-20261209-001"],
 				["quote-index-stage", "debate", "--work-id", "EDIT-20261209-001",
 				 "--index", "incoming/quotes.json", "--sha256", "a" * 64],
+				["quote-auto", "debate", "--work-id", "EDIT-20261209-001"],
+				["quote-bridge", "debate", "--work-id", "EDIT-20261209-001", "export"],
+				["quote-bridge", "debate", "--work-id", "EDIT-20261209-001", "inspect",
+				 "--request", "incoming/request.json", "--handoff", "incoming/handoff.json",
+				 "--handoff-sha", "a" * 64],
+				["quote-duplicates", "debate", "--work-id", "EDIT-20261209-001",
+				 "--batch", "incoming/request.json", "incoming/handoff.json", "a" * 64,
+				 "--public-index", "fr", "incoming/index.json", "a" * 64],
+				["published-quote-review", "debate", "--work-id", "EDIT-20261209-001",
+				 "--local-batch", "incoming/observations.json"],
+				["published-quote-selection", "debate", "--work-id", "EDIT-20261209-001",
+				 "--evidence", "incoming/evidence.json"],
+				["graph-extract", "Un débat", "--output-dir", ".state/graph-extract-bilingual/test"],
 			):
 				self.assertEqual(mcp.validate_command(project, actual, argv), argv[0])
 			for argv in (
@@ -119,6 +132,18 @@ class McpKitTests(unittest.TestCase):
 				 "--project-r=/tmp"],
 				["quote-index-stage", "debate", "--work-id", "EDIT-20261209-001",
 				 "--index", "/etc/passwd", "--sha256", "a" * 64],
+				["quote-bridge", "debate", "--work-id", "EDIT-20261209-001", "inspect",
+				 "--request", "/etc/passwd", "--handoff", "incoming/handoff.json", "--handoff-sha", "a" * 64],
+				["quote-duplicates", "debate", "--work-id", "EDIT-20261209-001",
+				 "--batch", "incoming/request.json", "../secret.json", "a" * 64],
+				["quote-duplicates", "debate", "--work-id", "EDIT-20261209-001",
+				 "--public-index", "fr", "private/user-password.cfg", "a" * 64],
+				["published-quote-review", "debate", "--work-id", "EDIT-20261209-001",
+				 "--local-batch", "/etc/passwd"],
+				["published-quote-selection", "debate", "--work-id", "EDIT-20261209-001",
+				 "--evidence", "private/user-password.cfg"],
+				["quote-auto", "debate", "--work-id", "EDIT-20261209-001", "--resolver-root", "/tmp"],
+				["quote-prepare", "debate", "--work-id", "EDIT-20261209-001"],
 				["wikidebia_quote_index_stage.py"],
 			):
 				with self.subTest(argv=argv), self.assertRaises(mcp.AdapterError):
