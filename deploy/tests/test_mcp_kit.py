@@ -296,6 +296,16 @@ class McpKitTests(unittest.TestCase):
 			self.assertEqual(filter.text(value), "[redacted]")
 		self.assertEqual(filter.text("fr red en"), "[redacted] [redacted] [redacted]")
 
+	def test_local_bot_login_base_and_encoded_forms_are_redacted(self):
+		pywikibot = self.root / "private/pywikibot"
+		pywikibot.mkdir()
+		(pywikibot / "user-password.cfg").write_text(
+			'("fr", "wikidebates", "Fixture User@FixtureBot", "fake&secret")\n')
+		filter = mcp.OutputFilter(self.root)
+		for value in ("Fixture User", "Fixture%20User", "Fixture+User",
+				"Fixture User@FixtureBot", "Fixture%20User%40FixtureBot", "fake%26secret"):
+			self.assertEqual(filter.text(value), "[redacted]")
+
 	def test_unknown_password_tuple_values_are_not_exempted(self):
 		pywikibot = self.root / "private/pywikibot"
 		pywikibot.mkdir()
