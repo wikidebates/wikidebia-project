@@ -55,7 +55,7 @@ def validate_remote_plan(path: str | Path) -> Report:
     individualized_contract = str(plan.get("edit_summary_contract") or "")
     allowed_summary_policies = {
         "create": {"corpus_page_creation", "english_translation_creation"},
-        "update": {"content_diff_v1", "content_diff_relations_v2", "content_diff_titles_v3", "french_interlanguage_addition"},
+        "update": {"content_diff_v1", "content_diff_sections_v2", "content_diff_relations_v2", "content_diff_titles_v3", "french_interlanguage_addition"},
         "move": {"canonical_title_move_v1", "canonical_title_move_relations_v2", "canonical_title_move_titles_v3"},
         "redirect": {"merge_redirect_v1"},
         "delete": {"retirement_v1"},

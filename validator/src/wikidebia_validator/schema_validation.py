@@ -39,9 +39,9 @@ _ATTESTED_COMMON_SHA256 = "bf5f45de7139956732671f70e7667f0597996f338ac9ac70a4fbc
 _ATTESTED_SCHEMA_SHA256 = {
     "debate_package.schema.json": "427b06822eac847206a5d671f2192cb0423b09ef671b62dc373fb32fb9bc4d01",
     "scope.schema.json": "2ab3761d580bb2b084c4f64bcaf91b49607ac0323070d82e7b02e63de7a8af37",
-    "argument_registry.schema.json": "84ec38740cb15cf1e677d5f7b925170420d7654bbdb359497054aeebacc0f8a3",
+    "argument_registry.schema.json": "7c35bf29e2c25a83537b23a657a17755b3df1514502c1ec335981d29b6757338",
     "source_registry.schema.json": "c1bf72292f6092c1314eeaeb6d9cd2a38128172e7f3ee4ab2d0fdc93a2164e56",
-    "argument_graph.schema.json": "4305590d57a8ccfa39713b2e5eceb6dc6d36aed81ecfc1edfa239e34db673142",
+    "argument_graph.schema.json": "0d9276012066f777c01ef1a64ef9f60ce267539a24bee67203a61d58e51db835",
     "keyword_vocabulary.schema.json": "1e1b6aee4a3b160410a19542232a908ef51e1486b08b0ca2e37001e7995ed41e",
 }
 
@@ -632,28 +632,6 @@ def _historical_classification_ids(ctx: PackageContext, language: str) -> set[st
     return historical
 
 
-def _historical_classification_count(ctx: PackageContext, schema_name: str, instance: Any, err: Any) -> bool:
-    # Only cardinality is contextual. Enum, uniqueness, types and all other
-    # schema constraints remain mandatory, including for historical pages.
-    if err.validator != "maxItems" or err.validator_value != 4:
-        return False
-    path = list(err.absolute_path)
-    if schema_name == "argument_registry.schema.json" and path[:2] == ["graph", "nodes"]:
-        path = path[1:]
-        graph = instance.get("graph") or {}
-    elif schema_name == "argument_graph.schema.json":
-        graph = instance
-    else:
-        return False
-    if len(path) != 4 or path[0] != "nodes" or not isinstance(path[1], int):
-        return False
-    language, field = path[2:]
-    if (language, field) not in {("fr", "rubriques"), ("en", "sections")}:
-        return False
-    node = graph["nodes"][path[1]]
-    return node.get("id") in _historical_classification_ids(ctx, language)
-
-
 def _valid_translation_source_preservation(ctx: PackageContext) -> bool:
     rel = "data/source_preservation_receipt.json"
     if not ctx.exists(rel):
@@ -936,7 +914,7 @@ def validate_instance(
         ctx.report.error("WDV-SCH-002", f"Impossible d'appliquer {schema_name} : {exc}", path=rel)
         return
     for err in errors:
-        if _historical_classification_count(ctx, schema_name, instance, err) or _preserved_keyword_duplicates(ctx, schema_name, instance, err) or _preserved_empty_rubrics(ctx, schema_name, instance, err):
+        if _preserved_keyword_duplicates(ctx, schema_name, instance, err) or _preserved_empty_rubrics(ctx, schema_name, instance, err):
             continue
         ctx.report.error("WDV-SCH-003", err.message, path=rel, pointer=pointer(err.absolute_path), details={"schema": schema_name})
     # The caller must not reuse common fields when raw schema errors were

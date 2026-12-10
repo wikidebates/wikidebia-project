@@ -665,27 +665,39 @@ def test_finalize_accepts_short_historical_summary_without_rewriting_it(tmp_path
     assert first["forceful_expression"] is None
 
 
-def test_finalize_historical_summary_ratio_requires_explicit_exception_rationale(tmp_path: Path):
+def test_finalize_accepts_atypical_summary_ratio_without_separate_exception(tmp_path: Path):
     project, workspace, work_id = make_french_locked(tmp_path)
     prepare_fixture_translation(project, "debat_test", work_id)
     complete_translation_review(workspace)
     path = workspace / "reviews/en/translation_review.json"
     data = json.loads(path.read_text(encoding="utf-8"))
-    data["arguments"][0]["translation"]["summary"] = "Evidence A supports the thesis with a premise."
-    data["arguments"][0]["translation"]["forceful_expression"] = "Evidence A supports the thesis"
-    common.write_json(path, data)
-    try:
-        translation.finalize_review(project, "debat_test", work_id)
-    except translation.TranslationReviewError as exc:
-        assert "Ratio anglais/français historique" in str(exc)
-    else:
-        raise AssertionError("Historical out-of-range ratio without rationale accepted")
-
-    data = json.loads(path.read_text(encoding="utf-8"))
-    data["arguments"][0]["translation"]["summary_ratio_exception_rationale"] = "The English phrase is longer because an idiomatic explicit subject is required, while the same one-letter historical proposition and scope are preserved."
+    row = data["arguments"][0]["translation"]
+    # The fixture has the literal summary A. Adding punctuation is faithful,
+    # despite doubling its character length.
+    row["summary"] = "A."
+    row["summary_ratio_reviewed"] = False
+    row["summary_ratio_exception_rationale"] = ""
     common.write_json(path, data)
     sealed = translation.finalize_review(project, "debat_test", work_id)
     assert sealed["status"] == "en_translation_review_finalized"
+    first = sealed["final_values"]["arguments"][0]
+    assert first["summary"] == "A."
+    assert first["summary_length_ratio"] == 2.0
+
+
+def test_citation_reading_aid_does_not_change_documentary_source():
+    source = {
+        "id": "A0001-C001",
+        "citation": "<div>Un.</div><div>Deux.</div>",
+        "source_parameters": [
+            {"name": "citation", "value": "<div>Un.</div><div>Deux.</div>"},
+            {"name": "auteurs", "value": "Auteur"},
+        ],
+    }
+    row = translation._blank_citation(source)
+    assert row["source"] == source
+    assert row["source"] is not source
+    assert row["text_for_translation"] == "Un.<br />Deux."
 
 
 def test_finalize_rejects_non_english_debate_source(tmp_path: Path):

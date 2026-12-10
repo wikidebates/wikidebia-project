@@ -282,6 +282,7 @@
             "corpus_page_creation",
             "english_translation_creation",
             "content_diff_v1",
+            "content_diff_sections_v2",
             "content_diff_relations_v2",
             "content_diff_titles_v3",
             "french_interlanguage_addition",

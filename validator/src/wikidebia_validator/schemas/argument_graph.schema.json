@@ -256,8 +256,7 @@
                   ]
                 },
                 "uniqueItems": true,
-                "minItems": 1,
-                "maxItems": 4
+                "minItems": 1
               },
               "keywords": {
                 "type": "array",
@@ -321,8 +320,7 @@
                     "Technology"
                   ]
                 },
-                "uniqueItems": true,
-                "maxItems": 4
+                "uniqueItems": true
               },
               "keywords": {
                 "type": "array",

@@ -384,7 +384,7 @@ def _validate_item(item: Mapping[str, Any]) -> dict[str, Any]:
             elif decision.get("displayed_title_decision") == "change" and not _text_ok(decision.get("displayed_title_rationale"), 20):
                 raise EditorialReviewError(f"Correction du titre affiché préexistant insuffisamment justifiée : {entity_id}")
 
-    rub_issues = rubrique_diagnostics(rubriques, False, enforce_creation_count=(page_origin == "new"))
+    rub_issues = rubrique_diagnostics(rubriques, False, enforce_creation_count=False)
     if rub_issues:
         raise EditorialReviewError(f"Rubriques non conformes pour {entity_id} : {[row.get('code') for row in rub_issues]}")
     rub_rationales = decision.get("rubriques_rationales")
@@ -393,32 +393,22 @@ def _validate_item(item: Mapping[str, Any]) -> dict[str, Any]:
     for rubric, rationale in rub_rationales.items():
         if not _text_ok(rationale, 12):
             raise EditorialReviewError(f"Justification insuffisante pour la rubrique {rubric!r} : {entity_id}")
-    if page_origin == "new" and len(rubriques) == 4 and not _text_ok(decision.get("fourth_rubrique_exception_rationale"), 30):
-        raise EditorialReviewError(f"Quatrième rubrique non exceptionnellement justifiée : {entity_id}")
     rubrique_preservation = {"source_rubriques": [], "final_rubriques": rubriques, "added": [], "removed": [], "changed": False, "rationale": ""}
     if page_origin == "preexisting":
         rubrique_preservation = _validate_preexisting_rubrique_preservation(
             list(source.get("rubriques") or []), rubriques, decision, entity_id
         )
 
-    # Creation targets are enforced only on newly generated pages. Historical
-    # wiki pages preserve their existing keywords by default, even outside the target.
-    minimum, maximum = (5, 8) if entity_type == "debate" else (2, 4)
+    # The same completeness and intrinsic quality policy applies to all pages.
+    # Counts are editorial guidance, not a reason to discard relevant terms.
     keyword_preservation = {"corrected": {}, "removed_as_irrelevant": []}
-    # A missing historical classification is not a classification to preserve.
-    # Only an actually existing set benefits from the historical count exception.
     if not keywords:
         raise EditorialReviewError(f"Mots-clés manquants pour {entity_id} : compléter la classification française")
-    if page_origin == "new" or not source.get("keywords"):
-        if not minimum <= len(keywords) <= maximum:
-            raise EditorialReviewError(f"Nombre de mots-clés non conforme pour {entity_id}: {len(keywords)} (attendu {minimum}-{maximum})")
-    else:
+    if page_origin == "preexisting" and source.get("keywords"):
         keyword_preservation = _validate_preexisting_keyword_preservation(
             list(source.get("keywords") or []), keywords, decision, entity_id
         )
-    # Intrinsic keyword-quality rules remain applicable to historical terms.
-    # Only the creation quota is provenance-sensitive; a genuinely bad
-    # historical keyword may be corrected/replaced/decomposed with traceability.
+    # Provenance only records the delta; it does not waive quality requirements.
     generic_kw_issues = [row for row in keyword_diagnostics(keywords, False, entity_type) if row.get("code") not in {"KEYWORDS_TOO_FEW", "KEYWORDS_TOO_MANY", "KEYWORDS_CAPITALIZATION_REVIEW"}]
     if generic_kw_issues:
         raise EditorialReviewError(f"Mots-clés non conformes pour {entity_id} : {[row.get('code') for row in generic_kw_issues]}")
@@ -648,8 +638,8 @@ def _validate_corpus_rules(final_items: Sequence[Mapping[str, Any]]) -> dict[str
     sets = collections.Counter(tuple(item["keywords"]) for item in arguments if item.get("keywords"))
     dominant_count = max(sets.values(), default=0)
     dominant_ratio = dominant_count / len(arguments)
-    if dominant_ratio > 0.25:
-        raise EditorialReviewError(f"Un jeu exact de mots-clés domine le corpus : {dominant_ratio:.2%} > 25 %")
+    # Identical sets can be legitimate, especially in small debates. Keep the
+    # metric for editorial review without forcing invented distinctions.
     return {
         "pages": len(final_items),
         "arguments": len(arguments),

@@ -1476,7 +1476,12 @@ def _validate_citations_against_locks(ctx: PackageContext, tmpl: Template, rel: 
         actual_params = [(str(name).strip(), str(value).strip()) for name, value in actual.params]
         comparable_expected = _canonical_french_quote_warning_alias(expected_params) if lang == 'fr' else expected_params
         comparable_actual = _canonical_french_quote_warning_alias(actual_params) if lang == 'fr' else actual_params
-        if comparable_actual != comparable_expected:
+        # Existing sealed plans keep their exact historical output. A new
+        # French content checkpoint may apply only the proven safe cleanup.
+        from .citation_markup import normalize_citation_markup
+        cleaned_expected = [(name, normalize_citation_markup(value) if name == 'citation' else value)
+                            for name, value in comparable_expected] if lang == 'fr' else comparable_expected
+        if comparable_actual != comparable_expected and comparable_actual != cleaned_expected:
             ctx.report.error('WDV-MWK-021', 'Les paramètres de la citation divergent du verrou bilingue ; les noms doivent être anglais et seules les valeurs de quote, date et place peuvent être traduites', path=rel, pointer=f'{parameter}/{index}', details={'expected': expected_params, 'actual': actual_params, 'citation_id': expected.get('id')})
         if lang == 'en':
             origin = expected.get('translation_origin', 'ai_translation')

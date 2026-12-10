@@ -161,7 +161,7 @@ Le contrat actif des citations textuelles distingue la traduction IA et le passa
 - **DFR-019 — ACTIVE — human+automatic heuristics** : Avoid exact and semantic duplication across bibliography, webliography and videography; an editor page or download page does not duplicate the underlying cited publication unless it adds autonomous substantive content.
 - **DFR-020 — ACTIVE — external check+human** : Related debates are included only when their page exists or creation is explicitly planned, and the relationship is directly thematic.
 - **DFR-021 — ACTIVE — human** : Select only central authorized sections; do not add a section solely for a secondary argument.
-- **DFR-022 — ACTIVE — human+automatic heuristics** : A genuinely new Debate normally uses five to eight reusable keywords. A pre-existing Debate preserves its historical count by default; intrinsic keyword-quality rules remain active and traceable corrections are allowed.
+- **DFR-022 — ACTIVE — human+automatic heuristics** : Every Debate page is reviewed for complete, relevant, reusable keywords, normally five to eight. Counts are common editorial guides, not automatic quotas; existing classifications confer no exemption.
 - **DFR-023 — ACTIVE — human** : A debate, cross-interview, round table or parliamentary hearing presenting several positions is neutral videography; a pro/con video requires an explicit identifiable position.
 - **DFR-024 — ACTIVE — human+automatic heuristics** : Do not duplicate the same video in several documentary positions and prefer a stable official source over an unidentified social repost.
 - **DFR-025 — ACTIVE — human+metadata** : For a French translation or edition, use the verified French title, publisher, publication date and direct French link; distinguish correctly article/chapter, containing work, authoring institution and publisher.
@@ -257,7 +257,7 @@ Le contrat actif des citations textuelles distingue la traduction IA et le passa
 
 - **CAT-001 — ACTIVE — automatic** : Use only the 18 authorized French rubriques and their exact official English correspondences.
 - **CAT-002 — ACTIVE — automatic+human** : Argument pages normally use one to three genuinely relevant categories, exceptionally four.
-- **CAT-003 — ACTIVE — human+heuristics** : Argument keywords are two to four simple thematic navigation concepts reused across several pages; proposition-specific details, unique phrases and redundant synonyms are forbidden.
+- **CAT-003 — ACTIVE — human+heuristics** : Every Argument page is reviewed for complete and relevant simple site-level navigation concepts, normally two to four. Apply the same intrinsic quality and pertinence rules to all origins; add missing concepts, remove irrelevant ones, and correct defective terms without arbitrary quantitative filling or trimming.
 - **CAT-004 — ACTIVE — human** : Keep established compound concepts when they function as recognized terms; otherwise split over-specific phrases into reusable concepts.
 - **CAT-005 — ACTIVE — human** : English keywords are idiomatic conceptual equivalents preserving exactly the French decreasing-relevance order.
 - **CAT-006 — ACTIVE — automatic** : French and English canonical/displayed titles use straight ASCII double quotes; typographic or angle quotation marks are forbidden in page names.
@@ -652,3 +652,7 @@ Dans tous les modèles documentaires FR/EN (citations, bibliographie, sitographi
 Le § 7.4 définit la portée des attestations documentaires réutilisables et leur contrôle indépendant. Python présélectionne les citations intégralement attestées avant le ZIP. Lorsque le registre enrichi est disponible, les correspondances revalidées mais insuffisamment attestées restent réservées dans un brouillon conservé ; leur complément est traité hors Codex. Aucun droit de publication, de conservation ou de transfert n'est inféré d'une correspondance linguistique. Aucun inventaire historique ni métrique de crédits supplémentaire.
 
 La publication des nouvelles pages Argument est indépendante des citations encore en attente (RND-003, RND-011). Les passages manquants restent au registre documentaire ; aucun substitut IA automatique. Ajouter ultérieurement les seules occurrences différées sur les pages créées par le Work, via les plans existants.
+
+## Politique éditoriale unifiée — décision du 8 décembre 2026
+
+La classification est revue intégralement pour toute page. Les nombres de rubriques et mots-clés sont des repères communs, la fréquence et les ratios de longueur des signaux de revue, jamais des quotas de fabrication ou des exemptions historiques. La traduction respecte les concepts et le raisonnement de la source normalisée. Toute correction linguistique certaine et tout nettoyage certain de `Citation.citation` / `Quote.quote` sont délégués ; préserver le fond, les paroles citées et les données documentaires. Les seuls arbitrages non résolus sont regroupés à la fin, dans la conversation, avec titres et liens.

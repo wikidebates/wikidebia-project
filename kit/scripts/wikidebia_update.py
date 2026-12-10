@@ -671,6 +671,7 @@ EDIT_SUMMARY_POLICIES = {
     "corpus_page_creation",
     "english_translation_creation",
     "content_diff_v1",
+    "content_diff_sections_v2",
     "content_diff_relations_v2",
     "content_diff_titles_v3",
     "french_interlanguage_addition",
@@ -930,6 +931,118 @@ def content_diff_edit_summary(old_text: str, new_text: str, language: str, page_
 
 
 
+def sectioned_content_diff_edit_summary(
+    old_text: str, new_text: str, language: str, page_type: str,
+    reasons: dict[str, str] | None = None,
+) -> str:
+    """Describe real field changes; preserve the legacy signed v1 wording."""
+    _, _, old = _canonical_top_level_parameters(old_text, language, page_type)
+    _, _, new = _canonical_top_level_parameters(new_text, language, page_type)
+    changed = changed_top_level_parameters(old_text, new_text, language, page_type)
+    fr = language == "fr"
+    labels = {
+        "sujet": "Intitulés", "sujet-développé": "Intitulés", "nom-consacré": "Intitulés",
+        "résumé": "Résumé", "introduction": "Pour comprendre le débat",
+        "citations": "Citation", "articles-Wikipédia": "Article Wikipédia",
+        "arguments-pour": "Argument pour", "arguments-contre": "Argument contre",
+        "justifications": "Justification", "objections": "Objection",
+        "rubriques": "Rubriques", "mots-clés": "Mots-clés",
+        "débat-dédié": "Débat dédié", "interlangue": "Lien interlangue",
+    } if fr else {
+        "topic": "Titles", "expanded-topic": "Titles", "established-name": "Titles",
+        "summary": "Summary", "introduction": "Understanding the debate",
+        "quotes": "Quote", "wikipedia-articles": "Wikipedia article",
+        "pro-arguments": "Pro argument", "con-arguments": "Con argument",
+        "justifications": "Justification", "objections": "Objection",
+        "sections": "Sections", "keywords": "Keywords", "dedicated-debate": "Dedicated debate",
+    }
+    reference_label = "Référence" if fr else "Reference"
+    groups: dict[str, list[str]] = {}
+    for field in changed:
+        if field.startswith(("références-", "bibliographie-", "sitographie-", "vidéographie-")) or field in {
+            "bibliography", "webliography", "videography",
+            "pro-bibliography", "con-bibliography", "pro-webliography", "con-webliography",
+            "pro-videography", "con-videography",
+        }:
+            label = reference_label
+        else:
+            label = labels.get(field, "Contenu" if fr else "Content")
+        groups.setdefault(label, []).append(field)
+
+    def brief(value: str, limit: int = 100) -> str:
+        value = " ".join(value.split())
+        if len(value) <= limit:
+            return value
+        value = re.sub(r"\[\[([^\[\]]+)\]\]", r"\1", value)
+        return value[:limit].rsplit(" ", 1)[0].rstrip(" ;,:") + "…"
+
+    def terms(value: str | None) -> list[str]:
+        return [part.strip() for part in (value or "").split(",") if part.strip()]
+
+    def action(label: str, fields: list[str], compact: bool = False) -> str:
+        if len(fields) == 1 and fields[0] in {"rubriques", "mots-clés", "sections", "keywords"}:
+            field = fields[0]
+            before, after = terms(old.get(field)), terms(new.get(field))
+            added = [term for term in after if term not in before]
+            removed = [term for term in before if term not in after]
+            parts = []
+            for items, verb in ((added, "Ajout" if fr else "Added"), (removed, "Retrait" if fr else "Removed")):
+                if items:
+                    parts.append(f"{verb} : {len(items) if compact else brief(', '.join(items), 85)}")
+            if not parts:
+                parts.append("Réorganisation de la liste" if fr else "Reordered the list")
+            return ", ".join(parts)
+
+        if label in {reference_label, "Citation", "Quote"}:
+            before_calls = [call for field in fields for call in iter_templates(old.get(field) or "")]
+            after_calls = [call for field in fields for call in iter_templates(new.get(field) or "")]
+            if before_calls and len(before_calls) == len(after_calls) and all(
+                normalize_key(a.name) == normalize_key(b.name) for a, b in zip(before_calls, after_calls)
+            ):
+                if label in {"Citation", "Quote"}:
+                    from wikidebia_citation_markup import normalize_citation_markup
+                    body = "citation" if fr else "quote"
+                    def cleaned(call):
+                        return {key: normalize_citation_markup(value) if normalize_key(key) == body else value
+                                for key, value in call.params.items()}
+                    if (any(a.params != b.params for a, b in zip(before_calls, after_calls))
+                            and all(cleaned(a) == b.params for a, b in zip(before_calls, after_calls))):
+                        return ("Nettoyage du wikicode de l’éditeur visuel, sans modification du texte cité"
+                                if fr else "Visual editor markup cleanup, preserving the quoted text")
+                keys = set()
+                for a, b in zip(before_calls, after_calls):
+                    keys.update(key for key in set(a.params) | set(b.params) if a.params.get(key) != b.params.get(key))
+                if keys:
+                    return ("Modification : " if fr else "Changed: ") + brief(", ".join(sorted(keys)), 65)
+
+        if all(not str(old.get(field) or "").strip() for field in fields):
+            return "Ajout du contenu" if fr else "Added content"
+        if all(not str(new.get(field) or "").strip() for field in fields):
+            return "Retrait du contenu" if fr else "Removed content"
+        return "Modification du contenu" if fr else "Changed content"
+
+    if not groups:
+        return content_diff_edit_summary(old_text, new_text, language, page_type)
+
+    def render(compact: bool = False) -> str:
+        parts = []
+        for label, fields in groups.items():
+            detail = action(label, fields, compact)
+            known = [str((reasons or {}).get(field) or "").strip() for field in fields]
+            known = [reason for reason in dict.fromkeys(known) if reason]
+            if known:
+                detail += " (" + brief("; ".join(known), 45 if compact else 100) + ")"
+            parts.append((f"/* {label} */ " if len(groups) == 1 else f"{label} : ") + detail)
+        return "; ".join(parts)
+
+    result = render()
+    if len(result) > 500:
+        result = render(compact=True)
+    if len(result) > 500:
+        result = "; ".join(groups) + (" : modifications" if fr else ": changes")
+    return result
+
+
 _RELATION_FAMILIES = {
     "arguments-pour": "pro", "arguments-contre": "con",
     "pro-arguments": "pro", "con-arguments": "con",
@@ -1159,6 +1272,17 @@ def relation_diff_edit_summary(old_text: str, new_text: str, language: str, page
         summary = render(compact=True)
     if len(summary) > 500:
         raise UpdateError("Résumé des modifications structurelles trop long : préciser des motifs éditoriaux concis")
+    # Old signed contexts have no sectioned_comment marker. Keep their exact
+    # historical wording. A move already has its own meaningful log comment.
+    if context.get("sectioned_comment") is True and not move:
+        if not removed and events and all(event["kind"] == "displayed_title" for event in events) and not changed:
+            label = "Intitulés" if language == "fr" else "Titles"
+            prefix = f"/* {label} */ "
+        else:
+            sectioned = sectioned_content_diff_edit_summary(old_text, new_text, language, page_type)
+            prefix = sectioned.split(" */ ", 1)[0] + " */ " if sectioned.startswith("/* ") else ""
+        if len(prefix + summary) <= 500:
+            summary = prefix + summary
     return summary
 
 
@@ -1201,29 +1325,34 @@ def assert_citation_change_authorized(
     Count occurrences so removing a duplicate is also an editorial deletion.
     Inspect the whole page, including quotes outside the usual citation field.
     """
-    def authorization_identity(call: Any) -> str:
-        """Ignore only the retired French warning parameter spelling.
-
-        Correcting ``Citation.avertissements-citation`` to
-        ``Citation.avertissements`` changes no quotation, attribution or source
-        value. Only this direction is permitted without editorial authorization.
-        All other bytes remain part of the protected citation identity.
-        """
-        if normalize_key(call.name) != "citation":
+    def authorization_identity(call: Any, *, clean_markup: bool, normalize_warning: bool) -> str:
+        """Permit only the exact lossless markup cleanup and warning alias fix."""
+        from wikidebia_citation_markup import normalize_citation_markup
+        model = normalize_key(call.name)
+        if model not in {"citation", "quote"}:
             return call.raw
         segments = _split_top_level(call.raw[2:-2], "|")
+        body_key = "citation" if model == "citation" else "quote"
+        body_slots = []
+        for index, segment in enumerate(segments[1:], start=1):
+            pieces = _split_top_level(segment, "=", maxsplit=1)
+            if len(pieces) == 2 and normalize_key(pieces[0]) == body_key:
+                body_slots.append((index, pieces))
+        if clean_markup and len(body_slots) == 1:
+            index, pieces = body_slots[0]
+            segments[index] = pieces[0] + "=" + normalize_citation_markup(pieces[1])
+        if model == "quote" or not normalize_warning:
+            return "{{" + "|".join(segments) + "}}"
         warning_slots = []
         for index, segment in enumerate(segments[1:], start=1):
             pieces = _split_top_level(segment, "=", maxsplit=1)
             if len(pieces) == 2 and normalize_key(pieces[0]) in {"avertissements", "avertissements citation"}:
                 warning_slots.append((index, pieces))
-        if len(warning_slots) != 1:
-            return call.raw
-        index, pieces = warning_slots[0]
-        match = re.fullmatch(r"(\s*)avertissements-citation(\s*)", pieces[0], flags=re.I)
-        if match is None:
-            return call.raw
-        segments[index] = f"{match.group(1)}avertissements{match.group(2)}={pieces[1]}"
+        if len(warning_slots) == 1:
+            index, pieces = warning_slots[0]
+            match = re.fullmatch(r"(\s*)avertissements-citation(\s*)", pieces[0], flags=re.I)
+            if match is not None:
+                segments[index] = f"{match.group(1)}avertissements{match.group(2)}={pieces[1]}"
         return "{{" + "|".join(segments) + "}}"
 
     def citations(text: str):
@@ -1233,12 +1362,26 @@ def assert_citation_change_authorized(
     old_counts = Counter(call.raw for call in old_calls)
     new_counts = Counter(call.raw for call in new_calls)
     removed, added = old_counts - new_counts, new_counts - old_counts
-    corrected = Counter()
+    pending = []
     for call in old_calls:
         if removed[call.raw]:
             removed[call.raw] -= 1
-            corrected[authorization_identity(call)] += 1
-    if not corrected - added:
+            # A previously signed alias-only change is still admissible.
+            # Do not normalize the NEW body: that would admit new wrappers.
+            variants = {
+                authorization_identity(call, clean_markup=clean, normalize_warning=warning)
+                for clean, warning in ((True, False), (False, True), (True, True))
+            }
+            pending.append(sorted(v for v in variants if added[v]))
+    # Prefer constrained matches when two quotations share a cleanup result.
+    unmatched = 0
+    for variants in sorted(pending, key=len):
+        match = next((v for v in variants if added[v]), None)
+        if match is None:
+            unmatched += 1
+        else:
+            added[match] -= 1
+    if not unmatched:
         return
     if not (
         isinstance(authorization, dict)
@@ -2855,7 +2998,7 @@ class RemoteUpdatePlanner:
                         reason = ("doublon avec " if language == "fr" else "duplicate of ") + f"[[{target['title']}]]" + (f" ; {reason}" if reason else "")
                 if reason:
                     reasons[parameter][title] = reason
-        context: dict[str, Any] = {"renames": renames, "reasons": reasons}
+        context: dict[str, Any] = {"renames": renames, "reasons": reasons, "sectioned_comment": True}
         if title_events or move:
             reviewed = self._review_title_rationales(language)
             title_reasons = {}
@@ -2905,8 +3048,48 @@ class RemoteUpdatePlanner:
 
         if self._apply_relation_removal_summary(op, remote_text, proposed_text):
             return
-        op["edit_summary_policy"] = "content_diff_v1"
-        op["edit_summary"] = content_diff_edit_summary(remote_text, proposed_text, language, page_type)
+        op["edit_summary_policy"] = "content_diff_sections_v2"
+        # Include the documented reason when the authorized URL substitution
+        # actually occurs in the field concerned, not merely on the same page.
+        _, _, before_params = _canonical_top_level_parameters(remote_text, language, page_type)
+        _, _, after_params = _canonical_top_level_parameters(proposed_text, language, page_type)
+        reasons: dict[str, str] = {}
+        for replacement in getattr(self, "publication_url_replacements", []):
+            if replacement.get("language") != language or str(replacement.get("page_id")) != page_id:
+                continue
+            for field in changed_top_level_parameters(remote_text, proposed_text, language, page_type):
+                if (str(replacement["old_url"]) in before_params.get(field, "")
+                        and str(replacement["new_url"]) in after_params.get(field, "")):
+                    reason = str(replacement["reason"]).strip()
+                    reasons[field] = "; ".join(dict.fromkeys(filter(None, (reasons.get(field), reason))))
+        if language == "fr":
+            field = "introduction" if page_type == "debate" else "résumé"
+            if field in changed_top_level_parameters(remote_text, proposed_text, language, page_type):
+                if not hasattr(self, "_content_summary_historical_cache"):
+                    lock_path = self.corpus_root / "data/fr_content_lock.json"
+                    lock = load_json(lock_path) if lock_path.is_file() else {}
+                    decisions = lock.get("historical_text_decisions") or {}
+                    self._content_summary_historical_cache = (
+                        decisions.get("debate") or {},
+                        {str(item.get("id")): item for item in decisions.get("arguments") or []},
+                    )
+                debate_decision, argument_decisions = self._content_summary_historical_cache
+                decision = debate_decision if page_type == "debate" else argument_decisions.get(page_id, {})
+                authorization = decision.get("authorization") or {}
+                reason = str(authorization.get("rationale") or "").strip()
+                # A rationale for a different version of the text is not
+                # evidence for this edit. Reuse only the exact authorized delta.
+                if (reason and decision.get("decision") == "authorized_change"
+                        and decision.get("historical_sha256") == hashlib.sha256(
+                            (before_params.get(field) or "").encode("utf-8")).hexdigest()
+                        and decision.get("final_sha256") == hashlib.sha256(
+                            (after_params.get(field) or "").encode("utf-8")).hexdigest()):
+                    reasons[field] = reason
+        if reasons:
+            op["content_summary_reasons"] = reasons
+        op["edit_summary"] = sectioned_content_diff_edit_summary(
+            remote_text, proposed_text, language, page_type, reasons,
+        )
 
     def _apply_create_summary_policy(self, op: dict[str, Any]) -> None:
         language = str(op.get("language") or "")
@@ -4897,6 +5080,16 @@ class PlanExecutor:
                 raise PlanConflict(f"Politique de diff appliquée à une opération invalide : {page_id}")
             desired = self._source_text(row)
             expected = content_diff_edit_summary(remote_text, desired, language, page_type)
+        elif policy == "content_diff_sections_v2":
+            if operation != "update":
+                raise PlanConflict(f"Politique de diff appliquée à une opération invalide : {page_id}")
+            desired = self._source_text(row)
+            reasons = row.get("content_summary_reasons") or {}
+            changed = changed_top_level_parameters(remote_text, desired, language, page_type)
+            if (not isinstance(reasons, dict) or set(reasons) - set(changed)
+                    or any(not isinstance(note, str) or not note.strip() for note in reasons.values())):
+                raise PlanConflict(f"Motifs de résumé hors du diff : {page_id}")
+            expected = sectioned_content_diff_edit_summary(remote_text, desired, language, page_type, reasons)
         elif policy == "canonical_title_move_v1":
             if operation != "move":
                 raise PlanConflict(f"Politique de renommage appliquée à une opération invalide : {page_id}")
