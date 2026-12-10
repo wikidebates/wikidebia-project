@@ -268,6 +268,41 @@ class McpKitTests(unittest.TestCase):
 				self.assertEqual(events[1]["text"], "second")
 				self.assertNotIn("private-fixture-password", mcp.output_tail(stream, filter)["text"])
 
+	def test_password_selector_literals_do_not_redact_ordinary_words(self):
+		pywikibot = self.root / "private/pywikibot"
+		pywikibot.mkdir()
+		(pywikibot / "user-config.py").write_text(
+			'family = "wikidebates"\n'
+			'mylang = "fr"\n'
+			'usernames["wikidebates"]["en"] = "FixtureUser"\n')
+		(pywikibot / "user-password.cfg").write_text(
+			'("en", "wikidebates", "FixtureUser", BotPassword("FixtureBot", "fake-secret"))\n'
+			'("fr", "wikidebates", "FixtureUser", BotPassword("FixtureBot", "other-secret"))\n')
+		filter = mcp.OutputFilter(self.root)
+		self.assertTrue(filter.raw_allowed)
+		line = '"en": "environment credentials requirements fr wikidebates"'
+		self.assertEqual(filter.text(line), line)
+		for value in ("FixtureUser", "FixtureBot", "fake-secret", "other-secret"):
+			self.assertEqual(filter.text(value), "[redacted]")
+
+	def test_identical_structural_and_credential_value_is_still_secret(self):
+		pywikibot = self.root / "private/pywikibot"
+		pywikibot.mkdir()
+		(pywikibot / "user-password.cfg").write_text(
+			'("en", "wikidebates", "fr", BotPassword("red", "en"))\n')
+		filter = mcp.OutputFilter(self.root)
+		self.assertTrue(filter.raw_allowed)
+		for value in ("fr", "red", "en"):
+			self.assertEqual(filter.text(value), "[redacted]")
+		self.assertEqual(filter.text("fr red en"), "[redacted] [redacted] [redacted]")
+
+	def test_unknown_password_tuple_values_are_not_exempted(self):
+		pywikibot = self.root / "private/pywikibot"
+		pywikibot.mkdir()
+		(pywikibot / "user-password.cfg").write_text('("en", "wikidebates")\n')
+		filter = mcp.OutputFilter(self.root)
+		self.assertEqual(filter.text("en wikidebates"), "[redacted] [redacted]")
+
 	def test_unreviewable_private_configuration_withholds_raw_output(self):
 		pywikibot = self.root / "private/pywikibot"
 		pywikibot.mkdir()
