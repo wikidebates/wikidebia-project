@@ -56,10 +56,16 @@ continuity-sync pretranslation-benchmark state-maintenance storage-dedup
 DIRECT_COMMANDS = {
 	"public-visibility": "wikidebia_public_visibility",
 	"quote-index-stage": "wikidebia_quote_index_stage",
+	"quote-auto": "wikidebia_quote_auto",
+	"quote-bridge": "wikidebia_quote_bridge",
+	"quote-duplicates": "wikidebia_quote_duplicates",
+	"published-quote-review": "wikidebia_published_quote_review",
+	"published-quote-selection": "wikidebia_published_quote_selection",
 }
 WORK_ROOTS = (
 	"incoming", "outgoing", "corpus", "plans", "archives",
-	".state/graph-extract", ".state/corpus-builds", ".state/editorial-workspaces",
+	".state/graph-extract", ".state/graph-extract-bilingual", ".state/corpus-builds",
+	".state/editorial-workspaces",
 	".state/workflows", ".state/final-publication", ".state/resume",
 	".state/resume-checkpoints", ".state/generated-update",
 	".state/creation-init", ".state/creation-import", ".state/creation-context",
@@ -210,6 +216,16 @@ def validate_command(root, parser, argv):
 		raise AdapterError("Only the Wikidebates family is accepted")
 	if getattr(args, "lang", "fr") not in {"fr", "en"}:
 		raise AdapterError("Only the French and English wikis are accepted")
+	# The original duplicate-audit parser uses mixed string tuples rather
+	# than Path values. Validate exactly the path positions, not the digest.
+	if command == "quote-duplicates":
+		for request, handoff, _ in args.batch:
+			data_path(root, request)
+			data_path(root, handoff)
+		for lang, index, _ in args.public_index:
+			if lang not in {"fr", "en"}:
+				raise AdapterError("Only the French and English wikis are accepted")
+			data_path(root, index)
 	for key, value in vars(args).items():
 		if key in {"root", "project_root", "command"}:
 			continue
