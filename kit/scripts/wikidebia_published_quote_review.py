@@ -406,58 +406,63 @@ def local_batch(workspace, lock, items, owners, rows):
             "artifacts": artifacts, "publication_authorized": False, "translation_mutated": False}
 
 
+def build_parser():
+	p=argparse.ArgumentParser(description=__doc__)
+	p.add_argument("debate_id")
+	p.add_argument("--work-id",required=True)
+	p.add_argument("--project-root",type=Path,default=Path.cwd())
+	p.add_argument("--request",type=Path)
+	p.add_argument("--handoff",type=Path)
+	p.add_argument("--handoff-sha")
+	p.add_argument("--local-batch",type=Path,help="Local direct observations and/or explicit reviews of stored candidates")
+	p.add_argument("--review",type=Path)
+	p.add_argument("--candidate-sha")
+	return p
+
+
 def main(argv=None):
-    p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("debate_id")
-    p.add_argument("--work-id",required=True)
-    p.add_argument("--project-root",type=Path,default=Path.cwd())
-    p.add_argument("--request",type=Path)
-    p.add_argument("--handoff",type=Path)
-    p.add_argument("--handoff-sha")
-    p.add_argument("--local-batch",type=Path,help="Local direct observations and/or explicit reviews of stored candidates")
-    p.add_argument("--review",type=Path)
-    p.add_argument("--candidate-sha")
-    a=p.parse_args(argv)
-    if (a.review is None)!=(a.candidate_sha is None):
-        p.error("--review and --candidate-sha are required together")
-    handoff_options = (a.request, a.handoff, a.handoff_sha)
-    if a.local_batch is not None:
-        if any(handoff_options) or a.review is not None:
-            p.error("--local-batch is independent of handoff and review options")
-    elif not all(handoff_options) and (any(handoff_options) or a.review is None):
-        p.error("Supply a complete handoff, --local-batch, or --candidate-sha with --review")
-    try:
-        workspace,lock,items,owners=bridge.snapshot(a.project_root.resolve(),a.debate_id,a.work_id)
-        if a.local_batch is not None or not any(handoff_options):
-            rows = (json.loads(a.local_batch.read_text(encoding="utf-8")) if a.local_batch is not None
-                    else [{"candidate_sha256": a.candidate_sha, "review": bridge.load_json(a.review)}])
-            result = local_batch(workspace, lock, items, owners, rows)
-            print(json.dumps(result, sort_keys=True))
-            return 0
-        candidates=prepare(bridge.load_json(a.request),bridge.load_json(a.handoff),
-                           a.handoff_sha,lock,items,owners)
-        if a.review is not None:
-            matches=[c for c in candidates if bridge.digest(c)==a.candidate_sha]
-            if len(matches)!=1:
-                fail("published_quote_candidate_not_in_current_handoff")
-            evidence=make_evidence(matches[0],a.candidate_sha,bridge.load_json(a.review))
-            value=evidence["proposal"]
-            result={"candidate_sha256":a.candidate_sha,"proposal_sha256":bridge.digest(value),
-                    "proposal_path":str(write_private(workspace,value,"proposal")),
-                    "evidence_sha256":evidence["evidence_sha256"],
-                    "evidence_path":str(write_private(workspace,evidence,"evidence"))}
-        else:
-            result={"candidates":len(candidates),"artifacts":[
-                {"candidate_sha256":bridge.digest(c),
-                 "candidate_path":str(write_private(workspace,c,"candidate")),
-                 "review_template_path":str(write_private(workspace,blank(c),"review-template"))}
-                for c in candidates]}
-        result.update(publication_authorized=False,translation_mutated=False)
-    except (ValueError,RuntimeError,OSError,KeyError,TypeError,AttributeError) as exc:
-        print(json.dumps({"status":"blocked","reason":str(exc) if isinstance(exc,bridge.QuoteBridgeError) else type(exc).__name__}))
-        return 1
-    print(json.dumps(result,sort_keys=True))
-    return 0
+	p = build_parser()
+	a=p.parse_args(argv)
+	if (a.review is None)!=(a.candidate_sha is None):
+		p.error("--review and --candidate-sha are required together")
+	handoff_options = (a.request, a.handoff, a.handoff_sha)
+	if a.local_batch is not None:
+		if any(handoff_options) or a.review is not None:
+			p.error("--local-batch is independent of handoff and review options")
+	elif not all(handoff_options) and (any(handoff_options) or a.review is None):
+		p.error("Supply a complete handoff, --local-batch, or --candidate-sha with --review")
+	try:
+		workspace,lock,items,owners=bridge.snapshot(a.project_root.resolve(),a.debate_id,a.work_id)
+		if a.local_batch is not None or not any(handoff_options):
+			rows = (json.loads(a.local_batch.read_text(encoding="utf-8")) if a.local_batch is not None
+					else [{"candidate_sha256": a.candidate_sha, "review": bridge.load_json(a.review)}])
+			result = local_batch(workspace, lock, items, owners, rows)
+			print(json.dumps(result, sort_keys=True))
+			return 0
+		candidates=prepare(bridge.load_json(a.request),bridge.load_json(a.handoff),
+						a.handoff_sha,lock,items,owners)
+		if a.review is not None:
+			matches=[c for c in candidates if bridge.digest(c)==a.candidate_sha]
+			if len(matches)!=1:
+				fail("published_quote_candidate_not_in_current_handoff")
+			evidence=make_evidence(matches[0],a.candidate_sha,bridge.load_json(a.review))
+			value=evidence["proposal"]
+			result={"candidate_sha256":a.candidate_sha,"proposal_sha256":bridge.digest(value),
+					"proposal_path":str(write_private(workspace,value,"proposal")),
+					"evidence_sha256":evidence["evidence_sha256"],
+					"evidence_path":str(write_private(workspace,evidence,"evidence"))}
+		else:
+			result={"candidates":len(candidates),"artifacts":[
+				{"candidate_sha256":bridge.digest(c),
+				"candidate_path":str(write_private(workspace,c,"candidate")),
+				"review_template_path":str(write_private(workspace,blank(c),"review-template"))}
+				for c in candidates]}
+		result.update(publication_authorized=False,translation_mutated=False)
+	except (ValueError,RuntimeError,OSError,KeyError,TypeError,AttributeError) as exc:
+		print(json.dumps({"status":"blocked","reason":str(exc) if isinstance(exc,bridge.QuoteBridgeError) else type(exc).__name__}))
+		return 1
+	print(json.dumps(result,sort_keys=True))
+	return 0
 
 
 if __name__=="__main__":
