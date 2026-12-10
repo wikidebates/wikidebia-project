@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -170,6 +171,29 @@ class McpKitTests(unittest.TestCase):
 		self.assertEqual(self.handle({"operation": "file.list", "path": "incoming"})["entries"],
 			[{"name": "data.txt", "kind": "file", "bytes": 6}])
 
+	def test_utf8_transfer_and_byte_cursors(self):
+		path = "incoming/texte.txt"
+		value = "aé𐐷b"
+		put = {"operation": "file.put", "path": path, "content_text": value}
+		receipt = self.handle(put)
+		self.assertEqual(receipt["sha256"], hashlib.sha256(value.encode()).hexdigest())
+		first = self.handle({"operation": "file.read", "path": path, "encoding": "utf-8", "limit": 4})
+		self.assertEqual(first["content_text"], "aé")
+		self.assertEqual(first["next_offset"], 3)
+		second = self.handle({"operation": "file.read", "path": path, "encoding": "utf-8",
+			"offset": first["next_offset"], "version": first["version"]})
+		self.assertEqual(second["content_text"], "𐐷b")
+		self.assertIsNone(second["next_offset"])
+		with self.assertRaises(mcp.AdapterError):
+			self.handle(dict(put, content_base64="YQ=="))
+		with self.assertRaises(mcp.AdapterError):
+			self.handle({"operation": "file.read", "path": path, "encoding": "utf-8", "offset": 2})
+		with self.assertRaises(mcp.AdapterError):
+			self.handle({"operation": "file.read", "path": path, "encoding": "utf-8", "offset": 3, "limit": 1})
+		(self.root / "incoming/binary.txt").write_bytes(b"\xff")
+		with self.assertRaises(mcp.AdapterError):
+			self.handle({"operation": "file.read", "path": "incoming/binary.txt", "encoding": "utf-8"})
+
 	def test_download_version_refuses_modified_file(self):
 		target = self.root / "incoming/file.txt"
 		target.write_text("abcdef")
@@ -236,6 +260,55 @@ class McpKitTests(unittest.TestCase):
 			self.handle(dict(begin, upload_id="b" * 32))
 		with self.assertRaises(mcp.AdapterError):
 			self.handle(dict(begin, upload_id="c" * 32, path="private/user-password.cfg"))
+
+	def test_upload_expiry_reclaims_only_private_data_and_preserves_identity(self):
+		content = "été".encode()
+		begin = {"operation": "file.upload.begin", "upload_id": "a" * 32,
+			"path": "incoming/expiry.txt", "size": len(content), "sha256": hashlib.sha256(content).hexdigest()}
+		self.handle(begin)
+		self.handle({"operation": "file.upload.append", "upload_id": begin["upload_id"],
+			"offset": 0, "content_text": "été"})
+		fresh = dict(begin, upload_id="b" * 32, path="incoming/fresh.txt")
+		self.handle(fresh)
+		directory = self.root / "private/mcp-uploads"
+		old = directory / begin["upload_id"]
+		stale = time.time() - mcp.UPLOAD_IDLE_TTL - 60
+		for name in ("data", "metadata.json"):
+			os.utime(old / name, (stale, stale))
+		# A destination may already exist after a crash during commit.
+		target = self.root / begin["path"]
+		target.write_bytes(content)
+		result = self.handle({"operation": "maintenance"})
+		self.assertEqual(result["expired"], 1)
+		self.assertEqual(result["reclaimed_bytes"], len(content))
+		self.assertEqual(target.read_bytes(), content)
+		self.assertFalse((old / "data").exists())
+		status = self.handle({"operation": "file.upload.status", "upload_id": begin["upload_id"]})
+		self.assertEqual(status["state"], "aborted")
+		self.assertIn("expired_at", status)
+		self.assertEqual(self.handle(begin)["state"], "aborted")
+		self.assertEqual(self.handle(fresh)["state"], "open")
+		with self.assertRaises(mcp.AdapterError):
+			self.handle({"operation": "file.upload.commit", "upload_id": begin["upload_id"]})
+		self.assertEqual(self.handle({"operation": "file.upload.gc"})["expired"], 0)
+
+	def test_upload_gc_removes_abandoned_staging_and_keeps_unknown_files(self):
+		directory = mcp.upload_directory(self.root)
+		stage = directory / ".upload-abcdefgh"
+		stage.mkdir(mode=0o700)
+		data = stage / "data"
+		data.touch(mode=0o600)
+		stale = time.time() - mcp.UPLOAD_IDLE_TTL - 60
+		os.utime(data, (stale, stale))
+		os.utime(stage, (stale, stale))
+		unsafe = directory / ".upload-ijklmnop"
+		unsafe.mkdir(mode=0o700)
+		(unsafe / "unexpected").write_text("keep")
+		result = self.handle({"operation": "file.upload.gc"})
+		self.assertEqual(result["staging_removed"], 1)
+		self.assertEqual(result["skipped"], 1)
+		self.assertFalse(stage.exists())
+		self.assertTrue((unsafe / "unexpected").exists())
 
 	def test_upload_commit_refuses_changed_destination(self):
 		content = b"new"
