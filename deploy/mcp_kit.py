@@ -940,6 +940,20 @@ def handle(root, parser, request, emit=None, lock_fd=None):
 		return put_file(root, request)
 
 
+def inherited_lock_option(cli_fd):
+	# A private launcher environment works with old adapters (they ignore it)
+	# and new adapters (they adopt the descriptor) during catalog discovery.
+	value = os.environ.pop("WIKIDEBIA_MCP_PROJECT_LOCK_FD", None)
+	if value is None:
+		return cli_fd
+	if not re.fullmatch(r"[0-9]{1,10}", value):
+		raise AdapterError("Invalid inherited deployment lock")
+	fd = int(value)
+	if cli_fd is not None and cli_fd != fd:
+		raise AdapterError("Conflicting inherited deployment locks")
+	return fd
+
+
 def main():
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument("--stream", action="store_true")
@@ -959,7 +973,7 @@ def main():
 		if len(request_bytes) > MAX_REQUEST:
 			raise AdapterError("Request too large")
 		request = json.loads(request_bytes)
-		with project_lock(root, options.project_lock_fd) as fd:
+		with project_lock(root, inherited_lock_option(options.project_lock_fd)) as fd:
 			sys.path.insert(0, str(root / "kit/scripts"))
 			from wikidebia_manage import build_parser
 			result = handle(root, build_parser(), request, emit=emit if options.stream else None, lock_fd=fd)
