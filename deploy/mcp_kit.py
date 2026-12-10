@@ -238,6 +238,54 @@ def project_lock(root):
 		os.close(fd)
 
 
+def credential_literals(tree, *, configuration):
+	"""Ignore only proven structural wiki selectors, never credential values.
+
+	The same short string may occur both as a language selector and as a real
+	credential. Exclude individual AST nodes, not values globally.
+	"""
+	structural = set()
+	def literal(node, allowed):
+		return isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in allowed
+
+	if configuration:
+		for node in tree.body:
+			if isinstance(node, ast.Assign) and len(node.targets) == 1:
+				target = node.targets[0]
+				if isinstance(target, ast.Name):
+					allowed = {"family": {"wikidebates"}, "mylang": {"fr", "en"}}.get(target.id, set())
+					if literal(node.value, allowed):
+						structural.add(node.value)
+				# Pywikibot's usual usernames[family][code] = username.
+				while isinstance(target, ast.Subscript):
+					index = target.slice
+					base = target.value
+					if isinstance(base, ast.Name) and base.id in {"usernames", "family_files"}:
+						if literal(index, {"wikidebates"}):
+							structural.add(index)
+					elif (isinstance(base, ast.Subscript) and isinstance(base.value, ast.Name)
+							and base.value.id == "usernames" and literal(base.slice, {"wikidebates"})):
+						if literal(index, {"fr", "en"}):
+							structural.add(index)
+					target = base
+	else:
+		for statement in tree.body:
+			# Pywikibot password entries: (code, family, username, secret),
+			# (family, username, secret), or (username, secret).
+			if not isinstance(statement, ast.Expr) or not isinstance(statement.value, ast.Tuple):
+				continue
+			items = statement.value.elts
+			if len(items) == 4 and literal(items[0], {"fr", "en", "*"}):
+				if literal(items[1], {"wikidebates", "*"}):
+					structural.update(items[:2])
+			elif len(items) == 3 and literal(items[0], {"wikidebates", "*"}):
+				structural.add(items[0])
+	values = {node.value for node in ast.walk(tree)
+		if isinstance(node, ast.Constant) and isinstance(node.value, str)
+		and node.value and node not in structural}
+	return values
+
+
 class OutputFilter:
 	"""Keep local credential values in memory only; never export private config.
 
@@ -278,20 +326,14 @@ class OutputFilter:
 				if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024 * 1024:
 					raise ValueError("unreviewable credential source")
 				tree = ast.parse(path.read_text(encoding="utf-8"))
+				values.update(credential_literals(tree, configuration=path.name == "user-config.py"))
 				if path.name == "user-config.py":
-					# Username mappings and other static configuration literals.
-					# Exclude short ordinary language/family codes.
-					values.update(node.value for node in ast.walk(tree)
-						if isinstance(node, ast.Constant) and isinstance(node.value, str)
-						and node.value and node.value not in {"fr", "en", "wikidebates"})
 					for node in ast.walk(tree):
 						if isinstance(node, ast.Call) and not (
 							isinstance(node.func, ast.Name) and node.func.id in {"BotPassword", "set", "dict"}
 						):
 							self.raw_allowed = False
 				else:
-					values.update(node.value for node in ast.walk(tree)
-						if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value)
 					if any(isinstance(node, ast.Call) and not (
 						isinstance(node.func, ast.Name) and node.func.id == "BotPassword"
 					) for node in ast.walk(tree)):
@@ -304,6 +346,8 @@ class OutputFilter:
 				values.update(value for value in users.values() if isinstance(value, str) and value)
 		except (OSError, ValueError, SyntaxError, UnicodeError, AttributeError):
 			self.raw_allowed = False
+		# A BotPassword login can appear as either the full name or its base.
+		values.update(value.partition("@")[0] for value in tuple(values) if "@" in value)
 		variants = set()
 		for value in values:
 			if value:
@@ -311,14 +355,17 @@ class OutputFilter:
 					json.dumps(value, ensure_ascii=False)[1:-1],
 					json.dumps(value, ensure_ascii=True)[1:-1]))
 		self.values = sorted((value for value in variants if value), key=len, reverse=True)
+		# Redact each original occurrence once; a short credential must not
+		# match the redaction marker inserted for another credential.
+		self.pattern = re.compile("|".join(map(re.escape, self.values))) if self.values else None
 
 	def text(self, value):
 		if not self.raw_allowed:
 			return "[raw output withheld: local credential configuration could not be statically reviewed]"
 		if self.SENSITIVE.search(value):
 			return "[credential-related line withheld]"
-		for secret in self.values:
-			value = value.replace(secret, "[redacted]")
+		if self.pattern is not None:
+			value = self.pattern.sub("[redacted]", value)
 		# Prevent control/terminal escape sequences from becoming live UI output.
 		return "".join(c if c in "\n\t" or (ord(c) >= 32 and ord(c) != 127) else " " for c in value)
 
