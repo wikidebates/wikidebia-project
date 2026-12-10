@@ -553,43 +553,48 @@ def select_workspace(project, debate_id, work_id, evidence_paths, index_sha=None
             "editorial_approval_created":False,"publication_authorized":False}
 
 
+def build_parser():
+	parser = argparse.ArgumentParser(description=__doc__)
+	parser.add_argument("debate_id")
+	parser.add_argument("--work-id",required=True)
+	parser.add_argument("--project-root",type=Path,default=Path.cwd())
+	action = parser.add_mutually_exclusive_group(required=True)
+	action.add_argument("--evidence",type=Path,action="append")
+	action.add_argument("--withdraw", nargs=2, metavar=("CITATION_ID", "EVIDENCE_SHA256"),
+						help="Withdraw one exact selection; retain its evidence and require a fresh review.")
+	parser.add_argument("--reviewer")
+	parser.add_argument("--reason")
+	parser.add_argument("--index-sha256")
+	parser.add_argument("--replace-pending-package", action="store_true",
+						help="Reissue an outstanding English review ZIP; its old identity will no longer be accepted.")
+	return parser
+
+
 def main(argv=None):
-    from wikidebia_corpus_build import exclusive_lock, validate_debate_id
-    from wikidebia_editorial_workspace import validate_work_id
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("debate_id")
-    parser.add_argument("--work-id",required=True)
-    parser.add_argument("--project-root",type=Path,default=Path.cwd())
-    action = parser.add_mutually_exclusive_group(required=True)
-    action.add_argument("--evidence",type=Path,action="append")
-    action.add_argument("--withdraw", nargs=2, metavar=("CITATION_ID", "EVIDENCE_SHA256"),
-                        help="Withdraw one exact selection; retain its evidence and require a fresh review.")
-    parser.add_argument("--reviewer")
-    parser.add_argument("--reason")
-    parser.add_argument("--index-sha256")
-    parser.add_argument("--replace-pending-package", action="store_true",
-                        help="Reissue an outstanding English review ZIP; its old identity will no longer be accepted.")
-    args = parser.parse_args(argv)
-    if args.withdraw and (not args.reviewer or not args.reason):
-        parser.error("--withdraw requires --reviewer and --reason")
-    if not args.withdraw and (args.reviewer is not None or args.reason is not None):
-        parser.error("--reviewer and --reason are reserved for --withdraw")
-    withdrawal = (*args.withdraw, args.reviewer, args.reason) if args.withdraw else None
-    try:
-        project = args.project_root.resolve()
-        debate = validate_debate_id(args.debate_id)
-        work = validate_work_id(args.work_id)
-        with exclusive_lock(project,debate,"published_quote_selection"):
-            summary = select_workspace(project,debate,work,args.evidence or [],args.index_sha256,
-                                       replace_pending_package=args.replace_pending_package,
-                                       withdrawal=withdrawal)
-    except (ValueError,RuntimeError,OSError,KeyError,TypeError,AttributeError) as exc:
-        reason = str(exc) if isinstance(exc,(bridge.QuoteBridgeError,contract.PublishedQuoteError,
-                                               index_contract.QuoteIndexError)) else type(exc).__name__
-        print(json.dumps({"status":"blocked","reason":reason}))
-        return 1
-    print(json.dumps(summary,sort_keys=True))
-    return 0
+	from wikidebia_corpus_build import exclusive_lock, validate_debate_id
+	from wikidebia_editorial_workspace import validate_work_id
+	parser = build_parser()
+	args = parser.parse_args(argv)
+	if args.withdraw and (not args.reviewer or not args.reason):
+		parser.error("--withdraw requires --reviewer and --reason")
+	if not args.withdraw and (args.reviewer is not None or args.reason is not None):
+		parser.error("--reviewer and --reason are reserved for --withdraw")
+	withdrawal = (*args.withdraw, args.reviewer, args.reason) if args.withdraw else None
+	try:
+		project = args.project_root.resolve()
+		debate = validate_debate_id(args.debate_id)
+		work = validate_work_id(args.work_id)
+		with exclusive_lock(project,debate,"published_quote_selection"):
+			summary = select_workspace(project,debate,work,args.evidence or [],args.index_sha256,
+									replace_pending_package=args.replace_pending_package,
+									withdrawal=withdrawal)
+	except (ValueError,RuntimeError,OSError,KeyError,TypeError,AttributeError) as exc:
+		reason = str(exc) if isinstance(exc,(bridge.QuoteBridgeError,contract.PublishedQuoteError,
+											index_contract.QuoteIndexError)) else type(exc).__name__
+		print(json.dumps({"status":"blocked","reason":reason}))
+		return 1
+	print(json.dumps(summary,sort_keys=True))
+	return 0
 
 
 if __name__ == "__main__":

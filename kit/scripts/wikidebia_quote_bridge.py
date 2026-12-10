@@ -348,45 +348,50 @@ def inspect_handoff(request, handoff, expected_sha, lock_sha, items, owners):
             "publication_authorized": False, "translation_mutated": False}
 
 
+def build_parser():
+	parser = argparse.ArgumentParser(description=__doc__)
+	parser.add_argument("debate_id")
+	parser.add_argument("--work-id", required=True)
+	parser.add_argument("--project-root", type=Path, default=Path.cwd())
+	sub = parser.add_subparsers(dest="command", required=True)
+	export = sub.add_parser("export")
+	export.add_argument("--page-id", action="append", default=[])
+	export.add_argument("--batch-size", type=int, default=MAX_ITEMS)
+	verify = sub.add_parser("inspect")
+	verify.add_argument("--request", type=Path, required=True)
+	verify.add_argument("--handoff", type=Path, required=True)
+	verify.add_argument("--handoff-sha", required=True)
+	return parser
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("debate_id")
-    parser.add_argument("--work-id", required=True)
-    parser.add_argument("--project-root", type=Path, default=Path.cwd())
-    sub = parser.add_subparsers(dest="command", required=True)
-    export = sub.add_parser("export")
-    export.add_argument("--page-id", action="append", default=[])
-    export.add_argument("--batch-size", type=int, default=MAX_ITEMS)
-    verify = sub.add_parser("inspect")
-    verify.add_argument("--request", type=Path, required=True)
-    verify.add_argument("--handoff", type=Path, required=True)
-    verify.add_argument("--handoff-sha", required=True)
-    args = parser.parse_args(argv)
-    try:
-        workspace, lock_sha, items, owners = snapshot(
-            args.project_root.resolve(), args.debate_id, args.work_id)
-        if args.command == "export":
-            requests = requests_for(lock_sha, items, owners, page_ids=args.page_id,
-                                    batch_size=args.batch_size)
-            paths = [write_private_request(workspace, req) for req in requests]
-            result = {"source_lock_sha256": lock_sha,
-                      "occurrences": sum(len(req["items"]) for req in requests),
-                      "unpinned_occurrences": sum(item["revision"] is None
-                          for req in requests for item in req["items"]),
-                      "duplicate_source_groups_across_active_pages": duplicate_sources(items, owners),
-                      "requests": [{"request_sha256": digest(req), "path": str(path)}
-                                   for req, path in zip(requests, paths)],
-                      "translation_mutated": False, "publication_authorized": False}
-        else:
-            result = inspect_handoff(load_json(args.request), load_json(args.handoff),
-                                     args.handoff_sha, lock_sha, items, owners)
-    except (ValueError, RuntimeError, OSError, KeyError, TypeError, AttributeError) as exc:
-        # Do not echo source text, malformed JSON, or a raw traceback.
-        reason = str(exc) if isinstance(exc, QuoteBridgeError) else type(exc).__name__
-        print(json.dumps({"status": "blocked", "reason": reason}))
-        return 1
-    print(json.dumps(result, ensure_ascii=False, sort_keys=True))
-    return 0
+	parser = build_parser()
+	args = parser.parse_args(argv)
+	try:
+		workspace, lock_sha, items, owners = snapshot(
+			args.project_root.resolve(), args.debate_id, args.work_id)
+		if args.command == "export":
+			requests = requests_for(lock_sha, items, owners, page_ids=args.page_id,
+									batch_size=args.batch_size)
+			paths = [write_private_request(workspace, req) for req in requests]
+			result = {"source_lock_sha256": lock_sha,
+					"occurrences": sum(len(req["items"]) for req in requests),
+					"unpinned_occurrences": sum(item["revision"] is None
+						for req in requests for item in req["items"]),
+					"duplicate_source_groups_across_active_pages": duplicate_sources(items, owners),
+					"requests": [{"request_sha256": digest(req), "path": str(path)}
+								for req, path in zip(requests, paths)],
+					"translation_mutated": False, "publication_authorized": False}
+		else:
+			result = inspect_handoff(load_json(args.request), load_json(args.handoff),
+									args.handoff_sha, lock_sha, items, owners)
+	except (ValueError, RuntimeError, OSError, KeyError, TypeError, AttributeError) as exc:
+		# Do not echo source text, malformed JSON, or a raw traceback.
+		reason = str(exc) if isinstance(exc, QuoteBridgeError) else type(exc).__name__
+		print(json.dumps({"status": "blocked", "reason": reason}))
+		return 1
+	print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+	return 0
 
 
 if __name__ == "__main__":
