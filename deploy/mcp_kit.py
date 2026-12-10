@@ -346,6 +346,8 @@ class OutputFilter:
 				values.update(value for value in users.values() if isinstance(value, str) and value)
 		except (OSError, ValueError, SyntaxError, UnicodeError, AttributeError):
 			self.raw_allowed = False
+		# A BotPassword login can appear as either the full name or its base.
+		values.update(value.partition("@")[0] for value in tuple(values) if "@" in value)
 		variants = set()
 		for value in values:
 			if value:
