@@ -18,10 +18,16 @@ TITLE_LIGATURES = str.maketrans({
     "ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl",
     "ﬅ": "st", "ﬆ": "st",
 })
+TITLE_APOSTROPHES = str.maketrans({char: "'" for char in "’‘ʼ＇"})
 
 
 def split_title_ligatures(value: str) -> str:
     return value.translate(TITLE_LIGATURES)
+
+
+def normalize_title_typography(value: str, language: str) -> str:
+    value = value.translate(TITLE_APOSTROPHES)
+    return split_title_ligatures(value) if language == "fr" else value
 
 
 CONTEXTUAL_TITLE_PATTERNS = {
@@ -333,40 +339,39 @@ def validate_graph(ctx: PackageContext) -> None:
     for lang in ("fr", "en"):
         seen: dict[str, str] = {}
         title_reporter = ctx.report.error if title_policy_locked[lang] else ctx.report.warning
-        ligature_locked = title_policy_locked[lang] or state_at_least(status, "fr_validated")
+        typography_locked = title_policy_locked[lang] or state_at_least(status, f"{lang}_validated")
         debate_title = (((registry.get("debate") or {}).get("pages") or {}).get(lang) or {}).get("canonical_title")
-        debate_ligature = bool(lang == "fr" and debate_title and split_title_ligatures(debate_title) != debate_title)
-        if debate_title and (
-            debate_title.endswith(".") or any(ch in debate_title for ch in "’‘ʼ＇")
-            or debate_ligature
-        ):
-            (ctx.report.error if debate_ligature and ligature_locked else title_reporter)(
+        corrected_debate = normalize_title_typography(debate_title, lang) if debate_title else debate_title
+        debate_typography_issue = corrected_debate != debate_title
+        if debate_title and (debate_title.endswith(".") or debate_typography_issue):
+            (ctx.report.error if debate_typography_issue and typography_locked else title_reporter)(
                 "WDV-GRA-016",
                 f"Titre de débat {lang} non conforme : {debate_title}",
                 path=ctx.core_paths()["registry"],
                 pointer=f"/debate/pages/{lang}/canonical_title",
-                details={"deferred_until_metadata_lock": not (ligature_locked if debate_ligature else title_policy_locked[lang]),
-                         **({"suggested_title": split_title_ligatures(debate_title)} if debate_ligature else {})},
+                details={"deferred_until_metadata_lock": not (typography_locked if debate_typography_issue else title_policy_locked[lang]),
+                         **({"suggested_title": corrected_debate} if debate_typography_issue else {})},
             )
         for node in nodes:
             language_data = node.get(lang) or {}
             title = language_data.get("canonical_title")
             displayed_title = language_data.get("displayed_title")
             for field_name, field_value in (("canonical_title", title), ("displayed_title", displayed_title)):
-                ligature_issue = bool(lang == "fr" and field_value and split_title_ligatures(field_value) != field_value)
-                if field_value and (field_value.endswith(".") or any(ch in field_value for ch in "’‘ʼ＇") or ligature_issue):
-                    if not ligature_issue and field_name == "displayed_title" and _locked_preexisting_displayed_title(
+                corrected = normalize_title_typography(field_value, lang) if field_value else field_value
+                typography_issue = corrected != field_value
+                if field_value and (field_value.endswith(".") or typography_issue):
+                    if not typography_issue and field_name == "displayed_title" and _locked_preexisting_displayed_title(
                         ctx, str(node.get("id")), lang, field_value,
                         _entry_index=historical_title_index,
                     ):
                         continue
-                    (ctx.report.error if ligature_issue and ligature_locked else title_reporter)(
+                    (ctx.report.error if typography_issue and typography_locked else title_reporter)(
                         "WDV-GRA-016",
                         f"Titre {lang} non conforme : {field_value}",
                         path=ctx.core_paths()["registry"],
                         pointer=f"/graph/nodes/{node.get('id')}/{lang}/{field_name}",
-                        details={"deferred_until_metadata_lock": not (ligature_locked if ligature_issue else title_policy_locked[lang]), "title_field": field_name,
-                                 **({"suggested_title": split_title_ligatures(field_value)} if ligature_issue else {})},
+                        details={"deferred_until_metadata_lock": not (typography_locked if typography_issue else title_policy_locked[lang]), "title_field": field_name,
+                                 **({"suggested_title": corrected} if typography_issue else {})},
                     )
             if not title:
                 continue

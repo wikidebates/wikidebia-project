@@ -160,15 +160,39 @@ def test_french_ligatures_are_deferred_then_blocked_even_in_historical_titles(tm
 def test_french_rendered_relation_ligatures_are_checked_without_touching_citations(tmp_path):
     from wikidebia_validator.package import PackageContext
     from wikidebia_validator.report import Report
-    from wikidebia_validator.wikicode import parse_template, _validate_french_title_ligatures
+    from wikidebia_validator.wikicode import parse_template, _validate_title_typography
 
     report = Report('test', str(tmp_path), ['wikicode'])
     ctx = PackageContext(tmp_path, report)
-    manifest = {'page_type': 'argument', 'canonical_title': 'Le coeur est éclairé'}
-    template = parse_template('{{Argument|résumé=Une œuvre.|citations={{Citation|citation=Le cœur.}}|justifications={{Justification|page=Une œuvre|titre-affiché=Un eﬀet}}}}')
-    _validate_french_title_ligatures(ctx, template, 'test.wiki', manifest)
+    manifest = {'language': 'fr', 'page_type': 'argument', 'canonical_title': 'Le coeur est éclairé'}
+    template = parse_template('{{Argument|résumé=Une œuvre.|citations={{Citation|citation=L’œuvre.}}|justifications={{Justification|page=Une œuvre|titre-affiché=L’eﬀet}}}}')
+    _validate_title_typography(ctx, template, 'test.wiki', manifest)
     assert report.errors == 2 and all(f.code == 'WDV-GRA-016' for f in report.findings)
     report.findings.clear()
-    template = parse_template('{{Argument|résumé=Une œuvre.|citations={{Citation|citation=Le cœur.}}|justifications={{Justification|page=Une oeuvre|titre-affiché=Un effet}}}}')
-    _validate_french_title_ligatures(ctx, template, 'test.wiki', manifest)
+    template = parse_template("""{{Argument|résumé=Une œuvre.|citations={{Citation|citation=L’œuvre.}}|justifications={{Justification|page=Une oeuvre|titre-affiché=L'effet}}}}""")
+    _validate_title_typography(ctx, template, 'test.wiki', manifest)
     assert report.errors == 0
+
+
+def test_french_historical_apostrophe_is_blocked_after_lock(tmp_path):
+    import json
+
+    create_graph_package(tmp_path)
+    path = tmp_path / 'data/registre_debat.json'
+    registry = json.loads(path.read_text())
+    node = registry['graph']['nodes'][0]
+    historical = "L’autonomie reste nécessaire"
+    node['fr']['displayed_title'] = historical
+    dump(path, registry)
+    draft = validate_package(tmp_path, scopes=['graph'])
+    assert any(f.code == 'WDV-GRA-016' and f.level == 'WARNING' and historical in f.message
+               for f in draft.findings), draft.to_text()
+    dump(tmp_path / 'data/fr_page_metadata_lock.json', {
+        'schema': 'wikidebia-fr-page-metadata-lock-1.0',
+        'arguments': [{'entity_id': node['id'], 'page_origin': 'preexisting',
+                       'displayed_title': historical, 'decisions': {'displayed_title': 'keep'}}],
+    })
+    locked = validate_package(tmp_path, scopes=['graph'])
+    assert any(f.code == 'WDV-GRA-016' and f.level == 'ERROR'
+               and f.details.get('suggested_title') == "L'autonomie reste nécessaire"
+               for f in locked.findings), locked.to_text()

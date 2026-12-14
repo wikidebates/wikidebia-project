@@ -519,7 +519,7 @@ def _verify_graph_checkpoint_delta(target: Path, registry: dict[str, Any], rows:
     from wikidebia_translation_source import relation_labels_from_source
     reviewed_label_edits = {}
     contextual_labels = relation_labels_from_source(
-        target, correct_title_ligatures=True, label_edits=reviewed_label_edits,
+        target, correct_title_typography=True, label_edits=reviewed_label_edits,
     )
     internal_titles = scoped_french_relation_titles(
         load_json(target / "data/import_provenance.json", "provenance d'import")
@@ -650,7 +650,7 @@ def _build_graph_checkpoint_copy(project_root: Path, source: Path, target: Path,
     from wikidebia_translation_source import relation_labels_from_source
     reviewed_label_edits = {}
     contextual_labels = relation_labels_from_source(
-        target, correct_title_ligatures=True, label_edits=reviewed_label_edits,
+        target, correct_title_typography=True, label_edits=reviewed_label_edits,
     )
     internal_titles = scoped_french_relation_titles(
         load_json(target / "data/import_provenance.json", "provenance d'import")

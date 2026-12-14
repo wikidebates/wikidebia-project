@@ -22,7 +22,12 @@ from typing import Any, Iterable, Sequence
 
 from wikidebia_graph_extract import _split_top_level, _strip_markup, iter_templates, normalize_key, parse_template, title_from_template
 from wikidebia_workflow_baseline import WorkflowBaselineError, resolve_workflow_release_baseline
-from wikidebia_title_structure import canonical_title_structure_issues, split_title_ligatures
+from wikidebia_title_structure import (
+    NON_ASCII_TITLE_APOSTROPHES,
+    canonical_title_structure_issues,
+    normalize_french_title_typography,
+    split_title_ligatures,
+)
 from wikidebia_validation_cache import ValidationCache, ValidationCacheError, source_tree_sha
 from wikidebia_retro_tag import manual_tag_preflight, apply_manual_tag, RetroTagError
 
@@ -632,16 +637,17 @@ def assert_relation_rendering_safe(
     if reviewed_labels:
         old_text = new_text
     new = _relation_displayed_titles(new_text, language, page_type)
-    if language == "fr":
-        _, _, params = top_level_parameter_map(new_text, language, page_type)
-        for parameter, template_name, displayed_parameter in RELATION_PARAMETER_LAYOUT[(language, page_type)]:
-            for call in iter_templates(params.get(parameter, "")):
-                if normalize_key(call.name) != normalize_key(template_name):
-                    continue
-                for field in ("page", displayed_parameter):
-                    value = call.get(field)
-                    if split_title_ligatures(value) != value:
-                        raise UpdateError(f"Ligature interdite dans {parameter}.{field} : {value}")
+    _, _, params = top_level_parameter_map(new_text, language, page_type)
+    for parameter, template_name, displayed_parameter in RELATION_PARAMETER_LAYOUT[(language, page_type)]:
+        for call in iter_templates(params.get(parameter, "")):
+            if normalize_key(call.name) != normalize_key(template_name):
+                continue
+            for field in ("page", displayed_parameter):
+                value = call.get(field)
+                if NON_ASCII_TITLE_APOSTROPHES.search(value):
+                    raise UpdateError(f"Apostrophe typographique interdite dans {parameter}.{field} : {value}")
+                if language == "fr" and split_title_ligatures(value) != value:
+                    raise UpdateError(f"Ligature interdite dans {parameter}.{field} : {value}")
     if old_text is None or language != "fr":
         return
     # A historical page may itself contain the legacy empty parameter that
@@ -650,7 +656,7 @@ def assert_relation_rendering_safe(
     for parameter in old:
         after = Counter(new[parameter])
         # Retained labels may undergo only the exact spelling correction.
-        before = Counter((present, split_title_ligatures(value)) for present, value in old[parameter])
+        before = Counter((present, normalize_french_title_typography(value)) for present, value in old[parameter])
         before_count = sum(before.values())
         after_count = sum(after.values())
         if before_count == after_count:

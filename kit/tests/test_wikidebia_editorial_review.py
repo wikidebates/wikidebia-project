@@ -837,3 +837,22 @@ def test_debate_ligature_rename_is_explicit_and_exact():
     decision = {'canonical_title_decision': 'change', 'proposed_canonical_title': 'Une oeuvre collective ?',
                 'canonical_title_rationale': 'Correction orthographique des ligatures pour faciliter la recherche.'}
     assert review_tool._decision_value(decision, source, 'canonical_title', 'debate') == 'Une oeuvre collective ?'
+
+
+@pytest.mark.parametrize("apostrophe", ["’", "‘", "ʼ", "＇"])
+def test_french_title_review_requires_straight_apostrophes(apostrophe):
+    item = _preexisting_item(rubriques=['Économie'], keywords=['revenu', 'travail'])
+    canonical = "L'autonomie favorise la coopération"
+    displayed = "L'autonomie favorise la coopération"
+    item['source'].update(canonical_title=canonical.replace("'", apostrophe),
+                          displayed_title=displayed.replace("'", apostrophe))
+    for validate in (review_tool._validate_item, review_tool._validate_title_item):
+        with pytest.raises(review_tool.EditorialReviewError, match='Apostrophe typographique'):
+            validate(item)
+    item['review'].update(canonical_title_decision='change', proposed_canonical_title=canonical)
+    with pytest.raises(review_tool.EditorialReviewError, match='apostrophes'):
+        review_tool._validate_title_item(item)
+    item['review'].update(displayed_title_decision='change', proposed_displayed_title=displayed)
+    for validate in (review_tool._validate_item, review_tool._validate_title_item):
+        result = validate(item)
+        assert result['canonical_title'] == canonical and result['displayed_title'] == displayed
