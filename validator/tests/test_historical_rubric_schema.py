@@ -99,3 +99,92 @@ def test_historical_exception_preserves_enum_and_uniqueness_checks(tmp_path, sch
     assert any("Unknown" in f.message for f in errors)
     assert any("non-unique" in f.message for f in errors)
     assert not any("too long" in f.message for f in errors)
+
+
+@pytest.mark.parametrize(
+    ("language", "origin", "imported", "tampered", "exempt"),
+    [
+        ("fr", None, True, False, True),
+        ("fr", None, True, True, False),
+        ("fr", {"page_origin": "new"}, True, False, False),
+        ("en", {"page_origin": "new", "source_page_origin": "preexisting"}, False, False, True),
+        ("en", {"page_origin": "new", "source_page_origin": "new"}, True, False, False),
+    ],
+)
+def test_editorial_keyword_quota_uses_source_provenance(
+    tmp_path, language, origin, imported, tampered, exempt,
+):
+    from wikidebia_validator.editorial import validate_editorial
+
+    ctx, registry = context_and_instance(
+        tmp_path, SCHEMAS[0], language, origin=origin, imported=imported,
+    )
+    node = registry["graph"]["nodes"][0]
+    registry["graph"]["nodes"] = [node]
+    node[language]["keywords"] = [
+        "pauvreté", "travail", "logement", "justice",
+        "terme composé nettement trop long…",
+    ]
+    dump(tmp_path / "data/registre_debat.json", registry)
+    if tampered:
+        (tmp_path / "imports/fr/arguments/A0001.wiki").write_text("modified\n")
+
+    validate_editorial(ctx)
+
+    reports = [
+        f for f in ctx.report.findings
+        if f.code == "WDV-EDT-008" and f.level == "ERROR"
+        and f.details.get("language") == language
+    ]
+    form = next(f for f in reports if f.details.get("node_id") == "A0001")
+    assert ("count" in form.details["reasons"]) == (not exempt)
+    assert "ellipsis" in form.details["reasons"]
+    assert any(f.details.get("source_profile") == "generated" for f in reports) == (not exempt)
+
+
+@pytest.mark.parametrize(
+    ("origin", "imported", "tampered", "historical"),
+    [
+        (None, True, False, True),
+        (None, True, True, False),
+        ({"page_origin": "new"}, True, False, False),
+        ({"page_origin": "preexisting"}, False, False, True),
+    ],
+)
+def test_editorial_displayed_title_rules_use_source_provenance(
+    tmp_path, origin, imported, tampered, historical,
+):
+    from wikidebia_validator.editorial import validate_editorial
+
+    ctx, registry = context_and_instance(
+        tmp_path, SCHEMAS[0], origin=origin, imported=imported,
+    )
+    nodes = registry["graph"]["nodes"]
+    nodes[0]["fr"].update({
+        "canonical_title": "Le revenu disponible change durablement avec cette réforme fiscale",
+        "displayed_title": "La variation du revenu dans le cadre du débat et du projet de redistribution au profit du travail",
+    })
+    nodes[1]["fr"]["displayed_title"] = 'Un titre avec des guillemets "incomplets'
+    dump(tmp_path / "data/registre_debat.json", registry)
+    manifest = ctx.manifest()
+    manifest["translation_status"] = {"en": "deferred"}
+    manifest["pages"].append({
+        "page_id": nodes[1]["id"], "page_type": "argument",
+        "language": "fr", "page_origin": "preexisting",
+    })
+    if tampered:
+        (tmp_path / "imports/fr/arguments/A0001.wiki").write_text("modified\n")
+
+    validate_editorial(ctx)
+
+    reports = {
+        f.code for f in ctx.report.findings
+        if f.details.get("node_id") == "A0001" and f.details.get("language") == "fr"
+    }
+    for code in ("WDV-EDT-001", "WDV-EDT-021"):
+        assert (code in reports) == (not historical)
+    assert any(
+        f.code == "WDV-EDT-007" and f.details["node_id"] == nodes[1]["id"]
+        and "unbalanced_quotes" in f.details["reasons"]
+        for f in ctx.report.findings
+    )

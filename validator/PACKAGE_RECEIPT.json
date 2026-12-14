@@ -3,9 +3,9 @@
   "version": "0.4.114",
   "normative_revision": "1.2.96",
   "status": "passed",
-  "declared_file_count": 548,
-  "declared_test_count": 1264,
-  "package_manifest_sha256": "3676f2c275213e016673d73849bef43c6e6950fa0264a448c8dbac88b302ecef",
+  "declared_file_count": 554,
+  "declared_test_count": 1304,
+  "package_manifest_sha256": "4bf3732954398c06c73dbe7e61f98cd0266c17384765a564842791e98312820d",
   "generated_date": "2026-12-14",
-  "receipt_sha256": "487b0ae856e457b02faec5c8dc209a8aa60552a7c22b30e88bd01f76f8f29a54"
+  "receipt_sha256": "19dce56f14c9338bb1631aad7bb26c8ed61b339f59815c6ca9262d2da6b60f41"
 }

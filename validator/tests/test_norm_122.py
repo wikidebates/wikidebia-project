@@ -45,3 +45,22 @@ def test_norm_122_requires_direct_interlanguage(tmp_path: Path):
     _activate_122(root)
     report = validate_package(root, scopes=["wikicode"])
     assert any(f.code == "WDV-MWK-011" for f in report.findings), report.to_text()
+
+
+def test_french_clefts_and_impersonal_constructions_have_no_external_referent():
+    for title in (
+        "Ce sont les syndicats qui demandent cette réforme",
+        "Ce ne sont pas des catholiques qui menacent les caricaturistes",
+        "Cela fait des décennies que les politiques migratoires se durcissent",
+        "Il a existé des tribunes contre l'islamo-gauchisme",
+    ):
+        assert contextual_title_issues(title, "fr") == [], title
+
+    for title in (
+        "Ce sont ces mesures qui posent problème",
+        "Ce ne sont pas eux qui décident",
+        "Cela fait baisser les salaires",
+        "Cela fait une différence que chacun reconnaît",
+        "Il a expliqué les raisons de la réforme",
+    ):
+        assert contextual_title_issues(title, "fr") == ["initial_contextual_referent"], title

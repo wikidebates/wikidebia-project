@@ -14,7 +14,7 @@ from .remote_plan import validate_remote_plan
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="wikidebia-validate", description="Valide un paquet de débat Wikidéb'IA sans le modifier.")
     sub = parser.add_subparsers(dest="command")
-    validate = sub.add_parser("validate", help="Valider un paquet")
+    validate = sub.add_parser("validate", help="Valider un corpus ou une extraction de débat publiée en anglais")
     validate.add_argument("package", type=Path)
     validate.add_argument("--scope", action="append", choices=["all", *ALL_SCOPES, "editorial-delta"], help="Portée ciblée, répétable")
     validate.add_argument("--previous-status", help="État précédent à contrôler pour la transition")

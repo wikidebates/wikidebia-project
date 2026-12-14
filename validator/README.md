@@ -178,3 +178,44 @@ Le correctif 0.4.73 aligne l’exécution du validateur sur les règles déjà a
 ## Architecture de compatibilité 2026-08-10
 
 Les numéros de release sont une provenance. La compatibilité opérationnelle est pilotée par `CAPABILITIES.json` et les identifiants/version de schéma ; les égalités exactes sont réservées à l’installation, l’anti-downgrade, la reproductibilité et l’audit.
+
+## Débats publiés en anglais
+
+Le validateur accepte directement le dossier produit par `graph-extract --lang en`.
+
+```bash
+python -I validator/scripts/wikidebia_validate.py validate CHEMIN_DU_DOSSIER_D_EXTRACTION --scope all
+```
+
+Le rapport couvre les fichiers et leurs empreintes, la cohérence du graphe avec le
+wikicode, les références et les contrôles éditoriaux automatisables. Il indique
+les portées propres aux corpus de production (lots, bilingue et workflow) comme
+inapplicables à une extraction publiée. Un titre, un résumé ou une introduction
+se vérifie à partir du texte publié. Les absences de résumé ou d’introduction
+sont comptées dans le rapport.
+
+### Contrôle des mots-clés historiques
+
+La validation éditoriale signale le vocabulaire contrôlé vide dès que la fiche contient des mots-clés. Elle compare la liste finale aux termes de l’import français vérifié ou, à défaut, à la liste source du verrou de métadonnées. Le classement par pertinence ne justifie pas les retraits.
+
+Conserver les décisions du kit dans la revue individuelle ou dans `reviews/keyword_changes.json` sous l’identifiant de chaque argument. Pour chaque terme source retiré, documenter sa non-pertinence dans `removed_preexisting_keywords` ou détailler sa correction dans `preexisting_keyword_corrections`. Une correction doit désigner les termes effectivement présents à l’arrivée. Les simples changements de casse ou d’apostrophe ne constituent pas une suppression.
+
+```json
+{
+  "A0001": {
+    "preexisting_keyword_corrections": {
+      "psychologie de la religion": {
+        "reason": "non_atomic",
+        "rationale": "Les deux notions indépendantes donnent accès aux arguments sur chacune des disciplines.",
+        "replacements": ["psychologie", "religion"]
+      }
+    },
+    "removed_preexisting_keywords": {
+      "Paris": {
+        "reason": "clearly_irrelevant",
+        "rationale": "La ville est uniquement le lieu de publication du livre cité."
+      }
+    }
+  }
+}
+```
