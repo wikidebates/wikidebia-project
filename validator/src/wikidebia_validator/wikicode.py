@@ -954,7 +954,7 @@ def _preserved_schemeless_citation_link(
     return False
 
 
-def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page_type: str, rel: str, page_manifest: dict[str, Any] | None=None) -> None:
+def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page_type: str, rel: str, page_manifest: dict[str, Any] | None=None, *, published_snapshot: bool=False) -> None:
     base_spec = _top_spec_for_context(ctx, lang, page_type)
     if not _current_template_parameter_contract(ctx):
         pair = _renamed_parameter_names(lang, page_type)
@@ -1025,6 +1025,10 @@ def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page
     ):
         spec['required'].remove('introduction')
     _apply_page_lifecycle_contract(ctx, spec, tmpl, lang, page_type, rel, page_manifest)
+    if published_snapshot and page_manifest and page_manifest.get('page_origin') == 'preexisting':
+        prose = 'introduction' if page_type == 'debate' else 'summary'
+        if tmpl.one(prose) is None and prose in spec['required']:
+            spec['required'].remove(prose)
     if (
         lang == 'fr'
         and page_type == 'argument'
@@ -1173,7 +1177,13 @@ def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page
                             or
                             (
                                 lang == 'en' and sub.name == 'Subsection' and skey == 'warnings'
-                                and _translated_historical_english_introduction(ctx)
+                                and (
+                                    _translated_historical_english_introduction(ctx)
+                                    or (
+                                        published_snapshot and page_manifest is not None
+                                        and page_manifest.get('page_origin') == 'preexisting'
+                                    )
+                                )
                             )
                         )
                     )
@@ -1206,8 +1216,8 @@ def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page
                             report('WDV-DOC-007', 'Le champ auteur doit contenir uniquement des noms, sans mention de rôle ni liste imbriquée ; vérifier les crédits', path=rel, details={'template': sub.name, 'parameter': skey, 'actual': entry, 'issues': issues})
                         if possible_joined_author_names(entry):
                             ctx.report.info('WDV-DOC-007', 'Plusieurs personnes semblent réunies dans un seul élément auteur ; vérifier les crédits sans scinder un nom d’organisme', path=rel, details={'template': sub.name, 'parameter': skey, 'actual': entry})
-                if skey in {'numéro', 'issue'} and (not sval.isdigit()):
-                    ctx.report.error('WDV-MWK-012', f'{sub.name}.{skey} doit contenir uniquement des chiffres', path=rel)
+                if skey in {'numéro', 'issue'} and not re.fullmatch(r'[0-9]+(?:[-–][0-9]+)?', sval):
+                    ctx.report.error('WDV-MWK-012', f'{sub.name}.{skey} doit contenir un numéro simple ou double (par exemple 7 ou 7-8)', path=rel)
                 if skey in {'lien', 'link'} and (not re.match('^https?://', sval)):
                     if _preserved_schemeless_citation_link(ctx, sub, lang, page_type, page_manifest, sval):
                         ctx.report.info('WDV-MWK-012', f'Lien historique sans schéma conservé exactement dans {sub.name}.{skey}', path=rel)

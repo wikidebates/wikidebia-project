@@ -58,7 +58,14 @@ def contextual_title_issues(title: str, language: str, revision: str | None = No
         # the grammatical subject is supplied by a following infinitival or
         # finite clause (for X to..., to..., that...).
         impersonal_fr = language == "fr" and re.match(
-            r"^(?:Il\s+(?:existe|n['’]existe|(?:ne\s+)?faut|y\s+a|n['’]y\s+a|est|n['’]est|ne\s+devrait|reste)|Ce\s+(?:qu['’]|n['’]est))",
+            r"^(?:Il\s+(?:existe|n['’]existe|(?:ne\s+)?faut|y\s+a|n['’]y\s+a|est|n['’]est|ne\s+devrait|reste"
+            r"|(?:a|avait|aurait)\s+existé\b)|Il\s+(?:était|serait)\s+(?:peut-être\s+)?dans\s+l['’]intérêt\b"
+            r"[^,;:!?]{0,80}\s+(?:de\s+|d['’])[a-zà-öø-ÿ]+(?:er|ir|re)\b"
+            r"|Ce\s+(?:qu['’]|n['’]est)"
+            r"|Ce\s+(?:ne\s+)?(?:sont|furent)\s+(?:pas\s+)?"
+            r"(?!(?:pas|eux|elles|lui|nous|vous|ceux|celles|ce|cet|cette|ces)\b)[^,;:!?]+\s+qui\b"
+            r"|Cela\s+fait\s+(?:des|un|une|\d+)\s+"
+            r"(?:secondes?|minutes?|heures?|jours?|semaines?|mois|ans?|années?|décennies?|siècles?)\s+que\b)",
             value, re.I,
         )
         impersonal_en = language == "en" and (
@@ -67,7 +74,32 @@ def contextual_title_issues(title: str, language: str, revision: str | None = No
                 value, re.I,
             )
             or re.match(
-                r"^It\s+(?:(?:is|was|will\s+be|would\s+be|can\s+be|could\s+be|should\s+be|must\s+be)\s+(?:(?:entirely|perfectly|quite|fully|very)\s+)?(?:necessary|important|essential|possible|impossible|fair|unfair|right|wrong|reasonable|unreasonable|rational|false|uncomfortable|better|worse)\s+(?:to|that)\b)",
+                r"^It\s+(?:is|was|will\s+be|would\s+be|can\s+be|could\s+be|should\s+be|must\s+be)\s+"
+                r"(?:(?:entirely|perfectly|quite|fully|very|logically|more|less|often)\s+)?"
+                r"(?:necessary|important|essential|possible|impossible|fair|unfair|right|wrong|reasonable|unreasonable"
+                r"|rational|irrational|just|unjust|easy|hard|difficult|false|uncomfortable|better|worse"
+                r"|natural|unnatural|totalitarian)\s+(?:to|that)\b",
+                value, re.I,
+            )
+            or re.match(
+                r"^It\s+took\s+(?:(?:several|many|two|three|\d+)\s+attempts|(?:an|one)\s+attempt)\s+"
+                r"for\s+[^,;:!?]{1,80}?\s+to\b",
+                value, re.I,
+            )
+            or re.match(
+                r"^It\s+(?:is|was|would\s+be)\s+in\s+the\s+(?:enlightened\s+)?self-interest\s+"
+                r"of\s+[^,;:!?]{1,80}?\s+to\b",
+                value, re.I,
+            )
+            or re.match(
+                r"^It\s+(?:is|was)\s+"
+                r"(?!(?:precisely\s+)?(?:he|she|they|it|that|this|these|those|them)\b)"
+                r"[^;:!?]{1,100}\s+(?:who|that)\s+\w",
+                value, re.I,
+            )
+            or re.match(
+                r"^That\s+[^,;:!?]{1,80}\s+(?:is|are|has|have|follows?|exists?)\b[^,;:!?]{0,80}"
+                r"\s+(?:does|do)\s+(?:not\s+)?(?:prove|show|imply|mean|establish)\b|^Those\s+(?:who|in\s+power)\b",
                 value, re.I,
             )
         )

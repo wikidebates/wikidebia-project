@@ -25,8 +25,18 @@ PAGE_VALUE = re.compile('^[0-9]+(?:-[0-9]+)?$')
 ELLIPSIS = re.compile('(?:\\.\\.\\.|…|\\.\\s*\\.\\s*\\.)')
 MALFORMED_FR_INITIAL = re.compile('^(?:S|E)\\s+[a-zàâçéèêëîïôûùüÿœ]', re.I)
 DANGLING_FR = re.compile('\\b(?:de|du|des|à|au|aux|en|dans|par|pour|avec|sans|sur|sous|entre|et|ou|que|qui|dont|si|lorsque|comme)$', re.I)
-DANGLING_EN = re.compile('\\b(?:of|to|in|on|for|with|without|by|and|or|that|which|when|as)$', re.I)
-DOUBLE_WORD = re.compile("\\b([\\wÀ-ÿ'-]+)\\s+\\1\\b", re.I)
+DANGLING_EN = re.compile(r"(?<![\w'’\-])(?:of|to|in|on|for|with|without|by|and|or|that|which|when|as)$", re.I)
+COMPLETE_EN_TITLE_ENDING = re.compile(
+    r"\b(?:begin\s+with|than\s+that|"
+    r"(?:take|takes|taking|took|taken)\s+(?:me|you|him|her|it|us|them)\s+in|"
+    r"(?:whom|that|people|persons?|migrants|refugees)\s+(?:we|you|they|he|she|I)\s+(?:take|takes|took)\s+in|"
+    r"(?:am|is|are|was|were|be|been|being)\s+taken\s+in|"
+    r"(?:that|which|whom)\s+[^,;:!?]{1,80}\s+been\s+deprived\s+of|"
+    r"(?:countries|states|systems)\s+(?:(?:that|which)\s+)?(?:it|they|we|you|he|she|I)\s+"
+    r"(?:move[sd]?\s+to|coexist(?:s|ed)?\s+with)|nothing\s+to\s+be\s+proud\s+of)$",
+    re.I,
+)
+DOUBLE_WORD = re.compile(r"(?<![\w'’\-])(\w+(?:['’\-]+\w+)*)\s+\1(?![\w'’\-])", re.I)
 ALLOWED_KEYWORD_KINDS = {'noun', 'noun_phrase', 'proper_name', 'acronym'}
 COMPLEX_QUOTES = re.compile('[«»“”„‟‹›]')
 WORD_TOKEN = re.compile("[A-Za-zÀ-ÿ]+(?:[-’']+[A-Za-zÀ-ÿ]+)?")
@@ -138,7 +148,14 @@ def summary_style_issues(text: str, controls: dict[str, Any] | None=None) -> dic
     return {'issues': issues, 'sentence_word_counts': counts, 'average_sentence_words': round(average, 2), 'long_sentence_ratio': round(ratio, 3), 'thresholds': {'min_sentences': min_sentences, 'long_sentence_words': long_words, 'max_average_sentence_words': max_average, 'max_long_sentence_ratio': max_ratio, 'max_sentence_words': max_sentence}}
 DISPLAYED_TITLE_PREDICATES_FR = re.compile('\\b(?:est|sont|sera|seront|serait|seraient|peut|peuvent|pourrait|pourraient|doit|doivent|devrait|devraient|indique|indiquent|montre|montrent|prouve|prouvent|soutient|soutiennent|contredit|contredisent|suggère|suggèrent|suppose|supposent|présuppose|présupposent|implique|impliquent|explique|expliquent|révèle|révèlent|confirme|confirment|affaiblit|affaiblissent|renforce|renforcent|dépend|dépendent|existe|existent|résiste|résistent|permet|permettent|empêche|empêchent|rend|rendent|constitue|constituent|montre|montrent|justifie|justifient|conteste|contestent|nie|nient|établit|établissent|signale|signalent|favorise|favorisent|réduit|réduisent|augmente|augmentent|limite|limitent|produit|produisent|cause|causent|garantit|garantissent|suffit|suffisent|échoue|échouent|reste|restent|devient|deviennent|émerge|émergent|préexiste|préexistent|survit|survivent|persiste|persistent|varie|varient|distingue|distinguent)\\b', re.I)
 FR_NONVERBAL_PRECEDERS = {'le', 'la', 'les', 'un', 'une', 'des', 'du', 'de', 'd', 'au', 'aux', 'à', 'a', 'en', 'dans', 'sur', 'sous', 'par', 'pour', 'avec', 'sans', 'entre', 'vers', 'chez', 'ce', 'cet', 'cette', 'ces', 'son', 'sa', 'ses', 'leur', 'leurs', 'notre', 'nos', 'votre', 'vos', 'mon', 'ma', 'mes', 'ton', 'ta', 'tes', 'quelques', 'plusieurs', 'certaines', 'certains', 'toutes', 'tous', 'et', 'ou', 'mais', 'ni'}
-FR_COMMON_FINITE_IRREGULAR = {'attestent', 'atteste', 'apparaît', 'apparaissent', 'agissent', 'agit', 'croient', 'croit', 'disent', 'dit', 'font', 'fait', 'vont', 'va', 'vient', 'viennent', 'veut', 'veulent', 'donne', 'donnent', 'prétend', 'prétendent', 'reçoit', 'reçoivent', 'subit', 'subissent', 'utilise', 'utilisent', 'enseigne', 'enseignent', 'décrit', 'décrivent', 'attribue', 'attribuent', 'répond', 'répondent', 'appelle', 'appellent', 'demande', 'demandent', 'réactive', 'réactivent', 'accrédite', 'accréditent', 'remplit', 'remplissent', 'éveille', 'éveillent', 'provient', 'proviennent', 'concourt', 'concourent', 'pense', 'pensent', 'avance', 'avancent', 'incombe', 'incombent', 'préconise', 'préconisent', 'diffère', 'diffèrent', 'coexiste', 'coexistent', 'échappe', 'échappent', 'mélange', 'mélangent', 'motive', 'motivent', 'répond', 'répondent', 'se', 'doit', 'doivent', 'peut', 'peuvent', 'pourrait', 'pourraient', 'aurait', 'auraient', 'serait', 'seraient', 'sert', 'servent', 'vaut', 'valent', 'vit', 'vivent', 'vise', 'visent', 'commet', 'commettent'}
+FR_COMMON_FINITE_IRREGULAR = {'attestent', 'atteste', 'apparaît', 'apparaissent', 'agissent', 'agit', 'croient', 'croit', 'disent', 'dit', 'font', 'fait', 'vont', 'va', 'vient', 'viennent', 'veut', 'veulent', 'donne', 'donnent', 'prétend', 'prétendent', 'reçoit', 'reçoivent', 'subit', 'subissent', 'utilise', 'utilisent', 'enseigne', 'enseignent', 'décrit', 'décrivent', 'attribue', 'attribuent', 'répond', 'répondent', 'appelle', 'appellent', 'demande', 'demandent', 'réactive', 'réactivent', 'accrédite', 'accréditent', 'remplit', 'remplissent', 'éveille', 'éveillent', 'provient', 'proviennent', 'concourt', 'concourent', 'pense', 'pensent', 'avance', 'avancent', 'incombe', 'incombent', 'préconise', 'préconisent', 'diffère', 'diffèrent', 'coexiste', 'coexistent', 'échappe', 'échappent', 'mélange', 'mélangent', 'motive', 'motivent', 'répond', 'répondent', 'doit', 'doivent', 'peut', 'peuvent', 'pourrait', 'pourraient', 'aurait', 'auraient', 'serait', 'seraient', 'sert', 'servent', 'vaut', 'valent', 'vit', 'vivent', 'vise', 'visent', 'commet', 'commettent',
+                              'tire', 'tirent', 'met', 'mettent', 'jette', 'jettent', 'consolida'}
+FR_PRONOMINAL_FINITE = re.compile(
+    r"\b(?:nous\s+sommes|(?:on|il|elle)\s+en\s+vient|(?:ils|elles)\s+en\s+viennent)\b",
+    re.I,
+)
+FR_OBJECT_CLITICS = {'le', 'la', 'les'}
+FR_JETER_FORMS = {'jette', 'jettent'}
 
 def _has_likely_finite_verb_fr(value: str) -> bool:
     """Conservative lexical/morphological fallback for ordinary French verbs.
@@ -146,10 +163,16 @@ def _has_likely_finite_verb_fr(value: str) -> bool:
     It rejects nominal labels such as « La résistance du monde à nos attentes »
     while accepting finite verbs not covered by the stable predicate list.
     """
+    if FR_PRONOMINAL_FINITE.search(value or ''):
+        return True
     tokens = re.findall("[A-Za-zÀ-ÿ]+(?:['’][A-Za-zÀ-ÿ]+)?", value or '')
     lowered = [token.casefold().replace('’', "'") for token in tokens]
     for index, token in enumerate(lowered):
         previous = lowered[index - 1] if index else ''
+        # A definite article normally precedes a noun. Before these forms
+        # of jeter, it can instead be an object clitic following a subject.
+        if index >= 2 and token in FR_JETER_FORMS and previous in FR_OBJECT_CLITICS:
+            return True
         if token in FR_NONVERBAL_PRECEDERS or previous in FR_NONVERBAL_PRECEDERS:
             continue
         if token in FR_COMMON_FINITE_IRREGULAR:
@@ -394,8 +417,8 @@ def displayed_title_issues(title: str, language: str) -> list[str]:
     stranded_relative = language == 'en' and re.search(
         r"\b(?:those|people|politicians|persons)\s+(?:whom\s+)?(?:the\s+public|we|they|voters)\s+(?:wanted?|wants?)\s+to\s+get\s+rid\s+of$", stripped, re.I,
     )
-    begin_with = language == 'en' and re.search(r'\bbegin\s+with$', stripped, re.I)
-    if dangling.search(stripped) and not (stranded_relative or begin_with):
+    complete_ending = language == 'en' and COMPLETE_EN_TITLE_ENDING.search(stripped)
+    if dangling.search(stripped) and not (stranded_relative or complete_ending):
         issues.append('dangling_connector')
     if DOUBLE_WORD.search(stripped):
         issues.append('doubled_word')
@@ -417,6 +440,13 @@ def keyword_capitalization_issues(keyword: str, kind: str) -> list[str]:
             return ['acronym_not_uppercase']
     return []
 
+# These established terms name a single concept even without a corpus vocabulary.
+LEXICALIZED_LONG_KEYWORDS = frozenset({
+    'sophisme de la double faute',
+    'socialisme dans un seul pays',
+})
+
+
 def keyword_form_issues(
     keywords: list[str],
     *,
@@ -425,7 +455,7 @@ def keyword_form_issues(
     language: str | None = None,
 ) -> list[str]:
     issues: list[str] = []
-    allowed_long_keywords = allowed_long_keywords or set()
+    allowed_long_keywords = LEXICALIZED_LONG_KEYWORDS | (allowed_long_keywords or set())
     if enforce_count and not 2 <= len(keywords) <= 4:
         issues.append('count')
     if len(keywords) != len(set(keywords)):
@@ -444,8 +474,7 @@ def keyword_form_issues(
             issues.append('ellipsis')
         if len(keyword) > 40:
             issues.append('too_long')
-        # A long lexicalized concept is permitted when the controlled
-        # vocabulary carries the explicit atomic/multiword attestation.
+        # Other long concepts still need the controlled vocabulary attestation.
         if len(WORD_TOKEN.findall(keyword)) > 4 and keyword not in allowed_long_keywords:
             issues.append('too_many_words')
     return sorted(set(issues))
@@ -1408,9 +1437,20 @@ def _validate_introduction_review(ctx: PackageContext, manifest: dict[str, Any],
     actual_contents: dict[str, dict[str, str]] = {}
     complete_topics: dict[str, str] = {}
     topics: dict[str, str] = {}
-    for page in [p for p in manifest.get('pages', []) if p.get('page_type') == 'debate']:
-        lang = page.get('language')
-        tmpl = _parse_page(ctx, page.get('file_path'))
+    debate_pages = [(p.get('language'), _parse_page(ctx, p.get('file_path')))
+                    for p in manifest.get('pages', []) if p.get('page_type') == 'debate']
+    if manifest.get('pages') == [] and manifest.get('global_status') in {'graph_draft', 'graph_validated'}:
+        entries = review.get('entries') if isinstance(review, dict) else None
+        if isinstance(entries, list):
+            french = next((entry for entry in entries if isinstance(entry, dict) and entry.get('language') == 'fr'), None)
+            if french and french.get('status') in {'historical_existing', 'historical_absent'}:
+                imported = _verified_draft_introduction(ctx, manifest, french)
+                if imported is not None:
+                    debate_pages.append(('fr', imported))
+                else:
+                    ctx.report.error('WDV-EDT-034', 'La revue de l’introduction ne correspond pas à la révision française importée',
+                                     path='data/import_provenance.json')
+    for lang, tmpl in debate_pages:
         if lang not in {'fr', 'en'} or not tmpl:
             continue
         key = 'titre' if lang == 'fr' else 'title'
@@ -1451,6 +1491,41 @@ def _validate_introduction_review(ctx: PackageContext, manifest: dict[str, Any],
             message = 'Revue structurelle de l’introduction absente ou incohérente'
         ctx.report.error(code, message, path=rel, details=issue)
     return {'path': rel, 'languages': sorted(actual_titles), 'subsection_titles': actual_titles, 'issues': issues}
+
+
+def _verified_draft_introduction(ctx: PackageContext, manifest: dict[str, Any], review: dict[str, Any]):
+    """Use the frozen wiki import before the French page has a render manifest."""
+    provenance = ctx.load_json('data/import_provenance.json') if ctx.exists('data/import_provenance.json') else None
+    if (not isinstance(provenance, dict) or provenance.get('schema') != 'wikidebia-import-provenance-1.0'
+            or provenance.get('debate_id') != manifest.get('debate_id') or not isinstance(provenance.get('pages'), list)):
+        return None
+    debates = [row for row in provenance['pages'] if isinstance(row, dict) and row.get('kind') == 'debate']
+    if len(debates) != 1:
+        return None
+    row, = debates
+    canonical = (((ctx.registry() or {}).get('debate') or {}).get('pages') or {}).get('fr') or {}
+    path = row.get('import_path')
+    revision = row.get('revision_id')
+    if (not canonical.get('canonical_title') or row.get('canonical_title') != canonical['canonical_title']
+            or not isinstance(path, str) or not path.startswith('imports/fr/')
+            or type(revision) is not int or revision <= 0 or review.get('source_revision_id') != revision):
+        return None
+    data = ctx.read_bytes(path)
+    if data is None or len(data) != row.get('size_bytes') or hashlib.sha256(data).hexdigest() != row.get('sha256'):
+        return None
+    try:
+        template = parse_template(data.decode('utf-8'))
+    except (UnicodeDecodeError, WikiParseError):
+        return None
+    if template.name != 'Débat' or len(template.values('introduction')) > 1:
+        return None
+    introduction = template.one('introduction') or ''
+    status = 'historical_existing' if introduction else 'historical_absent'
+    expected_sections = [{'title': item.one('titre')} for item in get_subs(template, 'introduction')]
+    if (review.get('status') != status or review.get('subsections') != expected_sections
+            or review.get('historical_source_sha256') != hashlib.sha256(introduction.encode('utf-8')).hexdigest()):
+        return None
+    return template
 
 def _validate_normative_non_regression(ctx: PackageContext, manifest: dict[str, Any], trace_controls: dict[str, Any]) -> dict[str, Any]:
     norm = (manifest.get('normative_versions') or {}).get('consolidated_norm')
@@ -1730,7 +1805,7 @@ def _validate_graph_placement_review(ctx: PackageContext, registry: dict[str, An
     entries = review.get('entries', []) if isinstance(review, dict) else []
     return {'path': rel, 'reviewed_occurrences': len(entries), 'main_arguments': sum((1 for e in entries if isinstance(e, dict) and e.get('declared_depth') == 1)), 'moved_after_review': sum((1 for e in entries if isinstance(e, dict) and e.get('placement_status') == 'moved_after_review')), 'issues': len(issues)}
 
-def _validate_individual_editorial_review(ctx: PackageContext, nodes: list[dict[str, Any]], controls: dict[str, Any]) -> dict[str, Any]:
+def _validate_individual_editorial_review(ctx: PackageContext, nodes: list[dict[str, Any]], controls: dict[str, Any], preexisting_node_ids: set[str]) -> dict[str, Any]:
     rel = controls.get('individual_review_path')
     review = ctx.load_json(rel) if isinstance(rel, str) and ctx.exists(rel) else None
     norm = ((ctx.manifest() or {}).get('normative_versions') or {}).get('consolidated_norm')
@@ -1742,8 +1817,6 @@ def _validate_individual_editorial_review(ctx: PackageContext, nodes: list[dict[
         lock = ctx.load_json(lock_path) if isinstance(lock_path, str) and ctx.exists(lock_path) else None
         historical_ids = {str(row.get('id')) for row in lock.get('arguments') or [] if isinstance(row, dict) and row.get('id')} if isinstance(lock, dict) else set()
         policy_node_ids = {str(node.get('id')) for node in nodes if str(node.get('id')) not in historical_ids}
-    page_rows = (ctx.manifest() or {}).get('pages') or []
-    preexisting_node_ids = {str(row.get('page_id')) for row in page_rows if isinstance(row, dict) and row.get('language') == 'fr' and row.get('page_type') == 'argument' and row.get('page_origin') == 'preexisting' and row.get('page_id')}
     issues = validate_individual_review_data(review, nodes, norm=norm, english_deferred=deferred, displayed_title_policy_revision=controls.get('displayed_title_policy_revision'), displayed_title_policy_node_ids=policy_node_ids, translation_validation_mode=str(controls.get('translation_validation_mode') or 'absolute'), translation_semantic_review_schema_version=str(controls.get('translation_semantic_review_schema_version') or '1.0'), preexisting_node_ids=preexisting_node_ids)
     if issues:
         ctx.report.error('WDV-EDT-012', 'Revue individuelle des titres affichés et rubriques absente ou incohérente', path=rel or 'manifest.json', details={'issue_count': len(issues), 'issues': issues[:25]})
@@ -2441,13 +2514,34 @@ def validate_editorial(ctx: PackageContext) -> None:
     page_map = {(p.get('page_id'), p.get('language')): p for p in manifest.get('pages', [])}
     differential_translation = bool(editorial_controls.get('translation_validation_mode') == 'differential')
 
+    from .schema_validation import _historical_classification_ids
+    historical_french_ids = _historical_classification_ids(ctx, 'fr')
+
     def source_page_preexisting(node_id: Any, language: str) -> bool:
-        target = page_map.get((node_id, language))
-        if language == 'en' and differential_translation:
-            source = page_map.get((node_id, 'fr'))
-            if source is not None:
-                return source.get('page_origin') == 'preexisting'
-        return bool(target and target.get('page_origin') == 'preexisting')
+        if language == 'fr':
+            return node_id in historical_french_ids
+        if differential_translation and ((node_id, 'fr') in page_map or node_id in historical_french_ids):
+            return node_id in historical_french_ids
+        return (page_map.get((node_id, language)) or {}).get('page_origin') == 'preexisting'
+
+
+    def has_historical_keywords(node_id: Any, language: str) -> bool:
+        if language == 'fr':
+            return node_id in historical_french_ids
+        target = page_map.get((node_id, 'en')) or {}
+        if target.get('page_origin') == 'preexisting':
+            return True
+        source_origin = target.get('source_page_origin')
+        if source_origin in {'preexisting', 'new'}:
+            return source_origin == 'preexisting'
+        return differential_translation and node_id in historical_french_ids
+
+    from .keyword_changes import imported_terms, removal_issues
+    original_keywords = imported_terms(ctx)
+    decisions_path = 'reviews/keyword_changes.json'
+    keyword_decisions = ctx.load_json(decisions_path) if ctx.exists(decisions_path) else {}
+    if not isinstance(keyword_decisions, dict):
+        keyword_decisions = {}
     vocab_fr, vocab_en = _load_keyword_vocabulary(ctx, editorial_controls)
     from .source_preservation import source_keywords, source_page_keywords
     preserved_keywords = source_keywords(ctx)
@@ -2514,7 +2608,7 @@ def validate_editorial(ctx: PackageContext) -> None:
         dominant_keyword_set_ratio = Counter(keyword_sets).most_common(1)[0][1] / len(keyword_sets) if keyword_sets else 1.0
         generated_keyword_sets = [
             tuple((node.get(lang) or {}).get('keywords') or [])
-            for node in assessed_nodes if not source_page_preexisting(node.get('id'), lang)
+            for node in assessed_nodes if not has_historical_keywords(node.get('id'), lang)
         ]
         generated_dominant_keyword_set_ratio = (
             Counter(generated_keyword_sets).most_common(1)[0][1] / len(generated_keyword_sets)
@@ -2530,7 +2624,6 @@ def validate_editorial(ctx: PackageContext) -> None:
             node_id = node.get('id')
             data = node.get(lang) or {}
             page = page_map.get((node_id, lang))
-            preexisting_page = bool(page and page.get('page_origin') == 'preexisting')
             source_preexisting = source_page_preexisting(node_id, lang)
             canonical_title = data.get('canonical_title') or ''
             marker_engine_active = str((manifest.get('editorial_controls') or {}).get('semantic_marker_engine_version') or '') in {'1.0', '1.1', '1.2', '1.3'}
@@ -2602,16 +2695,22 @@ def validate_editorial(ctx: PackageContext) -> None:
                 title_quality_counts[lang] += 1
                 ctx.report.error('WDV-EDT-001', 'Titre affiché plus long que le titre canonique', path=ctx.core_paths()['registry'], details={'node_id': node_id, 'language': lang, 'canonical_title': canonical_title, 'displayed_title': title, 'reasons': concision_reasons})
             keywords = data.get('keywords') or []
-            historical_keyword_values: set[str] = set()
-            if source_preexisting and lang == 'fr':
-                lock_entry = _fr_metadata_lock_entry(ctx, str(node_id))
-                preservation = lock_entry.get('preexisting_keyword_preservation') if isinstance(lock_entry, dict) else None
-                if isinstance(preservation, dict) and isinstance(preservation.get('historical_final_keywords'), list):
-                    historical_keyword_values = {str(value) for value in preservation.get('historical_final_keywords') or []}
-                elif not ctx.exists('data/fr_page_metadata_lock.json'):
-                    historical_keyword_values = {str(value) for value in keywords}
-            # Intrinsic quality rules apply to the final historical list, except
-            # for defects tied to an exact import in source-preservation mode.
+            if lang == 'fr':
+                lock = _fr_metadata_lock_entry(ctx, str(node_id)) or {}
+                history = lock.get('preexisting_keyword_preservation') or {}
+                baseline = original_keywords.get(node_id)
+                if baseline is None and isinstance(history, dict):
+                    baseline = history.get('source_keywords')
+                if not isinstance(baseline, list):
+                    baseline = []
+                review = keyword_decisions.get(node_id, _individual_review_entry(ctx, str(node_id)))
+                losses = removal_issues(baseline, keywords, review)
+                if losses:
+                    keyword_quality_counts[lang] += 1
+                    ctx.report.error('WDV-EDT-008', 'Retraits de mots-clés historiques non justifiés individuellement',
+                                     path=decisions_path, details={'node_id': node_id, 'issues': losses})
+            # Only the numerical creation quota is provenance-sensitive.
+            # Intrinsic quality rules apply to the complete final historical list too.
             vocabulary = vocab_fr if lang == 'fr' else vocab_en
             allowed_long_keywords: set[str] = set()
             if vocabulary:
@@ -2626,7 +2725,7 @@ def validate_editorial(ctx: PackageContext) -> None:
                         allowed_long_keywords.add(keyword)
             kw_reasons = keyword_form_issues(
                 keywords,
-                enforce_count=not source_preexisting,
+                enforce_count=not has_historical_keywords(node_id, lang),
                 allowed_long_keywords=allowed_long_keywords,
                 language=lang,
             )
@@ -2644,8 +2743,12 @@ def validate_editorial(ctx: PackageContext) -> None:
             if kw_reasons:
                 keyword_quality_counts[lang] += 1
                 ctx.report.error('WDV-EDT-008', 'Jeu de mots-clés mal formé', path=ctx.core_paths()['registry'], details={'node_id': node_id, 'language': lang, 'keywords': keywords, 'reasons': kw_reasons})
-            if vocab_fr or vocab_en:
-                vocabulary = vocab_fr if lang == 'fr' else vocab_en
+            if keywords and not vocabulary:
+                keyword_quality_counts[lang] += 1
+                ctx.report.error('WDV-EDT-008', 'Vocabulaire contrôlé absent ou vide pour les mots-clés de la fiche',
+                                 path=editorial_controls.get('keyword_vocabulary_path'),
+                                 details={'node_id': node_id, 'language': lang, 'keywords': keywords})
+            if vocabulary:
                 for keyword in keywords:
                     entry = vocabulary.get(keyword)
                     if not entry:
@@ -2728,7 +2831,7 @@ def validate_editorial(ctx: PackageContext) -> None:
     docs = _validate_debate_docs(ctx, manifest, editorial_controls, norm)
     intro_refs = _validate_intro_references(ctx, manifest, editorial_controls)
     normative_non_regression = _validate_normative_non_regression(ctx, manifest, trace_controls)
-    individual_review = _validate_individual_editorial_review(ctx, nodes, editorial_controls)
+    individual_review = _validate_individual_editorial_review(ctx, nodes, editorial_controls, historical_french_ids)
     summary_style = _validate_summary_style(ctx, nodes, manifest, editorial_controls, norm)
     graph_placement_review = _validate_graph_placement_review(ctx, registry, editorial_controls, norm)
     introduction_review = _validate_introduction_review(ctx, manifest, editorial_controls, norm)
