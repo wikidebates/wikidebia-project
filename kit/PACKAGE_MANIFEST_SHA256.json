@@ -1689,7 +1689,7 @@
     {
       "path": "root_template/.github/workflows/validate.yml",
       "size_bytes": 469,
-      "sha256": "7575853ace066321cfd4cd09ea619187765bc61de1e5f073801316f57b5a8dc3"
+      "sha256": "f033025c1f88f6525c1c09995b0d790e03d3062116b2e65356091d2d876ccc99"
     },
     {
       "path": "root_template/.gitignore",
