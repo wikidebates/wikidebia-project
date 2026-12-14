@@ -165,7 +165,7 @@ def test_valid_historical_titles_pass_complete_graph_validation(tmp_path):
     registry = json.loads(registry_path.read_text(encoding="utf-8"))
     arguments = []
     for index, node in enumerate(registry["graph"]["nodes"], 1):
-        node["fr"]["displayed_title"] = f"L’affirmation historique sur le débat {index}"
+        node["fr"]["displayed_title"] = f"L'affirmation historique sur le débat {index}."
         arguments.append({
             "entity_id": node["id"], "page_origin": "preexisting",
             "decisions": {"displayed_title": "keep"},
@@ -186,13 +186,13 @@ def test_mismatched_locked_title_is_rejected_by_complete_graph_validation(tmp_pa
     registry = json.loads(registry_path.read_text(encoding="utf-8"))
     arguments = []
     for index, node in enumerate(registry["graph"]["nodes"], 1):
-        node["fr"]["displayed_title"] = f"L’affirmation historique sur le débat {index}"
+        node["fr"]["displayed_title"] = f"L'affirmation historique sur le débat {index}."
         arguments.append({
             "entity_id": node["id"], "page_origin": "preexisting",
             "decisions": {"displayed_title": "keep"},
             "displayed_title": node["fr"]["displayed_title"],
         })
-    arguments[15]["displayed_title"] = "L’autre titre historique non conservé"
+    arguments[15]["displayed_title"] = "L'autre titre historique non conservé."
     registry["graph"]["lifecycle"]["structural_sha256"] = structural_sha256(registry)
     dump(registry_path, registry)
     dump(tmp_path / "graph/graphe_argumentatif.json", graph_projection(registry))

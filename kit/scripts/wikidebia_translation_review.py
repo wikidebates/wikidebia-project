@@ -23,7 +23,7 @@ from wikidebia_french_normalization import (
     verify_bound_normalization,
     verify_normalization,
 )
-from wikidebia_title_structure import canonical_title_structure_issues
+from wikidebia_title_structure import NON_ASCII_TITLE_APOSTROPHES, canonical_title_structure_issues
 
 import argparse
 import collections
@@ -647,7 +647,6 @@ DEBATE_BUCKETS = {
 SOURCE_ID = re.compile(r"^S[0-9]{5,}$")
 HTTP_URL = re.compile(r"^https?://", re.I)
 BAD_QUOTES = re.compile(r"[«»“”„‹›]")
-BAD_TITLE_APOSTROPHES = re.compile(r"[’‘ʼ＇]")
 BAD_ELLIPSIS = re.compile(r"\.\.\.|…")
 QUESTION_TOPIC = re.compile(r"^(?:whether\b|should\b|must\b|is\b|are\b|does\b|do\b|can\b)", re.I)
 
@@ -2503,7 +2502,7 @@ def _title_format_issues(value: Any, *, canonical: bool = False) -> list[str]:
     issues: list[str] = []
     if BAD_QUOTES.search(text):
         issues.append("typographic_or_chevron_quote")
-    if BAD_TITLE_APOSTROPHES.search(text):
+    if not canonical and NON_ASCII_TITLE_APOSTROPHES.search(text):
         issues.append("non_ascii_apostrophe")
     if BAD_ELLIPSIS.search(text):
         issues.append("ellipsis")

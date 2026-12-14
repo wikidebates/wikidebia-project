@@ -305,6 +305,12 @@ def test_duplicate_relations_to_same_target_keep_each_contextual_label(tmp_path,
     assert [row['source_text'] for row in corrected] == ['Première oeuvre', 'Second coeur']
     assert [row['id'] for row in corrected] == ['edge:E00001', 'edge:E00002']
     assert path.read_bytes() == original
+    path.write_text(path.read_text().replace('Première œuvre', 'L’œuvre'), encoding='utf-8')
+    original = path.read_bytes()
+    corrected = preservation.relation_labels_from_source(source, correct_title_typography=True)
+    assert [row['source_text'] for row in corrected] == ["L'oeuvre", 'Second coeur']
+    assert [row['id'] for row in corrected] == ['edge:E00001', 'edge:E00002']
+    assert path.read_bytes() == original
 
 def test_historical_numbers_do_not_acquire_a_false_verification(tmp_path):
     project,workspace,work_id=prepared(tmp_path);complete_content_review(workspace)

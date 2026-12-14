@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from wikidebia_release_info import KIT_VERSION
 from wikidebia_keyword_policy import keyword_identity_fr, lowercase_keyword_initial
-from wikidebia_title_structure import split_title_ligatures
+from wikidebia_title_structure import NON_ASCII_TITLE_APOSTROPHES, normalize_french_title_typography, split_title_ligatures
 
 import argparse
 import collections
@@ -112,6 +112,8 @@ def title_diagnostics(canonical: str, displayed: str, *, enforce_creation_form: 
             issues.append({"code": "TITLE_CANONICAL_TRAILING_PERIOD", "severity": "correction", "field": "canonical_title"})
         if any(char in canonical for char in TYPOGRAPHIC_QUOTES):
             issues.append({"code": "TITLE_CANONICAL_NON_ASCII_QUOTES", "severity": "correction", "field": "canonical_title"})
+        if NON_ASCII_TITLE_APOSTROPHES.search(canonical):
+            issues.append({"code": "TITLE_CANONICAL_NON_ASCII_APOSTROPHE", "severity": "blocking", "field": "canonical_title"})
         if any(mark in canonical for mark in ELLIPSES):
             issues.append({"code": "TITLE_CANONICAL_ELLIPSIS", "severity": "blocking", "field": "canonical_title"})
         if canonical.casefold().startswith(CONTEXT_DEPENDENT_STARTS):
@@ -127,6 +129,8 @@ def title_diagnostics(canonical: str, displayed: str, *, enforce_creation_form: 
             issues.append({"code": "TITLE_DISPLAYED_TRAILING_PERIOD", "severity": "correction", "field": "displayed_title"})
         if any(char in displayed for char in TYPOGRAPHIC_QUOTES):
             issues.append({"code": "TITLE_DISPLAYED_NON_ASCII_QUOTES", "severity": "correction", "field": "displayed_title"})
+        if NON_ASCII_TITLE_APOSTROPHES.search(displayed):
+            issues.append({"code": "TITLE_DISPLAYED_NON_ASCII_APOSTROPHE", "severity": "blocking", "field": "displayed_title"})
         if any(mark in displayed for mark in ELLIPSES):
             issues.append({"code": "TITLE_DISPLAYED_ELLIPSIS", "severity": "blocking", "field": "displayed_title"})
         if split_title_ligatures(displayed) != displayed:
@@ -286,10 +290,12 @@ def page_review_item(
     fallback_kinds: set[str],
 ) -> dict[str, Any]:
     issues: list[dict[str, Any]] = []
+    title_issues = title_diagnostics(canonical_title, displayed_title or "", enforce_creation_form=False)
     if entity_type == "argument":
-        issues.extend(title_diagnostics(canonical_title, displayed_title or "", enforce_creation_form=False))
-    elif split_title_ligatures(canonical_title) != canonical_title:
-        issues.append({"code": "TITLE_CANONICAL_OE_LIGATURE", "severity": "blocking", "field": "canonical_title"})
+        issues.extend(title_issues)
+    else:
+        issues.extend(row for row in title_issues if row["code"] in
+                      {"TITLE_CANONICAL_OE_LIGATURE", "TITLE_CANONICAL_NON_ASCII_APOSTROPHE"})
     issues.extend(rubrique_diagnostics(rubriques, "rubrique" in fallback_kinds, enforce_creation_count=False))
     issues.extend(keyword_diagnostics(keywords, "mot-clé" in fallback_kinds, entity_type))
     return {
@@ -313,7 +319,7 @@ def page_review_item(
         "diagnostic_summary": issue_summary(issues),
         "review": {
             "status": "pending",
-            "canonical_title_decision": "pending" if entity_type == "argument" or split_title_ligatures(canonical_title) != canonical_title else "not_applicable",
+            "canonical_title_decision": "pending" if entity_type == "argument" or normalize_french_title_typography(canonical_title) != canonical_title else "not_applicable",
             "proposed_canonical_title": None,
             "canonical_title_rationale": "",
             "displayed_title_decision": "keep" if entity_type == "argument" else "not_applicable",

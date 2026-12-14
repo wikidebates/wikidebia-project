@@ -221,7 +221,7 @@ def finalize_review(
     envelope_errors = verify_review_envelope(review, debate_id=debate_id, source_sha256=accepted_source_sha)
     if preserve_imported_source:
         from wikidebia_translation_source import verify_imported_graph, relation_labels_from_source
-        from wikidebia_title_structure import split_title_ligatures
+        from wikidebia_title_structure import normalize_french_title_typography
 
         if review.get("decision") != "approved" or len(str(review.get("notes") or "").strip()) < 30:
             raise CorpusBuildError("La conservation du graphe exige une décision et sa justification explicite")
@@ -231,9 +231,9 @@ def finalize_review(
             if node.get('status') == 'active':
                 titles.extend((node.get('fr') or {}).get(field) or '' for field in ('canonical_title', 'displayed_title'))
         titles.extend(row['source_text'] for row in relation_labels_from_source(build))
-        invalid = [title for title in titles if split_title_ligatures(title) != title]
+        invalid = [title for title in titles if normalize_french_title_typography(title) != title]
         if invalid:
-            raise CorpusBuildError("Titres français avec ligatures : utiliser le parcours ordinaire de revue graphe/titres avant traduction : " + repr(invalid[:5]))
+            raise CorpusBuildError("Titres français avec ligatures ou apostrophes typographiques : utiliser le parcours ordinaire de revue graphe/titres avant traduction : " + repr(invalid[:5]))
     elif review.get("preserved_placements_sha256"):
         raise CorpusBuildError("La revue conserve le graphe publié pour traduction")
     placement_errors = placement_review_issues(

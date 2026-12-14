@@ -13,7 +13,12 @@ No final MediaWiki page is rendered and no English translation is started.
 from __future__ import annotations
 
 from wikidebia_release_info import KIT_VERSION, require_validator_report
-from wikidebia_title_structure import canonical_title_structure_issues, split_title_ligatures
+from wikidebia_title_structure import (
+    NON_ASCII_TITLE_APOSTROPHES,
+    canonical_title_structure_issues,
+    normalize_french_title_typography,
+    split_title_ligatures,
+)
 from wikidebia_keyword_policy import COMPOSITIONAL_KEYWORD_FR, keyword_identity_fr
 
 import argparse
@@ -237,9 +242,10 @@ def _decision_value(review: Mapping[str, Any], source: Mapping[str, Any], field:
         source_title = str(source.get("canonical_title") or "")
         decision = review.get("canonical_title_decision")
         if entity_type == "debate":
-            if split_title_ligatures(source_title) != source_title:
-                if decision != "change" or review.get("proposed_canonical_title") != split_title_ligatures(source_title):
-                    raise EditorialReviewError("Corriger explicitement la ligature du nom de page Débat")
+            corrected = normalize_french_title_typography(source_title)
+            if corrected != source_title:
+                if decision != "change" or review.get("proposed_canonical_title") != corrected:
+                    raise EditorialReviewError("Corriger explicitement les ligatures ou apostrophes du nom de page Débat")
                 if not _text_ok(review.get("canonical_title_rationale"), 20):
                     raise EditorialReviewError("Justification du renommage orthographique du débat insuffisante")
                 return review["proposed_canonical_title"]
@@ -258,9 +264,10 @@ def _decision_value(review: Mapping[str, Any], source: Mapping[str, Any], field:
         decision = review.get("displayed_title_decision")
         if _source_page_origin(source) == "preexisting":
             historical = source.get("displayed_title")
-            if isinstance(historical, str) and split_title_ligatures(historical) != historical:
-                if decision != "change" or review.get("proposed_displayed_title") != split_title_ligatures(historical):
-                    raise EditorialReviewError("Corriger explicitement les ligatures du titre affiché historique, sans autre réécriture")
+            corrected = normalize_french_title_typography(historical) if isinstance(historical, str) else historical
+            if corrected != historical:
+                if decision != "change" or review.get("proposed_displayed_title") != corrected:
+                    raise EditorialReviewError("Corriger explicitement les ligatures ou apostrophes du titre affiché historique, sans autre réécriture")
                 return review["proposed_displayed_title"]
             if decision != "keep":
                 raise EditorialReviewError(
@@ -328,6 +335,8 @@ def _validate_item(item: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(canonical_raw, str) or canonical_raw != normalized_text(canonical_raw):
         raise EditorialReviewError(f"Titre canonique non normalisé : {entity_id}")
     canonical = canonical_raw
+    if NON_ASCII_TITLE_APOSTROPHES.search(canonical):
+        raise EditorialReviewError(f"Apostrophe typographique interdite dans le titre canonique : {entity_id}")
     if split_title_ligatures(canonical) != canonical:
         raise EditorialReviewError(f"Ligature interdite dans le titre canonique : {entity_id}")
     structure_issues = canonical_title_structure_issues(canonical)
@@ -337,6 +346,8 @@ def _validate_item(item: Mapping[str, Any]) -> dict[str, Any]:
     if displayed_raw is not None and (not isinstance(displayed_raw, str) or displayed_raw != normalized_text(displayed_raw)):
         raise EditorialReviewError(f"Titre affiché non normalisé : {entity_id}")
     displayed = displayed_raw
+    if displayed and NON_ASCII_TITLE_APOSTROPHES.search(displayed):
+        raise EditorialReviewError(f"Apostrophe typographique interdite dans le titre affiché : {entity_id}")
     rubriques = _clean_string_list(_decision_value(decision, source, "rubriques", entity_type), f"rubriques de {entity_id}")
     keywords = _clean_string_list(_decision_value(decision, source, "keywords", entity_type), f"mots-clés de {entity_id}")
 
@@ -353,7 +364,7 @@ def _validate_item(item: Mapping[str, Any]) -> dict[str, Any]:
             "TITLE_CANONICAL_OE_LIGATURE", "TITLE_DISPLAYED_OE_LIGATURE",
         }
         remaining = [row for row in title_diagnostics(canonical, displayed, enforce_creation_form=(page_origin == "new")) if row.get("code") in blocking_codes]
-        if page_origin == "preexisting" and displayed == split_title_ligatures(str(source.get("displayed_title") or "")):
+        if page_origin == "preexisting" and displayed == normalize_french_title_typography(str(source.get("displayed_title") or "")):
             # A preexisting displayed title is immutable.  Legacy diagnostics
             # remain useful for inventory, but cannot demand a value that the
             # same review contract explicitly forbids us to change.
@@ -503,6 +514,8 @@ def _validate_title_item(item: Mapping[str, Any], *, preserve_imported_source: b
     canonical_raw = _decision_value(decision, source, "canonical_title", entity_type)
     if not isinstance(canonical_raw, str) or canonical_raw != normalized_text(canonical_raw) or not canonical_raw:
         raise EditorialReviewError(f"Titre canonique non normalisé : {entity_id}")
+    if NON_ASCII_TITLE_APOSTROPHES.search(canonical_raw):
+        raise EditorialReviewError(f"Apostrophe typographique interdite dans le titre canonique : {entity_id}")
     if split_title_ligatures(canonical_raw) != canonical_raw:
         raise EditorialReviewError(f"Ligature interdite dans le titre canonique : {entity_id}")
     structure_issues = canonical_title_structure_issues(canonical_raw)
@@ -511,6 +524,8 @@ def _validate_title_item(item: Mapping[str, Any], *, preserve_imported_source: b
     displayed_raw = _decision_value(decision, source, "displayed_title", entity_type)
     if displayed_raw is not None and (not isinstance(displayed_raw, str) or displayed_raw != normalized_text(displayed_raw)):
         raise EditorialReviewError(f"Titre affiché non normalisé : {entity_id}")
+    if displayed_raw and NON_ASCII_TITLE_APOSTROPHES.search(displayed_raw):
+        raise EditorialReviewError(f"Apostrophe typographique interdite dans le titre affiché : {entity_id}")
     if preserve_imported_source and (
         page_origin != "preexisting" or decision.get("canonical_title_decision") != "keep"
         or decision.get("displayed_title_decision") != ("keep" if entity_type == "argument" else "not_applicable")
@@ -528,7 +543,7 @@ def _validate_title_item(item: Mapping[str, Any], *, preserve_imported_source: b
             "TITLE_CANONICAL_OE_LIGATURE", "TITLE_DISPLAYED_OE_LIGATURE",
         }
         remaining = [row for row in title_diagnostics(canonical_raw, displayed_raw, enforce_creation_form=(page_origin == "new")) if row.get("code") in blocking_codes]
-        if page_origin == "preexisting" and displayed_raw == split_title_ligatures(str(source.get("displayed_title") or "")):
+        if page_origin == "preexisting" and displayed_raw == normalize_french_title_typography(str(source.get("displayed_title") or "")):
             remaining = [row for row in remaining if row.get("field") != "displayed_title"]
         if remaining:
             raise EditorialReviewError(f"Titres non conformes pour {entity_id} : {[row.get('code') for row in remaining]}")

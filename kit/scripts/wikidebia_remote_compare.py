@@ -933,12 +933,12 @@ def _editorial_title_key(title):
 
 
 def _reviewed_canonical_title(title):
-    from wikidebia_title_structure import canonical_title_structure_issues, split_title_ligatures
+    from wikidebia_title_structure import canonical_title_structure_issues, normalize_french_title_typography
 
     if (not isinstance(title, str) or not title or title != " ".join(title.split())
             or len(title.encode("utf-8")) > 255 or title in {".", ".."}
             or re.search(r"[\x00-\x1f\x7f{}\[\]<>|#:_\\]", title)
-            or title != split_title_ligatures(title) or canonical_title_structure_issues(title)):
+            or title != normalize_french_title_typography(title) or canonical_title_structure_issues(title)):
         raise RemoteComparisonError("Nouveau titre canonique non admissible")
     return title
 
