@@ -100,7 +100,7 @@ def test_historical_french_displayed_title_is_preserved_after_lock(tmp_path: Pat
     reg_path = tmp_path / "data/registre_debat.json"
     graph_path = tmp_path / "graph/graphe_argumentatif.json"
     reg = json.loads(reg_path.read_text(encoding="utf-8"))
-    historical = "L’autonomie économique des femmes"
+    historical = "L'autonomie économique des femmes."
     reg["graph"]["nodes"][0]["fr"]["displayed_title"] = historical
     reg["graph"]["lifecycle"]["structural_sha256"] = structural_sha256(reg)
     dump(reg_path, reg)

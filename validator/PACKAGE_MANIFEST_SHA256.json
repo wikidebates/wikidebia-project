@@ -5,7 +5,7 @@
   "stable_archive_name": "wikidebia-validator.zip",
   "version_source": "VERSIONS.json",
   "declared_file_count": 548,
-  "declared_test_count": 1263,
+  "declared_test_count": 1264,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -789,12 +789,12 @@
     {
       "path": "docs/SELF_AUDIT_REPORT.txt",
       "size_bytes": 3477,
-      "sha256": "7aaf2702615f3d46ba0cbc6524091100ceb514271c92973076a0c67847001dc5"
+      "sha256": "2fc4b54525ce7b0062924720a3de7d1ec3745eff1fe40af27d25b3d6d15b22bd"
     },
     {
       "path": "docs/TEST_REPORT.txt",
       "size_bytes": 4389,
-      "sha256": "80a12da44ab876dea4ce1e0f7f3981e3fd83a105159d7adcac65f75efa2e3bb4"
+      "sha256": "1b7cbc0aac65e08bbddc0307aa7d42a35f330bb97ed9a00130adbbf6ff6fb1a8"
     },
     {
       "path": "docs/history/README.md",
@@ -1838,8 +1838,8 @@
     },
     {
       "path": "src/wikidebia_validator/graph.py",
-      "size_bytes": 31398,
-      "sha256": "8da31968a45f42cea46fa8a63d61e9f2fb4a98ddcf0ddffdca5d2de59e5cc6df"
+      "size_bytes": 31636,
+      "sha256": "fcb1e538ad49c6fac5ee94a7239e54819d27b3ef36cea2d07303df0bea25721f"
     },
     {
       "path": "src/wikidebia_validator/historical_summary.py",
@@ -2098,8 +2098,8 @@
     },
     {
       "path": "src/wikidebia_validator/wikicode.py",
-      "size_bytes": 238600,
-      "sha256": "03f7b44a51d95272fcfdb9b1b1836c73863c4f362ce1835122c18cd38a332b5b"
+      "size_bytes": 238746,
+      "sha256": "254514264854f16ceb2f4e1d5ad24859fc67c2144c6effcb94f79797909d2e43"
     },
     {
       "path": "src/wikidebia_validator/workflow.py",
@@ -2218,8 +2218,8 @@
     },
     {
       "path": "tests/test_graph.py",
-      "size_bytes": 8691,
-      "sha256": "aa4330fbf07e3a3939c3b2566baece51fe4304b34e6ddde6af72f1d6673eb420"
+      "size_bytes": 9849,
+      "sha256": "270ff11ad657dc644f4d886215d3636ecdc9929f3c05e5de037e98e5f468c46f"
     },
     {
       "path": "tests/test_graph_correction_schema_1276.py",
@@ -2228,8 +2228,8 @@
     },
     {
       "path": "tests/test_graph_historical_displayed_title_index.py",
-      "size_bytes": 7992,
-      "sha256": "558fc710ede74c4797371f12640a4da3565f9e98051cd56a2992465344c6254a"
+      "size_bytes": 7989,
+      "sha256": "58a230bdaaee755a1114bcdd3216e10bf8bb8525b95b3db024b526e3ea8d2318"
     },
     {
       "path": "tests/test_graph_iterative_cycles.py",
@@ -2748,8 +2748,8 @@
     },
     {
       "path": "tests/test_wikicode.py",
-      "size_bytes": 11527,
-      "sha256": "e813c923f7eda1a2594bdd08fdee1ae37de945b9efe2100ea2f20dcc18bb5d45"
+      "size_bytes": 11521,
+      "sha256": "09f12e8a0e521ff933fa1c7e991195d95de6158d766e066e49026f93ecd4cd26"
     }
   ]
 }
