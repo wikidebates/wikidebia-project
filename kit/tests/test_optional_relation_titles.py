@@ -297,3 +297,31 @@ def test_english_update_guard_keeps_distinct_and_historical_labels():
 	historical = '{{Argument|objections={{Objection|page=Direct|displayed-title=Direct}}}}'
 	update.assert_relation_rendering_safe(auto,custom,'en','argument')
 	update.assert_relation_rendering_safe(historical,historical,'en','argument')
+
+
+@pytest.mark.parametrize('lang,label', [('fr','titre-affiché'),('en','displayed-title')])
+def test_generic_publisher_replay_and_existing_title_guard(tmp_path, lang, label):
+	from wikidebia_publish import GenericPublisher, PageRevisionConflict, sha_file, sha_text
+	auto = '{{Argument|objections={{Objection|page=Direct}}}}'
+	equal = '{{Argument|objections={{Objection|page=Direct|'+label+'=Direct}}}}'
+	custom = '{{Argument|objections={{Objection|page=Direct|'+label+'=Custom}}}}'
+	path = tmp_path / 'argument.wiki'
+	publisher = GenericPublisher.__new__(GenericPublisher)
+	publisher.root = tmp_path
+	publisher.manifest = {'pages':[{'language':lang,'page_id':'A1','page_type':'argument'}]}
+	publisher.operation = {}
+	publisher._publication_text = lambda row,text: text
+	publisher._remote_content_text = lambda language,text: text
+	def action(text):
+		path.write_text(text,encoding='utf-8')
+		return {'language':lang,'page_id':'A1','page_type':'argument',
+			'source_path':path.name,'local_file_sha256':sha_file(path),
+			'local_target_sha256':sha_text(text)}
+	# Exact progressive reconstruction: no prior page is being compared.
+	replay = action(equal)
+	assert publisher._desired_text(replay,'') == (equal,equal)
+	assert publisher._desired_text(replay,equal) == (equal,equal)
+	with pytest.raises(PageRevisionConflict,match='réintroduction'):
+		publisher._desired_text(replay,auto)
+	assert publisher._desired_text(action(custom),auto) == (custom,custom)
+	assert publisher._desired_text(action(auto),auto) == (auto,auto)

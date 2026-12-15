@@ -591,7 +591,10 @@ def assert_no_reintroduced_relation_titles(
 	custom labels keep their existing review rules. Compare counts per exact
 	role and target, rather than pairing unrelated occurrences by position.
 	"""
-	if old_text is None or old_text == new_text:
+	# A create-only replay reconstructs reviewed bytes with an empty remote
+	# sentinel. There is no retained relation to compare in that context.
+	# Existing nonempty remote sources still undergo the full guard.
+	if not old_text or old_text == new_text:
 		return
 	layout = RELATION_PARAMETER_LAYOUT.get((language, page_type))
 	if not layout:
