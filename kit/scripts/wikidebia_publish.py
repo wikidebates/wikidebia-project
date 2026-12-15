@@ -2686,11 +2686,23 @@ class GenericPublisher:
         local_target = local_text if not parameter else extract_parameter(local_text, str(parameter))
         if sha_text(local_target) != action["local_target_sha256"]:
             raise PublicationError(f"Cible locale modifiée depuis le plan : {action['page_id']}")
+        def checked(desired: str) -> tuple[str, str]:
+            # Run on the current revision even for a previously approved
+            # plan. A stale release must not reintroduce a removed label.
+            from wikidebia_update import assert_no_reintroduced_relation_titles, UpdateError
+            try:
+                assert_no_reintroduced_relation_titles(
+                    remote_text, desired, action["language"], action["page_type"],
+                )
+            except UpdateError as exc:
+                raise PageRevisionConflict(str(exc)) from exc
+            return desired, local_target
+
         if GenericPublisher._classification_delta(self):
-            return self._editorial_delta_overlay(row, local_text, remote_text), local_target
+            return checked(self._editorial_delta_overlay(row, local_text, remote_text))
         decision = (self.operation.get("approved_existing_updates") or {}).get(action.get("page_id")) or {}
         if action["language"] == "en" and decision.get("canonical_proposed_sha256"):
-            return _same_work_relation_desired_text(decision, local_text, remote_text, action["page_type"]), local_target
+            return checked(_same_work_relation_desired_text(decision, local_text, remote_text, action["page_type"]))
         desired = (
             local_text
             if not parameter
@@ -2707,7 +2719,7 @@ class GenericPublisher:
             )
         )
         desired = self._remote_content_text(str(action["language"]), desired)
-        return desired, local_target
+        return checked(desired)
 
     def _verify_written_revision(
         self,
