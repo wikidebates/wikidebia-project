@@ -1,6 +1,6 @@
 Wikidéb’IA Kit 2.16.56 — rapport de tests
 
-Tests pytest : 2795 réussis
+Tests pytest : 2839 réussis
 Norme : 1.2.96
 Validateur : 0.4.114
 
@@ -135,3 +135,5 @@ Candidat : lecture directe des résultats des lots terminés et du consentement 
 Candidat : une demande explicite de reprise d'un lot terminé restitue son résultat historique, y compris via workflow-publish --verify-only, sans rouvrir la transaction ni lire le wiki. Le test d'intégration existant couvre les anciennes préparations archivées, une confirmation divergente et une extension tardive du consentement. Compteur inchangé ; CI à confirmer.
 
 Reconstruction éditoriale bilingue et insertions progressives : 2622 tests du kit réussis en CI sur f010c9ae331f03e7925593899449727d654b5542 (6 décembre 2026). Les tests de reprise, de corrections relationnelles et de clôture utilisent des données synthétiques ; aucune publication wiki réelle. Contrôle de distribution à confirmer sur le commit des métadonnées.
+
+Titres relationnels automatiques : 44 nouveaux cas sur les quatre rôles. La suite intégrale du kit a réussi 2839 tests sur 30ed9617c8de52805b3e63d80a9432a40f12a780 ; le contrôle de livraison a refusé uniquement les métadonnées périmées. La validation de l'arbre final et le déploiement restent requis. Aucune publication wiki réelle.
