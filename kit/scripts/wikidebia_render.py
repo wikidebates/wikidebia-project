@@ -527,6 +527,7 @@ def _relations(
     contextual_labels: Sequence[Mapping[str, Any]] = (),
     *,
     require_contextual_labels: bool = False,
+    verified_direct_english: frozenset[tuple[str, str]] = frozenset(),
 ) -> str:
     nodes = {str(node.get("id")): node for node in (registry.get("graph") or {}).get("nodes") or [] if node.get("status") == "active"}
     edges = [
@@ -551,7 +552,8 @@ def _relations(
             relation.title(), data.get("canonical_title"), label, lang,
             contextual_labels, "edge:" + str(edge.get("id")),
             require_contextual_labels=require_contextual_labels,
-            preserve_target=lang == "en" and _reuses_existing_english_page(child),
+            preserve_target=lang == "en" and _reuses_existing_english_page(child) and
+            (str(child["id"]), data.get("canonical_title")) not in verified_direct_english,
         ))
     return _sequence(rendered)
 
@@ -563,6 +565,7 @@ def _main_arguments(
     contextual_labels: Sequence[Mapping[str, Any]] = (),
     *,
     require_contextual_labels: bool = False,
+    verified_direct_english: frozenset[tuple[str, str]] = frozenset(),
 ) -> str:
     nodes = {str(node.get("id")): node for node in (registry.get("graph") or {}).get("nodes") or [] if node.get("status") == "active"}
     occurrences = [
@@ -593,7 +596,8 @@ def _main_arguments(
             names[(lang, branch)], data.get("canonical_title"), label, lang,
             contextual_labels, "root:" + str(occurrence.get("id")),
             require_contextual_labels=require_contextual_labels,
-            preserve_target=lang == "en" and _reuses_existing_english_page(node),
+            preserve_target=lang == "en" and _reuses_existing_english_page(node) and
+            (str(node["id"]), data.get("canonical_title")) not in verified_direct_english,
         ))
     return _sequence(rows)
 
@@ -614,6 +618,75 @@ def _reuses_existing_english_page(node: Mapping[str, Any]) -> bool:
         and bool(en.get("canonical_title"))
         and en.get("title_status") == "locked"
     )
+
+
+def _verified_direct_reused_english(source: Path, registry: Mapping[str, Any]) -> frozenset[tuple[str, str]]:
+    """Certify only canonical direct English targets from immutable bilingual imports.
+
+    Reuse status alone is not proof: older imports or an alias may have the
+    same reviewed label but a different runtime default. Keep the explicit
+    label in every such case. This local observation does not authorize
+    remote publication or modify a sealed source.
+    """
+    from collections import Counter
+    from wikidebia_graph_extract import literal_relation_title, _template_spans, parse_template
+
+    provenance_path = source / "data/import_provenance.json"
+    if not provenance_path.is_file() or provenance_path.is_symlink():
+        return frozenset()
+    provenance = load_json(provenance_path, "provenance bilingue")
+    imported = provenance.get("existing_english_pages") or []
+    if not isinstance(imported, list) or any(not isinstance(row, dict) for row in imported):
+        return frozenset()
+    rows = [row for row in imported if row.get("kind") == "argument"
+            and isinstance(row.get("page_id"), str)
+            and isinstance(row.get("canonical_title"), str)]
+    ids = Counter(row["page_id"] for row in rows)
+    titles = Counter(row["canonical_title"] for row in rows)
+    nodes = {str(node.get("id")): node for node in (registry.get("graph") or {}).get("nodes") or []
+             if node.get("status") == "active"}
+    verified = set()
+    for row in rows:
+        pid, canonical = row["page_id"], row["canonical_title"]
+        node = nodes.get(pid)
+        if (ids[pid] != 1 or titles[canonical] != 1 or not node
+                or not _reuses_existing_english_page(node)
+                or not literal_relation_title(canonical)
+                or not re.fullmatch(r"[A-Za-z0-9_-]+", pid)
+                or row.get("requested_title") != canonical
+                or row.get("redirect_chain") != []
+                or row.get("status") in {"pending_redirect", "pending_delete", "retired_redirect", "retired_deleted"}
+                or type(row.get("revision_id")) is not int or row["revision_id"] <= 0):
+            continue
+        wiki = node["pages"]["en"]["wiki"]
+        if (node["en"]["canonical_title"] != canonical or wiki.get("remote_title") != canonical
+                or type(wiki.get("remote_revision_id")) is not int
+                or wiki["remote_revision_id"] != row["revision_id"]
+                or row.get("import_path") != f"imports/en/arguments/{pid}.wiki"
+                or not re.fullmatch(r"[0-9a-f]{64}", str(row.get("sha256") or ""))):
+            continue
+        path = source / row["import_path"]
+        try:
+            if (path.is_symlink() or not path.is_file()
+                    or not path.resolve().is_relative_to(source.resolve())):
+                continue
+            raw = path.read_bytes()
+            if hashlib.sha256(raw).hexdigest() != row["sha256"]:
+                continue
+            text = raw.decode("utf-8")
+            # A canonical snapshot of a genuine Argument, never a redirect,
+            # commented example, or other model. Refuse uncertain syntax.
+            spans = _template_spans(text)
+            if not spans or spans[0][0] != 0:
+                continue
+            first, last = spans[0]
+            call = parse_template(text[first:last])
+            if call is None or call.name != "Argument" or call.positional:
+                continue
+        except (OSError, ValueError):
+            continue
+        verified.add((pid, canonical))
+    return frozenset(verified)
 
 
 def _preserved_parameter(content: Mapping[str, Any], name: str) -> tuple[bool, str | None]:
@@ -847,6 +920,7 @@ def _render_debate(
     *, lang: str, registry: Mapping[str, Any], metadata_lock: Mapping[str, Any], content_lock: Mapping[str, Any],
     sources: Mapping[str, Mapping[str, Any]], include_interlanguage: bool = True,
     source_content: Mapping[str, Any] | None = None,
+    verified_direct_english: frozenset[tuple[str, str]] = frozenset(),
 ) -> str:
     debate = content_lock.get("debate") or {}
     documentation = debate.get("documentation") or {}
@@ -919,8 +993,10 @@ def _render_debate(
     params.extend([
         ("introduction", _normalize_sequence(_normalize_inline_documentary_dates(str(debate.get("introduction") or ""), "en"))),
         ("wikipedia-articles", _sequence(_template("Wikipedia article", (("page", title),)) for title in debate.get("wikipedia_articles") or [])),
-        ("pro-arguments", _main_arguments(registry, "pro", "en", debate.get("relation_labels") or [])),
-        ("con-arguments", _main_arguments(registry, "con", "en", debate.get("relation_labels") or [])),
+        ("pro-arguments", _main_arguments(registry, "pro", "en", debate.get("relation_labels") or [],
+            verified_direct_english=verified_direct_english)),
+        ("con-arguments", _main_arguments(registry, "con", "en", debate.get("relation_labels") or [],
+            verified_direct_english=verified_direct_english)),
     ])
     params.extend((bucket, rendered[bucket]) for bucket in (
         "pro-bibliography", "con-bibliography", "bibliography", "pro-webliography", "con-webliography", "webliography",
@@ -938,6 +1014,7 @@ def _render_argument(
     *, lang: str, node: Mapping[str, Any], content: Mapping[str, Any], registry: Mapping[str, Any],
     sources: Mapping[str, Mapping[str, Any]], include_interlanguage: bool = True,
     source_content: Mapping[str, Any] | None = None,
+    verified_direct_english: frozenset[tuple[str, str]] = frozenset(),
 ) -> str:
     node_id = str(node.get("id"))
     selected = content.get("sources") or {}
@@ -1022,9 +1099,11 @@ def _render_argument(
                 if isinstance(reviewed_dedicated, str) and reviewed_dedicated.strip():
                     detailed_present, detailed_value = True, reviewed_dedicated.strip()
         _append_lifecycle_parameter(params, content, "justification-warnings", None)
-        params.append(("justifications", None if detailed_present else _relations(registry, node_id, "justification", "en", content.get("relation_labels") or [])))
+        params.append(("justifications", None if detailed_present else _relations(registry, node_id, "justification", "en", content.get("relation_labels") or [],
+            verified_direct_english=verified_direct_english)))
         _append_lifecycle_parameter(params, content, "objection-warnings", None)
-        params.append(("objections", None if detailed_present else _relations(registry, node_id, "objection", "en", content.get("relation_labels") or [])))
+        params.append(("objections", None if detailed_present else _relations(registry, node_id, "objection", "en", content.get("relation_labels") or [],
+            verified_direct_english=verified_direct_english)))
         if detailed_present:
             params.append(("dedicated-debate", detailed_value))
         params.extend([
@@ -1118,6 +1197,7 @@ def preview_reconstructed_insertion_pages(project_root: Path, debate_id: str, wo
             nodes[pid]["en"].update(displayed_title=row["displayed_title"],
                                     sections=row["sections"], keywords=row["keywords"])
 
+    verified_direct_english = _verified_direct_reused_english(source, registry)
     french_sources = load_json(source / "data/sources.json", "sources françaises")["sources"]
     try:
         _, by_source, _ = _partition_documentary_sources(
@@ -1167,7 +1247,8 @@ def preview_reconstructed_insertion_pages(project_root: Path, debate_id: str, wo
             effective = _remap_final_source_ids({"debate": None, "arguments": [value]}, remap)["arguments"][0]
             text = _render_argument(lang="en", node=nodes[pid], content=effective, registry=registry,
                                     sources={str(item["id"]): item for item in merged},
-                                    source_content=bodies[pid])
+                                    source_content=bodies[pid],
+                                    verified_direct_english=verified_direct_english)
         except (RenderError, TranslationReviewError, RemoteComparisonError, KeyError, TypeError, ValueError) as exc:
             deferred.append({"page_id": pid, "reason": str(exc)})
             continue
@@ -1251,6 +1332,7 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
     graph = registry["graph"]
     nodes = {str(node["id"]): node for node in graph["nodes"] if node.get("status") == "active"}
     reused = {pid for pid, node in nodes.items() if _reuses_existing_english_page(node)}
+    verified_direct_english = _verified_direct_reused_english(source, registry)
     drafts = {row["id"]: row["translation"] for row in draft["arguments"]}
     if (set(drafts) != set(nodes) - reused or len(drafts) != len(draft["arguments"])
             or set(metadata) != set(nodes) or set(bodies) != set(nodes)):
@@ -1358,11 +1440,13 @@ def preview_progressive_english_pages(project_root: Path, debate_id: str, work_i
                 content = effective["debate"]
                 text = _render_debate(lang="en", registry=registry,
                     metadata_lock={"debate": content}, content_lock={"debate": content},
-                    sources=source_by_id, source_content=fr_content["debate"])
+                    sources=source_by_id, source_content=fr_content["debate"],
+                    verified_direct_english=verified_direct_english)
             else:
                 text = _render_argument(lang="en", node=nodes[pid],
                     content=effective["arguments"][0], registry=registry,
-                    sources=source_by_id, source_content=bodies[pid])
+                    sources=source_by_id, source_content=bodies[pid],
+                    verified_direct_english=verified_direct_english)
         except (TranslationReviewError, RenderError, KeyError) as exc:
             deferred.append({"page_id": pid, "reasons": ["local_render_blocked"],
                              "missing_linked_titles": [], "detail": str(exc)})
@@ -2844,6 +2928,7 @@ def _build_rendered_copy(
         node["fr"]["title_status"] = "locked"
         node["en"]["title_status"] = "locked"
 
+    verified_direct_english = _verified_direct_reused_english(target, registry)
     output_paths: list[tuple[str, str, str, str, str]] = []
     debate_id_actual = str((registry.get("debate") or {}).get("id"))
     for lang, metadata_lock, content_lock in (("fr", fr_meta, fr_content), ("en", en_meta, en_content)):
@@ -2852,6 +2937,7 @@ def _build_rendered_copy(
             lang=lang, registry=registry, metadata_lock=metadata_lock, content_lock=content_lock,
             sources=source_by_id,
             source_content=(fr_content.get("debate") or {}) if lang == "en" else None,
+            verified_direct_english=verified_direct_english,
         )
         if lang == "fr" and published_french is not None:
             debate_text = _add_french_interlanguage((published_french / "debate/debate.wiki").read_text(encoding="utf-8"), debate_pages["en"]["canonical_title"])
@@ -2869,6 +2955,7 @@ def _build_rendered_copy(
                 lang=lang, node=node, content=(fr_args if lang == "fr" else en_args)[node_id],
                 registry=registry, sources=source_by_id,
                 source_content=fr_args[node_id] if lang == "en" else None,
+                verified_direct_english=verified_direct_english,
             )
             if lang == "fr" and published_french is not None:
                 text = _add_french_interlanguage((published_french / f"arguments/{node_id}.wiki").read_text(encoding="utf-8"), node["en"]["canonical_title"])
