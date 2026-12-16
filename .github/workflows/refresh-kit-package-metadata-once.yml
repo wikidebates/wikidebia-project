@@ -1,0 +1,44 @@
+name: Refresh kit package metadata once
+on:
+  push:
+    branches:
+      - feature/deployment-mailbox-reconcile
+    paths:
+      - .github/workflows/refresh-kit-package-metadata-once.yml
+permissions:
+  contents: write
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: feature/deployment-mailbox-reconcile
+          persist-credentials: true
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install -U pip
+          python -m pip install -r requirements.txt
+      - name: Run kit tests and refresh package metadata
+        run: |
+          set -euo pipefail
+          python -m pytest -q kit/tests --junitxml=/tmp/kit-tests.xml
+          python kit/scripts/refresh_package_metadata.py --junit-xml /tmp/kit-tests.xml
+          git diff --check
+      - name: Commit only generated metadata
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add kit/TEST_REPORT.txt kit/PACKAGE_MANIFEST_SHA256.json kit/PACKAGE_RECEIPT.json
+          if git diff --cached --quiet; then
+            echo "PACKAGE_METADATA_ALREADY_CURRENT=yes"
+            exit 0
+          fi
+          git commit -m "Refresh kit package metadata"
+          git push origin HEAD:feature/deployment-mailbox-reconcile
