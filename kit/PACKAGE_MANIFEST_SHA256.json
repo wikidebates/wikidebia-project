@@ -4,7 +4,7 @@
   "normative_revision": "1.2.96",
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
-  "declared_file_count": 587,
+  "declared_file_count": 588,
   "declared_test_count": 2839,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
@@ -1825,6 +1825,11 @@
       "path": "scripts/wikidebia_creation_sources.py",
       "size_bytes": 18396,
       "sha256": "63db587504ae25fc13a2539b4170feb8fd81cdd422f658a930557562855722c2"
+    },
+    {
+      "path": "scripts/wikidebia_deployment_mailbox_reconcile.py",
+      "size_bytes": 4594,
+      "sha256": "2641f63836987cc37705f2ab140d7c0c0feb4a8f9ac4fc16bc57a7c7e833410f"
     },
     {
       "path": "scripts/wikidebia_documentary_resources.py",
