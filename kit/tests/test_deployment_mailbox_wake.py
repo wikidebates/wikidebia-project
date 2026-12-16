@@ -66,7 +66,8 @@ class DeploymentMailboxWakeTests(unittest.TestCase):
 			if argv[-1] == "install":
 				return "DEPLOY_MAILBOX_CRON=ENABLED\nOTHER_CRON_ENTRIES_UNCHANGED=yes\n"
 			return ""
-		with patch.object(wake.os, "geteuid", return_value=1000), \
+		uid = os.geteuid()
+		with patch.object(wake.os, "geteuid", return_value=uid), \
 				patch.object(wake.pwd, "getpwuid", return_value=SimpleNamespace(pw_name="webmaster")), \
 				patch.object(wake, "_run", side_effect=run):
 			self.assertEqual(wake.main(["--project-root", str(Path(self.temporary.name))]), 0)
