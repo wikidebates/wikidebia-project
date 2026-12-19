@@ -618,9 +618,15 @@ def assert_no_reintroduced_relation_titles(
 					continue
 				pages = _link_parameter_ranges(raw, "page")
 				labels = _link_parameter_ranges(raw, label)
-				if len(pages) != 1 or len(labels) > 1:
+				warning = "avertissements" if language == "fr" else "warnings"
+				warnings = _link_parameter_ranges(raw, warning)
+				if len(pages) != 1 or len(labels) > 1 or len(warnings) > 1:
 					continue
-				if set(map(normalize_key, call.params)) - {normalize_key("page"), normalize_key(label)}:
+				# Core's migration also accepts the native warnings field.
+				# Never normalize it, and do not infer eligibility for other fields.
+				if set(map(normalize_key, call.params)) - {
+					normalize_key("page"), normalize_key(label), normalize_key(warning),
+				}:
 					continue
 				target = call.get("page")
 				if not literal_relation_title(target):

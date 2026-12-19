@@ -277,6 +277,16 @@ def test_migration_publication_refuses_reintroduced_equal_label(lang,kind,field,
 			update.assert_no_reintroduced_relation_titles(before,after,lang,kind)
 		with pytest.raises(update.UpdateError,match='réintroduction'):
 			update.assert_relation_rendering_safe(before,after,lang,kind)
+	# Core's byte-preserving migration accepts a native warning parameter.
+	# Reintroducing the removed label is equally forbidden in that case.
+	warning = 'avertissements' if lang == 'fr' else 'warnings'
+	warned_auto = auto[:-2] + '|' + warning + '=Keep warning}}'
+	warned_equal = equal[:-2] + '|' + warning + '=Keep warning}}'
+	warned_custom = custom[:-2] + '|' + warning + '=Keep warning}}'
+	with pytest.raises(update.UpdateError,match='réintroduction'):
+		update.assert_no_reintroduced_relation_titles(parent(warned_auto),parent(warned_equal),lang,kind)
+	update.assert_no_reintroduced_relation_titles(parent(warned_equal),parent(warned_equal),lang,kind)
+	update.assert_no_reintroduced_relation_titles(parent(warned_auto),parent(warned_custom),lang,kind)
 	# Existing labels, genuinely new links, distinct custom labels, removed
 	# occurrences and changes of target are not auto-normalized by this guard.
 	for before, after in [

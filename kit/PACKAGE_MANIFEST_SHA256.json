@@ -2138,8 +2138,8 @@
     },
     {
       "path": "scripts/wikidebia_update.py",
-      "size_bytes": 292668,
-      "sha256": "f1faf5018dffc5ae63d1067976757025320f6bf2903f509d4db8d08fe2111958"
+      "size_bytes": 292980,
+      "sha256": "4d70e930713d6b77e0bef60b696ca1545302ad9da2350555ffd8de40fc48b08c"
     },
     {
       "path": "scripts/wikidebia_validation_cache.py",
@@ -2383,8 +2383,8 @@
     },
     {
       "path": "tests/test_optional_relation_titles.py",
-      "size_bytes": 16563,
-      "sha256": "bba8da85b54fb0e4106c9c7a4554a6f0e7ea2c033bb8b937e6a9d3263e7b982c"
+      "size_bytes": 17319,
+      "sha256": "ad165a174f8c053b5de2e9aab99c4f7b45529d750b8d43b53cdeb611a6291544"
     },
     {
       "path": "tests/test_owner_approved_english_updates.py",
