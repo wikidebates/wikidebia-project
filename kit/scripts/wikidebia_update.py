@@ -581,6 +581,74 @@ def _scoped_relation_view(
     return "\n".join(internal) + "\n}}", external
 
 
+def assert_no_reintroduced_relation_titles(
+	old_text: str | None, new_text: str, language: str, page_type: str,
+) -> None:
+	"""Refuse a retained literal automatic link becoming an equal explicit label.
+
+	This is a publication guard, not a canonical-target resolver or a migration.
+	An explicitly historical label is not removed. New occurrences and actual
+	custom labels keep their existing review rules. Compare counts per exact
+	role and target, rather than pairing unrelated occurrences by position.
+	"""
+	# A create-only replay reconstructs reviewed bytes with an empty remote
+	# sentinel. There is no retained relation to compare in that context.
+	# Existing nonempty remote sources still undergo the full guard.
+	if not old_text or old_text == new_text:
+		return
+	layout = RELATION_PARAMETER_LAYOUT.get((language, page_type))
+	if not layout:
+		return
+	# Avoid parsing unrelated pages when the proposed source has no such field.
+	if not re.search(r"\|\s*(?:titre[-_ ]affich[eé]|displayed[-_ ]title)\s*=", new_text, re.I):
+		return
+	from wikidebia_graph_extract import literal_relation_title
+
+	def counts(text: str) -> tuple[Counter, Counter]:
+		mask = _link_edit_mask(text)
+		_, _, params = top_level_parameter_map(mask, language, page_type)
+		values = {normalize_key(name): value for name, value in params.items()}
+		automatic, explicit_equal = Counter(), Counter()
+		for field, template, label in layout:
+			value = values.get(normalize_key(field), "")
+			for start, stop in _direct_link_templates(value):
+				raw = value[start:stop]
+				call = parse_template(raw)
+				if not call or normalize_key(call.name) != normalize_key(template) or call.positional:
+					continue
+				pages = _link_parameter_ranges(raw, "page")
+				labels = _link_parameter_ranges(raw, label)
+				warning = "avertissements" if language == "fr" else "warnings"
+				warnings = _link_parameter_ranges(raw, warning)
+				if len(pages) != 1 or len(labels) > 1 or len(warnings) > 1:
+					continue
+				# Core's migration also accepts the native warnings field.
+				# Never normalize it, and do not infer eligibility for other fields.
+				if set(map(normalize_key, call.params)) - {
+					normalize_key("page"), normalize_key(label), normalize_key(warning),
+				}:
+					continue
+				target = call.get("page")
+				if not literal_relation_title(target):
+					continue
+				shown = call.get(label)
+				key = (field, target)
+				if not shown:
+					automatic[key] += 1
+				elif shown == target:
+					explicit_equal[key] += 1
+		return automatic, explicit_equal
+
+	old_auto, old_equal = counts(old_text)
+	new_auto, new_equal = counts(new_text)
+	for key, previous in old_auto.items():
+		if new_auto[key] < previous and new_equal[key] > old_equal[key]:
+			raise UpdateError(
+				f"Modification silencieuse de titre affiché : réintroduction d’un libellé identique dans {key[0]}; "
+				"réimporter la révision distante et revoir le plan"
+			)
+
+
 def assert_relation_rendering_safe(
     old_text: str | None,
     new_text: str,
@@ -648,6 +716,7 @@ def assert_relation_rendering_safe(
                     raise UpdateError(f"Apostrophe typographique interdite dans {parameter}.{field} : {value}")
                 if language == "fr" and split_title_ligatures(value) != value:
                     raise UpdateError(f"Ligature interdite dans {parameter}.{field} : {value}")
+    assert_no_reintroduced_relation_titles(old_text, new_text, language, page_type)
     if old_text is None or language != "fr":
         return
     # A historical page may itself contain the legacy empty parameter that
