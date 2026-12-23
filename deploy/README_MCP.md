@@ -87,10 +87,20 @@ variable d'environnement, racine ou endpoint distant fournis par le client.
 Le catalogue éditorial peut évoluer avec les releases du kit : les
 commandes nouvelles sont examinées en même temps que leur contrat
 d'arguments, sans nouvelle autorisation OAuth. Les opérations Git,
-mise à niveau du programme et administration du serveur ne passent pas
-par cette interface. Il ne s'agit pas d'un bac à sable pour du code ou
-des archives de provenance non fiable : exécuter uniquement le kit revu,
-déployé par le circuit Git existant, sur les données du propriétaire.
+la sélection d'une version à déployer, la mise à niveau du programme et
+l'administration générique du serveur ne passent pas par cette interface.
+L'unique exception d'exploitation est `deployment-mailbox-wake` : cette
+commande n'accepte **aucun argument de cible**, vérifie les empreintes exactes
+du worker de déploiement Farm déjà installé et de son ordonnanceur, rétablit
+uniquement leur entrée cron dédiée puis exécute une passe du worker. La cible,
+la PR et les révisions restent exclusivement celles de la requête GitHub
+data-only ; le worker indépendant refait ses contrôles de protection, CI,
+pins et état local avant toute mutation. Cette commande ne constitue donc ni
+un shell distant, ni un sélecteur de release, ni un contournement du protocole
+de déploiement.
+Il ne s'agit pas d'un bac à sable pour du code ou des archives de provenance
+non fiable : exécuter uniquement le kit revu, déployé par le circuit Git
+existant, sur les données du propriétaire.
 
 ## Validation et activation
 

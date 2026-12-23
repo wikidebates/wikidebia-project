@@ -54,6 +54,7 @@ continuity-sync pretranslation-benchmark state-maintenance storage-dedup
 """.split())
 # Additional reviewed installed scripts; their original parser is authoritative.
 DIRECT_COMMANDS = {
+	"deployment-mailbox-wake": "wikidebia_deployment_mailbox_wake",
 	"public-visibility": "wikidebia_public_visibility",
 	"quote-index-stage": "wikidebia_quote_index_stage",
 	"quote-auto": "wikidebia_quote_auto",
