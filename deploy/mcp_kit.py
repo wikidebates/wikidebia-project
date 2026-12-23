@@ -547,14 +547,18 @@ def read_file(root, request):
 	if encoding not in ("base64", "utf-8"):
 		raise AdapterError("Unsupported read encoding")
 	version = file_version(info)
-	expected = request.get("version")
-	if expected is not None and expected != version:
-		raise AdapterError("File changed; restart the download")
 	with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
 		opened = os.fstat(stream.fileno())
 		if not stat.S_ISREG(opened.st_mode) or file_version(opened) != version:
 			raise AdapterError("File changed; restart the download")
-		digest = hashlib.file_digest(stream, "sha256").hexdigest() if offset == 0 else None
+		content_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+		download_version = hashlib.sha256(
+			f"{version}:{content_digest}".encode("ascii")
+		).hexdigest()
+		expected = request.get("version")
+		if expected is not None and expected != download_version:
+			raise AdapterError("File changed; restart the download")
+		digest = content_digest if offset == 0 else None
 		stream.seek(offset)
 		chunk = stream.read(limit)
 		if file_version(os.fstat(stream.fileno())) != version or file_version(regular_file(path)) != version:
@@ -572,7 +576,7 @@ def read_file(root, request):
 	else:
 		content = {"content_base64": base64.b64encode(chunk).decode("ascii")}
 	return {"path": path.relative_to(root).as_posix(), "bytes": info.st_size,
-		"sha256": digest, "version": version, "offset": offset,
+		"sha256": digest, "version": download_version, "offset": offset,
 		"next_offset": offset + len(chunk) if offset + len(chunk) < info.st_size else None,
 		**content}
 
