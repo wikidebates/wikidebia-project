@@ -119,6 +119,24 @@ prévus par le kit. L'adaptateur n'accorde aucun droit à lui seul.
 
 Le catalogue distingue les entrées `cli` et `script`. Pour déclarer un script direct, exposer son propre `build_parser()` et l'ajouter au registre `DIRECT_COMMANDS` de `deploy/mcp_kit.py`. Le kit valide les arguments avec le parseur original et injecte le chemin du projet, qui ne peut pas être redéfini. Les entrées directes comprennent `public-visibility`, `quote-index-stage`, `quote-auto`, `quote-bridge`, `quote-duplicates`, `published-quote-review` et `published-quote-selection`. Les scripts de résolution nécessitant un exécutable ou une racine de résolveur choisis par le client ne sont pas exposés ; employer `quote-auto` avec la configuration locale de confiance. Les revues et sélections passent par les preuves et contrôles déjà prévus par le kit. Aucune commande de gestion Git, de mise à niveau ou de développement n’est ajoutée au catalogue éditorial. Aucun chemin de script n'est accepté du client et aucun nouveau scope OAuth n'est nécessaire.
 
+## Réconciliation bornée de la boîte de déploiement
+
+`deployment-mailbox-reconcile` est une exception d'infrastructure volontairement
+étroite au catalogue éditorial. Elle n'accepte **aucun argument de release, SHA,
+chemin, commande ou action** du client. Elle est utilisable seulement lorsque le
+reçu local terminal est exactement `blocked/updater_not_complete`, qu'aucun
+`pending.json` n'existe et que le worker privé installé expose déjà son mode
+`--reconcile-blocked`. Les révisions Farm/Core sont observées localement puis
+transmises littéralement à ce mode fixe. Le worker refait ses propres contrôles
+d'ascendance, de pins, de propreté, de verrou et du reçu original.
+
+Cette commande **ne lance pas le déploiement** et n'altère ni le reçu original ni
+son journal. Elle permet seulement d'enregistrer la supersession requise par la
+protection anti-rejeu. La demande data-only distincte reste ensuite l'unique
+autorisation de déploiement et le worker de boîte aux lettres conserve l'ensemble
+de ses vérifications. Aucun shell générique ou exécutable choisi par le client
+n'est exposé.
+
 ## Sorties progressives et transferts reprenables
 
 Le mode `--stream` conserve le protocole JSON historique pour les appels sans ce drapeau. Avec lui, le kit émet des événements NDJSON de sortie puis une enveloppe finale. Le filtrage est effectué sur des lignes complètes, avant publication ; les valeurs d'identification connues restent en mémoire locale et les lignes susceptibles de contenir des identifiants sont masquées. Si la configuration locale est dynamique ou non analysable statiquement, la sortie brute est retenue et remplacée par des compteurs d'octets. Les résultats restent bornés et le code de retour est conservé. Aucune durée maximale ne s'applique aux commandes.

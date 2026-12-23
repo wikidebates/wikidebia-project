@@ -104,10 +104,12 @@ class McpKitTests(unittest.TestCase):
 				self.assertIn(command, catalog["commands"])
 				self.assertEqual(catalog["entrypoints"][command], "script")
 				help_text = mcp.handle(project, actual, {"operation": "command.help", "command": command})
-				if command == "deployment-mailbox-wake":
+				if command in ("deployment-mailbox-wake", "deployment-mailbox-reconcile"):
 					self.assertNotIn("--work-id", help_text["help"])
 				else:
 					self.assertIn("--work-id", help_text["help"])
+			self.assertEqual(mcp.validate_command(project, actual, ["deployment-mailbox-reconcile"]),
+				"deployment-mailbox-reconcile")
 			for argv in (
 				["deployment-mailbox-wake"],
 				["public-visibility", "debate", "--work-id", "EDIT-20261209-001"],
@@ -131,6 +133,8 @@ class McpKitTests(unittest.TestCase):
 			for argv in (
 				["deployment-mailbox-wake", "unexpected"],
 				["deployment-mailbox-wake", "--project-root", "/tmp"],
+				["deployment-mailbox-reconcile", "unexpected"],
+				["deployment-mailbox-reconcile", "--work-id", "EDIT-1"],
 				["public-visibility", "debate", "--work-id", "../secret"],
 				["public-visibility", "debate", "--work-id", "EDIT-20261209-001",
 				 "--project-root", "/tmp"],

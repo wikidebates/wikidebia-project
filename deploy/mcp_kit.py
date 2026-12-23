@@ -62,6 +62,7 @@ DIRECT_COMMANDS = {
 	"quote-duplicates": "wikidebia_quote_duplicates",
 	"published-quote-review": "wikidebia_published_quote_review",
 	"published-quote-selection": "wikidebia_published_quote_selection",
+	"deployment-mailbox-reconcile": "wikidebia_deployment_mailbox_reconcile",
 }
 WORK_ROOTS = (
 	"incoming", "outgoing", "corpus", "plans", "archives",

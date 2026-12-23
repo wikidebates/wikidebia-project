@@ -4,8 +4,8 @@
   "normative_revision": "1.2.96",
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
-  "declared_file_count": 587,
-  "declared_test_count": 2839,
+  "declared_file_count": 588,
+  "declared_test_count": 2850,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -1184,7 +1184,7 @@
     {
       "path": "TEST_REPORT.txt",
       "size_bytes": 18857,
-      "sha256": "ef4ac000b40ef2075750caa6866b80ad5f0fe704f7bf49a252e6c213ac9f460d"
+      "sha256": "08f433fcad5772e9d379137186fb79fa88f1a28fa07129d23abe5c7d9f0e0c46"
     },
     {
       "path": "VERSIONS.json",
@@ -1827,6 +1827,11 @@
       "sha256": "63db587504ae25fc13a2539b4170feb8fd81cdd422f658a930557562855722c2"
     },
     {
+      "path": "scripts/wikidebia_deployment_mailbox_reconcile.py",
+      "size_bytes": 4594,
+      "sha256": "2641f63836987cc37705f2ab140d7c0c0feb4a8f9ac4fc16bc57a7c7e833410f"
+    },
+    {
       "path": "scripts/wikidebia_documentary_resources.py",
       "size_bytes": 6652,
       "sha256": "2f162fbc2ad112c28d1864e4a93a196b44eb208482c730b62e4c758b80b1749a"
@@ -1933,8 +1938,8 @@
     },
     {
       "path": "scripts/wikidebia_publish.py",
-      "size_bytes": 180684,
-      "sha256": "173d79a43fd575500569cf6feb0624dfbfb1ee59f6cf8d9b0b20b0b3a08b0c5d"
+      "size_bytes": 181280,
+      "sha256": "83de6174b785d82e1e44d6eb28e4cf88fa7f98ec3db5fe1888859d3bb9e76f8f"
     },
     {
       "path": "scripts/wikidebia_published_quote_contract.py",
@@ -2133,8 +2138,8 @@
     },
     {
       "path": "scripts/wikidebia_update.py",
-      "size_bytes": 289985,
-      "sha256": "afe4c8e201c0fd4c6fbfa6728eb2e1470ddf7a6c78b527cb896eae9bc9455b44"
+      "size_bytes": 292980,
+      "sha256": "4d70e930713d6b77e0bef60b696ca1545302ad9da2350555ffd8de40fc48b08c"
     },
     {
       "path": "scripts/wikidebia_validation_cache.py",
@@ -2378,8 +2383,8 @@
     },
     {
       "path": "tests/test_optional_relation_titles.py",
-      "size_bytes": 12469,
-      "sha256": "cca93048fc971a30d1a9974763dcc5b7ecaba06e06c06afc0f0b8918d0715ad4"
+      "size_bytes": 17319,
+      "sha256": "ad165a174f8c053b5de2e9aab99c4f7b45529d750b8d43b53cdeb611a6291544"
     },
     {
       "path": "tests/test_owner_approved_english_updates.py",
