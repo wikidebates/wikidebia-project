@@ -4,8 +4,8 @@
   "normative_revision": "1.2.96",
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
-  "declared_file_count": 588,
-  "declared_test_count": 2850,
+  "declared_file_count": 590,
+  "declared_test_count": 2853,
   "self_excluded": [
     "PACKAGE_MANIFEST_SHA256.json",
     "PACKAGE_RECEIPT.json"
@@ -1184,7 +1184,7 @@
     {
       "path": "TEST_REPORT.txt",
       "size_bytes": 18857,
-      "sha256": "08f433fcad5772e9d379137186fb79fa88f1a28fa07129d23abe5c7d9f0e0c46"
+      "sha256": "22c0cceead97801589fef654d0080eb9e55eff7e2414818cad793723ffd1dbd1"
     },
     {
       "path": "VERSIONS.json",
@@ -1832,6 +1832,11 @@
       "sha256": "2641f63836987cc37705f2ab140d7c0c0feb4a8f9ac4fc16bc57a7c7e833410f"
     },
     {
+      "path": "scripts/wikidebia_deployment_mailbox_wake.py",
+      "size_bytes": 4025,
+      "sha256": "8c9994b5375603c6f8fe727135e89cbc192bcd1aec8cda4ce12027613cbb4681"
+    },
+    {
       "path": "scripts/wikidebia_documentary_resources.py",
       "size_bytes": 6652,
       "sha256": "2f162fbc2ad112c28d1864e4a93a196b44eb208482c730b62e4c758b80b1749a"
@@ -2225,6 +2230,11 @@
       "path": "tests/test_current_validator_contract.py",
       "size_bytes": 1519,
       "sha256": "7d91aa792e2876767c31775d1450cf93309fb077797b9c7eaa7de294fc8a6783"
+    },
+    {
+      "path": "tests/test_deployment_mailbox_wake.py",
+      "size_bytes": 2889,
+      "sha256": "3ee35218e8a1dba712a48393ae3f38c6883fcdcab00067b7018841171912b116"
     },
     {
       "path": "tests/test_depth_frontier_title_index.py",
