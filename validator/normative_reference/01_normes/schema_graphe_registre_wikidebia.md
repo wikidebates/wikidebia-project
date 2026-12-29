@@ -996,9 +996,9 @@ Aucune valeur de ce bloc ne doit être modifiée manuellement.
 
 ## 17.1 Principe
 
-L'identifiant du nœud reste identique dans les deux langues.
+L'identifiant du nœud reste stable dans le registre maître français et dans la projection anglaise lorsqu'il y est retenu.
 
-Pour chaque `Axxxx`, il existe au terme du workflow :
+**Mode intégral par défaut.** Pour chaque `Axxxx`, il existe au terme du workflow intégral :
 
 - un titre canonique français ;
 - un titre affiché français ;
@@ -1009,19 +1009,21 @@ Pour chaque `Axxxx`, il existe au terme du workflow :
 - une page française ;
 - une page anglaise.
 
+**Mode sélectif, uniquement sur demande explicite** (`workflow --review-relevance` ou demande de périmètre explicite). La norme active §3.3 prévaut : la population anglaise correspond à la projection revue et scellée, non au graphe français complet. Le registre maître, les identités et verrous français restent intacts ; l'exclusion d'une page ou occurrence ne la retire ni du français ni des autres usages. Une traduction autonome d'arguments demandés ne constitue pas un registre de débat.
+
 ## 17.2 Chronologie
 
 1. Les titres français sont normalisés et verrouillés dans le Work du graphe.
 2. Si `translation_status.en=deferred`, les titres anglais peuvent rester absents et les pages françaises sont produites sans `interlangue`.
 3. La validation française globale peut être réussie et la portée française publiée indépendamment.
-4. Lorsque la traduction commence, les titres anglais sont proposés, validés puis verrouillés.
-5. Les pages anglaises sont produites et la cohérence bilingue est validée.
-6. Après passage à `ready` ou `published`, les liens interlangues français sont ajoutés ou vérifiés par la reprise interlangue explicite, sans modifier les dates de création françaises.
+4. Sans demande de sélection, les titres anglais sont proposés, validés puis verrouillés pour la population intégrale. En mode sélectif explicitement demandé, après les deux checkpoints français et avant les travaux anglais, la revue du périmètre est approuvée et scellée ; seuls les éléments retenus sont préparés. Aucune migration implicite d'un Work anglais en cours.
+5. Les pages anglaises sont produites et la cohérence bilingue est validée selon le contrat intégral ou la projection scellée ; le rendu sélectif fait l'objet d'une vérification indépendante.
+6. Les nouveaux liens interlangues français ne sont ajoutés qu'après la vérification publique de l'anglais et sous l'autorisation du plan applicable, sans modifier les dates de création françaises. Le plan sélectif exact exige sa propre confirmation ; le consentement progressif ordinaire ne le couvre pas.
 7. Les anciens dossiers de patch/staging interlangue ne font pas partie du flux actif.
 
 ## 17.3 Invariants bilingues
 
-Les éléments suivants doivent être identiques par identifiant :
+En mode intégral, les éléments suivants doivent être identiques par identifiant :
 
 - nombre de pages ;
 - relations ;
@@ -1030,7 +1032,11 @@ Les éléments suivants doivent être identiques par identifiant :
 - structure logique ;
 - statut actif ou retiré.
 
-Peuvent différer :
+En mode sélectif, le validateur reconstitue exactement la projection approuvée : couverture des décisions de page et d'occurrence, relations et polarités, réutilisations, occurrence primaire, accessibilité et absence de cycle, collision ou lien pendant. Les titres, champs et relations retenus restent fidèles au français ; les correspondances historiques non sélectionnées sont conservées sans prétention de nouvelle vérification. Ni sélection ni révision de périmètre n'autorise une suppression, un retrait de lien ou une publication.
+
+Les demandes autonomes et les opérations ciblées (insertion additive, liens interlangues, traduction d'arguments) utilisent leurs preuves et plans bornés ; elles ne certifient pas un corpus bilingue exhaustif.
+
+Dans le contrat applicable, peuvent différer :
 
 - syntaxe des titres ;
 - titres affichés ;

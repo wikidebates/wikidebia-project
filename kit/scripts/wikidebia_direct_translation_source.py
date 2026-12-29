@@ -325,31 +325,33 @@ def seal_source(project_root, saved, review, confirmation, *, client=None, with_
 
 
 def add_arguments(parser):
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--request", type=Path)
-    mode.add_argument("--prepare-quotes", metavar="REQUEST_SHA256")
-    parser.add_argument("--review", type=Path)
-    parser.add_argument("--confirm-source-sha256")
+	mode = parser.add_mutually_exclusive_group(required=True)
+	mode.add_argument("--request", type=Path)
+	mode.add_argument("--prepare-quotes", metavar="REQUEST_SHA256")
+	parser.add_argument("--review", type=Path)
+	parser.add_argument("--confirm-source-sha256")
+	parser.add_argument("--output", type=Path, help="Nouveau fichier JSON local (sans écrasement)")
 
 
 def run(project_root, args):
-    try:
-        if args.prepare_quotes is not None:
-            _require(args.review is None and args.confirm_source_sha256 is None,
-                     "Quote resume uses the sealed detached source only")
-            result = {"status": "quote_preparation_checked",
-                      "quote_preparation": prepare_quotes(project_root, args.prepare_quotes),
-                      "publication_authorized": False}
-        else:
-            saved = _read(args.request)
-            review = _read(args.review) if args.review else None
-            if args.confirm_source_sha256 is None:
-                result = prepare(saved, review=review)
-            else:
-                _require(review is not None, "Exact source review required")
-                result = seal_source(project_root, saved, review, args.confirm_source_sha256)
-        print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
-        return 0
-    except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
-        print("Source autonome bloquée : " + str(exc), file=sys.stderr)
-        return 2
+	try:
+		if args.prepare_quotes is not None:
+			_require(args.review is None and args.confirm_source_sha256 is None,
+					 "Quote resume uses the sealed detached source only")
+			result = {"status": "quote_preparation_checked",
+					  "quote_preparation": prepare_quotes(project_root, args.prepare_quotes),
+					  "publication_authorized": False}
+		else:
+			saved = _read(args.request)
+			review = _read(args.review) if args.review else None
+			if args.confirm_source_sha256 is None:
+				result = prepare(saved, review=review)
+			else:
+				_require(review is not None, "Exact source review required")
+				result = seal_source(project_root, saved, review, args.confirm_source_sha256)
+		from wikidebia_direct_page_evidence import emit_result
+		emit_result(result, getattr(args, 'output', None))
+		return 0
+	except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+		print("Source autonome bloquée : " + str(exc), file=sys.stderr)
+		return 2

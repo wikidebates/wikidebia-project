@@ -1,10 +1,10 @@
-# Wikidéb’IA Kit 2.16.60
+# Wikidéb’IA Kit 2.16.61
 
-Reprise indépendante de la PR #258 : [demandes directes et revues ciblées](GUIDE_DIRECT_TRANSLATION_PREVIEW.md), sans traduction ni publication automatique. Le parcours de traduction intégrale reste inchangé.
+Le parcours intégral reste le défaut. [Traduction sélective](GUIDE_TRANSLATION_RELEVANCE.md) uniquement sur demande explicite ; [traduction autonome](GUIDE_DIRECT_TRANSLATION.md) des arguments demandés, [revues ciblées](GUIDE_DIRECT_TRANSLATION_PREVIEW.md) et publication exacte des seules opérations approuvées. Le [connecteur MCP](../deploy/README_MCP.md) expose les mêmes contrôles et confirmations que la CLI.
 
 # Wikidéb’IA Kit 2.16.57
 
-Reprises progressives autonomes, contrôles et lectures distantes mutualisés, réparations ciblées et registre documentaire local. Norme 1.2.98 / validateur 0.4.117. Sélection anglaise sur option explicite : [guide](GUIDE_TRANSLATION_RELEVANCE.md). Les corrections sémantiques de titres et les adoptions sous un autre titre ne sont pas encore intégralement automatisées.
+Reprises progressives autonomes, contrôles et lectures distantes mutualisés, réparations ciblées et registre documentaire local. Norme 1.2.99 / validateur 0.4.118. Sélection anglaise sur option explicite : [guide](GUIDE_TRANSLATION_RELEVANCE.md). Les corrections sémantiques de titres et les adoptions sous un autre titre ne sont pas encore intégralement automatisées.
 
 # Wikidéb’IA Kit 2.16.55
 

@@ -8,6 +8,12 @@
 
 Le choix est enregistré pour le même Work. Il n'est ni une option globale ni une autorisation de publication. Il ne modifie pas les deux checkpoints français. Ne pas le combiner avec une reconstruction éditoriale `--edit`, ni l'activer rétroactivement sur un brouillon anglais existant.
 
+## Utilisation depuis ChatGPT
+
+Utiliser `wikidebia_discover` (catalogue et aide), `wikidebia_execute` avec les arguments littéraux de la commande, puis `wikidebia_process`. Les fichiers de revue se lisent et se transmettent par `wikidebia_files` dans les racines éditoriales déjà prévues. Exemples : `["workflow","Titre du débat","--review-relevance"]` uniquement sur demande explicite ; `["corpus-workspace-translation-relevance","DEBAT","--work-id","WORK","--review","incoming/review.json"]` pour préparer l'aperçu avant sa confirmation. Ne jamais fabriquer le reçu, utiliser le SHA de l'aperçu réellement revu.
+
+`corpus-workspace-remote-compare-selection` contrôle l'aperçu confirmé à distance en lecture seule ; `corpus-workspace-occurrence-insertion` prépare et valide un paquet additif, puis exige le préflight exact pour toute écriture. Ni l'un ni l'autre n'est une autorisation de publication du débat complet.
+
 ## Revue et confirmation
 
 Après les checkpoints et la normalisation française, le workflow s'arrête pour préparer le contexte et la revue locale. Examiner séparément le débat, chaque argument et ses occurrences. Un cas local français peut conserver une portée comparative ou universelle ; la difficulté de trouver une citation anglaise ne justifie pas une exclusion. En cas de doute, inclure. Aucun quota ni élimination automatique des descendants.

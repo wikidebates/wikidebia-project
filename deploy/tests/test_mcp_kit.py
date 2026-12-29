@@ -183,6 +183,111 @@ class McpKitTests(unittest.TestCase):
 				with self.subTest(argv=argv), self.assertRaises(mcp.AdapterError):
 					mcp.validate_command(project, actual, argv)
 
+	def test_selective_and_detached_translation_arguments(self):
+		project = Path(__file__).resolve().parents[2]
+		with patch.object(sys, "path", [str(project / "kit/scripts"), *sys.path]):
+			from wikidebia_manage import build_parser
+			actual = build_parser()
+		digest = "a" * 64
+		self.assertTrue(mcp.NEW_TRANSLATION_COMMANDS <= set(mcp.exposed(actual)))
+		for command in mcp.NEW_TRANSLATION_COMMANDS:
+			self.assertIn(command, mcp.handle(project, actual,
+				{"operation": "command.help", "command": command})["help"])
+		for argv in (
+			["workflow", "Débat"],
+			["workflow", "Débat", "--review-relevance"],
+			["corpus-workspace-translation-relevance", "debate", "--work-id", "WORK", "--page-ids", "A0001", "A0002"],
+			["corpus-workspace-translation-relevance", "debate", "--work-id", "WORK", "--review", "incoming/review.json", "--confirm-preview-sha256", digest],
+			["corpus-workspace-remote-compare-selection", "debate", "--work-id", "WORK", "--confirm-preview-sha256", digest],
+			["corpus-workspace-occurrence-insertion", "debate", "--work-id", "WORK", "--occurrence-id", "O0001"],
+			["corpus-workspace-occurrence-insertion", "debate", "--work-id", "WORK", "--publication-from-preview-sha256", digest, "--confirm-preflight-sha256", digest],
+			["translation-link-publication", "--request", "incoming/request.json", "--preview", "outgoing/preview.json", "--confirm-preflight-sha256", digest],
+			["translation-insertion-publication", "--request", "incoming/request.json", "--preview", "outgoing/preview.json"],
+			["translation-continue", "--request", "incoming/request.json", "--work", "debate", "WORK", "--output", "outgoing/resume.json"],
+			["translation-continue", "--request", "incoming/request.json", "--resume-insertion"],
+			["translation-direct-source", "--request", "incoming/request.json", "--review", "incoming/review.json", "--confirm-source-sha256", digest],
+			["translation-direct-source", "--request", "incoming/request.json", "--output", "outgoing/source.json"],
+			["translation-direct-source", "--prepare-quotes", digest],
+			["translation-direct-review", digest, "--finalize"],
+			["translation-direct-review", digest, "--select-quote-evidence", ".state/direct-translation/" + digest + "/audits/quote-resolver/published-quotes/evidence/" + digest + ".json"],
+			["translation-direct-review", digest, "--collect-quote-index", "configured"],
+			["translation-direct-review", digest, "--validate-render", digest],
+			["translation-direct-publish", digest, digest],
+			["translation-direct-publish", digest, digest, "--confirm-preflight-sha256", digest, "--refresh-quote-index=configured"],
+		):
+			with self.subTest(argv=argv):
+				self.assertEqual(mcp.validate_command(self.root, actual, argv), argv[0])
+		workflow = actual.parse_args(["--root", str(self.root), "workflow", "Débat"])
+		self.assertFalse(workflow.review_relevance)
+		for argv in (
+			["corpus-workspace-translation-relevance", "debate", "--work-id", "../secret"],
+			["corpus-workspace-translation-relevance", "debate", "--work-id", "WORK", "--page-ids", "../secret"],
+			["corpus-workspace-occurrence-insertion", "debate", "--work-id", "WORK", "--review", "private/secret.json"],
+			["translation-continue", "--request", "incoming/request.json", "--work", "../secret", "WORK"],
+			["translation-continue", "--request", "incoming/request.json", "--resume-insertion", "--output", "corpus/resume.json"],
+			["translation-direct-source", "--request", "/etc/passwd"],
+			["translation-direct-source", "--request", "incoming/request.json", "--output", "corpus/source.json"],
+			["translation-direct-source", "--prepare-quotes", "../secret"],
+			["translation-direct-review", digest, "--collect-quote-index", "incoming/fake-resolver"],
+			["translation-direct-review", digest, "--select-quote-evidence", "private/secret.json"],
+			["translation-direct-review", digest, "--select-quote-evidence", "incoming/evidence.json"],
+			["translation-direct-review", digest, "--select-quote-evidence", ".state/direct-translation/" + "b" * 64 + "/audits/quote-resolver/published-quotes/evidence/" + digest + ".json"],
+			["translation-direct-review", digest, "--render", "../secret"],
+			["translation-direct-publish", digest, digest, "--refresh-quote-index", "/tmp"],
+			["translation-direct-publish", digest, digest, "--confirm-preflight-sha256", "wrong"],
+			["translation-link-publication", "--request", "incoming/request.json", "--preview", "private/secret.json"],
+			["graph-extract", "Débat", "--output-dir", ".state/direct-translation"],
+		):
+			with self.subTest(argv=argv), self.assertRaises(mcp.AdapterError):
+				mcp.validate_command(self.root, actual, argv)
+
+	def test_configured_resolver_replacement(self):
+		resolver = self.root / "resolver"
+		resolver.mkdir()
+		with patch.dict(os.environ, {"WIKIDEBIA_QUOTE_RESOLVER_ROOT": str(resolver)}):
+			for command, flag in mcp.RESOLVER_FLAGS.items():
+				self.assertEqual(mcp.configured_resolver_arguments(self.root, command,
+					[command, flag, "configured"]), [command, flag, str(resolver)])
+				self.assertEqual(mcp.configured_resolver_arguments(self.root, command,
+					[command, flag + "=configured"]), [command, flag + "=" + str(resolver)])
+		with patch.dict(os.environ, {"WIKIDEBIA_QUOTE_RESOLVER_ROOT": "/nonexistent"}):
+			with self.assertRaises(mcp.AdapterError):
+				mcp.configured_resolver_arguments(self.root, "translation-direct-review",
+					["translation-direct-review", "--collect-quote-index", "configured"])
+
+	def test_detached_data_is_not_a_writable_receipt_store(self):
+		base = ".state/direct-translation/" + "a" * 64
+		draft = base + "/reviews/en/translation_review.json"
+		sources = base + "/data/sources_en_working.json"
+		receipt = base + "/publications/receipt.json"
+		config = base + "/publications/publication-config.json"
+		for name in (draft, sources, receipt, config):
+			path = self.root / name
+			path.parent.mkdir(parents=True, exist_ok=True)
+			path.write_text("{}")
+		sha = hashlib.sha256(b"{}").hexdigest()
+		for name in (draft, sources):
+			self.assertEqual(self.handle({"operation": "file.read", "path": name,
+				"encoding": "utf-8"})["content_text"], "{}")
+			with self.assertRaises(mcp.AdapterError):
+				self.handle({"operation": "file.put", "path": name, "content_text": "new"})
+			self.handle({"operation": "file.put", "path": name,
+				"content_text": "new", "expected_sha256": sha})
+		self.assertEqual(self.handle({"operation": "file.read", "path": receipt,
+			"encoding": "utf-8"})["content_text"], "{}")
+		with self.assertRaises(mcp.AdapterError):
+			self.handle({"operation": "file.read", "path": config})
+		for name in (receipt, config, base + "/data/fr_content_lock.json",
+				".state/direct-translation/" + "b" * 64 + "/reviews/en/translation_review.json",
+				".state/direct-link-publication/" + "a" * 64 + "/authorization.json"):
+			with self.subTest(name=name), self.assertRaises(mcp.AdapterError):
+				self.handle({"operation": "file.put", "path": name,
+					"content_text": "forged", "expected_sha256": sha})
+		(self.root / receipt).unlink()
+		(self.root / receipt).symlink_to(self.root / "private/user-password.cfg")
+		with self.assertRaises(mcp.AdapterError):
+			self.handle({"operation": "file.read", "path": receipt})
+
 	def test_direct_run_uses_fixed_entrypoint(self):
 		(self.root / ".venv/bin").mkdir(parents=True)
 		(self.root / ".venv/bin/python").touch()

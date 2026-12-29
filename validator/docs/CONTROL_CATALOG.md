@@ -1,4 +1,4 @@
-# Catalogue des codes de contrôle — 0.4.42
+# Catalogue des contrôles — norme 1.2.99 / validateur 0.4.118
 
 | Code | Signification |
 |---|---|
@@ -56,7 +56,7 @@
 | `WDV-MWK-021` | Citation rendue divergente du verrou bilingue |
 | `WDV-MWK-022` | Modèle ou paramètre non localisé dans la langue de la page |
 | `WDV-MWK-023` | Paramètre de cycle de vie ajouté, supprimé ou modifié à tort |
-| `WDV-BIL-001` | Identifiants ou pages bilingues divergents |
+| `WDV-BIL-001` | Identifiants ou pages bilingues divergents en mode intégral, ou application/projection sélective invalide |
 | `WDV-BIL-002` | Relations bilingues divergentes |
 | `WDV-BIL-003` | Occurrence primaire ou réutilisation bilingue divergente |
 | `WDV-BIL-004` | Correspondance rubriques-sections divergente |
@@ -120,3 +120,17 @@
 - page anglaise manifestée : titre canonique anglais verrouillé obligatoire.
 
 - `WDV-EDT-027` — contenu historique protégé modifié, supprimé ou ajouté hors verrou.
+
+
+## Contrôles indépendants des parcours ciblés (norme active §3.3)
+
+L'égalité des populations et des relations s'applique au contrat intégral par défaut. Après activation explicite de la sélection, la référence est la projection scellée, pas l'intégralité du registre FR. Les quatre modules suivants ont des points d'entrée spécifiques ; hors rapport de corpus, ils émettent un résultat JSON de vérification ou un refus explicite (code de sortie 2), et non de nouveaux codes WDV inventés.
+
+| Module du validateur | Contrat contrôlé |
+|---|---|
+| `translation_relevance` | Reconstitution indépendante de la sélection, couverture des décisions, source verrouillée, identités, occurrences, polarités, accessibilité, révisions et application du périmètre. Une application invalide est signalée par `WDV-BIL-001` dans le contrôle bilingue du corpus. |
+| `selected_render` | Vérification de l'aperçu et du rendu canonique de la projection : population EN, titres et libellés, fichiers, obligations des pages EN réutilisées, conservation FR. Un rendu invalide relève également de `WDV-BIL-001` dans le contrôle bilingue. |
+| `occurrence_packet` | Paquet borné d'une insertion additive sur un seul parent EN existant : identités, révisions observées, octets avant/après, relation et contexte, absence de cycle ; aucune autorité de publication. |
+| `detached_translation_render` | Paquet autonome d'arguments : source FR et révisions exactes, découverte des cibles, population, fidélité des champs et convergence, citations, audit d'unicité, rendu EN et seul ajout interlangue FR. Ni corpus installable ni autorisation de publication. |
+
+Ces contrôles locaux n'attestent pas à eux seuls la visibilité publique, les droits du compte ni la fraîcheur des observations distantes. Les préflights exacts et les preuves de reprise du kit restent obligatoires ; une publication ciblée n'est pas une traduction sélective du débat.

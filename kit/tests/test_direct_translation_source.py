@@ -251,3 +251,23 @@ def test_cli_prepares_detached_source_without_corpus(tmp_path, monkeypatch, caps
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "source_review_required" and not result["publication_authorized"]
     assert not (tmp_path / ".state").exists()
+
+
+def test_cli_source_review_output_is_complete_and_exclusive(tmp_path, monkeypatch):
+	import argparse
+	client, saved = scenario()
+	request_path = tmp_path / "request.json"
+	write_json(request_path, saved)
+	output = tmp_path / "source-review.json"
+	real_prepare = source.prepare
+	monkeypatch.setattr(source, "prepare",
+		lambda saved, review=None: real_prepare(saved, review=review, client=client))
+	parser = argparse.ArgumentParser()
+	source.add_arguments(parser)
+	args = parser.parse_args(["--request", str(request_path), "--output", str(output)])
+	assert source.run(tmp_path, args) == 0
+	raw = output.read_bytes()
+	assert json.loads(raw)["review"]["reviewed_all"] is False
+	assert source.run(tmp_path, args) == 2
+	assert output.read_bytes() == raw
+	assert not (tmp_path / ".state").exists()

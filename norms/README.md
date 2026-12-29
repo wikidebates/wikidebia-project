@@ -1,6 +1,6 @@
-# Wikidéb’IA Normes 1.2.98
+# Wikidéb’IA Normes 1.2.99
 
-Reprises progressives et corrections ciblées sous le consentement ordinaire. Norme 1.2.98 / validateur 0.4.117 / kit 2.16.60. Traduction sélective uniquement sur demande explicite.
+Reprises progressives et corrections ciblées sous le consentement ordinaire. Norme 1.2.99 / validateur 0.4.118 / kit 2.16.61. Traduction sélective uniquement sur demande explicite.
 
 # Wikidéb’IA Normes 1.2.95
 

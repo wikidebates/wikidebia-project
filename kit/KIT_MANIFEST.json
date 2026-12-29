@@ -1,7 +1,7 @@
 {
   "kit": "wikidebia-generic-publisher",
-  "version": "2.16.60",
-  "validator_version": "0.4.117",
+  "version": "2.16.61",
+  "validator_version": "0.4.118",
   "scope": [
     "explicit_french_publication_relay",
     "publish_archive",
@@ -515,7 +515,7 @@
     "final_release_copy_installation",
     "published_quote_provenance_active"
   ],
-  "normative_revision": "1.2.98",
+  "normative_revision": "1.2.99",
   "stable_archive_name": "wikidebia-kit.zip",
   "version_source": "VERSIONS.json",
   "quality_gates": [
@@ -690,5 +690,5 @@
     "published_quote_withdrawal_regression"
   ],
   "translation_change_tag": "translated-fr",
-  "kit_version": "2.16.60"
+  "kit_version": "2.16.61"
 }

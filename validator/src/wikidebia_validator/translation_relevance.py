@@ -1,7 +1,7 @@
-"""Independent verification of experimental FR→EN selection previews.
+"""Independent verification of explicitly selected FR→EN scopes and application.
 
 No kit imports, no network, no corpus writes, and no authorization to translate
-or publish. The production bilingual contract is unchanged until full adoption.
+or publish. The ordinary full bilingual contract remains the default.
 """
 from __future__ import annotations
 
