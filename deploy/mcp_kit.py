@@ -46,6 +46,7 @@ corpus-workspace-translation-next corpus-workspace-translation-context
 corpus-workspace-translation-resume corpus-workspace-translation-fragment
 corpus-workspace-translation-checkpoint corpus-workspace-translation-preflight
 corpus-workspace-translation-patch corpus-translation-memory
+translation-request translation-link-review translation-insertion-review
 corpus-external-deletion-accept corpus-external-deletion-revoke
 corpus-external-deletion-export corpus-external-deletion-import
 corpus-workspace-plan-review corpus-workspace-plan-execute
@@ -232,7 +233,9 @@ def validate_command(root, parser, argv):
 		if key in {"root", "project_root", "command"}:
 			continue
 		for item in leaves(value):
-			if isinstance(item, Path) or key in {"corpus", "pair", "plan"}:
+			if key == "output" and command in {"translation-request", "translation-link-review", "translation-insertion-review"}:
+				data_path(root, item, roots=("outgoing",))
+			elif isinstance(item, Path) or key in {"corpus", "pair", "plan"}:
 				data_path(root, item)
 			elif key == "archive" and command != "update":
 				data_path(root, item)

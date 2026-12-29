@@ -3185,6 +3185,23 @@ def build_parser() -> argparse.ArgumentParser:
     corpus_worklist_parser.add_argument("debate_id", help="Identifiant du corpus sous corpus/")
     corpus_worklist_parser.add_argument("--work-id", required=True, help="Identifiant du workspace éditorial")
 
+    # Explicit, read-only direct requests; the ordinary Work pipeline is unchanged.
+    from wikidebia_translation_request import add_arguments as add_translation_request_arguments
+    add_translation_request_arguments(sub.add_parser(
+        "translation-request",
+        help="Lire les pages publiques demandées sans corpus ni Work préalable",
+    ))
+    from wikidebia_direct_links import add_arguments as add_direct_link_arguments
+    add_direct_link_arguments(sub.add_parser(
+        "translation-link-review",
+        help="Préparer et vérifier des candidats d’ajout de liens interlangues (sans publication)",
+    ))
+    from wikidebia_direct_insertion import add_arguments as add_direct_insertion_arguments
+    add_direct_insertion_arguments(sub.add_parser(
+        "translation-insertion-review",
+        help="Revoir et préparer une relation entre deux équivalents anglais publiés (sans publication)",
+    ))
+
     translation_packet_parser = sub.add_parser(
         "corpus-workspace-translation-packet",
         help="Extraire un paquet compact signé pour une unité de traduction",
@@ -3453,6 +3470,15 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     root = args.root.expanduser().resolve()
+    if args.command == "translation-request":
+        from wikidebia_translation_request import run as translation_request_run
+        return translation_request_run(args)
+    if args.command == "translation-link-review":
+        from wikidebia_direct_links import run as direct_link_run
+        return direct_link_run(args)
+    if args.command == "translation-insertion-review":
+        from wikidebia_direct_insertion import run as direct_insertion_run
+        return direct_insertion_run(args)
     if args.command in {'creation-prepare', 'creation-init'}:
         from wikidebia_creation_init import main as creation_init_main
         command = ['--project-root', str(root), 'prepare' if args.command == 'creation-prepare' else 'init']

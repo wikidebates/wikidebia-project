@@ -6,7 +6,7 @@
   "release": {
     "norm": "1.2.97",
     "validator": "0.4.115",
-    "kit": "2.16.57"
+    "kit": "2.16.58"
   },
   "emits": {
     "publication_plan": [
@@ -218,7 +218,10 @@
     "shared_receipt_first_wave": "1.0",
     "deferred_documentary_translation": "1.0",
     "encrypted_quote_registry_v3": "1.0",
-    "encrypted_quote_registry_v4_prepared_correspondences": "1.0"
+    "encrypted_quote_registry_v4_prepared_correspondences": "1.0",
+    "direct_public_translation_intake_preview": "1.0",
+    "direct_interlanguage_review_preview": "1.0",
+    "direct_existing_occurrence_review_preview": "1.0"
   },
   "features": [
     "page_specific_remote_update_edit_summary",

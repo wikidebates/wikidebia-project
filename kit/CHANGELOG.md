@@ -723,3 +723,9 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 
 - Réconciliation avec main : classification pertinente sans quotas rigides, ratio EN/FR indicatif, relecture des contenus historiques et conservation des preuves de consentement.
 - Commentaires de modification sectionnés pour les nouveaux plans ; ancienne traduction intégrale et anciens plans conservés.
+
+## 2.16.58 — 29 décembre 2026 — reprise ciblée de #258
+
+- Demande directe de traduction d'arguments par titres, sans Work ni exploration documentaire ou du graphe complet ; observation publique exacte des révisions françaises et des cibles anglaises explicites ou déclarées.
+- Revues groupées d'équivalence et aperçus d'ajouts interlangues FR, ou d'insertion additive d'un argument dans une page EN existante. Préservation des octets historiques, contrôle des liens entrants et du graphe descendant, refus des dérives et des cycles. Aucun droit de publication n'est produit.
+- Les commandes sont explicites, utilisables via la CLI et le catalogue MCP, avec export JSON facultatif sans écrasement. La traduction sélective par pertinence et les mécanismes de traduction/publication autonomes de #258 ne sont pas activés par cette livraison.
