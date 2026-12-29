@@ -718,20 +718,25 @@ def check_portable_package(project, root, *, synchronize=False, page_ids=None):
     return check_portable_registry(project, arguments, lock_sha, synchronize=synchronize)
 
 
+def build_parser():
+	parser = argparse.ArgumentParser(description=__doc__)
+	parser.add_argument("debate_id")
+	parser.add_argument("--work-id", required=True)
+	parser.add_argument("--project-root", type=Path, default=Path.cwd())
+	return parser
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("debate_id")
-    parser.add_argument("--work-id", required=True)
-    parser.add_argument("--project-root", type=Path, default=Path.cwd())
-    args = parser.parse_args(argv)
-    try:
-        result = prepare_configured(args.project_root, args.debate_id, args.work_id)
-    except (ValueError, RuntimeError, OSError, KeyError, TypeError, AttributeError) as exc:
-        reason = str(exc) if isinstance(exc, bridge.QuoteBridgeError) else type(exc).__name__
-        print(json.dumps({"status": "blocked", "reason": reason, "publication_authorized": False}))
-        return 1
-    print(json.dumps(result or {"status": "not_configured_or_no_mia_citations", "publication_authorized": False}, sort_keys=True))
-    return 0
+	parser = build_parser()
+	args = parser.parse_args(argv)
+	try:
+		result = prepare_configured(args.project_root, args.debate_id, args.work_id)
+	except (ValueError, RuntimeError, OSError, KeyError, TypeError, AttributeError) as exc:
+		reason = str(exc) if isinstance(exc, bridge.QuoteBridgeError) else type(exc).__name__
+		print(json.dumps({"status": "blocked", "reason": reason, "publication_authorized": False}))
+		return 1
+	print(json.dumps(result or {"status": "not_configured_or_no_mia_citations", "publication_authorized": False}, sort_keys=True))
+	return 0
 
 
 if __name__ == "__main__":

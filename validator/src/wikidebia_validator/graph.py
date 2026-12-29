@@ -18,10 +18,16 @@ TITLE_LIGATURES = str.maketrans({
     "ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl",
     "ﬅ": "st", "ﬆ": "st",
 })
+TITLE_APOSTROPHES = str.maketrans({char: "'" for char in "’‘ʼ＇"})
 
 
 def split_title_ligatures(value: str) -> str:
     return value.translate(TITLE_LIGATURES)
+
+
+def normalize_title_typography(value: str, language: str) -> str:
+    value = value.translate(TITLE_APOSTROPHES)
+    return split_title_ligatures(value) if language == "fr" else value
 
 
 CONTEXTUAL_TITLE_PATTERNS = {
@@ -52,7 +58,14 @@ def contextual_title_issues(title: str, language: str, revision: str | None = No
         # the grammatical subject is supplied by a following infinitival or
         # finite clause (for X to..., to..., that...).
         impersonal_fr = language == "fr" and re.match(
-            r"^(?:Il\s+(?:existe|n['’]existe|(?:ne\s+)?faut|y\s+a|n['’]y\s+a|est|n['’]est|ne\s+devrait|reste)|Ce\s+(?:qu['’]|n['’]est))",
+            r"^(?:Il\s+(?:existe|n['’]existe|(?:ne\s+)?faut|y\s+a|n['’]y\s+a|est|n['’]est|ne\s+devrait|reste"
+            r"|(?:a|avait|aurait)\s+existé\b)|Il\s+(?:était|serait)\s+(?:peut-être\s+)?dans\s+l['’]intérêt\b"
+            r"[^,;:!?]{0,80}\s+(?:de\s+|d['’])[a-zà-öø-ÿ]+(?:er|ir|re)\b"
+            r"|Ce\s+(?:qu['’]|n['’]est)"
+            r"|Ce\s+(?:ne\s+)?(?:sont|furent)\s+(?:pas\s+)?"
+            r"(?!(?:pas|eux|elles|lui|nous|vous|ceux|celles|ce|cet|cette|ces)\b)[^,;:!?]+\s+qui\b"
+            r"|Cela\s+fait\s+(?:des|un|une|\d+)\s+"
+            r"(?:secondes?|minutes?|heures?|jours?|semaines?|mois|ans?|années?|décennies?|siècles?)\s+que\b)",
             value, re.I,
         )
         impersonal_en = language == "en" and (
@@ -61,7 +74,32 @@ def contextual_title_issues(title: str, language: str, revision: str | None = No
                 value, re.I,
             )
             or re.match(
-                r"^It\s+(?:(?:is|was|will\s+be|would\s+be|can\s+be|could\s+be|should\s+be|must\s+be)\s+(?:(?:entirely|perfectly|quite|fully|very)\s+)?(?:necessary|important|essential|possible|impossible|fair|unfair|right|wrong|reasonable|unreasonable|rational|false|uncomfortable|better|worse)\s+(?:to|that)\b)",
+                r"^It\s+(?:is|was|will\s+be|would\s+be|can\s+be|could\s+be|should\s+be|must\s+be)\s+"
+                r"(?:(?:entirely|perfectly|quite|fully|very|logically|more|less|often)\s+)?"
+                r"(?:necessary|important|essential|possible|impossible|fair|unfair|right|wrong|reasonable|unreasonable"
+                r"|rational|irrational|just|unjust|easy|hard|difficult|false|uncomfortable|better|worse"
+                r"|natural|unnatural|totalitarian)\s+(?:to|that)\b",
+                value, re.I,
+            )
+            or re.match(
+                r"^It\s+took\s+(?:(?:several|many|two|three|\d+)\s+attempts|(?:an|one)\s+attempt)\s+"
+                r"for\s+[^,;:!?]{1,80}?\s+to\b",
+                value, re.I,
+            )
+            or re.match(
+                r"^It\s+(?:is|was|would\s+be)\s+in\s+the\s+(?:enlightened\s+)?self-interest\s+"
+                r"of\s+[^,;:!?]{1,80}?\s+to\b",
+                value, re.I,
+            )
+            or re.match(
+                r"^It\s+(?:is|was)\s+"
+                r"(?!(?:precisely\s+)?(?:he|she|they|it|that|this|these|those|them)\b)"
+                r"[^;:!?]{1,100}\s+(?:who|that)\s+\w",
+                value, re.I,
+            )
+            or re.match(
+                r"^That\s+[^,;:!?]{1,80}\s+(?:is|are|has|have|follows?|exists?)\b[^,;:!?]{0,80}"
+                r"\s+(?:does|do)\s+(?:not\s+)?(?:prove|show|imply|mean|establish)\b|^Those\s+(?:who|in\s+power)\b",
                 value, re.I,
             )
         )
@@ -333,40 +371,39 @@ def validate_graph(ctx: PackageContext) -> None:
     for lang in ("fr", "en"):
         seen: dict[str, str] = {}
         title_reporter = ctx.report.error if title_policy_locked[lang] else ctx.report.warning
-        ligature_locked = title_policy_locked[lang] or state_at_least(status, "fr_validated")
+        typography_locked = title_policy_locked[lang] or state_at_least(status, f"{lang}_validated")
         debate_title = (((registry.get("debate") or {}).get("pages") or {}).get(lang) or {}).get("canonical_title")
-        debate_ligature = bool(lang == "fr" and debate_title and split_title_ligatures(debate_title) != debate_title)
-        if debate_title and (
-            debate_title.endswith(".") or any(ch in debate_title for ch in "’‘ʼ＇")
-            or debate_ligature
-        ):
-            (ctx.report.error if debate_ligature and ligature_locked else title_reporter)(
+        corrected_debate = normalize_title_typography(debate_title, lang) if debate_title else debate_title
+        debate_typography_issue = corrected_debate != debate_title
+        if debate_title and (debate_title.endswith(".") or debate_typography_issue):
+            (ctx.report.error if debate_typography_issue and typography_locked else title_reporter)(
                 "WDV-GRA-016",
                 f"Titre de débat {lang} non conforme : {debate_title}",
                 path=ctx.core_paths()["registry"],
                 pointer=f"/debate/pages/{lang}/canonical_title",
-                details={"deferred_until_metadata_lock": not (ligature_locked if debate_ligature else title_policy_locked[lang]),
-                         **({"suggested_title": split_title_ligatures(debate_title)} if debate_ligature else {})},
+                details={"deferred_until_metadata_lock": not (typography_locked if debate_typography_issue else title_policy_locked[lang]),
+                         **({"suggested_title": corrected_debate} if debate_typography_issue else {})},
             )
         for node in nodes:
             language_data = node.get(lang) or {}
             title = language_data.get("canonical_title")
             displayed_title = language_data.get("displayed_title")
             for field_name, field_value in (("canonical_title", title), ("displayed_title", displayed_title)):
-                ligature_issue = bool(lang == "fr" and field_value and split_title_ligatures(field_value) != field_value)
-                if field_value and (field_value.endswith(".") or any(ch in field_value for ch in "’‘ʼ＇") or ligature_issue):
-                    if not ligature_issue and field_name == "displayed_title" and _locked_preexisting_displayed_title(
+                corrected = normalize_title_typography(field_value, lang) if field_value else field_value
+                typography_issue = corrected != field_value
+                if field_value and (field_value.endswith(".") or typography_issue):
+                    if not typography_issue and field_name == "displayed_title" and _locked_preexisting_displayed_title(
                         ctx, str(node.get("id")), lang, field_value,
                         _entry_index=historical_title_index,
                     ):
                         continue
-                    (ctx.report.error if ligature_issue and ligature_locked else title_reporter)(
+                    (ctx.report.error if typography_issue and typography_locked else title_reporter)(
                         "WDV-GRA-016",
                         f"Titre {lang} non conforme : {field_value}",
                         path=ctx.core_paths()["registry"],
                         pointer=f"/graph/nodes/{node.get('id')}/{lang}/{field_name}",
-                        details={"deferred_until_metadata_lock": not (ligature_locked if ligature_issue else title_policy_locked[lang]), "title_field": field_name,
-                                 **({"suggested_title": split_title_ligatures(field_value)} if ligature_issue else {})},
+                        details={"deferred_until_metadata_lock": not (typography_locked if typography_issue else title_policy_locked[lang]), "title_field": field_name,
+                                 **({"suggested_title": corrected} if typography_issue else {})},
                     )
             if not title:
                 continue

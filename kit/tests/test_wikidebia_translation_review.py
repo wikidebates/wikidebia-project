@@ -680,7 +680,7 @@ def test_finalize_accepts_atypical_summary_ratio_without_separate_exception(tmp_
     common.write_json(path, data)
     sealed = translation.finalize_review(project, "debat_test", work_id)
     assert sealed["status"] == "en_translation_review_finalized"
-    first = sealed["final_values"]["arguments"][0]
+    first = next(row for row in json.loads(path.read_text(encoding="utf-8"))["final_values"]["arguments"] if row["id"] == "A0001")
     assert first["summary"] == "A."
     assert first["summary_length_ratio"] == 2.0
 

@@ -718,3 +718,8 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 - Corrections exactes de liens et compléments documentaires sur les pages créées par le même Work, sous le consentement acquis.
 - Réutilisation des observations, isolation des refus locaux et des lots mixtes, audits documentaires évités sur les pages inchangées.
 - Registre local exploitable en l'absence de clé distante ; aucune nouvelle famille de reçus.
+
+## 2.16.57 — 29 décembre 2026 — relecture éditoriale intégrée (#346)
+
+- Réconciliation avec main : classification pertinente sans quotas rigides, ratio EN/FR indicatif, relecture des contenus historiques et conservation des preuves de consentement.
+- Commentaires de modification sectionnés pour les nouveaux plans ; ancienne traduction intégrale et anciens plans conservés.

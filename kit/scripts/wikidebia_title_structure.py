@@ -1,4 +1,4 @@
-"""Conservative sentence-boundary checks for canonical page titles.
+"""Typographic and sentence-boundary checks for canonical page titles.
 
 These checks supplement editorial review; they cannot establish semantic quality.
 They never rewrite a title or apply creation rules to historical displayed labels.
@@ -15,10 +15,15 @@ TITLE_LIGATURES = str.maketrans({
     "ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl",
     "ﬅ": "st", "ﬆ": "st",
 })
+NON_ASCII_TITLE_APOSTROPHES = re.compile(r"[’‘ʼ＇]")
 
 
 def split_title_ligatures(value: str) -> str:
     return value.translate(TITLE_LIGATURES)
+
+
+def normalize_french_title_typography(value: str) -> str:
+    return NON_ASCII_TITLE_APOSTROPHES.sub("'", split_title_ligatures(value))
 
 
 _ABBREVIATIONS = re.compile(
@@ -37,6 +42,8 @@ def canonical_title_structure_issues(value: str) -> list[str]:
     """
     text = str(value or "").strip()
     issues = []
+    if NON_ASCII_TITLE_APOSTROPHES.search(text):
+        issues.append("non_ascii_apostrophe")
     if ";" in text:
         issues.append("semicolon_joined_statements")
     protected = _ABBREVIATIONS.sub(lambda match: match.group().replace(".", ""), text)

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from html import unescape
 from pathlib import Path
 from typing import Any
-from .graph import state_at_least, split_title_ligatures
+from .graph import normalize_title_typography, state_at_least
 from .package import PackageContext
 from .historical_summary import (
     protected_historical_summary_keys as _shared_protected_historical_summary_keys,
@@ -954,7 +954,7 @@ def _preserved_schemeless_citation_link(
     return False
 
 
-def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page_type: str, rel: str, page_manifest: dict[str, Any] | None=None) -> None:
+def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page_type: str, rel: str, page_manifest: dict[str, Any] | None=None, *, published_snapshot: bool=False) -> None:
     base_spec = _top_spec_for_context(ctx, lang, page_type)
     if not _current_template_parameter_contract(ctx):
         pair = _renamed_parameter_names(lang, page_type)
@@ -1025,6 +1025,10 @@ def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page
     ):
         spec['required'].remove('introduction')
     _apply_page_lifecycle_contract(ctx, spec, tmpl, lang, page_type, rel, page_manifest)
+    if published_snapshot and page_manifest and page_manifest.get('page_origin') == 'preexisting':
+        prose = 'introduction' if page_type == 'debate' else 'summary'
+        if tmpl.one(prose) is None and prose in spec['required']:
+            spec['required'].remove(prose)
     if (
         lang == 'fr'
         and page_type == 'argument'
@@ -1173,7 +1177,13 @@ def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page
                             or
                             (
                                 lang == 'en' and sub.name == 'Subsection' and skey == 'warnings'
-                                and _translated_historical_english_introduction(ctx)
+                                and (
+                                    _translated_historical_english_introduction(ctx)
+                                    or (
+                                        published_snapshot and page_manifest is not None
+                                        and page_manifest.get('page_origin') == 'preexisting'
+                                    )
+                                )
                             )
                         )
                     )
@@ -1206,8 +1216,8 @@ def validate_template_shape(ctx: PackageContext, tmpl: Template, lang: str, page
                             report('WDV-DOC-007', 'Le champ auteur doit contenir uniquement des noms, sans mention de rôle ni liste imbriquée ; vérifier les crédits', path=rel, details={'template': sub.name, 'parameter': skey, 'actual': entry, 'issues': issues})
                         if possible_joined_author_names(entry):
                             ctx.report.info('WDV-DOC-007', 'Plusieurs personnes semblent réunies dans un seul élément auteur ; vérifier les crédits sans scinder un nom d’organisme', path=rel, details={'template': sub.name, 'parameter': skey, 'actual': entry})
-                if skey in {'numéro', 'issue'} and (not sval.isdigit()):
-                    ctx.report.error('WDV-MWK-012', f'{sub.name}.{skey} doit contenir uniquement des chiffres', path=rel)
+                if skey in {'numéro', 'issue'} and not re.fullmatch(r'[0-9]+(?:[-–][0-9]+)?', sval):
+                    ctx.report.error('WDV-MWK-012', f'{sub.name}.{skey} doit contenir un numéro simple ou double (par exemple 7 ou 7-8)', path=rel)
                 if skey in {'lien', 'link'} and (not re.match('^https?://', sval)):
                     if _preserved_schemeless_citation_link(ctx, sub, lang, page_type, page_manifest, sval):
                         ctx.report.info('WDV-MWK-012', f'Lien historique sans schéma conservé exactement dans {sub.name}.{skey}', path=rel)
@@ -2092,19 +2102,25 @@ def _validate_wikipedia_hover_links(ctx: PackageContext, tmpl: Template, rel: st
                 elif article and _display_parameter_redundant(article, displayed):
                     ctx.report.error('WDV-MWK-020', f'Le paramètre {display_param} est redondant ; adapter simplement la casse dans article', path=rel, pointer=pointer, details={'article': article, 'displayed': displayed})
 
-def _validate_french_title_ligatures(ctx: PackageContext, tmpl: Template, rel: str, page_manifest: dict[str, Any]) -> None:
-    """Check only page names and occurrence labels, not quotations or references."""
+def _validate_title_typography(ctx: PackageContext, tmpl: Template, rel: str, page_manifest: dict[str, Any]) -> None:
+    """Check page names and occurrence labels."""
+    lang = page_manifest['language']
     def check(value: str | None, field: str) -> None:
-        if value and split_title_ligatures(value) != value:
-            ctx.report.error('WDV-GRA-016', f'Titre français avec ligature ({field}) : {value} ; attendu : {split_title_ligatures(value)}', path=rel)
+        if value and (corrected := normalize_title_typography(value, lang)) != value:
+            ctx.report.error('WDV-GRA-016', f'Typographie du titre non conforme ({field}) : {value} ; attendu : {corrected}', path=rel)
 
     check(page_manifest.get('canonical_title'), 'canonical_title')
-    relation_fields = ('arguments-pour', 'arguments-contre') if page_manifest.get('page_type') == 'debate' else ('justifications', 'objections')
+    is_debate = page_manifest.get('page_type') == 'debate'
+    if is_debate:
+        relation_fields = ('arguments-pour', 'arguments-contre') if lang == 'fr' else ('pro-arguments', 'con-arguments')
+    else:
+        relation_fields = ('justifications', 'objections')
+    displayed = 'titre-affiché' if lang == 'fr' else 'displayed-title'
+    page_id = 'debate' if is_debate else page_manifest.get('page_id')
     for field in relation_fields:
-        page_id = 'debate' if page_manifest.get('page_type') == 'debate' else page_manifest.get('page_id')
-        for sub in _internal_relation_calls(ctx, tmpl, field, 'fr', page_id, rel):
+        for sub in _internal_relation_calls(ctx, tmpl, field, lang, page_id, rel):
             check(sub.one('page'), field + '.page')
-            check(sub.one('titre-affiché'), field + '.titre-affiché')
+            check(sub.one(displayed), field + '.' + displayed)
 
 
 def validate_page(ctx: PackageContext, page_manifest: dict[str, Any], *, override_path: str | None=None, staging: bool=False) -> Template | None:
@@ -2127,11 +2143,11 @@ def validate_page(ctx: PackageContext, page_manifest: dict[str, Any], *, overrid
     # explicit context values in their key. All other checks stay live.
     content_sha = hashlib.sha256(text.encode("utf-8")).hexdigest() if ctx.local_page_checks else None
     if lang == 'fr' and _scoped_relation_imports(ctx) is not None:
-        _validate_french_title_ligatures(ctx, tmpl, rel, page_manifest)
-    elif lang == 'fr':
-        ctx.run_local_page_check("french_title_ligatures",
-            [content_sha, page_type, page_manifest.get("canonical_title")],
-            lambda: _validate_french_title_ligatures(ctx, tmpl, rel, page_manifest))
+        _validate_title_typography(ctx, tmpl, rel, page_manifest)
+    else:
+        ctx.run_local_page_check("title_typography",
+            [content_sha, lang, page_type, page_manifest.get("canonical_title")],
+            lambda: _validate_title_typography(ctx, tmpl, rel, page_manifest))
     from .source_preservation import preserved_french_page
     if preserved_french_page(ctx, page_manifest, text):
         _validate_interlanguage(ctx, tmpl, rel, lang, page_type, page_manifest.get('page_id'), ctx.registry() or {}, staging)
@@ -3547,7 +3563,7 @@ def validate_classification_delta(ctx: PackageContext) -> None:
                         or "\r" in title_edit["note"] or "\n" in title_edit["note"]
                         or title != " ".join(title.split()) or len(title.encode("utf-8")) > 255
                         or title in {".", ".."} or re.search(r"[\x00-\x1f\x7f{}\[\]<>|#:_\\]", title)
-                        or title != split_title_ligatures(title)):
+                        or title != normalize_title_typography(title, "fr")):
                     raise ValueError("Renommage canonique non admissible")
                 old_key = title_key(title_edit["old_title"])
                 if old_key in selected_titles or old_key in move_sources:

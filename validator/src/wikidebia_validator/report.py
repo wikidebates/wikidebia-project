@@ -124,6 +124,9 @@ class Report:
         return {layer: self._layer_status(layer) for layer in ("structural", "documentary", "semantic_review", "fresh_archive")}
 
     def to_dict(self) -> dict[str, Any]:
+        meaning = "Automated structural, documentary and encoded editorial checks only; bilingual semantic fidelity still depends on the required human review attestations."
+        if 'published_snapshot' in self.metrics:
+            meaning = "Automated checks of the published English debate snapshot. Documentary and editorial judgments still require human review."
         return {
             "schema": REPORT_SCHEMA,
             "schema_version": REPORT_SCHEMA_VERSION,
@@ -133,7 +136,7 @@ class Report:
             "scopes": self.scopes,
             "result": "failed" if self.errors else ("passed_with_warnings" if self.warnings else "passed"),
             "result_scope": "automated_validation",
-            "result_meaning": "Automated structural, documentary and encoded editorial checks only; bilingual semantic fidelity still depends on the required human review attestations.",
+            "result_meaning": meaning,
             "validation_layers": self.validation_layers(),
             "summary": {"errors": self.errors, "warnings": self.warnings, "infos": self.infos},
             "metrics": self.metrics,
@@ -162,5 +165,9 @@ class Report:
         lines.append("Statuts par couche :")
         for name, row in self.validation_layers().items():
             lines.append(f"- {name}: {row['status']} (erreurs={row['errors']}, avertissements={row['warnings']})")
-        lines.append("Portée du verdict : contrôles automatisés et attestations encodées ; la fidélité sémantique bilingue requiert la revue humaine prévue par la norme.")
+        if 'published_snapshot' in self.metrics:
+            lines.append("Portée du verdict : contrôles automatisés du débat anglais publié.")
+            lines.append("Portées inapplicables au snapshot : " + ', '.join(self.metrics['published_snapshot']['inapplicable_scopes']))
+        else:
+            lines.append("Portée du verdict : contrôles automatisés et attestations encodées ; la fidélité sémantique bilingue requiert la revue humaine prévue par la norme.")
         return "\n".join(lines) + "\n"

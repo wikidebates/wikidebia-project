@@ -384,6 +384,7 @@ def relation_labels_from_source(
     source: Path,
     *,
     exclude_target_node_ids: set[str] | None = None,
+    correct_title_typography: bool = False,
     correct_title_ligatures: bool = False,
     relation_label_changes: Any = None,
     label_edits: dict[str, list[tuple[str, str, str, str, str]]] | None = None,
@@ -498,7 +499,7 @@ def relation_labels_from_source(
         if automatic:
             result[-1]['source_title_automatic'] = True
     if changes:
-        from wikidebia_title_structure import split_title_ligatures
+        from wikidebia_title_structure import normalize_french_title_typography
         from wikidebia_update import relabel_argument_links, UpdateError
         by_id = {row['id']: row for row in result}
         edits: dict[str, list[tuple[str, str, str, str, str]]] = {}
@@ -515,7 +516,7 @@ def relation_labels_from_source(
             rationale = change.get("rationale")
             if (before != row["source_text"] or not isinstance(after, str) or not after
                     or after != after.strip() or before == after
-                    or split_title_ligatures(after) != after
+                    or normalize_french_title_typography(after) != after
                     or not isinstance(rationale, str) or not rationale.strip()):
                 raise TranslationReviewError(f"Correction relationnelle non justifiée ou divergente : {oid}")
             parent, field, literal_target = locations[oid]
@@ -540,10 +541,11 @@ def relation_labels_from_source(
                 raise TranslationReviewError(f"Correction relationnelle impossible pour {parent} : {exc}") from exc
         if label_edits is not None:
             label_edits.update(edits)
-    if correct_title_ligatures:
-        from wikidebia_title_structure import split_title_ligatures
+    if correct_title_typography or correct_title_ligatures:
+        from wikidebia_title_structure import normalize_french_title_typography, split_title_ligatures
+        correct_title = normalize_french_title_typography if correct_title_typography else split_title_ligatures
         for row in result:
-            row['source_text'] = split_title_ligatures(row['source_text'])
+            row['source_text'] = correct_title(row['source_text'])
     excluded = exclude_target_node_ids or set()
     return [row for row in result if str(row.get('target_node_id') or '') not in excluded]
 
@@ -654,11 +656,11 @@ def freeze_imported_source(project_root: Path, debate_id: str, work_id: str, *, 
     if (source/'output').exists():
         raise TranslationReviewError('Le gel ne reprend pas de pages finales')
     labels = relation_labels_from_source(frozen_source)
-    from wikidebia_title_structure import split_title_ligatures
-    invalid = [row['id'] for row in labels if split_title_ligatures(row['source_text']) != row['source_text']]
+    from wikidebia_title_structure import normalize_french_title_typography
+    invalid = [row['id'] for row in labels if normalize_french_title_typography(row['source_text']) != row['source_text']]
     if invalid:
         shutil.rmtree(temporary)
-        raise TranslationReviewError("Libellés français avec ligatures : corriger au checkpoint graphe/titres avant traduction : " + ", ".join(invalid[:10]))
+        raise TranslationReviewError("Libellés français avec ligatures ou apostrophes typographiques : corriger au checkpoint graphe/titres avant traduction : " + ", ".join(invalid[:10]))
     metadata = copy.deepcopy(title_lock)
     by_id = {r['entity_id']:r for r in metadata['arguments']}
     stamp = now_iso()

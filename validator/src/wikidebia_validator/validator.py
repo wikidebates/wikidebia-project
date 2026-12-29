@@ -9,6 +9,7 @@ from .coherence import validate_coherence
 from .files import validate_files
 from .editorial import validate_editorial
 from .graph import validate_graph
+from .published_snapshot import SNAPSHOT, validate_published_snapshot
 from .package import PackageContext
 from .local_page_checks import LocalPageChecks
 from .report import Report, portable_display_path
@@ -23,6 +24,11 @@ ALL_SCOPES = ["schema", "coherence", "graph", "batches", "sources", "files", "wi
 
 def validate_package(root: str | Path, scopes: list[str] | None = None, previous_status: str | None = None) -> Report:
     root_path = Path(root).resolve()
+    if not (root_path / 'manifest.json').exists() and (root_path / SNAPSHOT).is_file():
+        report = validate_published_snapshot(root_path, scopes)
+        if previous_status is not None:
+            report.error('WDV-SCH-001', 'Un snapshot publié ne déclare pas de transition de corpus')
+        return report
     selected = ALL_SCOPES if not scopes or "all" in scopes else scopes
     report = Report(__version__, portable_display_path(root), selected)
     if not root_path.is_dir():

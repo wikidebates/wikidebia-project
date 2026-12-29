@@ -316,33 +316,37 @@ def authorized_package_audit(workspace, root, authorization, *, now=None):
     return derived
 
 
+def build_parser():
+	p = argparse.ArgumentParser(description=__doc__)
+	p.add_argument("debate_id")
+	p.add_argument("--work-id", required=True)
+	p.add_argument("--project-root", type=Path, default=Path.cwd())
+	p.add_argument("--index", type=Path, required=True)
+	p.add_argument("--sha256", required=True)
+	p.add_argument("--refresh",action="store_true",
+				   help="Select a complete newer index for subsequent checks; do not reopen translation")
+	return p
+
+
 def main(argv=None):
-    from wikidebia_editorial_review import _load_workspace
-    from wikidebia_corpus_build import exclusive_lock, validate_debate_id
-    from wikidebia_editorial_workspace import validate_work_id
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("debate_id")
-    p.add_argument("--work-id", required=True)
-    p.add_argument("--project-root", type=Path, default=Path.cwd())
-    p.add_argument("--index", type=Path, required=True)
-    p.add_argument("--sha256", required=True)
-    p.add_argument("--refresh",action="store_true",
-                   help="Select a complete newer index for subsequent checks; do not reopen translation")
-    a = p.parse_args(argv)
-    try:
-        project = a.project_root.resolve()
-        debate,work = validate_debate_id(a.debate_id),validate_work_id(a.work_id)
-        with exclusive_lock(project,debate,"quote_index_stage"):
-            workspace, meta = _load_workspace(project,debate,work)
-            path = (select_refresh if a.refresh else stage)(workspace,a.index,a.sha256)
-    except (ValueError,RuntimeError,OSError,KeyError,TypeError,AttributeError) as exc:
-        reason = str(exc) if isinstance(exc,contract.QuoteIndexError) else type(exc).__name__
-        print(json.dumps({"status":"blocked","reason":reason}))
-        return 1
-    print(json.dumps({"status":"staged","quote_public_index_sha256":a.sha256,
-                      "path":str(path),"selected_for_refresh":a.refresh,
-                      "translation_mutated":False,"publication_authorized":False}))
-    return 0
+	from wikidebia_editorial_review import _load_workspace
+	from wikidebia_corpus_build import exclusive_lock, validate_debate_id
+	from wikidebia_editorial_workspace import validate_work_id
+	a = build_parser().parse_args(argv)
+	try:
+		project = a.project_root.resolve()
+		debate,work = validate_debate_id(a.debate_id),validate_work_id(a.work_id)
+		with exclusive_lock(project,debate,"quote_index_stage"):
+			workspace, meta = _load_workspace(project,debate,work)
+			path = (select_refresh if a.refresh else stage)(workspace,a.index,a.sha256)
+	except (ValueError,RuntimeError,OSError,KeyError,TypeError,AttributeError) as exc:
+		reason = str(exc) if isinstance(exc,contract.QuoteIndexError) else type(exc).__name__
+		print(json.dumps({"status":"blocked","reason":reason}))
+		return 1
+	print(json.dumps({"status":"staged","quote_public_index_sha256":a.sha256,
+					  "path":str(path),"selected_for_refresh":a.refresh,
+					  "translation_mutated":False,"publication_authorized":False}))
+	return 0
 
 
 if __name__ == "__main__":

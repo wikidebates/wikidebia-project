@@ -165,3 +165,9 @@ systemctl --user start wikidebia-deploy.timer
 - Pour annuler une modification applicative, créer un commit de correction ou
   de revert sur GitHub, puis le fusionner. Les données privées ne sont pas
   sauvegardées par ce mécanisme ; conserver la sauvegarde habituelle du serveur.
+
+## Transferts par le connecteur MCP
+
+L'adaptateur accepte `content_text` (UTF-8) ou `content_base64`, exclusivement l'un ou l'autre, pour `file.put` et `file.upload.append`. Pour lire du texte, demander `encoding: "utf-8"` à `file.read`. Les curseurs restent des positions en octets, même pour les caractères multioctets. Réutiliser la version retournée et `next_offset` ; aucun caractère n'est coupé entre deux segments. Les données binaires utilisent toujours Base64. Les limites annoncées par le catalogue concernent le kit ; le transport MCP peut imposer une limite plus basse.
+
+Après sept jours sans progression effective, un transfert ouvert peut être expiré. Les octets temporaires sont supprimés mais l'identifiant de session et son état restent conservés ; l'expiration ne modifie ni ne supprime le fichier de destination et ne constitue pas une preuve qu'un commit interrompu n'a rien écrit. Vérifier la destination avant toute nouvelle tentative. Les sessions terminales ne gardent pas de copie temporaire. Le nettoyage est réalisé à l'ouverture d'un transfert et par `file.upload.gc` (sans argument), ainsi que par le crochet interne de maintenance si le worker le prend en charge. Les répertoires inconnus restent intacts. Aucun délai global n'est appliqué aux travaux éditoriaux actifs.

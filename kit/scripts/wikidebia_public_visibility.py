@@ -868,41 +868,45 @@ def check_or_record(
     return report
 
 
+def build_parser() -> argparse.ArgumentParser:
+	parser = argparse.ArgumentParser(description=__doc__)
+	parser.add_argument("debate_id")
+	parser.add_argument("--work-id", required=True)
+	parser.add_argument("--project-root", type=Path, default=Path.cwd())
+	parser.add_argument("--fresh", action="store_true", help="Nouvel audit public sans reprendre les observations précédentes")
+	return parser
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("debate_id")
-    parser.add_argument("--work-id", required=True)
-    parser.add_argument("--project-root", type=Path, default=Path.cwd())
-    parser.add_argument("--fresh", action="store_true", help="Nouvel audit public sans reprendre les observations précédentes")
-    args = parser.parse_args(argv)
-    root = args.project_root.expanduser().resolve()
-    validate_debate_id(args.debate_id)
-    state = root / ".state/final-publication" / args.debate_id / args.work_id
-    en_plan = load_json(state / "english-publication-plan.json", "plan anglais")
-    fr_plan = load_json(state / "french-update-plan.json", "plan français")
-    reuse_path = state / "late-existing-english-reuse.json"
-    reuse = load_json(reuse_path, "réutilisation anglaise") if reuse_path.is_file() else None
-    manifest_path = root / ".state/editorial-workspaces" / args.debate_id / args.work_id / "release-copy/manifest.json"
-    if not manifest_path.is_file():
-        raise PublicVisibilityError("Manifeste de la release du Work introuvable")
-    # A standalone audit must not overwrite the initial proof of a completed
-    # publication. An unfinished initial audit remains resumable by default.
-    initial_path = state / "public-visibility-report.json"
-    initial_complete = False
-    if initial_path.is_file():
-        try:
-            initial_complete = load_json(initial_path).get("status") == VERIFIED
-        except CorpusBuildError:
-            pass
-    recheck = args.fresh or initial_complete or (state / "publication-receipt.json").is_file()
-    report = check_or_record(
-        state, args.debate_id, args.work_id, en_plan, fr_plan,
-        late_reuse=reuse, release_copy=manifest_path.parent, manifest_sha256=sha256_file(manifest_path),
-        report_filename="public-visibility-recheck.json" if recheck else "public-visibility-report.json",
-        fresh=args.fresh,
-    )
-    print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
-    return 0 if report["status"] == VERIFIED else 2
+	args = build_parser().parse_args(argv)
+	root = args.project_root.expanduser().resolve()
+	validate_debate_id(args.debate_id)
+	state = root / ".state/final-publication" / args.debate_id / args.work_id
+	en_plan = load_json(state / "english-publication-plan.json", "plan anglais")
+	fr_plan = load_json(state / "french-update-plan.json", "plan français")
+	reuse_path = state / "late-existing-english-reuse.json"
+	reuse = load_json(reuse_path, "réutilisation anglaise") if reuse_path.is_file() else None
+	manifest_path = root / ".state/editorial-workspaces" / args.debate_id / args.work_id / "release-copy/manifest.json"
+	if not manifest_path.is_file():
+		raise PublicVisibilityError("Manifeste de la release du Work introuvable")
+	# A standalone audit must not overwrite the initial proof of a completed
+	# publication. An unfinished initial audit remains resumable by default.
+	initial_path = state / "public-visibility-report.json"
+	initial_complete = False
+	if initial_path.is_file():
+		try:
+			initial_complete = load_json(initial_path).get("status") == VERIFIED
+		except CorpusBuildError:
+			pass
+	recheck = args.fresh or initial_complete or (state / "publication-receipt.json").is_file()
+	report = check_or_record(
+		state, args.debate_id, args.work_id, en_plan, fr_plan,
+		late_reuse=reuse, release_copy=manifest_path.parent, manifest_sha256=sha256_file(manifest_path),
+		report_filename="public-visibility-recheck.json" if recheck else "public-visibility-report.json",
+		fresh=args.fresh,
+	)
+	print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
+	return 0 if report["status"] == VERIFIED else 2
 
 
 if __name__ == "__main__":

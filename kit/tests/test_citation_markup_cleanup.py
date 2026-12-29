@@ -33,6 +33,8 @@ def test_safe_cleanup(before, after):
     "<div>Une phrase &amp; suite.</div>",
     "<nowiki>:</nowiki> élément",
     "<nowiki>~~~~</nowiki>",
+    "<nowiki>----</nowiki>",
+    "<nowiki>  preformatted</nowiki>",
     "<div>Un.</div><div>* élément</div>",
     "<nowiki>mailto:foo@example.org</nowiki>",
 ])
@@ -85,5 +87,5 @@ def test_cleanup_edit_summary_reports_actual_motive():
     before = "{{Argument|citations={{Citation|citation=<div>Un.</div>}}}}"
     after = before.replace("<div>Un.</div>", "Un.")
     assert sectioned_content_diff_edit_summary(before, after, "fr", "argument") == (
-        "/* Citation */ Nettoyage du wikicode de l’éditeur visuel, sans modification du texte cité"
+        "/* Citations */ Nettoyage du wikicode de l’éditeur visuel, sans modification du texte cité"
     )

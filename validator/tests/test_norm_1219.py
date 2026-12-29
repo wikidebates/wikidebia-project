@@ -84,3 +84,27 @@ def test_old_norm_metadata_does_not_disable_complete_proposition_attestations():
         old["entries"][0].pop(field)
     issues = validate_individual_review_data(old, [n], norm="1.2.18")
     assert any(issue["reason"] == "displayed_title_complete_proposition_fr" for issue in issues)
+
+
+def test_french_predicate_recognizes_clitics_and_ordinary_finite_forms():
+    complete_titles = (
+        "Nous sommes tous des migrants potentiels",
+        "L'afflux de migrants tire les salaires vers le bas",
+        "En précarisant les migrants, on les jette dans les bras des mouvances terroristes",
+        "Les politiques discriminatoires envers les musulmans les jettent dans les bras des terroristes",
+        "La suppression de l'AME met en danger la santé de tout le monde",
+        'À voir des "wokes" partout, on en vient à des situations absurdes',
+        'Le terme "woke" met dans le même panier des revendications légitimes et des dérives',
+        "En 1933, Hitler consolida son pouvoir en accusant les communistes de l'incendie du Reichstag",
+    )
+    for title in complete_titles:
+        assert not displayed_title_argument_issues(title, "fr"), title
+
+    nominal_titles = (
+        "Un met de fête",
+        "La tire du métier à tisser",
+        "Les sommes du budget",
+        "Le réenracinement des deuxième et troisième générations",
+    )
+    for title in nominal_titles:
+        assert displayed_title_argument_issues(title, "fr") == ["missing_explicit_predicate"], title

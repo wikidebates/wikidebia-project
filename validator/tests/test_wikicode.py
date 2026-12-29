@@ -186,7 +186,7 @@ def test_local_checks_reuse_unchanged_pages_and_keep_context_checks_live(tmp_pat
     monkeypatch.setenv(local.ENV, str(path))
 
     calls = []
-    for name in ("_validate_french_title_ligatures", "_check_reference_language_and_typography",
+    for name in ("_validate_title_typography", "_check_reference_language_and_typography",
                  "_validate_wikipedia_hover_links"):
         original = getattr(wiki, name)
         def counted(*args, _name=name, _original=original, **kwargs):

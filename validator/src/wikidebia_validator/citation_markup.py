@@ -13,7 +13,7 @@ _PLAIN_NOWIKI = re.compile(r"<nowiki>([^<>]+)</nowiki>", re.I)
 _BARE_SPAN = re.compile(r"</?span\s*>", re.I)
 _BARE_BLOCK = re.compile(r"<div\s*>(.*?)</div\s*>", re.I | re.S)
 _BREAK = re.compile(r"<br\s*/?\s*>", re.I)
-_UNSAFE = re.compile(r"[\[\]{}|<>&]|__|''|~{2,}|://|//|\b(?:mailto:|(?:ISBN|PMID|RFC)\s+\d)|(?:^|\n)[ \t]*[;:#*=]", re.I)
+_UNSAFE = re.compile(r"[\[\]{}|<>&]|__|''|~{2,}|://|//|\b(?:mailto:|(?:ISBN|PMID|RFC)\s+\d)|(?:^|\n)[ \t]*(?:[;:#*=]|-{4,})", re.I)
 
 
 def normalize_citation_markup(value: str) -> str:
@@ -33,6 +33,9 @@ def normalize_citation_markup(value: str) -> str:
         return value
     # Unwrap only plain text; the final safety check also catches syntax
     # created across two adjacent wrapper boundaries.
+    if any(m.group(1).startswith((" ", "\t", "\n")) or m.group(1).endswith("\n")
+           for m in _PLAIN_NOWIKI.finditer(body)):
+        return value
     candidate = _PLAIN_NOWIKI.sub(lambda m: m.group(1), body)
     if re.search(r"<\s*/?\s*nowiki\b", candidate, re.I):
         return value

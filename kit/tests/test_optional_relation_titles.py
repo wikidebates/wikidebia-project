@@ -33,10 +33,12 @@ def registry(page='Titre canonique', label='Titre canonique'):
 	]}}
 
 
-def render_relation(reg, role, lang, labels=(), strict=False):
+def render_relation(reg, role, lang, labels=(), strict=False, verified=frozenset()):
 	if role in {'pro','con'}:
-		return render._main_arguments(reg, role, lang, labels, require_contextual_labels=strict)
-	return render._relations(reg, 'A1', role, lang, labels, require_contextual_labels=strict)
+		return render._main_arguments(reg, role, lang, labels, require_contextual_labels=strict,
+			verified_direct_english=verified)
+	return render._relations(reg, 'A1', role, lang, labels, require_contextual_labels=strict,
+		verified_direct_english=verified)
 
 
 @pytest.mark.parametrize('lang', ['fr','en'])
@@ -193,3 +195,143 @@ def test_automatic_retarget_has_no_displayed_title_event():
 	assert update._relation_title_events(old_relation('Direct',''),old_relation('Direct'),'fr','argument',{})==[]
 	events=update._relation_title_events(old_relation('Alias','Alias'),old_relation('Direct','Alias'),'fr','argument',{'Alias':'Direct'})
 	assert [r['kind'] for r in events]==['canonical_title']
+
+
+@pytest.mark.parametrize('role,label_id', ROLES)
+@pytest.mark.parametrize('case,omit', [
+	('direct',True), ('custom',False), ('alias',False),
+	('redirect-chain',False), ('revision-mismatch',False),
+	('content-changed',False), ('nonargument',False),
+	('redirect-text',False), ('duplicate',False),
+	('missing-proof',False), ('title-changed',False),
+])
+def test_reused_english_requires_exact_canonical_import(tmp_path, role, label_id, case, omit):
+	reg = registry('Direct','Direct')
+	node = reg['graph']['nodes'][1]
+	node['en']['title_status']='locked'
+	node['pages']={'en':{'wiki':{'decision':'reuse_existing','check_status':'equivalent_existing',
+		'remote_title':'Direct','remote_revision_id':12}}}
+	relative = 'imports/en/arguments/A2.wiki'
+	path = tmp_path / relative
+	path.parent.mkdir(parents=True)
+	raw = b'{{Argument|summary=Verified argument}}'
+	if case == 'nonargument':
+		raw = b'{{Debate|topic=Not an argument}}'
+	elif case == 'redirect-text':
+		raw = b'#REDIRECT [[Elsewhere]]'
+	path.write_bytes(raw)
+	row = {'kind':'argument','page_id':'A2','canonical_title':'Direct','requested_title':'Direct',
+		'redirect_chain':[],'revision_id':12,'import_path':relative,'sha256':hashlib.sha256(raw).hexdigest()}
+	if case == 'alias':
+		row['requested_title'] = 'Alias'
+	elif case == 'redirect-chain':
+		row['redirect_chain'] = ['Alias']
+	elif case == 'revision-mismatch':
+		row['revision_id'] = 13
+	elif case == 'content-changed':
+		path.write_bytes(b'{{Argument|summary=Changed source}}')
+	elif case == 'title-changed':
+		node['en'].update(canonical_title='New title',displayed_title='New title')
+	elif case == 'custom':
+		node['en']['displayed_title'] = 'Different label'
+	provenance = {'existing_english_pages': [] if case == 'missing-proof' else
+		[row, copy.deepcopy(row)] if case == 'duplicate' else [row]}
+	provenance_path = tmp_path / 'data/import_provenance.json'
+	provenance_path.parent.mkdir()
+	provenance_path.write_text(json.dumps(provenance),encoding='utf-8')
+	before = copy.deepcopy(reg)
+	verified = render._verified_direct_reused_english(tmp_path, reg)
+	fr = render_relation(reg, role, 'fr', [
+		{'id':label_id,'source_text':'Direct','source_title_automatic':True}], strict=True)
+	assert '|titre-affiché=' not in fr
+	result = render_relation(reg,role,'en',verified=verified)
+	assert ('|displayed-title=' not in result) is omit
+	assert reg == before
+	assert json.loads(provenance_path.read_text(encoding='utf-8')) == provenance
+
+
+@pytest.mark.parametrize('lang,kind,field,model,label', [
+	('fr','debate','arguments-pour','Argument pour','titre-affiché'),
+	('fr','debate','arguments-contre','Argument contre','titre-affiché'),
+	('fr','argument','justifications','Justification','titre-affiché'),
+	('fr','argument','objections','Objection','titre-affiché'),
+	('en','debate','pro-arguments','Pro argument','displayed-title'),
+	('en','debate','con-arguments','Con argument','displayed-title'),
+	('en','argument','justifications','Justification','displayed-title'),
+	('en','argument','objections','Objection','displayed-title'),
+])
+def test_migration_publication_refuses_reintroduced_equal_label(lang,kind,field,model,label):
+	root = 'Débat' if (lang,kind)==('fr','debate') else kind.capitalize()
+	def link(target,shown=None):
+		return '{{'+model+'|page='+target+('' if shown is None else '|'+label+'='+shown)+'}}'
+	def parent(*links):
+		return '{{'+root+'|'+field+'='+'\n'.join(links)+'}}'
+	auto, equal, custom = link('Direct'),link('Direct','Direct'),link('Direct','Custom')
+	for before, after in [
+		(parent(auto),parent(equal)),
+		(parent(link('Direct','')),parent(equal)),
+		(parent(auto,custom),parent(custom,equal)),
+		(parent(auto,equal),parent(equal,equal)),
+	]:
+		with pytest.raises(update.UpdateError,match='réintroduction'):
+			update.assert_no_reintroduced_relation_titles(before,after,lang,kind)
+		with pytest.raises(update.UpdateError,match='réintroduction'):
+			update.assert_relation_rendering_safe(before,after,lang,kind)
+	# Core's byte-preserving migration accepts a native warning parameter.
+	# Reintroducing the removed label is equally forbidden in that case.
+	warning = 'avertissements' if lang == 'fr' else 'warnings'
+	warned_auto = auto[:-2] + '|' + warning + '=Keep warning}}'
+	warned_equal = equal[:-2] + '|' + warning + '=Keep warning}}'
+	warned_custom = custom[:-2] + '|' + warning + '=Keep warning}}'
+	with pytest.raises(update.UpdateError,match='réintroduction'):
+		update.assert_no_reintroduced_relation_titles(parent(warned_auto),parent(warned_equal),lang,kind)
+	update.assert_no_reintroduced_relation_titles(parent(warned_equal),parent(warned_equal),lang,kind)
+	update.assert_no_reintroduced_relation_titles(parent(warned_auto),parent(warned_custom),lang,kind)
+	# Existing labels, genuinely new links, distinct custom labels, removed
+	# occurrences and changes of target are not auto-normalized by this guard.
+	for before, after in [
+		(parent(equal),parent(equal)),
+		(parent(auto),parent(auto,link('Other','Other'))),
+		(parent(auto),parent(auto,equal)),
+		(parent(auto),parent(custom)),
+		(parent(auto),parent(link('Other','Other'))),
+		(parent(auto,equal),parent(equal)),
+		(parent(auto),parent(auto)+'\n<!-- '+equal+' -->'),
+		(parent(auto),parent(auto)+'\n<nowiki>'+equal+'</nowiki>'),
+	]:
+		update.assert_no_reintroduced_relation_titles(before,after,lang,kind)
+
+def test_english_update_guard_keeps_distinct_and_historical_labels():
+	auto = '{{Argument|objections={{Objection|page=Direct}}}}'
+	custom = '{{Argument|objections={{Objection|page=Direct|displayed-title=Context}}}}'
+	historical = '{{Argument|objections={{Objection|page=Direct|displayed-title=Direct}}}}'
+	update.assert_relation_rendering_safe(auto,custom,'en','argument')
+	update.assert_relation_rendering_safe(historical,historical,'en','argument')
+
+
+@pytest.mark.parametrize('lang,label', [('fr','titre-affiché'),('en','displayed-title')])
+def test_generic_publisher_replay_and_existing_title_guard(tmp_path, lang, label):
+	from wikidebia_publish import GenericPublisher, PageRevisionConflict, sha_file, sha_text
+	auto = '{{Argument|objections={{Objection|page=Direct}}}}'
+	equal = '{{Argument|objections={{Objection|page=Direct|'+label+'=Direct}}}}'
+	custom = '{{Argument|objections={{Objection|page=Direct|'+label+'=Custom}}}}'
+	path = tmp_path / 'argument.wiki'
+	publisher = GenericPublisher.__new__(GenericPublisher)
+	publisher.root = tmp_path
+	publisher.manifest = {'pages':[{'language':lang,'page_id':'A1','page_type':'argument'}]}
+	publisher.operation = {}
+	publisher._publication_text = lambda row,text: text
+	publisher._remote_content_text = lambda language,text: text
+	def action(text):
+		path.write_text(text,encoding='utf-8')
+		return {'language':lang,'page_id':'A1','page_type':'argument',
+			'source_path':path.name,'local_file_sha256':sha_file(path),
+			'local_target_sha256':sha_text(text)}
+	# Exact progressive reconstruction: no prior page is being compared.
+	replay = action(equal)
+	assert publisher._desired_text(replay,'') == (equal,equal)
+	assert publisher._desired_text(replay,equal) == (equal,equal)
+	with pytest.raises(PageRevisionConflict,match='réintroduction'):
+		publisher._desired_text(replay,auto)
+	assert publisher._desired_text(action(custom),auto) == (custom,custom)
+	assert publisher._desired_text(action(auto),auto) == (auto,auto)

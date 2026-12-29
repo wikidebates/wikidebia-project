@@ -256,36 +256,41 @@ def audit_batches(lock_sha, all_items, owners, eligible, batches, *, allow_parti
             "publication_authorized": False, "translation_mutated": False}
 
 
+def build_parser():
+	parser = argparse.ArgumentParser(description=__doc__)
+	parser.add_argument("debate_id")
+	parser.add_argument("--work-id", required=True)
+	parser.add_argument("--project-root", type=Path, default=Path.cwd())
+	parser.add_argument("--batch", nargs=3, action="append", default=[],
+						metavar=("REQUEST", "HANDOFF", "SHA256"))
+	parser.add_argument("--allow-partial", action="store_true")
+	parser.add_argument("--public-index", nargs=3, action="append", default=[],
+						metavar=("LANG", "INDEX", "SHA256"))
+	parser.add_argument("--allow-partial-public-index", action="store_true")
+	parser.add_argument("--max-index-age-hours", type=float, default=24)
+	return parser
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("debate_id")
-    parser.add_argument("--work-id", required=True)
-    parser.add_argument("--project-root", type=Path, default=Path.cwd())
-    parser.add_argument("--batch", nargs=3, action="append", default=[],
-                        metavar=("REQUEST", "HANDOFF", "SHA256"))
-    parser.add_argument("--allow-partial", action="store_true")
-    parser.add_argument("--public-index", nargs=3, action="append", default=[],
-                        metavar=("LANG", "INDEX", "SHA256"))
-    parser.add_argument("--allow-partial-public-index", action="store_true")
-    parser.add_argument("--max-index-age-hours", type=float, default=24)
-    args = parser.parse_args(argv)
-    try:
-        _, lock_sha, items, owners, eligible = bridge.duplicate_snapshot(
-            args.project_root.resolve(), args.debate_id, args.work_id)
-        batches = [(bridge.load_json(Path(req)), bridge.load_json(Path(ret)), sha)
-                   for req, ret, sha in args.batch]
-        indexes = [(lang,bridge.load_json(Path(path)),sha)
-                   for lang,path,sha in args.public_index]
-        result = audit_batches(lock_sha, items, owners, eligible, batches,
-                               allow_partial=args.allow_partial,public_indexes=indexes,
-                               allow_partial_public=args.allow_partial_public_index,
-                               max_index_age_hours=args.max_index_age_hours)
-    except (ValueError, RuntimeError, OSError, KeyError, TypeError, AttributeError) as exc:
-        reason = str(exc) if isinstance(exc, bridge.QuoteBridgeError) else type(exc).__name__
-        print(json.dumps({"status": "blocked", "reason": reason}))
-        return 1
-    print(json.dumps(result, ensure_ascii=False, sort_keys=True))
-    return 0
+	parser = build_parser()
+	args = parser.parse_args(argv)
+	try:
+		_, lock_sha, items, owners, eligible = bridge.duplicate_snapshot(
+			args.project_root.resolve(), args.debate_id, args.work_id)
+		batches = [(bridge.load_json(Path(req)), bridge.load_json(Path(ret)), sha)
+				for req, ret, sha in args.batch]
+		indexes = [(lang,bridge.load_json(Path(path)),sha)
+				for lang,path,sha in args.public_index]
+		result = audit_batches(lock_sha, items, owners, eligible, batches,
+							allow_partial=args.allow_partial,public_indexes=indexes,
+							allow_partial_public=args.allow_partial_public_index,
+							max_index_age_hours=args.max_index_age_hours)
+	except (ValueError, RuntimeError, OSError, KeyError, TypeError, AttributeError) as exc:
+		reason = str(exc) if isinstance(exc, bridge.QuoteBridgeError) else type(exc).__name__
+		print(json.dumps({"status": "blocked", "reason": reason}))
+		return 1
+	print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+	return 0
 
 
 if __name__ == "__main__":

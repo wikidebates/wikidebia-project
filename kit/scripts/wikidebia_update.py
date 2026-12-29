@@ -22,7 +22,12 @@ from typing import Any, Iterable, Sequence
 
 from wikidebia_graph_extract import _split_top_level, _strip_markup, iter_templates, normalize_key, parse_template, title_from_template
 from wikidebia_workflow_baseline import WorkflowBaselineError, resolve_workflow_release_baseline
-from wikidebia_title_structure import canonical_title_structure_issues, split_title_ligatures
+from wikidebia_title_structure import (
+    NON_ASCII_TITLE_APOSTROPHES,
+    canonical_title_structure_issues,
+    normalize_french_title_typography,
+    split_title_ligatures,
+)
 from wikidebia_validation_cache import ValidationCache, ValidationCacheError, source_tree_sha
 from wikidebia_retro_tag import manual_tag_preflight, apply_manual_tag, RetroTagError
 
@@ -576,6 +581,74 @@ def _scoped_relation_view(
     return "\n".join(internal) + "\n}}", external
 
 
+def assert_no_reintroduced_relation_titles(
+	old_text: str | None, new_text: str, language: str, page_type: str,
+) -> None:
+	"""Refuse a retained literal automatic link becoming an equal explicit label.
+
+	This is a publication guard, not a canonical-target resolver or a migration.
+	An explicitly historical label is not removed. New occurrences and actual
+	custom labels keep their existing review rules. Compare counts per exact
+	role and target, rather than pairing unrelated occurrences by position.
+	"""
+	# A create-only replay reconstructs reviewed bytes with an empty remote
+	# sentinel. There is no retained relation to compare in that context.
+	# Existing nonempty remote sources still undergo the full guard.
+	if not old_text or old_text == new_text:
+		return
+	layout = RELATION_PARAMETER_LAYOUT.get((language, page_type))
+	if not layout:
+		return
+	# Avoid parsing unrelated pages when the proposed source has no such field.
+	if not re.search(r"\|\s*(?:titre[-_ ]affich[eé]|displayed[-_ ]title)\s*=", new_text, re.I):
+		return
+	from wikidebia_graph_extract import literal_relation_title
+
+	def counts(text: str) -> tuple[Counter, Counter]:
+		mask = _link_edit_mask(text)
+		_, _, params = top_level_parameter_map(mask, language, page_type)
+		values = {normalize_key(name): value for name, value in params.items()}
+		automatic, explicit_equal = Counter(), Counter()
+		for field, template, label in layout:
+			value = values.get(normalize_key(field), "")
+			for start, stop in _direct_link_templates(value):
+				raw = value[start:stop]
+				call = parse_template(raw)
+				if not call or normalize_key(call.name) != normalize_key(template) or call.positional:
+					continue
+				pages = _link_parameter_ranges(raw, "page")
+				labels = _link_parameter_ranges(raw, label)
+				warning = "avertissements" if language == "fr" else "warnings"
+				warnings = _link_parameter_ranges(raw, warning)
+				if len(pages) != 1 or len(labels) > 1 or len(warnings) > 1:
+					continue
+				# Core's migration also accepts the native warnings field.
+				# Never normalize it, and do not infer eligibility for other fields.
+				if set(map(normalize_key, call.params)) - {
+					normalize_key("page"), normalize_key(label), normalize_key(warning),
+				}:
+					continue
+				target = call.get("page")
+				if not literal_relation_title(target):
+					continue
+				shown = call.get(label)
+				key = (field, target)
+				if not shown:
+					automatic[key] += 1
+				elif shown == target:
+					explicit_equal[key] += 1
+		return automatic, explicit_equal
+
+	old_auto, old_equal = counts(old_text)
+	new_auto, new_equal = counts(new_text)
+	for key, previous in old_auto.items():
+		if new_auto[key] < previous and new_equal[key] > old_equal[key]:
+			raise UpdateError(
+				f"Modification silencieuse de titre affiché : réintroduction d’un libellé identique dans {key[0]}; "
+				"réimporter la révision distante et revoir le plan"
+			)
+
+
 def assert_relation_rendering_safe(
     old_text: str | None,
     new_text: str,
@@ -632,16 +705,18 @@ def assert_relation_rendering_safe(
     if reviewed_labels:
         old_text = new_text
     new = _relation_displayed_titles(new_text, language, page_type)
-    if language == "fr":
-        _, _, params = top_level_parameter_map(new_text, language, page_type)
-        for parameter, template_name, displayed_parameter in RELATION_PARAMETER_LAYOUT[(language, page_type)]:
-            for call in iter_templates(params.get(parameter, "")):
-                if normalize_key(call.name) != normalize_key(template_name):
-                    continue
-                for field in ("page", displayed_parameter):
-                    value = call.get(field)
-                    if split_title_ligatures(value) != value:
-                        raise UpdateError(f"Ligature interdite dans {parameter}.{field} : {value}")
+    _, _, params = top_level_parameter_map(new_text, language, page_type)
+    for parameter, template_name, displayed_parameter in RELATION_PARAMETER_LAYOUT[(language, page_type)]:
+        for call in iter_templates(params.get(parameter, "")):
+            if normalize_key(call.name) != normalize_key(template_name):
+                continue
+            for field in ("page", displayed_parameter):
+                value = call.get(field)
+                if NON_ASCII_TITLE_APOSTROPHES.search(value):
+                    raise UpdateError(f"Apostrophe typographique interdite dans {parameter}.{field} : {value}")
+                if language == "fr" and split_title_ligatures(value) != value:
+                    raise UpdateError(f"Ligature interdite dans {parameter}.{field} : {value}")
+    assert_no_reintroduced_relation_titles(old_text, new_text, language, page_type)
     if old_text is None or language != "fr":
         return
     # A historical page may itself contain the legacy empty parameter that
@@ -650,7 +725,7 @@ def assert_relation_rendering_safe(
     for parameter in old:
         after = Counter(new[parameter])
         # Retained labels may undergo only the exact spelling correction.
-        before = Counter((present, split_title_ligatures(value)) for present, value in old[parameter])
+        before = Counter((present, normalize_french_title_typography(value)) for present, value in old[parameter])
         before_count = sum(before.values())
         after_count = sum(after.values())
         if before_count == after_count:
@@ -943,20 +1018,20 @@ def sectioned_content_diff_edit_summary(
     labels = {
         "sujet": "Intitulés", "sujet-développé": "Intitulés", "nom-consacré": "Intitulés",
         "résumé": "Résumé", "introduction": "Pour comprendre le débat",
-        "citations": "Citation", "articles-Wikipédia": "Article Wikipédia",
-        "arguments-pour": "Argument pour", "arguments-contre": "Argument contre",
-        "justifications": "Justification", "objections": "Objection",
+        "citations": "Citations", "articles-Wikipédia": "Article Wikipédia",
+        "arguments-pour": "Arguments « pour »", "arguments-contre": "Arguments « contre »",
+        "justifications": "Justifications", "objections": "Objections",
         "rubriques": "Rubriques", "mots-clés": "Mots-clés",
         "débat-dédié": "Débat dédié", "interlangue": "Lien interlangue",
     } if fr else {
         "topic": "Titles", "expanded-topic": "Titles", "established-name": "Titles",
-        "summary": "Summary", "introduction": "Understanding the debate",
-        "quotes": "Quote", "wikipedia-articles": "Wikipedia article",
-        "pro-arguments": "Pro argument", "con-arguments": "Con argument",
-        "justifications": "Justification", "objections": "Objection",
+        "summary": "Summary", "introduction": "To understand the debate",
+        "quotes": "Quotes", "wikipedia-articles": "Wikipedia article",
+        "pro-arguments": "Pros", "con-arguments": "Cons",
+        "justifications": "Justifications", "objections": "Objections",
         "sections": "Sections", "keywords": "Keywords", "dedicated-debate": "Dedicated debate",
     }
-    reference_label = "Référence" if fr else "Reference"
+    reference_label = ("Pour aller plus loin" if fr else "Further reading") if page_type == "debate" else ("Références" if fr else "References")
     groups: dict[str, list[str]] = {}
     for field in changed:
         if field.startswith(("références-", "bibliographie-", "sitographie-", "vidéographie-")) or field in {
@@ -993,13 +1068,13 @@ def sectioned_content_diff_edit_summary(
                 parts.append("Réorganisation de la liste" if fr else "Reordered the list")
             return ", ".join(parts)
 
-        if label in {reference_label, "Citation", "Quote"}:
+        if label in {reference_label, "Citations", "Quotes"}:
             before_calls = [call for field in fields for call in iter_templates(old.get(field) or "")]
             after_calls = [call for field in fields for call in iter_templates(new.get(field) or "")]
             if before_calls and len(before_calls) == len(after_calls) and all(
                 normalize_key(a.name) == normalize_key(b.name) for a, b in zip(before_calls, after_calls)
             ):
-                if label in {"Citation", "Quote"}:
+                if label in {"Citations", "Quotes"}:
                     from wikidebia_citation_markup import normalize_citation_markup
                     body = "citation" if fr else "quote"
                     def cleaned(call):

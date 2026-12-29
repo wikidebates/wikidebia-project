@@ -65,12 +65,12 @@ Pour une modification portant sur une seule section, utiliser la syntaxe MediaWi
 | --- | --- |
 | Titre affiché ou intitulés | `/* Intitulés */ Correction de l'accord du titre affiché` |
 | Résumé | `/* Résumé */ Correction des accords et des coquilles, sans modification du sens` |
-| Citation | `/* Citation */ Correction du numéro de page d'après l'édition citée` |
-| Référence | `/* Référence */ Remplacement d'un lien mort par l'URL de la même publication` |
-| Justification | `/* Justification */ Ajout du lien vers une justification existante` |
-| Objection | `/* Objection */ Retrait d'un doublon avec [[Titre de la page conservée]]` |
-| Argument pour | `/* Argument pour */ Déplacement sous l'argument qui exprime la même prémisse` |
-| Argument contre | `/* Argument contre */ Correction du lien vers le titre canonique` |
+| Citation | `/* Citations */ Correction du numéro de page d'après l'édition citée` |
+| Référence | `/* Références */ Remplacement d'un lien mort par l'URL de la même publication` |
+| Justification | `/* Justifications */ Ajout du lien vers une justification existante` |
+| Objection | `/* Objections */ Retrait d'un doublon avec [[Titre de la page conservée]]` |
+| Argument pour | `/* Arguments « pour » */ Déplacement sous l'argument qui exprime la même prémisse` |
+| Argument contre | `/* Arguments « contre » */ Correction du lien vers le titre canonique` |
 | Introduction | `/* Pour comprendre le débat */ Correction orthographique du deuxième paragraphe` |
 | Rubriques | `/* Rubriques */ Ajout de Santé, absente malgré le sujet médical` |
 | Mots-clés | `/* Mots-clés */ Ajout de deux concepts centraux absents` |

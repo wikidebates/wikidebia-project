@@ -1246,7 +1246,7 @@ def test_citation_fix_preserves_existing_summary_without_summary_permission(tmp_
         old_pages=[("fr", "A1", "Titre", old)], new_pages=[("fr", "A1", "Titre", new)],
         remote_pages={("fr", "Titre"): (10, old)},
     )
-    assert p["operations"]["update"][0]["edit_summary"] == "/* Citation */ Modification du contenu"
+    assert p["operations"]["update"][0]["edit_summary"] == "/* Citations */ Modification du contenu"
     module.PlanExecutor(config, adapter, path).execute(p, p["plan_sha256"])
     assert module.top_level_parameter_map(adapter.pages[("fr", "Titre")][1], "fr", "argument")[2] == module.top_level_parameter_map(new, "fr", "argument")[2]
 
@@ -2042,13 +2042,22 @@ def test_remote_update_plan_respects_existing_prefetch_hook(tmp_path):
 
 
 def test_relation_rendering_guard_allows_only_exact_ligature_expansion():
-    old = '{{Argument|résumé=Une œuvre.|objections={{Objection|page=L’œuvre|titre-affiché=Œuvre et eﬀet}}}}'
-    corrected = old.replace('page=L’œuvre', 'page=L’oeuvre').replace('titre-affiché=Œuvre et eﬀet', 'titre-affiché=OEuvre et effet')
+    old = "{{Argument|résumé=L’œuvre.|objections={{Objection|page=L'œuvre|titre-affiché=Œuvre et eﬀet}}}}"
+    corrected = old.replace("page=L'œuvre", "page=L'oeuvre").replace('titre-affiché=Œuvre et eﬀet', 'titre-affiché=OEuvre et effet')
     module.assert_relation_rendering_safe(old, corrected, 'fr', 'argument')
     with pytest.raises(module.UpdateError, match='Ligature'):
         module.assert_relation_rendering_safe(old, old, 'fr', 'argument')
     with pytest.raises(module.UpdateError, match='Modification silencieuse'):
         module.assert_relation_rendering_safe(old, corrected.replace('OEuvre et effet', 'Autre libellé'), 'fr', 'argument')
+
+
+def test_relation_rendering_guard_rejects_typographic_apostrophe_in_target_and_label():
+    old = '{{Argument|résumé=L’objectif est inchangé.|objections={{Objection|page=L’autonomie aide|titre-affiché=L’autonomie}}}}'
+    corrected = old.replace("page=L’autonomie", "page=L'autonomie").replace("titre-affiché=L’autonomie", "titre-affiché=L'autonomie")
+    module.assert_relation_rendering_safe(old, corrected, 'fr', 'argument')
+    for field in ("page", "titre-affiché"):
+        with pytest.raises(module.UpdateError, match=f'objections.{field}'):
+            module.assert_relation_rendering_safe(old, corrected.replace(f"{field}=L'", f"{field}=L’"), 'fr', 'argument')
 
 
 def test_relation_removal_summary_all_four_families_both_languages():
@@ -2094,10 +2103,10 @@ def test_relation_removal_planner_and_executor_keep_migration_reason(tmp_path):
     )
     row = p["operations"]["update"][0]
     assert row["edit_summary_policy"] == "content_diff_relations_v2"
-    assert row["edit_summary"] == "/* Objection */ Suppression de l'objection (hors sujet)"
+    assert row["edit_summary"] == "/* Objections */ Suppression de l'objection (hors sujet)"
     executor = module.PlanExecutor(config, adapter, path)
     receipt = executor.execute(p, p["plan_sha256"])
-    assert any(row.get("edit_summary") == "/* Objection */ Suppression de l'objection (hors sujet)" for row in receipt["results"])
+    assert any(row.get("edit_summary") == "/* Objections */ Suppression de l'objection (hors sujet)" for row in receipt["results"])
 
 
 def test_title_summary_uses_sealed_review_and_reaches_parent_and_move(tmp_path):
@@ -2125,7 +2134,7 @@ def test_title_summary_uses_sealed_review_and_reaches_parent_and_move(tmp_path):
     move = planned["operations"]["move"][0]
     update = planned["operations"]["update"][0]
     assert move["edit_summary"] == "Renommage du titre canonique (Précision du raisonnement exposé)"
-    assert update["edit_summary"] == "/* Objection */ Actualisation du lien de l'objection après renommage vers [[Nouveau titre]] (Précision du raisonnement exposé)"
+    assert update["edit_summary"] == "/* Objections */ Actualisation du lien de l'objection après renommage vers [[Nouveau titre]] (Précision du raisonnement exposé)"
     assert update["edit_summary_policy"] == "content_diff_titles_v3"
     receipt = module.PlanExecutor(config, adapter, path).execute(planned, planned["plan_sha256"])
     assert any(row.get("edit_summary") == update["edit_summary"] for row in receipt["results"])
@@ -2398,7 +2407,7 @@ def test_sectioned_reference_comment_preserves_reviewed_motive():
     summary = module.sectioned_content_diff_edit_summary(
         old, new, "fr", "argument", {"références-sitographiques": "Ancienne URL morte"},
     )
-    assert summary == "/* Référence */ Modification : lien (Ancienne URL morte)"
+    assert summary == "/* Références */ Modification : lien (Ancienne URL morte)"
     assert module.content_diff_edit_summary(old, new, "fr", "argument") == "Mise à jour des références"
 
 

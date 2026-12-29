@@ -28,6 +28,29 @@ def test_displayed_title_accepts_phrasal_verb_ending_in_with():
     )
 
 
+def test_displayed_title_accepts_complete_english_endings():
+    for title in (
+        "We do not know the exact identities of many of the people we take in",
+        "We destabilised their countries through wars, so we must take them in",
+        "There is more to these organisations than that",
+        "It is easier to turn its own contradictions against it than to attack it head-on",
+    ):
+        assert displayed_title_issues(title, "en") == [], title
+
+    for title in ("The government plans to take in", "The argument is based on", "We maintain that"):
+        assert "dangling_connector" in displayed_title_issues(title, "en"), title
+
+
+def test_displayed_title_detects_only_complete_repeated_words():
+    for apostrophe in ("'", "’"):
+        assert displayed_title_issues(
+            f"Only a tiny proportion of immigrants are flagged on France{apostrophe}s S watchlist",
+            "en",
+        ) == []
+    assert "doubled_word" in displayed_title_issues("The argument is based on on a false premise", "en")
+    assert "doubled_word" in displayed_title_issues("La preuve est est insuffisante", "fr")
+
+
 def test_displayed_title_accepts_complete_french_sentence():
     assert displayed_title_issues(
         "L'enregistrement préalable d'une méta-analyse réduit la flexibilité analytique",
