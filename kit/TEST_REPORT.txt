@@ -1,8 +1,8 @@
-Wikidéb’IA Kit 2.16.56 — rapport de tests
+Wikidéb’IA Kit 2.16.57 — rapport de tests
 
-Tests pytest : 2853 réussis
-Norme : 1.2.96
-Validateur : 0.4.114
+Tests pytest : 2886 réussis
+Norme : 1.2.97
+Validateur : 0.4.115
 
 Final publication validator fingerprint : PASSED ; la configuration anglaise finale transporte `validator.fingerprint_path` et calcule réellement l’empreinte du validateur.
 Final checkpoint receipt-reference reconciliation : PASSED ; réparation uniquement à plan signé identique, avant publication finale.

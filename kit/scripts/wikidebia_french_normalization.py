@@ -201,7 +201,7 @@ def _prior_review_evidence(source: Path, meta: Mapping[str, Any], pages: list[di
 
     evidence["page_ids"] = [page["page_id"] for page in pages]
     if all(complete_rationales(row, "rubriques") and not rubrique_diagnostics(
-            row["rubriques"], False, enforce_creation_count=row.get("page_origin") == "new")
+            row["rubriques"], False, enforce_creation_count=False)
             for row in by_id.values()):
         evidence["reusable_criteria"].append("sections")
 
@@ -209,9 +209,7 @@ def _prior_review_evidence(source: Path, meta: Mapping[str, Any], pages: list[di
         if not complete_rationales(row, "keywords"):
             return False
         issues = keyword_diagnostics(row["keywords"], False, row.get("entity_type", "argument"))
-        ignored = {"KEYWORDS_CAPITALIZATION_REVIEW"}
-        if row.get("page_origin") != "new":
-            ignored.update({"KEYWORDS_TOO_FEW", "KEYWORDS_TOO_MANY"})
+        ignored = {"KEYWORDS_CAPITALIZATION_REVIEW", "KEYWORDS_TOO_FEW", "KEYWORDS_TOO_MANY"}
         return (not any(issue["code"] not in ignored for issue in issues)
                 and (row.get("attestations") or {}).get("keywords_ordered_by_relevance") is True
                 and bool((row.get("rationales") or {}).get("keyword_order")))

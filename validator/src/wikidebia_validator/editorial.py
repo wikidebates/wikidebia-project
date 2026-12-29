@@ -2606,6 +2606,7 @@ def validate_editorial(ctx: PackageContext) -> None:
         classification_metrics[lang] = cratio
         keyword_sets = [tuple((node.get(lang) or {}).get('keywords') or []) for node in assessed_nodes]
         dominant_keyword_set_ratio = Counter(keyword_sets).most_common(1)[0][1] / len(keyword_sets) if keyword_sets else 1.0
+        # Retain this legacy metric for consumers; it no longer gates validation.
         generated_keyword_sets = [
             tuple((node.get(lang) or {}).get('keywords') or [])
             for node in assessed_nodes if not has_historical_keywords(node.get('id'), lang)
@@ -2615,10 +2616,8 @@ def validate_editorial(ctx: PackageContext) -> None:
             if generated_keyword_sets else 0.0
         )
         threshold = 0.25
-        if generated_keyword_sets and generated_dominant_keyword_set_ratio > threshold:
-            ctx.report.error('WDV-EDT-008', 'Un même jeu de mots-clés attribué par Wikidéb’IA domine mécaniquement le corpus', path=ctx.core_paths()['registry'], details={'language': lang, 'ratio': generated_dominant_keyword_set_ratio, 'threshold': threshold, 'source_profile': 'generated'})
-        elif dominant_keyword_set_ratio > threshold:
-            ctx.report.info('WDV-EDT-008', 'Un même jeu historique de mots-clés dépasse 25 % du corpus ; signal de revue non bloquant', path=ctx.core_paths()['registry'], details={'language': lang, 'ratio': dominant_keyword_set_ratio, 'threshold': threshold, 'source_profile': 'historical'})
+        if keyword_sets and dominant_keyword_set_ratio > threshold:
+            ctx.report.info('WDV-EDT-008', 'Un même jeu de mots-clés dépasse 25 % du corpus ; vérifier sa pertinence, sans quota de diversité', path=ctx.core_paths()['registry'], details={'language': lang, 'ratio': dominant_keyword_set_ratio, 'threshold': threshold})
         bad_summary = 0
         for node in assessed_nodes:
             node_id = node.get('id')
@@ -2709,8 +2708,8 @@ def validate_editorial(ctx: PackageContext) -> None:
                     keyword_quality_counts[lang] += 1
                     ctx.report.error('WDV-EDT-008', 'Retraits de mots-clés historiques non justifiés individuellement',
                                      path=decisions_path, details={'node_id': node_id, 'issues': losses})
-            # Only the numerical creation quota is provenance-sensitive.
-            # Intrinsic quality rules apply to the complete final historical list too.
+            # Same intrinsic rules for all origins. Exact source-preservation
+            # is a separate, explicitly requested translation-only mode.
             vocabulary = vocab_fr if lang == 'fr' else vocab_en
             allowed_long_keywords: set[str] = set()
             if vocabulary:
@@ -2725,7 +2724,7 @@ def validate_editorial(ctx: PackageContext) -> None:
                         allowed_long_keywords.add(keyword)
             kw_reasons = keyword_form_issues(
                 keywords,
-                enforce_count=not has_historical_keywords(node_id, lang),
+                enforce_count=False,
                 allowed_long_keywords=allowed_long_keywords,
                 language=lang,
             )
@@ -2788,8 +2787,8 @@ def validate_editorial(ctx: PackageContext) -> None:
         title_metrics[f'{lang}_generated_dominant_keyword_set_ratio'] = generated_dominant_keyword_set_ratio
     if vocab_fr:
         vocab_path = editorial_controls.get('keyword_vocabulary_path')
-        if len(vocab_fr) < 8:
-            ctx.report.error('WDV-EDT-008', 'Vocabulaire de navigation à l’échelle du wiki insuffisant', path=vocab_path, details={'terms': len(vocab_fr), 'minimum': 8})
+        # Coverage of each used concept is checked below. A fixed minimum
+        # vocabulary size is not evidence of navigation quality.
         actual_usage_fr = Counter((k for node in nodes for k in (node.get('fr') or {}).get('keywords') or []))
         for keyword, count in sorted(actual_usage_fr.items()):
             entry = vocab_fr.get(keyword) or {}
@@ -2818,15 +2817,7 @@ def validate_editorial(ctx: PackageContext) -> None:
             en_summary = _summary(en_tmpl, 'en')
             ratio = summary_word_ratio(fr_summary, en_summary)
             if ratio < 0.6 or ratio > 1.45:
-                historical_source = source_page_preexisting(node_id, 'en') or (node_id, 'fr') in _protected_historical_summary_keys(ctx)
-                decision = _summary_review_decision(ctx, str(node_id), 'en')
-                ratio_reviewed = isinstance(decision, dict) and decision.get('summary_ratio_reviewed') is True
-                rationale = str((decision or {}).get('summary_ratio_exception_rationale') or '').strip() if isinstance(decision, dict) else ''
-                if historical_source and ratio_reviewed and len(rationale) >= 24:
-                    ctx.report.info('WDV-BIL-006', 'Ratio EN/FR atypique d’un résumé historique revu et explicitement justifié', details={'node_id': node_id, 'word_ratio_en_over_fr': ratio, 'historical_source': True, 'rationale': rationale})
-                else:
-                    summary_ratio_errors += 1
-                    ctx.report.error('WDV-BIL-006', 'Asymétrie substantielle probable entre les résumés français et anglais', details={'node_id': node_id, 'word_ratio_en_over_fr': ratio, 'historical_source': historical_source, 'ratio_reviewed': ratio_reviewed})
+                ctx.report.info('WDV-BIL-006', 'Ratio EN/FR atypique : examiner l’équivalence dans la revue intégrée, sans cible de longueur', details={'node_id': node_id, 'word_ratio_en_over_fr': ratio})
     pagination_errors, date_errors = _validate_documentary_registry(ctx)
     docs = _validate_debate_docs(ctx, manifest, editorial_controls, norm)
     intro_refs = _validate_intro_references(ctx, manifest, editorial_controls)

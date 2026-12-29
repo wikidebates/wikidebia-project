@@ -5,11 +5,11 @@
 La phase de contenu intervient après le verrouillage et la publication du graphe et des titres. Elle prend désormais aussi en charge les **rubriques et mots-clés**, afin qu’ils soient publiés au second checkpoint avec l’introduction, les résumés et la documentation. Elle part de `reviewed-copy/`, conserve toutes les copies antérieures et ne génère toujours aucune page MediaWiki finale.
 
 
-## Protection des textes historiques
+## Préservation du fond et correction des textes
 
-Pour une page importée avec `page_origin=preexisting`, l’introduction du Débat et les résumés des Arguments sont **protégés par défaut**. `--prepare` recopie leur valeur historique avec `decision=keep`; une absence historique de résumé reste absente. ChatGPT peut renseigner `suggested_change` sans modifier `proposed_*`. Les règles de style de création ne sont pas appliquées rétroactivement à un texte simplement préservé.
+Pour une page importée avec `page_origin=preexisting`, le fond de l’introduction et des résumés reste protégé. Les corrections certaines de langue et de wikicode sont déléguées par la décision du 8 décembre 2026 et doivent être appliquées dans la revue ordinaire. `--prepare` recopie leur valeur historique avec `decision=keep`; une absence historique de résumé reste absente. ChatGPT peut renseigner `suggested_change` sans modifier `proposed_*`. Les règles de style de création ne sont pas appliquées rétroactivement à un texte simplement préservé.
 
-Si le propriétaire approuve une correction pendant que la revue est ouverte, le ZIP rendu peut porter `decision=change`, la valeur finale et un `historical_change_request` précis (`field_key`, `final_value`, `change_type`, `rationale`, `owner_instruction_reference`). Ce contenu ne s’autorise jamais lui-même : `./wikidebia review-import` bloque encore le delta. Après accord explicite du propriétaire, lancer le **même ZIP** avec `./wikidebia review-import --authorize-historical-changes` (ou avec le `debate_id` en cas d’ambiguïté). Le kit crée alors localement un reçu de consentement lié au ZIP exact et à chaque SHA avant/après, finalise la même `fr_content_review` et publie le delta au checkpoint français n°2. Une autorisation ne couvre aucun autre champ. Une opération corrective séparée n’est nécessaire que si la demande arrive après la clôture du checkpoint.
+Pour les corrections certaines de langue et de wikicode, l'accord permanent du 8 décembre 2026 dispense de redemander une décision au propriétaire pour chaque page. Utiliser le format existant `historical_change_request` (champ, valeur finale, type, motif et référence à cette décision), puis `./wikidebia review-import --authorize-historical-changes` sur le lot des corrections couvertes. Le mécanisme local existant lie le delta exact à la revue et au checkpoint français n°2. Réserver un accord spécifique aux changements de fond incertains ou non délégués ; les isoler en poursuivant toutes les opérations indépendantes. Ne créer ni reçu supplémentaire ni troisième checkpoint.
 
 Après ce consentement, la valeur finale proposée est la **valeur éditoriale sélectionnée** : l’historique reste sa provenance, mais l’extraction de `review.subsections`, les contrôles structurels, le verrou, le changeset, le rendu, le checkpoint 2 et la traduction utilisent le texte final autorisé. Pour une modification structurelle d’introduction, `historical_change_request.change_scope` peut décrire précisément les sous-parties ajoutées, modifiées, supprimées et un éventuel réordonnancement. Les contrôles de création s’appliquent alors seulement aux sous-parties ajoutées ou substantiellement réécrites. Une portée « ajouter `Enjeux du débat` » bloque toute autre modification silencieuse de l’introduction.
 
@@ -38,7 +38,8 @@ Le registre couvre :
 - l’introduction et chacune de ses sous-parties ;
 - les articles Wikipédia français vérifiés ;
 - les neuf paramètres documentaires de la page Débat ;
-- le résumé de chaque argument comme contexte ; pour une page préexistante sa valeur et sa présence sont protégées et non réécrites ;
+- le texte intégral de chaque résumé, à relire et corriger sans changer le sens ; une absence historique n’autorise pas une rédaction non demandée ;
+- le wikicode du paramètre `citation=` de chaque `{{Citation}}` : nettoyer les enveloppes et protections inutiles sans modifier les mots, la ponctuation, les vrais paragraphes ou les métadonnées. Le checkpoint de contenu normalise les cas mécaniques certains ; les cas complexes restent à relire ;
 - les données de contenu des arguments français importés ; les arguments réellement nouveaux ne sont pas créés par cette commande et doivent, lorsqu’un corpus en contient, être accompagnés de la revue documentaire 1.2.53 décrite ci-dessous ;
 - la bibliographie, la sitographie et la vidéographie de chaque argument ;
 - les attestations de lisibilité, de fidélité logique, de force expressive et de vérification documentaire.

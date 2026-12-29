@@ -1,6 +1,6 @@
-# Wikidéb’IA Normes 1.2.96
+# Wikidéb’IA Normes 1.2.97
 
-Reprises progressives et corrections ciblées sous le consentement ordinaire. Norme 1.2.96 / validateur 0.4.114 / kit 2.16.56.
+Reprises progressives et corrections ciblées sous le consentement ordinaire. Norme 1.2.97 / validateur 0.4.115 / kit 2.16.57.
 
 # Wikidéb’IA Normes 1.2.95
 

@@ -1026,6 +1026,7 @@ def _project_renamed_argument_links(checkpoint, output, provenance, pages, defer
             entry["link_retargets"] = [deps[key] for key in sorted(deps)]
             entry["changed_fields"] = changed_top_level_parameters(baseline, candidate, "en", page_type)
             entry["review_note"] = "\n".join(filter(None, (entry["review_note"], note)))
+            entry["edit_summary_format"] = "sectioned"
             entry["edit_summary"] = editorial_delta_edit_summary(baseline, candidate, entry)
             for key, digest, rel, text in (
                 ("baseline_path", "baseline_sha256", f"imports/en/{pid}.wiki", baseline),
@@ -1087,6 +1088,7 @@ def _project_renamed_french_interlanguage(checkpoint, output, provenance, pages,
                      "baseline_revision_id": source["revision_id"], "changed_fields": ["interlangue"],
                      "link_retargets": [{"page_id": pid, **decision}],
                      "review_note": "Actualisation du lien interlangue après le renommage anglais examiné."}
+            entry["edit_summary_format"] = "sectioned"
             entry["edit_summary"] = editorial_delta_edit_summary(before, after, entry)
             for field, sha_field, rel, text in (
                 ("baseline_path", "baseline_sha256", f"imports/fr-interlanguage/{pid}.wiki", before),
@@ -1378,9 +1380,11 @@ def render_reconstructed_classification_delta(checkpoint: Path, review: Mapping[
                 entry["relation_edits"] = relation_edits
             if title_edit:
                 from wikidebia_publish import editorial_title_move_summary
+                entry["edit_summary_format"] = "sectioned"
                 entry["title_edit"] = title_edit
                 entry["edit_summary"] = editorial_title_move_summary(entry)
             else:
+                entry["edit_summary_format"] = "sectioned"
                 entry["edit_summary"] = editorial_delta_edit_summary(before, after, entry)
             if text_edits or relation_edits or reference_edits or title_edit:
                 fr_original = _delta_text(checkpoint, row["fr_before"], row["fr_before_sha256"])
@@ -1881,6 +1885,7 @@ def render_reconstructed_insertion_delta(checkpoint: Path, translated_titles: Ma
                      "baseline_revision_id": row["revision_id"], "changed_fields": row["changed_parameters"],
                      "review_note": edits["review"]["note"], "fr_title": fr["canonical_title"],
                      "relation_edits": edits}
+            entry["edit_summary_format"] = "sectioned"
             entry["edit_summary"] = editorial_delta_edit_summary(original, row["rendered_text"], entry)
             for field, sha_field, rel, content in (
                 ("baseline_path", "baseline_sha256", f"imports/en/{pid}.wiki", original),

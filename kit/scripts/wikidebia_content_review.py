@@ -537,7 +537,7 @@ def _blank_intro_review(source: Mapping[str, Any]) -> dict[str, Any]:
         "historical_change_request": None,
         "introduction_decision": "keep",
         "proposed_introduction": source.get("introduction"),
-        "introduction_rationale": "Introduction historique préservée par défaut ; une suggestion peut être enregistrée sans être appliquée, et toute modification exige un consentement propriétaire explicite et traçable.",
+        "introduction_rationale": "Introduction historique à relire intégralement ; pour une correction certaine, tracer le delta exact et la délégation éditoriale du 8 décembre 2026. Toute réécriture de fond exige une autorisation spécifique.",
         "subsections": [
             {
                 "title": row.get("title"),
@@ -578,7 +578,7 @@ def _blank_summary_review(source: Mapping[str, Any]) -> dict[str, Any]:
         "historical_summary_sha256": hashlib.sha256(historical_summary.encode("utf-8")).hexdigest(),
         "summary_decision": "keep",
         "proposed_summary": source.get("summary"),
-        "summary_rationale": "Résumé historique préservé par défaut ; son absence historique reste une absence sauf création explicitement autorisée pour ce champ.",
+        "summary_rationale": "Résumé historique à relire intégralement ; tracer les corrections linguistiques certaines sous la délégation du 8 décembre 2026. Son absence historique reste une absence sauf création explicitement autorisée pour ce champ.",
         "documentation_decisions": {bucket: "pending" for bucket in ARGUMENT_BUCKETS},
         "proposed_sources": {bucket: [] for bucket in ARGUMENT_BUCKETS},
         "documentation_rationale": "",
@@ -1015,8 +1015,8 @@ def prepare_review(project_root: Path, debate_id: str, work_id: str, *, overwrit
         f"- Résumés absents : {audit['arguments']['summaries_missing']}",
         f"- Résumés de moins de 80 caractères : {audit['arguments']['summaries_under_80_chars']}",
         f"- Citations importées : {audit['arguments']['citations']}",
-        "", "L’introduction historique et les résumés historiques sont protégés : la revue ordinaire ne peut ni les réécrire ni créer un résumé historiquement absent.",
-        "", "Pour chaque résumé effectivement créé ou réécrit, exposer directement le mécanisme et la conclusion, sans rapporter les opinions d’un auteur sauf attribution nécessaire au sens. Motiver toute attribution conservée dans summary_rationale. Ne pas modifier les résumés historiques sans consentement.",
+        "", "Relisez intégralement l’introduction, les sous-titres, les résumés et le wikicode des citations. La délégation du 8 décembre 2026 couvre les corrections de forme certaines, à tracer dans historical_change_request puis à sceller par le parcours existant ; préserver le fond et laisser les seuls arbitrages de fond en attente. Ne pas créer un résumé historiquement absent sans demande explicite.",
+        "", "Pour chaque résumé effectivement créé ou réécrit, exposer directement le mécanisme et la conclusion, sans rapporter les opinions d’un auteur sauf attribution nécessaire au sens. Motiver toute attribution conservée dans summary_rationale. Pour les corrections linguistiques certaines de résumés historiques, citer la délégation du 8 décembre 2026 dans la demande historique exacte ; toute modification de fond exige un consentement spécifique.",
         "Pour toute notice revue, metadata.authors contient un nom vérifié par élément, sans mention de rôle ni coordination de personnes distinctes ; le rendu utilise une virgule suivie d’une espace. Vérifier les crédits sans promouvoir un collaborateur en auteur.",
         "", "Aucune correction automatique n’a été appliquée.", "",
     ]

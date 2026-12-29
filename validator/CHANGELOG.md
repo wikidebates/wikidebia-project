@@ -1,3 +1,8 @@
+## 0.4.115 — 29 décembre 2026 — relecture éditoriale intégrée (#346)
+
+- Réconciliation avec main : classification pertinente sans quotas rigides, ratio EN/FR indicatif, relecture des contenus historiques et conservation des preuves de consentement.
+- Commentaires de modification sectionnés pour les nouveaux plans ; ancienne traduction intégrale et anciens plans conservés.
+
 ## 0.4.114 — 4 décembre 2026 — concordance normative
 
 - Miroir de la norme 1.2.96, kit 2.16.56 ; aucune nouvelle couche de validation.

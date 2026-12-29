@@ -879,3 +879,8 @@ Toutes les exigences 1.1.6 restent actives sauf contradiction explicite ci-dessu
 - distingue les anomalies du parcours extérieur des incohérences du graphe interne, sans modifier les pages hors périmètre ;
 - précise que les racines techniques de contexte ne sont pas des arguments principaux ;
 - intègre les corrections explicitement revues des libellés relationnels dans le checkpoint des titres existant, sans point de validation supplémentaire.
+
+## 1.2.97 — 29 décembre 2026 — relecture éditoriale intégrée (#346)
+
+- Relecture exhaustive, correction de forme déléguée et arbitrages regroupés ; préservation des deltas et preuves historiques.
+- Classification sans quotas rigides, signal de ratio EN/FR non bloquant, résumés MediaWiki sectionnés et nettoyages prudents des citations. Traduction intégrale inchangée par défaut.

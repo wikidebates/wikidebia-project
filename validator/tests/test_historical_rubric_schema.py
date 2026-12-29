@@ -72,26 +72,26 @@ def test_new_english_translation_keeps_historical_source_classification(tmp_path
 @pytest.mark.parametrize("schema", SCHEMAS)
 @pytest.mark.parametrize("origin", (None, {"page_origin": "new"}))
 @pytest.mark.parametrize("language", ("fr", "en"))
-def test_unproven_or_new_classification_still_rejects_five_rubrics(tmp_path, schema, origin, language):
+def test_all_origins_allow_relevant_rubrics_without_numeric_ceiling(tmp_path, schema, origin, language):
     ctx, instance = context_and_instance(tmp_path, schema, language, origin=origin)
-    assert any(f.code == "WDV-SCH-003" and "too long" in f.message for f in findings(ctx, instance, schema))
+    assert not findings(ctx, instance, schema)
 
 
 @pytest.mark.parametrize("schema", SCHEMAS)
-def test_modified_import_is_not_historical_evidence(tmp_path, schema):
+def test_count_does_not_depend_on_import_evidence(tmp_path, schema):
     ctx, instance = context_and_instance(tmp_path, schema, imported=True)
     (tmp_path / "imports/fr/arguments/A0001.wiki").write_text("modified\n")
-    assert any("too long" in f.message for f in findings(ctx, instance, schema))
+    assert not findings(ctx, instance, schema)
 
 
 @pytest.mark.parametrize("schema", SCHEMAS)
-def test_explicit_new_french_page_does_not_inherit_import_exception(tmp_path, schema):
+def test_new_page_uses_same_classification_rule(tmp_path, schema):
     ctx, instance = context_and_instance(tmp_path, schema, origin={"page_origin": "new"}, imported=True)
-    assert any("too long" in f.message for f in findings(ctx, instance, schema))
+    assert not findings(ctx, instance, schema)
 
 
 @pytest.mark.parametrize("schema", SCHEMAS)
-def test_historical_exception_preserves_enum_and_uniqueness_checks(tmp_path, schema):
+def test_uniform_rule_preserves_enum_and_uniqueness_checks(tmp_path, schema):
     ctx, instance = context_and_instance(tmp_path, schema, origin={"page_origin": "preexisting"})
     node = instance["graph"]["nodes"][0] if schema == SCHEMAS[0] else instance["nodes"][0]
     node["fr"]["rubriques"] += ["Unknown", "Droit"]
@@ -102,17 +102,17 @@ def test_historical_exception_preserves_enum_and_uniqueness_checks(tmp_path, sch
 
 
 @pytest.mark.parametrize(
-    ("language", "origin", "imported", "tampered", "exempt"),
+    ("language", "origin", "imported", "tampered"),
     [
-        ("fr", None, True, False, True),
-        ("fr", None, True, True, False),
-        ("fr", {"page_origin": "new"}, True, False, False),
-        ("en", {"page_origin": "new", "source_page_origin": "preexisting"}, False, False, True),
-        ("en", {"page_origin": "new", "source_page_origin": "new"}, True, False, False),
+        ("fr", None, True, False),
+        ("fr", None, True, True),
+        ("fr", {"page_origin": "new"}, True, False),
+        ("en", {"page_origin": "new", "source_page_origin": "preexisting"}, False, False),
+        ("en", {"page_origin": "new", "source_page_origin": "new"}, True, False),
     ],
 )
-def test_editorial_keyword_quota_uses_source_provenance(
-    tmp_path, language, origin, imported, tampered, exempt,
+def test_editorial_keyword_quality_without_quota_for_all_origins(
+    tmp_path, language, origin, imported, tampered,
 ):
     from wikidebia_validator.editorial import validate_editorial
 
@@ -137,9 +137,10 @@ def test_editorial_keyword_quota_uses_source_provenance(
         and f.details.get("language") == language
     ]
     form = next(f for f in reports if f.details.get("node_id") == "A0001")
-    assert ("count" in form.details["reasons"]) == (not exempt)
+    assert "count" not in form.details["reasons"]
     assert "ellipsis" in form.details["reasons"]
-    assert any(f.details.get("source_profile") == "generated" for f in reports) == (not exempt)
+    assert not any(f.details.get("source_profile") == "generated" for f in reports)
+    assert any(f.code == "WDV-EDT-008" and f.level == "INFO" and f.details.get("language") == language and f.details.get("threshold") == 0.25 for f in ctx.report.findings)
 
 
 @pytest.mark.parametrize(

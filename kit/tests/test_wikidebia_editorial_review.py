@@ -349,31 +349,18 @@ def test_finalize_rejects_title_collision(tmp_path: Path):
         raise AssertionError("Collision de titres acceptée")
 
 
-def test_finalize_rejects_dominant_exact_keyword_set(tmp_path: Path):
-    project, workspace, work_id = make_workspace(tmp_path)
-    complete_review(workspace)
-    data = json.loads((workspace / "reviews/fr/page_metadata_review.json").read_text(encoding="utf-8"))
-    common_set = ["test", "preuve", "raisonnement"]
-    for item in data["items"]:
-        if item["entity_type"] == "argument":
-            item["review"]["proposed_keywords"] = common_set
-            item["review"]["keywords_rationales"] = {k: "Ce terme reste central et réutilisable dans plusieurs débats distincts." for k in common_set}
-            item["review"]["keywords_ordered_by_relevance"] = True
-            item["review"]["keyword_order_rationale"] = "Les concepts sont classés du plus directement pertinent au moins direct pour cette page."
-    common.write_json(workspace / "reviews/fr/page_metadata_review.json", data)
-    # Align vocabulary so the corpus-level dominance check is the actual blocker.
-    usages = []
-    for item in data["items"]:
-        if item["entity_type"] == "argument":
-            usages.append({"entity_type": "argument", "entity_id": item["entity_id"]})
-    vocab = json.loads((workspace / "data/keyword_vocabulary_working.json").read_text(encoding="utf-8"))
-    # No need to make vocabulary valid: dominance is checked before vocabulary.
-    try:
-        review_tool.finalize_review(project, "debat_test", work_id)
-    except review_tool.EditorialReviewError as exc:
-        assert "domine" in str(exc)
-    else:
-        raise AssertionError("Jeu de mots-clés dominant accepté")
+@pytest.mark.parametrize("origin", ["new", "preexisting"])
+def test_dominant_keyword_set_is_a_review_signal_not_a_blocker(origin):
+    items = [{"entity_type": "debate", "entity_id": "debate", "canonical_title": "Débat ?"}]
+    for index in range(5):
+        items.append({
+            "entity_type": "argument", "entity_id": f"A{index:04d}",
+            "page_origin": origin, "canonical_title": f"Proposition {index}",
+            "displayed_title": f"Libellé {index}",
+            "keywords": ["preuve", "raisonnement"],
+        })
+    result = review_tool._validate_corpus_rules(items)
+    assert result["dominant_keyword_set_ratio"] == 1.0
 
 
 def test_apply_creates_reviewed_copy_and_preserves_provenance(tmp_path: Path):
