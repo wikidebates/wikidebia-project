@@ -1,4 +1,4 @@
-Wikidéb’IA Validator 0.4.115 — auto-audit
+Wikidéb’IA Validator 0.4.116 — auto-audit
 
 Statut : PASSED
 Norme active unique : 1.2.97

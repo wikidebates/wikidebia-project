@@ -1,4 +1,4 @@
-Wikidéb’IA Validator 0.4.115 — rapport de tests
+Wikidéb’IA Validator 0.4.116 — rapport de tests
 
 Tests pytest : 1304 réussis
 Norme active : 1.2.97
