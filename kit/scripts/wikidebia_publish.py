@@ -2026,6 +2026,7 @@ class GenericPublisher:
         if self._classification_delta():
             plan["publication_scope"] = self.manifest["publication_scope"]
             plan["deferred_actions"] = deferred_actions
+        self._verify_occurrence_insertion_plan(plan, fresh=True)
         plan["plan_sha256"] = sha_object(plan)
         return plan
 
@@ -2158,6 +2159,42 @@ class GenericPublisher:
         return PageAction(**common, remote_revision_id=revision, remote_sha256=current_sha,
                           remote_target_sha256=current_sha, desired_sha256=desired_sha,
                           classification=classification, operation=operation, note=note)
+
+    def _occurrence_insertion_receipt(self, action):
+        row = self._manifest_page(str(action.get("language") or ""), str(action.get("page_id") or ""))
+        if row is None or "occurrence_insertion" not in (row.get("existing_english_update") or {}):
+            return None
+        from wikidebia_occurrence_adoption import (
+            verify_action, verify_execution_config, verify_package_insertion,
+        )
+        try:
+            receipt = verify_package_insertion(self.root, self.manifest, row,
+                                               work_id=self.config_path.parent.name)
+            verify_execution_config(self.config, row, receipt)
+            verify_action(receipt, action, source_path=row["file_path"])
+            return receipt
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+            raise PublicationError("Preuve d'insertion anglaise invalide : " + str(exc)) from exc
+
+    def _verify_occurrence_insertion_plan(self, plan, *, fresh=False):
+        selected = {
+            (row["language"], row["page_id"]): row for row in self._selected_pages()
+            if "occurrence_insertion" in (row.get("existing_english_update") or {})
+        }
+        if not selected:
+            return
+        from wikidebia_occurrence_adoption import verify_fresh_insertion
+        for key in selected:
+            rows = [action for action in plan.get("actions", [])
+                    if (action.get("language"), action.get("page_id")) == key]
+            if len(rows) != 1:
+                raise PublicationError("Le plan doit contenir exactement une mise à jour pour chaque insertion")
+            receipt = self._occurrence_insertion_receipt(rows[0])
+            if fresh:
+                try:
+                    verify_fresh_insertion(self.project_root, receipt)
+                except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                    raise PublicationError("Revalidation de l'insertion impossible : " + str(exc)) from exc
 
     def _plan_row(
         self, row: dict[str, Any],
@@ -2399,7 +2436,8 @@ class GenericPublisher:
         Complex replacements and old incompatible plans keep their migration.
         """
         operation = self.operation
-        if (self.languages != ("en",)
+        if (getattr(self, "_selected_transaction", None) is not None
+                or self.languages != ("en",)
                 or operation.get("id") != "workflow_final_publish_en"
                 or operation.get("kind") != "full_page"
                 or operation.get("approved_existing_updates")
@@ -2451,6 +2489,18 @@ class GenericPublisher:
         if ((plan.get("publication_scope") or {}).get("kind") == "progressive_local_projection"
                 and getattr(self, "_progressive_report", None) is None):
             raise PublicationError("Lot progressif préparé en lecture seule")
+        from wikidebia_translation_scope import APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH
+        if ((self.manifest.get("editorial_controls") or {}).get("translation_scope_application")
+                or any((self.root / rel).exists() or (self.root / rel).is_symlink()
+                       for rel in (APPLICATION_PATH, SCOPE_PATH, TARGET_GRAPH_PATH, CANONICAL_RENDER_PATH))):
+            from wikidebia_selected_publication import verify_selected_transaction
+            try:
+                self._selected_transaction = verify_selected_transaction(
+                    self.project_root, self.root, self.config_path, self.config, plan, language="en")
+                if self._selected_transaction is None:
+                    raise ValueError("Missing selected scope")
+            except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                raise PublicationError("Autorisation bilingue sélective invalide : " + str(exc)) from exc
         copy = dict(plan)
         claimed = copy.pop("plan_sha256", None)
         if not claimed or claimed != sha_object(copy) or confirmation != claimed:
@@ -2471,6 +2521,7 @@ class GenericPublisher:
         if any(action.get("publication_creation_date") for action in plan.get("actions", [])):
             raise PublicationError("Plan historique daté non exécutable : reconstruire et autoriser un nouveau plan")
         self._assert_paired_translation_authorization(plan)
+        self._verify_occurrence_insertion_plan(plan)
         if plan.get("edit_summaries") != self.operation.get("edit_summaries"):
             raise PublicationError("Résumés de modification divergents du plan")
         for action in plan.get("actions", []):
@@ -2970,6 +3021,7 @@ class GenericPublisher:
         base = self._resolve(base_value) / str(self.config["debate_id"]) / language
         latest = base / "latest.json"
         previous_pages: dict[str, dict[str, Any]] = {}
+        previous = None
         if latest.is_file():
             try:
                 previous = json.loads(latest.read_text(encoding="utf-8"))
@@ -3042,7 +3094,14 @@ class GenericPublisher:
         instant = dt.datetime.now(dt.timezone.utc)
         now = (instant if getattr(self, "_progressive_report", None) is not None
                else instant.replace(microsecond=0)).isoformat().replace("+00:00", "Z")
-        pages = sorted(previous_pages.values(), key=lambda row: (row.get("page_type", ""), row.get("page_id", "")))
+        if getattr(self, "_selected_transaction", None) is not None:
+            from wikidebia_selected_publication import preserve_prior_inventory
+            selected_ids = self._selected_transaction["population"]["publication_ids"][language]
+            pages = preserve_prior_inventory(previous, [previous_pages[pid] for pid in selected_ids],
+                                             debate_id=self.config["debate_id"], language=language,
+                                             selected_ids=selected_ids)
+        else:
+            pages = sorted(previous_pages.values(), key=lambda row: (row.get("page_type", ""), row.get("page_id", "")))
         receipt: dict[str, Any] = {
             "receipt_version": "wikidebia-publication-state-receipt-1.0",
             "kit_version": KIT_VERSION,
@@ -3094,6 +3153,8 @@ class GenericPublisher:
         if self._classification_delta() and "fr" in self.languages and any(
                 value is not None for value in (language, page_id, page_type)):
             raise PublicationError("Le différentiel bilingue ne peut être filtré à l'exécution")
+        if getattr(self, "_selected_transaction", None) is not None and any(x is not None for x in (language, page_id, page_type)):
+            raise PublicationError("Une publication sélective autorisée ne peut pas être filtrée")
         self._verify_debate_test_receipt(plan, debate_test_receipt)
         self._validate_local()
         self._prepare_logging()
@@ -3331,6 +3392,7 @@ class GenericPublisher:
         if (self.manifest.get("publication_scope") or {}).get("kind") == "progressive_local_projection":
             if getattr(self, "_progressive_execution_actions", {}).get(action.get("page_id")) != sha_object(action):
                 raise PublicationError("Action progressive hors du plan bilingue autorisé")
+        insertion = self._occurrence_insertion_receipt(action)
         action_tags = self._tags_for_action(action)
         if self._classification_delta():
             row = self._manifest_page(action["language"], action["page_id"])
@@ -3406,6 +3468,18 @@ class GenericPublisher:
         current_sha = sha_text(remote_text)
         desired_sha = sha_text(desired_text)
         if desired_sha == current_sha:
+            if insertion is not None:
+                # A resumed insertion is not an ordinary content-equivalent
+                # skip: prove that this exact approved edit was performed.
+                from wikidebia_occurrence_adoption import verify_completed_insertion
+                try:
+                    verify_completed_insertion(
+                        insertion, action, revision_id, remote_text,
+                        self.adapter.read_revision(action["title"], revision_id),
+                        user=user, summary=summary, tags=action_tags,
+                    )
+                except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                    raise RevisionConflict("Reprise d'insertion non attestée : " + str(exc)) from exc
             self._log({"event": "skip_equivalent", **self._identity(action), "revision_id": revision_id})
             return "skipped"
         if action["operation"] == "skip":
@@ -3426,6 +3500,12 @@ class GenericPublisher:
             if retarget_argument_links(remote_text, "en", action["page_type"],
                                        decision["relation_retargets"]) != desired_text:
                 raise PublicationError("La réparation anglaise modifierait autre chose que les cibles de liens")
+        if insertion is not None:
+            from wikidebia_occurrence_adoption import verify_prewrite
+            try:
+                verify_prewrite(self.project_root, insertion, action, revision_id, remote_text, desired_text)
+            except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                raise RevisionConflict("Insertion devenue divergente : " + str(exc)) from exc
         new_revision = self.adapter.write_page(
             title=action["title"],
             text=desired_text,

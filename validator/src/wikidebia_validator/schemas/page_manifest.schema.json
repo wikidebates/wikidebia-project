@@ -213,6 +213,24 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
         },
+        "occurrence_insertion": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "receipt_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "preview_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "receipt_sha256",
+            "preview_sha256"
+          ]
+        },
         "allowed_lifecycle_parameter_changes": {
           "type": "array",
           "items": {

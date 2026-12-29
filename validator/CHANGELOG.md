@@ -1,3 +1,9 @@
+## 0.4.117 — 29 décembre 2026 — traduction sélective explicite (#258)
+
+- Le parcours intégral reste le défaut. La revue de pertinence, la projection scellée et leur contrôle indépendant sont disponibles sur demande explicite.
+- Préservation de la source française, des équivalents existants, des preuves documentaires et des contrôles de publication.
+- Révision du périmètre et reprise ciblée sans suppression implicite ; aucune écriture distante autorisée par la seule revue.
+
 ## 0.4.116 — 29 décembre 2026 — paquets autonomes (#258)
 
 - Vérification indépendante des paquets de traduction de pages Argument et des deltas d'insertion, sans prétendre valider un corpus bilingue complet.

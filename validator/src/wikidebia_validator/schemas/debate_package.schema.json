@@ -277,6 +277,16 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "translation_scope_application": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["profile", "receipt_sha256", "target_graph_sha256"],
+          "properties": {
+            "profile": {"const": "selected-en-content-lock-1.0"},
+            "receipt_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "target_graph_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+          }
+        },
         "creation_date": {
           "type": "string",
           "format": "date"

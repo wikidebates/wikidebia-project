@@ -684,3 +684,41 @@ def test_missing_relay_key_reuses_local_registry_without_search_or_sync(tmp_path
     assert configured[4] == "local"
     with pytest.raises(auto.bridge.QuoteBridgeError, match="incomplete_private_quote_relay_configuration"):
         auto._configured_registry(tmp_path, env, require_fresh=True)
+
+
+def test_scope_expansion_dispatches_only_new_page_citations(tmp_path, monkeypatch):
+    src, row = fixture()
+    old = item("A0002-C001")
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+    owners = {src["id"]: "A0001", old["id"]: "A0002"}
+    monkeypatch.setattr(auto.bridge, "snapshot", lambda *a: (workspace, LOCK, [src, old], owners))
+    monkeypatch.setattr(auto.published.contract, "PORTABLE_ACTIVE", False)
+    req = {"schema": auto.bridge.REQUEST, "source_lock_sha256": LOCK, "items": [src]}
+    handoff = envelope(req, [row])
+    request_path, output_path = tmp_path / "request.json", tmp_path / "handoff.json"
+    request_path.write_text(json.dumps(req))
+    output_path.write_text(json.dumps(handoff))
+    calls = []
+
+    def wave(*args, **kwargs):
+        calls.append(kwargs)
+        assert kwargs["mode"] == "integrated"
+        assert kwargs["citation_ids"] == {src["id"]}
+        return {"source_lock_sha256": LOCK, "fresh_audit_requests": 1, "retrieval_requests": 0,
+                "batches": [{"request_path": str(request_path), "handoff_path": str(output_path),
+                             "handoff_sha256": auto.bridge.digest(handoff)}]}, None
+
+    monkeypatch.setattr(auto.runner, "SHARED_WAVE_ACTIVE", True)
+    monkeypatch.setattr(auto.runner, "prepare_receipt_first_wave", wave)
+    env = {"WIKIDEBIA_QUOTE_RESOLVER_ROOT": str(tmp_path / "resolver"),
+           "WIKIDEBIA_QUOTE_RESOLVER_STATE": str(tmp_path / "state"),
+           "WIKIDEBIA_QUOTE_RESOLVER_MODE": "integrated"}
+    result = auto.prepare_configured(tmp_path, "debate", "work", environ=env, page_ids=["A0001"])
+    assert len(calls) == 1
+    assert result["eligible_occurrences"] == 1
+    assert set(result["candidate_hashes"]) == {src["id"]}
+    report = json.loads(Path(result["report_path"]).read_text())
+    assert set(report["occurrence_states"]) == {src["id"]}
+    assert auto.prepare_configured(tmp_path, "debate", "work", environ=env, page_ids=[]) is None
+    assert len(calls) == 1

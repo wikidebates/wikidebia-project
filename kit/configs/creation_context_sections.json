@@ -91,6 +91,11 @@
       "rationale": "Existing-page reconstruction with an explicit editorial scope; not a from-scratch creation stage."
     },
     {
+      "heading": "### 3.3 Périmètre anglais choisi et traductions ponctuelles",
+      "stages": [],
+      "rationale": "Opt-in English translation scope after French review, not a French creation stage."
+    },
+    {
       "heading": "## 4. Titres canoniques et titres affichés",
       "stages": [
         "graphe",

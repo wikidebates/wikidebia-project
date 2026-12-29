@@ -1,7 +1,7 @@
 {
   "catalog_version": "1.2.0",
   "draft": "https://json-schema.org/draft/2020-12/schema",
-  "schema_count": 30,
+  "schema_count": 31,
   "schemas": [
     {
       "path": "archive_receipt.schema.json",
@@ -142,6 +142,11 @@
       "path": "summary_style_review.schema.json",
       "id": "summary_style_review.schema.json",
       "title": "Wikidéb'IA — Revue individuelle des résumés"
+    },
+    {
+      "path": "translation_relevance_review.schema.json",
+      "id": "translation_relevance_review.schema.json",
+      "title": "Wikidéb'IA translation relevance review"
     },
     {
       "path": "validation_report.schema.json",

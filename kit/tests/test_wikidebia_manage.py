@@ -1777,3 +1777,9 @@ def test_upgrade_normative_mismatch_is_still_blocking(tmp_path, monkeypatch):
         module.update_sources(tmp_path, None, allow_downgrade=False, no_push=True, no_git=True)
     assert not (tmp_path / "archives").exists()
     assert not workspace.exists()
+
+
+def test_workflow_relevance_is_explicit_opt_in():
+    parser = module.build_parser()
+    assert parser.parse_args(["workflow", "Débat"]).review_relevance is False
+    assert parser.parse_args(["workflow", "Débat", "--review-relevance"]).review_relevance is True

@@ -209,6 +209,30 @@ def write_resume_capsule(
                 f"--apply --confirm-fragment-sha256 {fragment_sha256}"
             )
 
+    if review.get("review_mode") == "standalone" and review.get("status") == "approved":
+        from wikidebia_workspace_status import summarize_workspace
+        status = summarize_workspace(project_root, debate_id, work_id)
+        next_action, next_command, edit_path = status["next_action"], status["next_command"], None
+    elif review.get("translation_scope_receipt_sha256") and review.get("status") == "approved":
+        next_command, edit_path = None, None
+        if meta.get("status") in {"release_ready", "remote_plan_ready", "remote_plan_manual_review", "remote_plan_blocked"}:
+            from wikidebia_workspace_status import summarize_workspace
+            status = summarize_workspace(project_root, debate_id, work_id)
+            next_action, next_command = status["next_action"], status["next_command"]
+        elif meta.get("status") == "bilingual_rendered":
+            next_action = "release_selected_canonical"
+            next_command = (f"./wikidebia corpus-workspace-release {debate_id} --work-id {work_id} "
+                            f"--confirm-render-sha256 {meta['rendered_copy']['tree_sha256']}")
+        elif meta.get("status") == "en_translation_applied":
+            next_action = "render_selected_canonical"
+            next_command = (f"./wikidebia corpus-workspace-render {debate_id} --work-id {work_id} "
+                            f"--confirm-translation-sha256 {review['review_sha256']}")
+        elif (meta.get("semantic_convergence") or {}).get("status") == "converged":
+            next_action = "apply_selected_translation"
+            next_command = (f"./wikidebia corpus-workspace-translation {debate_id} --work-id {work_id} "
+                            f"--apply --confirm-review-sha256 {review['review_sha256']}")
+        else:
+            next_action = "record_two_semantic_convergence_passes"
     capsule: dict[str, Any] = {
         "schema": "wikidebia-translation-resume-capsule-1.0",
         "debate_id": debate_id,

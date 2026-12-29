@@ -5,7 +5,7 @@ from typing import Any
 
 from .graph import state_at_least, structural_sha256
 from .package import PackageContext
-from .translation import english_translation_deferred
+from .translation import english_translation_deferred, selected_english_population
 from .wikicode import WikiParseError, parse_template
 
 
@@ -70,12 +70,16 @@ def validate_coherence(ctx: PackageContext) -> None:
         for lang in ("fr", "en"):
             title_by_key[(node.get("id"), lang)] = (node.get(lang) or {}).get("canonical_title")
     deferred = english_translation_deferred(manifest)
+    selection = selected_english_population(ctx)
     registry_nodes = {n.get("id"): n for n in (registry.get("graph") or {}).get("nodes", [])}
     for page in manifest.get("pages", []):
         key = (page.get("page_id"), page.get("language"))
         if key not in title_by_key:
             ctx.report.error("WDV-FS-006", f"Manifeste de page sans objet correspondant dans le registre : {key}")
             continue
+        if page.get("language") == "en" and selection is not None and (
+                key[0] not in selection["translated"] and (key[0] != debate_id or selection.get("standalone"))):
+            ctx.report.error("WDV-FS-006", f"Page anglaise hors périmètre de génération : {key[0]}", path="manifest.json")
         if page.get("language") == "en" and deferred:
             if page.get("page_id") == debate_id:
                 english_record = (((debate.get("pages") or {}).get("en") or {}))
@@ -371,7 +375,7 @@ def validate_operation_logs(ctx: PackageContext, manifest: dict[str, Any]) -> No
                     ctx.report.error("WDV-FS-003", "Empreinte locale du journal divergente du manifeste", path=rel, pointer=f"ligne {line_no}")
 
 
-def semantic_evidence_lock_issues(lock: Any) -> list[dict[str, Any]]:
+def semantic_evidence_lock_issues(lock: Any, *, standalone: bool = False) -> list[dict[str, Any]]:
     """Validate 1.4 field hashes and risk-evidence coverage in en_content_lock.
 
     Source excerpts were already checked against the immutable French review by
@@ -385,7 +389,10 @@ def semantic_evidence_lock_issues(lock: Any) -> list[dict[str, Any]]:
     def digest(value: Any) -> str:
         return hashlib.sha256(str(value or '').encode('utf-8')).hexdigest()
     debate = lock.get('debate') or {}
-    if not isinstance(debate, dict):
+    if standalone:
+        if 'debate' in lock:
+            issues.append({'reason':'unexpected_standalone_debate_evidence'})
+    elif not isinstance(debate, dict):
         issues.append({'reason':'invalid_debate_evidence'})
     else:
         hashes = debate.get('field_sha256') or {}
@@ -422,7 +429,8 @@ def validate_en_semantic_evidence(ctx: PackageContext, manifest: dict[str, Any])
     if str(controls.get('translation_semantic_review_schema_version') or '') != '1.4':
         return
     lock=ctx.load_json('data/en_content_lock.json')
-    issues=semantic_evidence_lock_issues(lock)
+    selection = selected_english_population(ctx)
+    issues=semantic_evidence_lock_issues(lock, standalone=bool(selection and selection.get("standalone")))
     if issues:
         ctx.report.error('WDV-BIL-010','Preuves sémantiques de traduction 1.4 absentes, incomplètes ou désynchronisées',path='data/en_content_lock.json',details={'issue_count':len(issues),'issues':issues[:30]})
     ctx.report.metrics.setdefault('coherence',{})['semantic_evidence_14_issues']=len(issues)
