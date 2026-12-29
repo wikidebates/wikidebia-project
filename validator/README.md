@@ -1,4 +1,4 @@
-# Wikidéb’IA Validator 0.4.115
+# Wikidéb’IA Validator 0.4.116
 
 Synchronisation de la norme 1.2.97 et du kit 2.16.57 ; contrôles substantiels inchangés.
 

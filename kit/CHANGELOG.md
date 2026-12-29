@@ -729,3 +729,9 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 - Demande directe de traduction d'arguments par titres, sans Work ni exploration documentaire ou du graphe complet ; observation publique exacte des révisions françaises et des cibles anglaises explicites ou déclarées.
 - Revues groupées d'équivalence et aperçus d'ajouts interlangues FR, ou d'insertion additive d'un argument dans une page EN existante. Préservation des octets historiques, contrôle des liens entrants et du graphe descendant, refus des dérives et des cycles. Aucun droit de publication n'est produit.
 - Les commandes sont explicites, utilisables via la CLI et le catalogue MCP, avec export JSON facultatif sans écrasement. La traduction sélective par pertinence et les mécanismes de traduction/publication autonomes de #258 ne sont pas activés par cette livraison.
+
+## 2.16.59 — 29 décembre 2026 — traductions et écritures autonomes (#258)
+
+- Source, revue, convergence et rendu indépendant de seuls arguments publics demandés, sans fabriquer de Work ni de corpus.
+- Préflight confirmé pour les ajouts interlangues FR, les insertions EN existantes et la création EN suivie du lien FR. Reprise exacte et contrôles publics ; aucun profil générique supplémentaire.
+- Le workflow bilingue intégral et ses protections progressives restent inchangés. La sélection du graphe d'un débat n'est pas activée par cette livraison.

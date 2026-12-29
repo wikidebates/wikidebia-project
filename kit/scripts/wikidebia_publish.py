@@ -938,7 +938,7 @@ class GenericPublisher:
         self.manifest_path = self.root / str(config.get("manifest_file", "manifest.json"))
         if not self.manifest_path.is_file():
             raise PublicationError(f"Manifest introuvable : {self.manifest_path}")
-        self.manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        self.manifest = self._load_manifest()
         self.operation = dict(config["operation"])
         self.publication_profile = str(config.get("publication_profile") or LEGACY_PROFILE)
         self.languages = tuple(self.operation.get("languages") or config.get("languages") or ())
@@ -961,6 +961,9 @@ class GenericPublisher:
             except (RenderError, ValueError, OSError, KeyError, TypeError) as exc:
                 raise PublicationError(str(exc)) from exc
         self._validate_configuration()
+
+    def _load_manifest(self):
+        return json.loads(self.manifest_path.read_text(encoding="utf-8"))
 
     def _resolve(self, value: str | Path) -> Path:
         path = Path(value).expanduser()
@@ -2435,6 +2438,14 @@ class GenericPublisher:
             return False
         return True
 
+    def _verify_package_fingerprints(self, plan):
+        current_fingerprints = self._package_fingerprints()
+        if plan.get("package_fingerprints") != current_fingerprints:
+            if getattr(self, "_progressive_report", None) is not None:
+                self._verify_progressive_plan_inputs(plan, current_fingerprints)
+            elif not self._can_reuse_final_plan_after_upgrade(plan, current_fingerprints):
+                raise PublicationError("Corpus, configuration, validateur ou kit modifié depuis le plan")
+
     def _verify_plan(self, plan: dict[str, Any], confirmation: str) -> None:
         self._progressive_execution_actions = {}
         if ((plan.get("publication_scope") or {}).get("kind") == "progressive_local_projection"
@@ -2452,12 +2463,7 @@ class GenericPublisher:
             raise PublicationError("Plan rattaché à un autre débat")
         if plan.get("operation_id") != self.operation.get("id"):
             raise PublicationError("Plan rattaché à une autre opération")
-        current_fingerprints = self._package_fingerprints()
-        if plan.get("package_fingerprints") != current_fingerprints:
-            if getattr(self, "_progressive_report", None) is not None:
-                self._verify_progressive_plan_inputs(plan, current_fingerprints)
-            elif not self._can_reuse_final_plan_after_upgrade(plan, current_fingerprints):
-                raise PublicationError("Corpus, configuration, validateur ou kit modifié depuis le plan")
+        self._verify_package_fingerprints(plan)
         if plan.get("change_tags") != self.tags:
             raise PublicationError("Balises divergentes du plan")
         if plan.get("translation_change_tag") != self.translation_tag:
