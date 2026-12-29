@@ -146,3 +146,26 @@ Les opérations `file.upload.begin`, `file.upload.append`, `file.upload.status`,
 Pour le téléchargement, `file.read` renvoie également une version opaque fondée sur l'identité et les métadonnées du fichier ouvert. Réutiliser cette version avec `next_offset` pour refuser une modification concurrente. Le premier segment donne le SHA-256 complet ; vérifier l'empreinte après reconstitution de l'archive.
 
 Les commandes de lecture et revue ciblées `translation-request`, `translation-link-review` et `translation-insertion-review` sont des entrées CLI explicites. Elles ne déclenchent ni traduction, ni publication. Pour éviter la troncature des observations, utiliser `--output outgoing/nouveau-fichier.json`, puis `file.read`. L'adaptateur refuse tout autre répertoire de sortie et les fichiers existants ne sont pas écrasés par le kit. Aucun nouveau scope.
+
+
+## Traduction sélective et demandes autonomes
+
+La traduction intégrale reste le comportement de `workflow` sans option. La sélection exige `workflow --review-relevance` ou une demande explicite de périmètre ; aucune migration implicite des Works. Le catalogue installé expose en plus :
+
+| Commande CLI | Rôle |
+|---|---|
+| `corpus-workspace-translation-relevance` | Contexte, revue, scellement et révision différentielle du périmètre |
+| `corpus-workspace-remote-compare-selection` | Comparaison en lecture seule de l'aperçu exact |
+| `corpus-workspace-occurrence-insertion` | Revue et paquet d'insertion ; préflight puis publication exacte confirmée |
+| `translation-continue` | Raccordement à un Work normalisé ou actualisation de la demande d'insertion |
+| `translation-direct-source` | Source scellée, brouillon et reprise de préparation des citations |
+| `translation-direct-review` | Revue finalisée, convergence, rendu, validation indépendante et sélection de preuves |
+| `translation-direct-publish` | Préflight exact, confirmation et reprise EN puis FR |
+| `translation-link-publication` | Préflight puis ajout strict de liens FR confirmés |
+| `translation-insertion-publication` | Préflight puis insertion additive EN confirmée |
+
+Appeler `wikidebia_discover` pour l'aide installée ; `wikidebia_execute` reçoit un tableau littéral, sans shell, et un identifiant de requête stable. Pour les résultats volumineux utiliser `--output outgoing/nouveau.json`, si disponible, et `wikidebia_files`. La reprise n'est jamais un nouveau consentement : conserver le même Work/dossier, le reçu et la confirmation applicable. Écriture wiki uniquement sur demande éditoriale réelle et confirmation exacte du préflight, jamais pour un test.
+
+Les dossiers `.state/direct-translation`, `.state/direct-link-publication` et `.state/direct-insertion-publication` sont consultables via le mécanisme de fichiers (hors configuration privée, journaux et liens symboliques). Dans un dossier autonome existant identifié par son SHA-256, seuls `reviews/en/translation_review.json` et `data/sources_en_working.json` sont modifiables avec l'empreinte actuelle. Les verrous, sources scellées, rendus, plans et reçus ne sont pas modifiables par transfert. La sélection explicite d'une preuve de citation autonome accepte uniquement une preuve JSON produite par le kit, sous le répertoire `audits/quote-resolver/published-quotes/evidence/` du même dossier SHA-256 ; ses empreintes et ses permissions restent vérifiées par le kit. Le suivi des preuves se fait dans le kit, avec ses contrôles de révision et son validateur indépendant. Les entrées `--collect-quote-index configured` et `--refresh-quote-index configured` utilisent uniquement la racine du résolveur de confiance configurée sur le serveur ; aucun chemin de programme fourni par le client.
+
+Voir les [guides de pertinence](../kit/GUIDE_TRANSLATION_RELEVANCE.md) et [de traduction autonome](../kit/GUIDE_DIRECT_TRANSLATION.md). Le scope technique existant n'est ni élargi ni assimilé à une approbation éditoriale.

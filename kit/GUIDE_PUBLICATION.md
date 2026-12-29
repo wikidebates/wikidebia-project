@@ -45,6 +45,10 @@ Puis exécuter uniquement après examen de ce préflight :
 
 La deuxième commande effectue réellement les écritures distantes. Toute divergence observée juste avant l’exécution bloque le plan.
 
+## Publication sélective ou ciblée
+
+Les opérations ci-dessus ne permettent pas de transformer une sélection en autorisation de publication. Les transactions sélectives d'un Work exigent le plan exact et le préflight confirmé ; le consentement progressif intégral ne les couvre pas. Les arguments autonomes, insertions et seuls ajouts interlangues ont leurs préflights et reçus dédiés. Aucun aperçu n'autorise une écriture ; voir [pertinence](GUIDE_TRANSLATION_RELEVANCE.md) et [traduction autonome](GUIDE_DIRECT_TRANSLATION.md).
+
 ## Nouveau débat
 
 Déposer le ZIP du corpus dans `incoming/`, puis lancer `./wikidebia publish [SÉLECTEUR] --scope all`.

@@ -8,7 +8,7 @@ Pour lancer ou reprendre la préparation bilingue d'un débat existant :
 ./wikidebia workflow "Un revenu de base doit-il être instauré ?"
 ```
 
-La commande réutilise un snapshot `graph-extract` compatible déjà présent lorsque c'est possible ; sinon elle effectue l'extraction en lecture seule. Elle initialise le corpus, lance les validations mécaniques et s'arrête au premier point où une décision éditoriale externe est requise.
+La commande réutilise un snapshot `graph-extract` compatible déjà présent lorsque c'est possible ; sinon elle effectue l'extraction en lecture seule. Elle initialise le corpus, lance les validations mécaniques et s'arrête au premier point où une décision éditoriale externe est requise. Le parcours de traduction intégrale est le défaut ; `--review-relevance` n'est utilisé que sur demande explicite avant les travaux anglais. Pour une présentation distincte du périmètre sélectif et des demandes autonomes, voir [le guide de pertinence](GUIDE_TRANSLATION_RELEVANCE.md).
 
 ## Nouvelle intervention éditoriale
 

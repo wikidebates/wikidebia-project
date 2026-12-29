@@ -1,4 +1,4 @@
-# Norme opérationnelle active Wikidéb’IA 1.2.98
+# Norme opérationnelle active Wikidéb’IA 1.2.99
 
 **Statut : source normative active unique.**
 

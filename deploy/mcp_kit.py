@@ -47,6 +47,10 @@ corpus-workspace-translation-resume corpus-workspace-translation-fragment
 corpus-workspace-translation-checkpoint corpus-workspace-translation-preflight
 corpus-workspace-translation-patch corpus-translation-memory
 translation-request translation-link-review translation-insertion-review
+translation-link-publication translation-insertion-publication translation-continue
+translation-direct-source translation-direct-review translation-direct-publish
+corpus-workspace-translation-relevance corpus-workspace-occurrence-insertion
+corpus-workspace-remote-compare-selection
 corpus-external-deletion-accept corpus-external-deletion-revoke
 corpus-external-deletion-export corpus-external-deletion-import
 corpus-workspace-plan-review corpus-workspace-plan-execute
@@ -75,8 +79,24 @@ WORK_ROOTS = (
 	".state/corpus-releases", ".state/corpus-promotions", ".state/fr-publication",
 	".state/published", ".state/receipts",
 )
+# Separate detached data access from general CLI path arguments. Receipts,
+# locks, renders and packets are readable but never client-writable.
+DETACHED_ROOT = ".state/direct-translation"
+READ_ROOTS = WORK_ROOTS + (DETACHED_ROOT, ".state/direct-link-publication",
+	".state/direct-insertion-publication")
 PATH_ROOTS = WORK_ROOTS + ("translation-memory", "continuity")
-WRITE_ROOTS = ("incoming", "corpus", ".state/editorial-workspaces", ".state/corpus-builds")
+WRITE_ROOTS = ("incoming", "corpus", ".state/editorial-workspaces", ".state/corpus-builds",
+	DETACHED_ROOT)
+DETACHED_EDITABLE = {("reviews", "en", "translation_review.json"),
+	("data", "sources_en_working.json")}
+RESOLVER_FLAGS = {"translation-direct-review": "--collect-quote-index",
+	"translation-direct-publish": "--refresh-quote-index"}
+NEW_TRANSLATION_COMMANDS = frozenset("""
+translation-link-publication translation-insertion-publication translation-continue
+translation-direct-source translation-direct-review translation-direct-publish
+corpus-workspace-translation-relevance corpus-workspace-occurrence-insertion
+corpus-workspace-remote-compare-selection
+""".split())
 BLOCKED_NAMES = {
 	"private", "configs", "config", "apicache", "logs", ".git", ".venv",
 	"user-config.py", "user-password.cfg", "throttle.ctrl", ".gitconfig-wikidebia",
@@ -229,11 +249,31 @@ def validate_command(root, parser, argv):
 			if lang not in {"fr", "en"}:
 				raise AdapterError("Only the French and English wikis are accepted")
 			data_path(root, index)
+	if command == "translation-continue" and args.work:
+		for value in args.work:
+			identifier(value)
 	for key, value in vars(args).items():
 		if key in {"root", "project_root", "command"}:
 			continue
 		for item in leaves(value):
-			if key == "output" and command in {"translation-request", "translation-link-review", "translation-insertion-review"}:
+			if command in NEW_TRANSLATION_COMMANDS and (key.endswith("sha256") or key in {
+					"prepare_quotes", "convergence", "render", "validate_render"}):
+				if not valid_digest(item):
+					raise AdapterError("Invalid translation digest")
+			elif key in {"collect_quote_index", "refresh_quote_index"} and command in RESOLVER_FLAGS:
+				if item != Path("configured"):
+					raise AdapterError("Use configured, not a client-selected resolver path")
+			elif key == "select_quote_evidence" and command == "translation-direct-review":
+				if not valid_digest(args.request_sha256):
+					raise AdapterError("Invalid detached request digest")
+				directory = Path(DETACHED_ROOT) / args.request_sha256 / "audits/quote-resolver/published-quotes/evidence"
+				path = data_path(root, item, roots=(directory,))
+				if path.parent != root / directory or path.suffix != ".json" or not valid_digest(path.stem):
+					raise AdapterError("Use exact kit-generated evidence in the detached request")
+			elif key in {"page_ids", "standalone_page_ids", "occurrence_id"} and command in NEW_TRANSLATION_COMMANDS:
+				identifier(item)
+			elif key == "output" and command in {"translation-request", "translation-link-review",
+					"translation-insertion-review", "translation-continue", "translation-direct-source"}:
 				data_path(root, item, roots=("outgoing",))
 			elif isinstance(item, Path) or key in {"corpus", "pair", "plan"}:
 				data_path(root, item)
@@ -472,8 +512,28 @@ class ProgressiveOutput:
 			self.last_report = self.offset
 
 
+def configured_resolver_arguments(root, command, argv):
+	"""Resolve only the installation's trusted resolver, never a request path."""
+	flag = RESOLVER_FLAGS.get(command)
+	if flag is None:
+		return argv
+	result = list(argv)
+	for i, arg in enumerate(argv):
+		if arg == flag or arg.startswith(flag + "="):
+			value = os.environ.get("WIKIDEBIA_QUOTE_RESOLVER_ROOT")
+			resolver = Path(value) if value else root / ".state/quote-resolver-code"
+			if not resolver.is_absolute() or not resolver.is_dir():
+				raise AdapterError("Configured quote resolver unavailable")
+			if arg == flag:
+				result[i + 1] = str(resolver)
+			else:
+				result[i] = flag + "=" + str(resolver)
+	return result
+
+
 def run_command(root, parser, argv, fd, emit=None):
 	command = validate_command(root, parser, argv)
+	argv = configured_resolver_arguments(root, command, argv)
 	direct = direct_entrypoint(root, command)
 	entrypoint = direct or (root / "kit/scripts/wikidebia_manage.py")
 	arguments = ["--project-root", str(root), *argv[1:]] if direct else ["--root", str(root), *argv]
@@ -514,8 +574,16 @@ def regular_file(path):
 	return info
 
 
+def readable_data_path(root, value, *, relative_only=False):
+	path = data_path(root, value, READ_ROOTS, relative_only=relative_only)
+	if not within(path.relative_to(root), WORK_ROOTS):
+		if any(part.casefold().endswith("config.json") for part in path.relative_to(root).parts):
+			raise AdapterError("Private publication configuration")
+	return path
+
+
 def list_files(root, request):
-	path = data_path(root, request.get("path"), WORK_ROOTS, relative_only=True)
+	path = readable_data_path(root, request.get("path"), relative_only=True)
 	offset = number(request.get("offset", 0), 0, 10**9)
 	limit = number(request.get("limit", 50), 1, MAX_LIST)
 	if not path.is_dir():
@@ -523,7 +591,7 @@ def list_files(root, request):
 	entries = []
 	for child in sorted(path.iterdir(), key=lambda p: p.name):
 		try:
-			data_path(root, child, WORK_ROOTS)
+			readable_data_path(root, child)
 			info = child.lstat()
 		except (AdapterError, OSError):
 			continue
@@ -542,7 +610,7 @@ def file_version(info):
 
 
 def read_file(root, request):
-	path = data_path(root, request.get("path"), WORK_ROOTS, relative_only=True)
+	path = readable_data_path(root, request.get("path"), relative_only=True)
 	info = regular_file(path)
 	offset = number(request.get("offset", 0), 0, info.st_size)
 	limit = number(request.get("limit", MAX_READ), 1, MAX_READ)
@@ -587,6 +655,11 @@ def read_file(root, request):
 def write_target(root, value):
 	path = data_path(root, value, WRITE_ROOTS, relative_only=True)
 	relative = path.relative_to(root)
+	if within(relative, (DETACHED_ROOT,)):
+		parts = relative.parts
+		if (len(parts) < 4 or not valid_digest(parts[2]) or parts[3:] not in DETACHED_EDITABLE
+				or not path.is_file()):
+			raise AdapterError("Use an existing detached editable draft or working source registry")
 	if within(relative, (".state/editorial-workspaces", ".state/corpus-builds")):
 		# A Work has debate/work identifiers; a graph build has a debate ID.
 		# Allow its actual editable review paths, not audits or control files.
@@ -940,7 +1013,7 @@ def handle(root, parser, request, emit=None, lock_fd=None):
 		commands = exposed(parser, root)
 		return {"version": 1, "scope": SCOPE, "commands": commands,
 				"entrypoints": {name: "script" if direct_entrypoint(root, name) else "cli" for name in commands},
-				"operations": sorted(schemas), "read_roots": list(WORK_ROOTS),
+				"operations": sorted(schemas), "read_roots": list(READ_ROOTS),
 				"write_roots": list(WRITE_ROOTS), "max_upload_bytes": MAX_UPLOAD,
 				"max_chunk_bytes": MAX_CHUNK, "max_archive_bytes": MAX_ARCHIVE,
 				"max_read_bytes": MAX_READ, "text_encoding": "utf-8",

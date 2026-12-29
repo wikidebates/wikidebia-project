@@ -6,6 +6,10 @@ doit être exécuté sur le wiki réel sans confirmation exacte du préflight.
 Les traductions sont rédigées et revues par l'agent éditorial, pas inventées
 par le renderer. Le validateur et le préflight vérifient les paquets distincts.
 
+## Utilisation depuis ChatGPT
+
+Les commandes ci-dessous sont accessibles via le catalogue dynamique MCP : transmettre uniquement le tableau d'arguments après `./wikidebia` à `wikidebia_execute`, puis consulter le résultat avec `wikidebia_process`. Remplacer les redirections shell d'exemple par `--output outgoing/nom-nouveau.json` lorsque la commande le propose (notamment `translation-request`, les revues de lien/insertion, `translation-continue` et `translation-direct-source`). Lire le JSON avec `wikidebia_files` et placer les revues éditées dans `incoming/`. Pour le brouillon autonome scellé, seules les deux données de travail existantes `reviews/en/translation_review.json` et `data/sources_en_working.json` sont modifiables par transfert, avec leur empreinte précédente. Les autres preuves restent en lecture seule. Pour `--collect-quote-index` ou `--refresh-quote-index`, passer littéralement `configured` via MCP ; la racine du résolveur est décidée par l'installation. Aucun nouveau scope ni nouveau droit de publication. Voir le [guide MCP](../deploy/README_MCP.md).
+
 ## Demande ponctuelle sans Work préalable
 
 La commande `translation-request` prépare une entrée indépendante à partir
@@ -34,10 +38,7 @@ La commande de vérification relit exactement les mêmes identités et refuse
 une différence, même si seul le numéro de révision a changé. Les résultats
 restent des demandes de revue, et non des verrous français, des équivalences
 attestées, des plans de publication ou des autorisations. Aucun corpus n'est
-créé et aucune page n'est modifiée. Le raccordement des opérations de
-traduction, d'insertion et de lien autonome à cette preuve d'entrée reste
-une étape séparée ; les parcours d'exécution existants continuent d'exiger
-leurs propres preuves et validations.
+créé et aucune page n'est modifiée. Le raccordement aux opérations de traduction, d'insertion et de lien autonome est décrit ci-dessous ; chaque parcours conserve ses preuves et validations propres.
 
 ## Revue autonome des seuls liens interlangues
 

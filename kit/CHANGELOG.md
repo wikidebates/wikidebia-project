@@ -741,3 +741,8 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 - Le parcours intégral reste le défaut. La revue de pertinence, la projection scellée et leur contrôle indépendant sont disponibles sur demande explicite.
 - Préservation de la source française, des équivalents existants, des preuves documentaires et des contrôles de publication.
 - Révision du périmètre et reprise ciblée sans suppression implicite ; aucune écriture distante autorisée par la seule revue.
+
+## 2.16.61 — 29 décembre 2026 — accès MCP aux parcours ciblés (#365)
+
+- Catalogue dynamique, chemins de brouillon autonome restreints, revue de portée et préflights exacts ; aucun nouveau scope.
+- Mode intégral inchangé et sélection explicite, guides harmonisés et export non écrasable de la revue source autonome.

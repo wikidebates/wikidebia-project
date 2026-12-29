@@ -1,8 +1,8 @@
-Wikidéb’IA Validator 0.4.117 — rapport de tests
+Wikidéb’IA Validator 0.4.118 — rapport de tests
 
 Tests pytest : 1307 réussis
-Norme active : 1.2.98
-Kit recommandé : 2.16.60
+Norme active : 1.2.99
+Kit recommandé : 2.16.61
 
 Render preflight historical evidence : PASSED ; provenance historique et contenu nouveau restent distingués.
 Keyword multiword exception : PASSED ; une exception contrôlée autorise la locution longue sans désactiver l’atomicité.

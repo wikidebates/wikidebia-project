@@ -3396,7 +3396,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     insertion_parser = sub.add_parser(
         "corpus-workspace-occurrence-insertion",
-        help="Préparer, vérifier et sceller une insertion anglaise additive sans écriture distante",
+        help="Préparer et vérifier une insertion anglaise additive, puis publier après confirmation du préflight exact",
     )
     insertion_parser.add_argument("debate_id")
     insertion_parser.add_argument("--work-id", required=True)

@@ -1,3 +1,7 @@
+## 0.4.118 — 29 décembre 2026 — harmonisation des contrôles (#365)
+
+- Catalogue des contrôles des projections sélectives, insertions et paquets autonomes ; règles et schémas de validation inchangés.
+
 ## 0.4.117 — 29 décembre 2026 — traduction sélective explicite (#258)
 
 - Le parcours intégral reste le défaut. La revue de pertinence, la projection scellée et leur contrôle indépendant sont disponibles sur demande explicite.

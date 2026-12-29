@@ -890,3 +890,8 @@ Toutes les exigences 1.1.6 restent actives sauf contradiction explicite ci-dessu
 - § 3.3 : périmètre anglais facultatif scellé ; la traduction exhaustive reste le défaut.
 - BI-009–BI-014 : décisions, projection, demandes ponctuelles et publication exacte, sans suppression implicite.
 - Préservation intégrale des contrôles ordinaires, des checkpoints et du contrat documentaire.
+
+## 1.2.99 — 29 décembre 2026 — harmonisation documentaire (#365)
+
+- Les annexes du graphe et les catalogues de contrôles sont alignés sur le contrat déjà actif (§3.3) ; aucune règle nouvelle, aucun changement du mode intégral par défaut ni migration.
+- Exposition des commandes ciblées par le connecteur existant, sans nouvelle autorisation de publication.

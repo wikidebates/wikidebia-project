@@ -1,6 +1,6 @@
-Wikidéb’IA Normes 1.2.98 — rapport de cohérence
-Norme active unique : 1.2.98 ; révision consolidée 1.2.97 archivée à l’identique (SHA-256 c89392b924578013e3e722c6f19e855c76cc40e3848f2a443345e40270cc477c).
-Catalogue : 551 exigences ; BI-009–BI-014 ajoutées.
+Wikidéb’IA Normes 1.2.99 — rapport de cohérence
+Norme active unique : 1.2.99 ; révision consolidée 1.2.98 archivée à l’identique (SHA-256 7d5c466576cd4ddbd8deeb07d1df3fb8a44b13f2ae07818578ea4aa12e615e00).
+Catalogue : 551 exigences inchangées ; annexes et contrôles harmonisés.
 Copies normatives strictement identiques attendues dans la livraison ; protections éditoriales et documentaires, intégrité, autorisations, révisions et archives historiques maintenues.
 CI complète et export à confirmer sur l'arbre versionné avant fusion.
 
