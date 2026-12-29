@@ -19,7 +19,9 @@ def load_module(name: str):
     return module
 
 
-translation = load_module("wikidebia_translation_review")
+# Fixtures may already hold this module; reloading it splits monkeypatch
+# targets from the live workflow imports in a whole-suite run.
+translation = sys.modules.get("wikidebia_translation_review") or load_module("wikidebia_translation_review")
 doc_resources = sys.modules.get("wikidebia_documentary_resources") or load_module("wikidebia_documentary_resources")
 
 

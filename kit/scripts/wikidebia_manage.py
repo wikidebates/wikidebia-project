@@ -3196,11 +3196,48 @@ def build_parser() -> argparse.ArgumentParser:
         "translation-link-review",
         help="Préparer et vérifier des candidats d’ajout de liens interlangues (sans publication)",
     ))
+    from wikidebia_direct_link_publication import add_arguments as add_direct_link_publication_arguments
+    add_direct_link_publication_arguments(sub.add_parser(
+        "translation-link-publication",
+        help="Préparer ou exécuter après confirmation les seuls ajouts interlangues FR revus",
+    ))
+
     from wikidebia_direct_insertion import add_arguments as add_direct_insertion_arguments
     add_direct_insertion_arguments(sub.add_parser(
         "translation-insertion-review",
         help="Revoir et préparer une relation entre deux équivalents anglais publiés (sans publication)",
     ))
+
+    from wikidebia_direct_insertion_publication import add_arguments as add_direct_insertion_publication_arguments
+    add_direct_insertion_publication_arguments(sub.add_parser(
+        "translation-insertion-publication",
+        help="Publier après confirmation une seule insertion anglaise autonome",
+    ))
+
+    continuation = sub.add_parser("translation-continue", help="Actualiser une demande d'insertion après publication de l'enfant")
+    continuation.add_argument("--request", type=Path, required=True)
+    continuation.add_argument("--resume-insertion", action="store_true", required=True)
+    continuation.add_argument("--translated-child")
+    continuation.add_argument("--output", type=Path)
+
+    from wikidebia_direct_translation_source import add_arguments as add_direct_source_arguments
+    add_direct_source_arguments(sub.add_parser(
+        "translation-direct-source",
+        help="Préparer la source et la revue anglaise de seuls arguments publics, sans Work",
+    ))
+
+    from wikidebia_direct_translation_review import add_arguments as add_direct_review_arguments
+    add_direct_review_arguments(sub.add_parser(
+        "translation-direct-review",
+        help="Finaliser, faire converger et préparer le rendu des traductions autonomes",
+    ))
+
+    from wikidebia_direct_translation_publication import add_arguments as add_direct_publish_arguments
+    add_direct_publish_arguments(sub.add_parser(
+        "translation-direct-publish",
+        help="Préparer ou reprendre la publication bilingue exacte d'arguments autonomes",
+    ))
+
 
     translation_packet_parser = sub.add_parser(
         "corpus-workspace-translation-packet",
@@ -3476,9 +3513,40 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "translation-link-review":
         from wikidebia_direct_links import run as direct_link_run
         return direct_link_run(args)
+    if args.command == "translation-link-publication":
+        from wikidebia_direct_link_publication import run as direct_link_publication_run
+        return direct_link_publication_run(root, args)
+
     if args.command == "translation-insertion-review":
         from wikidebia_direct_insertion import run as direct_insertion_run
         return direct_insertion_run(args)
+
+    if args.command == "translation-insertion-publication":
+        from wikidebia_direct_insertion_publication import run as direct_insertion_publication_run
+        return direct_insertion_publication_run(root, args)
+
+    if args.command == "translation-continue":
+        from wikidebia_detached_support import resume_insertion
+        from wikidebia_direct_page_evidence import _read, emit_result
+        try:
+            emit_result(resume_insertion(_read(args.request), translated_child=args.translated_child), args.output)
+            return 0
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            print("Reprise d'insertion bloquée : " + str(exc), file=sys.stderr)
+            return 2
+
+    if args.command == "translation-direct-source":
+        from wikidebia_direct_translation_source import run as direct_source_run
+        return direct_source_run(root, args)
+
+    if args.command == "translation-direct-review":
+        from wikidebia_direct_translation_review import run as direct_review_run
+        return direct_review_run(root, args)
+
+    if args.command == "translation-direct-publish":
+        from wikidebia_direct_translation_publication import run as direct_publish_run
+        return direct_publish_run(root, args)
+
     if args.command in {'creation-prepare', 'creation-init'}:
         from wikidebia_creation_init import main as creation_init_main
         command = ['--project-root', str(root), 'prepare' if args.command == 'creation-prepare' else 'init']

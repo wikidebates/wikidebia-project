@@ -97,6 +97,58 @@ def verify_receipt(receipt: Mapping[str, Any], review: Mapping[str, Any], *, req
                 raise TranslationReviewError("Les deux passes finales doivent appartenir à des familles de méthodes distinctes")
 
 
+def pass_fields(method_family, method, reviewer, note, new_certain_errors):
+    method_family = str(method_family or "").strip()
+    method = str(method or "").strip()
+    reviewer = str(reviewer or "").strip()
+    note = str(note or "").strip()
+    if method_family not in SEMANTIC_CONVERGENCE_METHOD_FAMILIES:
+        raise TranslationReviewError("Famille de méthode de convergence inconnue")
+    if len(method) < 8 or len(reviewer) < 3 or len(note) < 20:
+        raise TranslationReviewError("Méthode, relecteur ou note de convergence insuffisamment documentés")
+    if not isinstance(new_certain_errors, int) or new_certain_errors < 0:
+        raise TranslationReviewError("new_certain_errors doit être un entier positif ou nul")
+    return method_family, method, reviewer, note
+
+
+def append_pass(receipt, review_sha, semantic_sha, *, method_family, method, reviewer, note,
+                new_certain_errors=0):
+    """Common convergence transition, independent of workspace identity."""
+    method_family, method, reviewer, note = pass_fields(
+        method_family, method, reviewer, note, new_certain_errors)
+    pass_row = {
+        "pass_id": f"P{len(receipt['passes']) + 1:03d}",
+        "method_family": method_family,
+        "method": method,
+        "reviewer": reviewer,
+        "reviewed_at": now_iso(),
+        "note": note,
+        "new_certain_errors": new_certain_errors,
+        "translation_review_sha256": review_sha,
+        "semantic_content_sha256": semantic_sha,
+    }
+    receipt["passes"].append(pass_row)
+    trailing = []
+    for row in reversed(receipt["passes"]):
+        if row.get("new_certain_errors") != 0:
+            break
+        trailing.append(row)
+    trailing.reverse()
+    converged = (
+        len(trailing) >= 2
+        and str(trailing[-2].get("method") or "").strip().casefold()
+            != str(trailing[-1].get("method") or "").strip().casefold()
+        and str(trailing[-2].get("method_family") or "").strip()
+            != str(trailing[-1].get("method_family") or "").strip()
+    )
+    receipt["status"] = "converged" if converged else ("requires_revision" if new_certain_errors else "in_progress")
+    receipt["converged_at"] = pass_row["reviewed_at"] if converged else None
+    receipt["receipt_sha256"] = None
+    receipt["receipt_sha256"] = convergence_receipt_sha256(receipt)
+    return receipt
+
+
+
 def record_pass(
     project_root: Path, debate_id: str, work_id: str, *, method_family: str, method: str, reviewer: str,
     note: str, new_certain_errors: int = 0,

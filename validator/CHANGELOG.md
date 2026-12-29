@@ -1,3 +1,8 @@
+## 0.4.116 — 29 décembre 2026 — paquets autonomes (#258)
+
+- Vérification indépendante des paquets de traduction de pages Argument et des deltas d'insertion, sans prétendre valider un corpus bilingue complet.
+- Contrôles de rendu fondés sur le modèle source vérifié, sans modifier la voie de validation ordinaire.
+
 ## 0.4.115 — 29 décembre 2026 — relecture éditoriale intégrée (#346)
 
 - Réconciliation avec main : classification pertinente sans quotas rigides, ratio EN/FR indicatif, relecture des contenus historiques et conservation des preuves de consentement.

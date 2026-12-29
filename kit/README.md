@@ -1,10 +1,10 @@
-# Wikidéb’IA Kit 2.16.58
+# Wikidéb’IA Kit 2.16.59
 
 Reprise indépendante de la PR #258 : [demandes directes et revues ciblées](GUIDE_DIRECT_TRANSLATION_PREVIEW.md), sans traduction ni publication automatique. Le parcours de traduction intégrale reste inchangé.
 
 # Wikidéb’IA Kit 2.16.57
 
-Reprises progressives autonomes, contrôles et lectures distantes mutualisés, réparations ciblées et registre documentaire local. Norme 1.2.97 / validateur 0.4.115. Les corrections sémantiques de titres et les adoptions sous un autre titre ne sont pas encore intégralement automatisées.
+Reprises progressives autonomes, contrôles et lectures distantes mutualisés, réparations ciblées et registre documentaire local. Norme 1.2.97 / validateur 0.4.116. Les corrections sémantiques de titres et les adoptions sous un autre titre ne sont pas encore intégralement automatisées.
 
 # Wikidéb’IA Kit 2.16.55
 
@@ -258,3 +258,7 @@ La version 2.15.54 corrige l’alignement du validateur sur les métadonnées de
 Les numéros de release sont une provenance. La compatibilité opérationnelle est pilotée par `CAPABILITIES.json` et les identifiants/version de schéma ; les égalités exactes sont réservées à l’installation, l’anti-downgrade, la reproductibilité et l’audit.
 
 La traduction des titres affichés respecte la source française validée : les critères de longueur et de forme propositionnelle appartiennent à la génération de débats. Un titre historique court ou nominal est conservé par défaut. Renommer une page modifie la cible des liens, sans recopier le nom canonique dans leurs libellés affichés.
+
+## Traduction ponctuelle sans Work
+
+Voir [le guide de traduction autonome](GUIDE_DIRECT_TRANSLATION.md). Les nouveaux profils sont accessibles uniquement par les commandes dédiées, jamais via le publieur générique.

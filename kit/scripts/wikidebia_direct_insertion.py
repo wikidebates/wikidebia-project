@@ -179,6 +179,55 @@ def verify_preview(saved, preview, *, client=None):
     return fresh
 
 
+class _ReviewedParentView:
+    """Replay only the original parent bytes after checking its actual public successor.
+
+    The caller must attest the authenticated revision, including the author,
+    parent revision, summary and tag. All other reads are live. This wrapper
+    is not a public attestation of the old revision.
+    """
+    def __init__(self, client, saved, revision, text):
+        self.client = client
+        page = saved["pages"][0]
+        self.title = page["candidate_english_title"]
+        self.original = page["english"]
+        self.revision = revision
+        self.text = text
+
+    def pages(self, language, titles):
+        rows = self.client.pages(language, titles)
+        if language != "en" or self.title not in titles:
+            return rows
+        _require(isinstance(rows, dict) and set(rows) == set(titles),
+                 "Incomplete public parent observation")
+        actual = rows[self.title]
+        _require(actual.get("exists") is True and actual.get("redirect") is False
+                 and actual.get("canonical_title") == self.title
+                 and actual.get("revision_id") == self.revision and actual.get("text") == self.text,
+                 "Public English parent differs from attested current revision")
+        return {**rows, self.title: {"exists": True, "redirect": False,
+                "canonical_title": self.title, "revision_id": self.original["revision_id"],
+                "text": self.original["text"]}}
+
+    def backlinks(self, *args, **kwargs):
+        return self.client.backlinks(*args, **kwargs)
+
+    def html(self, *args, **kwargs):
+        return self.client.html(*args, **kwargs)
+
+
+def verify_dependencies(saved, preview, client, *, parent_revision, parent_text):
+    """Revalidate even on replay, without treating our own edit as source drift."""
+    row = preview["pages"][0]
+    _require((parent_revision == row["english_revision_id"] and parent_text == row["before_text"])
+             or (row["operation"] == "add_relation" and parent_revision > row["english_revision_id"]
+                 and parent_text == row["after_text"]),
+             "Parent is neither the original nor proposed insertion")
+    view = _ReviewedParentView(client, saved, parent_revision, parent_text)
+    return verify_preview(saved, preview, client=view)
+
+
+
 def add_arguments(parser):
     parser.add_argument("--output", type=Path, help="Nouveau fichier JSON local (sans écrasement)")
     parser.add_argument("--request", type=Path, required=True)

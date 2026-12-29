@@ -259,6 +259,11 @@ def semantic_content_payload(review: Mapping[str, Any]) -> dict[str, Any]:
             item["en_dedicated_debate"] = arg["dedicated_debate"]
     if debate_final.get("relation_labels"):
         payload["debate"]["relation_labels"] = copy.deepcopy(debate_final["relation_labels"])
+    if review.get("review_mode") == "detached_arguments":
+        payload.pop("debate", None)
+        payload["detached_source_sha256"] = review["source_sha256"]
+        payload["detached_final_values"] = copy.deepcopy(final)
+        payload["detached_input_sha256"] = review["finalization_id"]
     return payload
 
 def semantic_content_sha256(review: Mapping[str, Any]) -> str:
@@ -949,6 +954,24 @@ def _validate_published_citation(row, source, node_id, context):
         raise TranslationReviewError(f"Citation publiée invalide {citation_id} : {reason}") from exc
 
 
+def _check_published_quote_duplicates(arguments):
+    """A new published passage must not duplicate a quote on another page.
+
+    This is only the exact, debate-local check. The global public index and
+    review of partial overlaps remain separate required activation work.
+    """
+    import unicodedata
+    groups = collections.defaultdict(list)
+    for argument in arguments:
+        for quote in argument.get("citations") or []:
+            form = " ".join(unicodedata.normalize("NFC", quote["quote"]).split())
+            groups[form].append((argument["id"], quote["id"], quote.get("translation_origin")))
+    for rows in groups.values():
+        if len({page for page, _, _ in rows}) > 1 and any(origin == "published_translation" for _, _, origin in rows):
+            raise TranslationReviewError("Citation publiée en doublon entre arguments : " + ", ".join(cid for _, cid, _ in rows))
+
+
+
 def _validate_citations(
     rows: Any, french_rows: Sequence[Mapping[str, Any]], node_id: str, *, preserve_source_collection: bool = False,
     published_context=None, deferred_ids: list[str] | None = None,
@@ -1590,6 +1613,18 @@ def prepare_french_normalization(
     source = _assert_content_copy(workspace, meta)
     _source_snapshot(source)
     return prepare_normalization(project_root, workspace, source, meta, overwrite=overwrite)
+
+
+
+def _blank_vocabulary_entry(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "concept_id": row.get("concept_id"), "fr": row.get("fr"), "en": row.get("en") or "", "definition_en": "",
+        "kind": row.get("kind"), "capitalization_policy": row.get("capitalization_policy"),
+        "capitalization_verified": False, "capitalization_rationale_en": "",
+        "status": "pending", "idiomatic_equivalent": False, "same_concept": False,
+        "reviewer": "", "reviewed_at": None, "note": "",
+        "usages": copy.deepcopy(row.get("usages") or []),
+    }
 
 
 
@@ -2331,7 +2366,10 @@ def _remap_final_source_ids(final: Mapping[str, Any], remap: Mapping[str, str]) 
 def _validate_sources(data: Mapping[str, Any], debate_id: str, french_ids: set[str]) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
     if data.get("schema") != EN_SOURCES_WORKING_SCHEMA or data.get("debate_id") != debate_id:
         raise TranslationReviewError("Schéma ou identité du registre documentaire anglais invalide")
-    rows = data.get("sources")
+    return _validate_source_rows(data.get("sources"), french_ids, debate_id=debate_id)
+
+
+def _validate_source_rows(rows, french_ids, *, debate_id=None):
     if not isinstance(rows, list):
         raise TranslationReviewError("Le registre documentaire anglais doit contenir une liste sources")
     result: list[dict[str, Any]] = []
