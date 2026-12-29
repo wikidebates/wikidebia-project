@@ -7,7 +7,7 @@ ne dispense pas de cette revue ; les citations et résumés restent inchangés.
 
 > Les règles ci-dessous sont cumulatives et ne dépendent pas d’un numéro `*_revision`. Cette architecture cumulative a été formalisée par la révision 1.2.54.
 
-La traduction anglaise commence après le verrouillage complet des métadonnées et du contenu français et la revue de la version publiée sur le wiki français. Le travail de traduction se fait dans le même workspace éditorial, à partir de `content-reviewed-copy/`.
+Dans un Work de débat, la traduction anglaise commence après le verrouillage complet des métadonnées et du contenu français et la revue de la version publiée sur le wiki français. Le travail de traduction se fait dans le même workspace éditorial, à partir de `content-reviewed-copy/`. Le mode intégral reste le défaut. Une [projection sélective](GUIDE_TRANSLATION_RELEVANCE.md) n'est admise qu'après demande explicite et scellement du périmètre avant les travaux EN ; elle ne réduit pas la revue française. Pour une [traduction autonome](GUIDE_DIRECT_TRANSLATION.md) d'arguments demandés sans Work, employer le dossier source spécifique et ses preuves ; ne pas fabriquer de normalisation de débat.
 
 Pour la reprise d'un import français publié à conserver intégralement, voir
 [le gel de source pour traduction](GUIDE_TRANSLATION_SOURCE_PRESERVATION.md).

@@ -228,8 +228,8 @@
     },
     {
       "path": "GUIDE_BILINGUAL_RENDER.md",
-      "size_bytes": 765,
-      "sha256": "f3c220047c41866c3a33756b30cd61b7869c8e5e09022113d533cc58d3b680c2"
+      "size_bytes": 1155,
+      "sha256": "9af2d2174be5ca7cd3f1853e78e24384eeb9faa76bb823e50fbe738960d2c2f6"
     },
     {
       "path": "GUIDE_CANONICAL_TITLE_REVIEW.md",
@@ -318,8 +318,8 @@
     },
     {
       "path": "GUIDE_EDITORIAL_ORCHESTRATION.md",
-      "size_bytes": 38065,
-      "sha256": "eddd111962ab47d97549ddaad8dcc8dcaca894bdcafb6e718560b36e711df318"
+      "size_bytes": 38356,
+      "sha256": "9387bed452e96606214787d25a20a77ad6916f4498b379023b4a5ec378c977aa"
     },
     {
       "path": "GUIDE_EDITORIAL_REVIEW.md",
@@ -358,8 +358,8 @@
     },
     {
       "path": "GUIDE_PUBLICATION.md",
-      "size_bytes": 15715,
-      "sha256": "462829e002969d7a6666f953e1575281cae00a083151439519bd61fffb217f36"
+      "size_bytes": 16259,
+      "sha256": "facb4e281d1d013cc67014bbf4f0eab3cde348e5c3740c8486c3d30215ad5769"
     },
     {
       "path": "GUIDE_QUOTE_RESOLVER_BRIDGE.md",
@@ -443,8 +443,8 @@
     },
     {
       "path": "GUIDE_TRANSLATION_REVIEW.md",
-      "size_bytes": 40576,
-      "sha256": "2d7df244d35ec52d1a1dc66b6441f12c5ba69428056336cb0d4b1fbdfd8f85d7"
+      "size_bytes": 41024,
+      "sha256": "78ba1eeaf0a7ed11ccf65e0cab56760ab82c71f96f00fd68062c238dba62d574"
     },
     {
       "path": "GUIDE_TRANSLATION_SOURCE_PRESERVATION.md",
@@ -1993,8 +1993,8 @@
     },
     {
       "path": "scripts/wikidebia_manage.py",
-      "size_bytes": 198016,
-      "sha256": "ecd3911012ecbf78196a14cd40c16fda8189d905034659cb5277d97d0bfe9cc0"
+      "size_bytes": 198037,
+      "sha256": "c2958d47748d01e14f43a3dc02c47167ae57e21eb734eafed2c96b1b52ba48e0"
     },
     {
       "path": "scripts/wikidebia_occurrence_adoption.py",
