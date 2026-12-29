@@ -139,6 +139,8 @@ def build_worklist(project_root: Path, debate_id: str, work_id: str) -> dict[str
         if not claimed or claimed != translation_review_sha256(review):
             raise TranslationWorklistError("Empreinte de revue anglaise invalide")
 
+    from wikidebia_translation_scope import verify_draft_scope
+    selection = verify_draft_scope(project_root, workspace, meta, source, review)
     registry, metadata_lock, content_lock, _vocabulary = _source_snapshot(source)
     meta_by_id = {
         str(row.get("entity_id") or row.get("id")): row
@@ -155,6 +157,8 @@ def build_worklist(project_root: Path, debate_id: str, work_id: str) -> dict[str
     expected_ids = {
         str(row.get("id")) for row in active_nodes if not _reuses_existing_english_page(row)
     }
+    if selection is not None:
+        expected_ids = set(selection["execution_plan"]["argument_translation_ids"])
     review_rows = {
         str(row.get("id")): row
         for row in review.get("arguments") or [] if isinstance(row, Mapping) and row.get("id")
@@ -189,22 +193,23 @@ def build_worklist(project_root: Path, debate_id: str, work_id: str) -> dict[str
                     "current_sha256": current_hash,
                 }
 
-    debate_translation = review.get("debate") or {}
-    debate_reasons, debate_prepared, debate_current = _source_reason(
-        debate_translation.get("french"),
-        metadata_lock.get("debate") or {},
-        content_lock.get("debate") or {},
-    )
-    if debate_translation.get("status") != "approved":
-        debate_reasons.append("translation_not_approved")
-    debate_row = (
-        {
-            "reasons": list(dict.fromkeys(debate_reasons)),
-            "prepared_source_sha256": debate_prepared,
-            "current_source_sha256": debate_current,
-        }
-        if debate_reasons else None
-    )
+    standalone = selection is not None and selection["scope"] == "standalone"
+    debate_row = None
+    if not standalone:
+        debate_translation = review.get("debate") or {}
+        debate_reasons, debate_prepared, debate_current = _source_reason(
+            debate_translation.get("french"),
+            metadata_lock.get("debate") or {},
+            content_lock.get("debate") or {},
+        )
+        if debate_translation.get("status") != "approved":
+            debate_reasons.append("translation_not_approved")
+        if debate_reasons:
+            debate_row = {
+                "reasons": list(dict.fromkeys(debate_reasons)),
+                "prepared_source_sha256": debate_prepared,
+                "current_source_sha256": debate_current,
+            }
 
     # Route real lexical and contextual dependencies to the pages using them.
     for row in review.get("vocabulary") or []:
@@ -297,6 +302,14 @@ def build_worklist(project_root: Path, debate_id: str, work_id: str) -> dict[str
         "prepared_content_reviewed_copy_sha256": review.get("prepared_content_reviewed_copy_sha256"),
         "current_content_reviewed_copy_sha256": (meta.get("content_reviewed_copy") or {}).get("tree_sha256"),
         "complete": complete,
+        **({"selective_draft_complete": complete,
+            "finalization_supported": True, "application_supported": True,
+            "canonical_render_supported": not standalone or bool(expected_ids),
+            "publication_supported": not standalone or bool(expected_ids),
+            **({"review_mode": "standalone", "standalone_page_ids": selection["preview"]["standalone_page_ids"]}
+               if standalone else {}),
+            "publication_requires_paired_authorization": True,
+            "translation_scope_receipt_sha256": selection["receipt_sha256"]} if selection else {}),
         "counts": {
             "arguments_total": len(expected_ids),
             "arguments_to_review": arguments_to_review,

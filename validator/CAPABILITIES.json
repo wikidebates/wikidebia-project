@@ -4,9 +4,9 @@
   "component": "validator",
   "release_source": "VERSIONS.json",
   "release": {
-    "norm": "1.2.97",
-    "validator": "0.4.116",
-    "kit": "2.16.57"
+    "norm": "1.2.98",
+    "validator": "0.4.117",
+    "kit": "2.16.60"
   },
   "emits": {
     "validator_report": [
@@ -115,6 +115,8 @@
     "quote_uniqueness_audit_validation": "1.0",
     "portable_documentary_quote_validation": "1.0",
     "detached_argument_render_validation": "1.0",
-    "detached_occurrence_delta_validation": "1.0"
+    "detached_occurrence_delta_validation": "1.0",
+    "explicit_translation_relevance_scope": "1.0",
+    "selected_bilingual_projection": "1.0"
   }
 }

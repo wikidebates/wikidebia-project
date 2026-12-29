@@ -1,6 +1,6 @@
 # Matrice de traçabilité des desiderata d'origine
 
-- **Révision :** 1.2.97
+- **Révision :** 1.2.98
 - **Objet :** montrer où chaque grande section des prompts d'origine est consolidée, modifiée ou remplacée.
 
 Les décisions ultérieures qui corrigent les prompts sont consignées dans `00_sources_reference/DECISIONS_CONVERSATION_CONSOLIDEES.md`.
@@ -522,3 +522,7 @@ RND-006 et RND-011 : la consultation des reçus précède la recherche ; les att
 GOV-017, RND-010 et RND-011 : principe transversal de la norme active, § 7.4 et workflow. Mise en œuvre par les PR #260 à #272 du chantier de rationalisation (hors chantiers parallèles) : reprise des autorisations, audits publics facultatifs, fraîcheur informative, validations mutualisées, publication partielle indépendante. Les preuves existantes et les révisions distantes restent autoritatives ; aucune nouvelle étape éditoriale ni estimation de crédits.
 
 GOV-017 — PR #273 et #274 : repli vers la norme intégrale si la sélection facultative diverge ; installation légère des composants, contrôle du miroir conservé et suites complètes sur demande.
+
+## Périmètre anglais explicite
+
+Les exigences BI-009–BI-014 couvrent la pertinence, la projection anglaise, les demandes ponctuelles et les garanties de publication. Le parcours exhaustif reste le défaut.

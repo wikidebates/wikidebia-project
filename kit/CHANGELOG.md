@@ -735,3 +735,9 @@ L’historique exact des deux branches antérieures est conservé sous `branch_h
 - Source, revue, convergence et rendu indépendant de seuls arguments publics demandés, sans fabriquer de Work ni de corpus.
 - Préflight confirmé pour les ajouts interlangues FR, les insertions EN existantes et la création EN suivie du lien FR. Reprise exacte et contrôles publics ; aucun profil générique supplémentaire.
 - Le workflow bilingue intégral et ses protections progressives restent inchangés. La sélection du graphe d'un débat n'est pas activée par cette livraison.
+
+## 2.16.60 — 29 décembre 2026 — traduction sélective explicite (#258)
+
+- Le parcours intégral reste le défaut. La revue de pertinence, la projection scellée et leur contrôle indépendant sont disponibles sur demande explicite.
+- Préservation de la source française, des équivalents existants, des preuves documentaires et des contrôles de publication.
+- Révision du périmètre et reprise ciblée sans suppression implicite ; aucune écriture distante autorisée par la seule revue.

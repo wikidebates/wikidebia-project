@@ -1,6 +1,6 @@
-# Wikidéb’IA Validator 0.4.116
+# Wikidéb’IA Validator 0.4.117
 
-Synchronisation de la norme 1.2.97 et du kit 2.16.57 ; contrôles substantiels inchangés.
+Norme 1.2.98 et kit 2.16.60 : vérification indépendante des projections anglaises explicitement sélectionnées, sans modifier la voie intégrale.
 
 # Wikidéb’IA Validator 0.4.113
 

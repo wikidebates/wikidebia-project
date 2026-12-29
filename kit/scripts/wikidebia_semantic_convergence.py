@@ -156,6 +156,8 @@ def record_pass(
     partial: bool = False,
 ) -> dict[str, Any]:
     workspace, meta = _load_workspace(project_root, debate_id, work_id)
+    if partial and meta.get("translation_scope_receipt_sha256"):
+        raise TranslationReviewError("La convergence anticipée ne couvre pas un périmètre sélectif")
     if partial:
         if scoped_page_ids is None:
             raise TranslationReviewError("Une passe anticipée doit porter sur des pages explicites")
@@ -166,6 +168,18 @@ def record_pass(
             raise TranslationReviewError(f"Statut incompatible avec la convergence sémantique : {meta.get('status')}")
         review = load_json(workspace / "reviews/en/translation_review.json", "revue anglaise")
         review_sha, semantic_sha = _assert_review(review)
+        if review.get("translation_scope_receipt_sha256") or meta.get("translation_scope_receipt_sha256"):
+            from wikidebia_translation_review import _assert_content_copy, _assert_source_unchanged, _source_snapshot
+            from wikidebia_translation_scope import verify_draft_scope, verify_selected_final_binding, RelevanceError
+            try:
+                _assert_source_unchanged(project_root, debate_id, meta)
+                source = _assert_content_copy(workspace, meta)
+                selection = verify_draft_scope(project_root, workspace, meta, source, review)
+                if selection is not None:
+                    registry, _, _, vocabulary = _source_snapshot(source)
+                    verify_selected_final_binding(review, selection, registry, vocabulary, source)
+            except (RelevanceError, OSError, KeyError, TypeError) as exc:
+                raise TranslationReviewError(str(exc)) from exc
     method_family = str(method_family or "").strip()
     method = str(method or "").strip()
     reviewer = str(reviewer or "").strip()

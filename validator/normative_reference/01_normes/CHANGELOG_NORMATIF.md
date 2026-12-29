@@ -884,3 +884,9 @@ Toutes les exigences 1.1.6 restent actives sauf contradiction explicite ci-dessu
 
 - Relecture exhaustive, correction de forme déléguée et arbitrages regroupés ; préservation des deltas et preuves historiques.
 - Classification sans quotas rigides, signal de ratio EN/FR non bloquant, résumés MediaWiki sectionnés et nettoyages prudents des citations. Traduction intégrale inchangée par défaut.
+
+## 1.2.98 — 29 décembre 2026 — sélection anglaise sur demande
+
+- § 3.3 : périmètre anglais facultatif scellé ; la traduction exhaustive reste le défaut.
+- BI-009–BI-014 : décisions, projection, demandes ponctuelles et publication exacte, sans suppression implicite.
+- Préservation intégrale des contrôles ordinaires, des checkpoints et du contrat documentaire.

@@ -1,9 +1,9 @@
-Wikidéb’IA Validator 0.4.116 — auto-audit
+Wikidéb’IA Validator 0.4.117 — auto-audit
 
 Statut : PASSED
-Norme active unique : 1.2.97
-Tests : 1304 réussis
-Kit associé : 2.16.57
+Norme active unique : 1.2.98
+Tests : 1307 réussis
+Kit associé : 2.16.60
 
 Les contrôles historiques sont différentiels et bornés par les verrous autoritatifs.
 Les contrôles de création restent actifs pour les contenus nouveaux.

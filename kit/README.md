@@ -1,10 +1,10 @@
-# Wikidéb’IA Kit 2.16.59
+# Wikidéb’IA Kit 2.16.60
 
 Reprise indépendante de la PR #258 : [demandes directes et revues ciblées](GUIDE_DIRECT_TRANSLATION_PREVIEW.md), sans traduction ni publication automatique. Le parcours de traduction intégrale reste inchangé.
 
 # Wikidéb’IA Kit 2.16.57
 
-Reprises progressives autonomes, contrôles et lectures distantes mutualisés, réparations ciblées et registre documentaire local. Norme 1.2.97 / validateur 0.4.116. Les corrections sémantiques de titres et les adoptions sous un autre titre ne sont pas encore intégralement automatisées.
+Reprises progressives autonomes, contrôles et lectures distantes mutualisés, réparations ciblées et registre documentaire local. Norme 1.2.98 / validateur 0.4.117. Sélection anglaise sur option explicite : [guide](GUIDE_TRANSLATION_RELEVANCE.md). Les corrections sémantiques de titres et les adoptions sous un autre titre ne sont pas encore intégralement automatisées.
 
 # Wikidéb’IA Kit 2.16.55
 

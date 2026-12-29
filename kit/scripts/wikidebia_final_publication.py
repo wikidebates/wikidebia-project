@@ -184,6 +184,14 @@ def _approved_english_updates(corpus_root: Path) -> dict[str, dict[str, Any]]:
             normalized["observed_revision_id"] = successor["observed_revision_id"]
             normalized["observed_sha256"] = successor["observed_sha256"]
         source = corpus_root / row["file_path"]
+        if "occurrence_insertion" in decision:
+            from wikidebia_occurrence_adoption import verify_package_insertion
+            try:
+                if successor is not None:
+                    raise ValueError("Insertion additive : nouvelle revue requise après changement de révision")
+                verify_package_insertion(corpus_root, manifest, row)
+            except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                raise FinalPublicationError("Preuve d'insertion anglaise invalide : " + str(exc)) from exc
         approved[str(row["page_id"])] = {**normalized, "proposed_sha256": sha_text(source.read_text(encoding="utf-8"))}
     if successors:
         raise FinalPublicationError("Révision successeure sans page anglaise adoptée")
@@ -758,7 +766,8 @@ def _planned_progressive_snapshots(plan: Mapping[str, Any], language: str) -> li
 
 def _remote_snapshot_for_english(adapter: Any, plan: Mapping[str, Any], expected_user: str,
                                  *, defer_argument_conflicts: bool = False,
-                                 reuse_plan_observations: bool = False) -> list[dict[str, Any]]:
+                                 reuse_plan_observations: bool = False,
+                                 selected_reuse: Mapping[str, Mapping] | None = None) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     adapter.open_language("en", expected_user)
     try:
@@ -776,6 +785,7 @@ def _remote_snapshot_for_english(adapter: Any, plan: Mapping[str, Any], expected
         actions = list(plan.get("actions") or [])
         observed = _read_preflight_pages(
             adapter, [str(action.get("title") or "") for action in actions]
+            + [r["english_title"] for r in (selected_reuse or {}).values()]
         )
         for action in actions:
             exists, revision_id, text = observed[str(action.get("title") or "")]
@@ -784,11 +794,12 @@ def _remote_snapshot_for_english(adapter: Any, plan: Mapping[str, Any], expected
             conflict = None
             if operation == "create" and exists:
                 conflict = f"Une page anglaise est apparue depuis le plan : {action.get('title')}"
-            elif operation == "skip" and (not exists or digest != action.get("desired_sha256")):
+            elif operation == "skip" and (not exists or digest != action.get("desired_sha256")
+                    or (selected_reuse is not None and revision_id != action.get("remote_revision_id"))):
                 conflict = f"Une page anglaise équivalente a changé depuis le plan : {action.get('title')}"
             elif operation == "update" and (not exists or revision_id != action.get("remote_revision_id") or digest != action.get("remote_sha256")):
                 conflict = f"Une page anglaise autorisée a changé depuis le plan : {action.get('title')}"
-            if conflict and not (defer_argument_conflicts and action.get("language") == "en"
+            if conflict and not (selected_reuse is None and defer_argument_conflicts and action.get("language") == "en"
                                  and action.get("page_type") == "argument"
                                  and _definitive_remote_observation(exists, revision_id, digest)):
                 raise FinalPublicationError(conflict)
@@ -796,6 +807,15 @@ def _remote_snapshot_for_english(adapter: Any, plan: Mapping[str, Any], expected
                 "language": "en", "page_id": action.get("page_id"), "title": action.get("title"),
                 "operation": operation, "exists": bool(exists), "revision_id": revision_id, "remote_sha256": digest,
             })
+        for pid, row in sorted((selected_reuse or {}).items()):
+            title = row["english_title"]
+            exists, revision, text = observed[title]
+            if (not exists or revision != row["english_revision_id"]
+                    or sha_text(text) != row["english_sha256"]):
+                raise FinalPublicationError(f"Page anglaise réutilisée modifiée depuis sa vérification : {title}")
+            rows.append({"language": "en", "page_id": pid, "title": title,
+                         "operation": "reuse_existing", "exists": True,
+                         "revision_id": revision, "remote_sha256": sha_text(text)})
     finally:
         adapter.close_language()
     return rows
@@ -874,6 +894,9 @@ def _load_or_build_plans(
     _same_work_updates=None,
     _interlanguage_retargets=None,
 ) -> dict[str, Any]:
+    selected = _selected_population(release_copy)
+    if selected is not None and _progressive_batch is not None:
+        raise FinalPublicationError("Périmètre sélectif incompatible avec la publication progressive ordinaire")
     # Ordinary progressive creation/skip requires only the actual EN writer
     # and FR link-overlay plans. Keep the historical comparison for replacements
     # and for the complete release, including already prepared older lots.
@@ -929,7 +952,7 @@ def _load_or_build_plans(
     if progressive:
         en_config["receipts_dir"] = str(state_dir / "receipts")
         write_json(en_config_path, en_config)
-    late_reuse = None if preserved or progressive else _discover_late_existing_english_reuse(
+    late_reuse = None if preserved or progressive or selected is not None else _discover_late_existing_english_reuse(
         project_root, release_copy, state_dir, fr_plan, en_config,
         **({"already_published_page_ids": _completed_page_ids} if _completed_page_ids else {}),
     )
@@ -994,6 +1017,8 @@ def _load_or_build_plans(
         if any(row.get("equivalent_english_title") for row in fr_plan["operations"].get("blocked", [])):
             write_json(state_dir / "french-update-plan.json", fr_plan)
     write_json(state_dir / "english-publication-plan.json", en_plan)
+    if selected is not None:
+        _verify_selected_pair(release_copy, selected, safety_plan, en_plan, fr_plan)
 
     return {
         "safety_config_path": safety_config_path, "safety_config": safety_config, "safety_plan": safety_plan,
@@ -2444,11 +2469,23 @@ def _observe_preflight(project_root: Path, plans: Mapping[str, Any], *,
     settings = _settings(project_root)
     users = settings.get("expected_users") or {"fr": "ChatGPT", "en": "ChatGPT"}
     snapshots = []
-    snapshots.extend(_remote_snapshot_for_english(
-        en_adapter, plans["en_plan"], str(users.get("en") or "ChatGPT"),
-        defer_argument_conflicts=defer_english_argument_conflicts, **reuse))
-    snapshots.extend(_remote_snapshot_for_french(
-        fr_adapter, plans["fr_plan"], str(users.get("fr") or "ChatGPT"), **reuse))
+    selected_reuse = None
+    if ((plans.get("safety_plan") or {}).get("state_source") or {}).get("translation_scope"):
+        root = Path(plans["en_config"]["corpus_root"])
+        population = _selected_population(root)
+        if population is None:
+            raise FinalPublicationError("Périmètre du plan de sécurité absent")
+        selected_reuse = _verify_selected_pair(root, population, plans["safety_plan"], plans["en_plan"], plans["fr_plan"])
+    if selected_reuse is not None:
+        english_rows = _remote_snapshot_for_english(en_adapter, plans["en_plan"], str(users.get("en") or "ChatGPT"), selected_reuse=selected_reuse)
+        snapshots.extend(row for row in english_rows if row["operation"] != "reuse_existing")
+        snapshots.extend(_remote_snapshot_for_french(fr_adapter, plans["fr_plan"], str(users.get("fr") or "ChatGPT")))
+    else:
+        snapshots.extend(_remote_snapshot_for_english(
+            en_adapter, plans["en_plan"], str(users.get("en") or "ChatGPT"),
+            defer_argument_conflicts=defer_english_argument_conflicts, **reuse))
+        snapshots.extend(_remote_snapshot_for_french(
+            fr_adapter, plans["fr_plan"], str(users.get("fr") or "ChatGPT"), **reuse))
     preflight = {
         "schema": PREFLIGHT_SCHEMA,
         "schema_version": "1.0",
@@ -2461,6 +2498,9 @@ def _observe_preflight(project_root: Path, plans: Mapping[str, Any], *,
         "remote_write_performed": False,
         "remote_write_authorized": False,
     }
+    if selected_reuse is not None:
+        preflight["selected_reuse_snapshots"] = [row for row in english_rows if row["operation"] == "reuse_existing"]
+        preflight["translation_scope"] = plans["safety_plan"]["state_source"]["translation_scope"]
     preflight["preflight_sha256"] = _canonical(preflight, "preflight_sha256")
     return preflight
 
@@ -2479,6 +2519,9 @@ def _verify_preserved_preflight(
     manifest = load_json(release_copy / "manifest.json", "manifeste de release")
     snapshots = preflight["remote_snapshots"]
     expected_french = {row["page_id"]: row for row in baseline["fr"]["pages"]}
+    selected = _selected_population(release_copy)
+    if selected is not None:
+        expected_french = {pid: row for pid, row in expected_french.items() if pid in selected["publication_ids"]["fr"]}
     expected_english = {row["page_id"] for row in manifest["pages"] if row["language"] == "en"}
     french = [row for row in snapshots if row["language"] == "fr"]
     english = [row for row in snapshots if row["language"] == "en"]
@@ -2495,6 +2538,8 @@ def _verify_preserved_preflight(
     previously_published = {row["page_id"]: row for row in
                             (baseline.get("en") or {}).get("progressive_pages") or []}
     for row in english:
+        if selected is not None and row["operation"] == "skip" and row["exists"]:
+            continue  # Exact content match was bound by verify_selected_pair.
         previous = previously_published.get(row["page_id"])
         if previous is not None:
             decision = (approved_updates or {}).get(row["page_id"]) or {}
@@ -3143,11 +3188,29 @@ def progressive_noop_confirmation(project_root, debate_id, work_id, release_copy
     return None
 
 
+def _verify_selected_pair(*args):
+    from wikidebia_selected_publication import verify_selected_pair
+    try:
+        return verify_selected_pair(*args)
+    except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+        raise FinalPublicationError("Plans finaux sélectifs invalides : " + str(exc)) from exc
+
+
+def _selected_population(release_copy: Path):
+    from wikidebia_translation_scope import publication_population
+    path = release_copy / "manifest.json"
+    try:
+        return publication_population(release_copy, load_json(path) if path.is_file() else {})
+    except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+        raise FinalPublicationError("Périmètre sélectif de publication invalide : " + str(exc)) from exc
+
+
 def prepare_final_release(
     project_root: Path, debate_id: str, work_id: str, release_copy: Path,
     *, allow_preserved: bool = False,
 ) -> dict[str, Any]:
     """Prepare and attest all three signed plans, without granting write access."""
+    selected = _selected_population(release_copy)
     project_root = project_root.resolve()
     release_copy = release_copy.resolve()
     state_dir = _state_dir(project_root, debate_id, work_id)
@@ -3175,6 +3238,8 @@ def prepare_final_release(
                        for key in ("en", "fr", "safety"))
                 or full_tree_sha256(release_copy) != existing.get("release_copy_tree_sha256")):
             raise FinalPublicationError("Préparation de publication devenue incohérente")
+        if selected is not None:
+            _verify_selected_pair(release_copy, selected, plans["safety_plan"], plans["en_plan"], plans["fr_plan"])
         if preflight["preflight_sha256"] == existing["preflight_sha256"]:
             return existing
         # Older kits could overwrite the approved preflight and stop before
@@ -3299,11 +3364,18 @@ def _verify_prepared_publication(
         raise FinalPublicationError("Préflight initial modifié depuis la préparation")
     # Keep the approved preflight immutable. Only the authorization commits the
     # successful revalidation, so an interruption here leaves a retryable approval.
-    fresh = _observe_preflight(project_root, plans, defer_english_argument_conflicts=True)
-    conflicts = _revalidation_argument_conflicts(old, fresh, plans)
-    if conflicts:
-        fresh["deferred_english_page_ids"] = conflicts
-        fresh["preflight_sha256"] = _canonical(fresh, "preflight_sha256")
+    if ((plans.get("safety_plan") or {}).get("state_source") or {}).get("translation_scope"):
+        fresh = _observe_preflight(project_root, plans)
+        if (fresh.get("remote_snapshots") != old.get("remote_snapshots")
+                or fresh.get("selected_reuse_snapshots") != old.get("selected_reuse_snapshots")
+                or fresh.get("translation_scope") != old.get("translation_scope")):
+            raise FinalPublicationError("État distant changé depuis le préflight signé : nouvelle préparation nécessaire")
+    else:
+        fresh = _observe_preflight(project_root, plans, defer_english_argument_conflicts=True)
+        conflicts = _revalidation_argument_conflicts(old, fresh, plans)
+        if conflicts:
+            fresh["deferred_english_page_ids"] = conflicts
+            fresh["preflight_sha256"] = _canonical(fresh, "preflight_sha256")
     return baseline, plans, old, fresh
 
 
@@ -3374,6 +3446,9 @@ def publish_final_release(
     verify_only: bool = False,
     _reuse_progressive_consent: bool = False,
 ) -> dict[str, Any]:
+    selected = _selected_population(release_copy)
+    if selected is not None and _reuse_progressive_consent:
+        raise FinalPublicationError("Consentement progressif ordinaire incompatible avec le périmètre sélectif")
     project_root = project_root.resolve()
     release_copy = release_copy.resolve()
     automatic_resume = confirm_preflight_sha256 is None
@@ -3419,7 +3494,8 @@ def publish_final_release(
                         if existing.get("closure_mode") == "progressive_no_changes"
                         else {PUBLIC_VERIFIED, PUBLIC_UNCONFIRMED})
                     or original.get("status") != existing.get("public_visibility_status")
-                    or original.get("public_debate_url") != existing.get("public_debate_url")):
+                    or original.get("public_debate_url") != existing.get("public_debate_url")
+                    or (selected is not None and original.get("public_argument_urls") != existing.get("public_argument_urls"))):
                 raise FinalPublicationError("Rapport public initial incompatible avec le reçu final", remote_execution_started=True)
         return existing
 
@@ -3524,12 +3600,13 @@ def publish_final_release(
 
         if en_receipt is None and not en_receipt_path.is_file():
             _assert_no_historical_dated_plan(plans["en_plan"])
-            plans, preflight, authorization = _migrate_english_publication_order(
-                project_root, debate_id, release_copy, state_dir, baseline, plans, preflight, authorization
-            )
-            plans, preflight, authorization = _migrate_english_plan_after_kit_change(
-                project_root, debate_id, release_copy, state_dir, baseline, plans, preflight, authorization
-            )
+            if selected is None:
+                plans, preflight, authorization = _migrate_english_publication_order(
+                    project_root, debate_id, release_copy, state_dir, baseline, plans, preflight, authorization
+                )
+                plans, preflight, authorization = _migrate_english_plan_after_kit_change(
+                    project_root, debate_id, release_copy, state_dir, baseline, plans, preflight, authorization
+                )
             if progressive_noop and not _same_work_noop_plans(release_copy, baseline, plans):
                 raise FinalPublicationError("La reprise de clôture ne peut introduire aucune écriture",
                                             remote_execution_started=True)
@@ -3603,9 +3680,10 @@ def publish_final_release(
             plans["en_plan"], plans["fr_plan"], late_reuse=late_reuse,
             release_copy=release_copy, manifest_sha256=sha256_file(release_copy / "manifest.json"),
             **({"verify_html": False} if progressive_noop else {}),
+            **({"selected_safety_plan": plans["safety_plan"]} if selected is not None else {}),
         )
-        if public_report["status"] == PUBLIC_UNCONFIRMED or (
-                progressive_noop and public_report["status"] == PUBLIC_PARTIAL):
+        if selected is None and (public_report["status"] == PUBLIC_UNCONFIRMED or (
+                progressive_noop and public_report["status"] == PUBLIC_PARTIAL)):
             # A network or anonymous-reader failure cannot undo two completed
             # writes. Require their actual matching receipts before closing.
             if completed_write_receipts(state_dir, plans["en_plan"]["plan_sha256"],
@@ -3639,6 +3717,9 @@ def publish_final_release(
             "status": "published",
             "public_visibility_status": public_report["status"],
             "public_debate_url": public_report["public_debate_url"],
+            **({"publication_scope": "standalone",
+                "public_argument_urls": public_report["public_argument_urls"]}
+               if public_report.get("publication_scope") == "standalone" else {}),
             "public_visibility_report_sha256": public_report["report_sha256"],
             "public_english_pages_checked": public_report["english_pages_checked"],
             "public_english_pages_verified": public_report["english_pages_verified"],

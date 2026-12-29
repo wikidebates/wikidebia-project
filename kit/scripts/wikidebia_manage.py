@@ -1917,6 +1917,7 @@ def editorial_workflow(
     root: Path, debate_title: str, *, debate_id: str | None, short_code: str | None,
     snapshot: Path | None, force_refresh: bool, edit_scope: str | None = None,
     editorial_scope_file: Path | None = None,
+    review_relevance: bool = False,
 ) -> int:
     script = root / "kit" / "scripts" / "wikidebia_review_workflow.py"
     if not script.is_file():
@@ -1937,6 +1938,8 @@ def editorial_workflow(
         command.append("--force-refresh")
     if edit_scope is not None:
         command.extend(["--edit", edit_scope])
+    if review_relevance:
+        command.append("--review-relevance")
     return run(command, cwd=root, check=False).returncode
 
 
@@ -2065,7 +2068,16 @@ def workflow_reconcile(root: Path, debate_id: str, *, work_id: str | None = None
 
 def corpus_workspace_render(
     root: Path, debate_id: str, *, work_id: str, confirm_translation_sha256: str,
+    preview_selection: bool = False,
 ) -> int:
+    if preview_selection:
+        script = root / "kit" / "scripts" / "wikidebia_selected_render.py"
+        if not script.is_file():
+            raise ManagementError("Outil de prévisualisation sélective absent du kit")
+        command = [python_command(root), str(script), "--project-root", str(root),
+                   "--debate-id", debate_id, "--work-id", work_id,
+                   "--confirm-review-sha256", confirm_translation_sha256]
+        return run(command, cwd=root, check=False).returncode
     script = root / "kit" / "scripts" / "wikidebia_render.py"
     if not script.is_file():
         raise ManagementError("Outil de rendu bilingue déterministe absent du kit")
@@ -2094,6 +2106,18 @@ def corpus_workspace_release(
     result = run(command, cwd=root, check=False)
     return result.returncode
 
+
+
+def corpus_workspace_remote_compare_selection(
+    root: Path, debate_id: str, *, work_id: str, confirm_preview_sha256: str,
+) -> int:
+    script = root / "kit" / "scripts" / "wikidebia_selected_remote_compare.py"
+    if not script.is_file():
+        raise ManagementError("Outil de comparaison sélective absent du kit")
+    command = [python_command(root), str(script), "--project-root", str(root),
+               "--debate-id", debate_id, "--work-id", work_id,
+               "--confirm-preview-sha256", confirm_preview_sha256]
+    return run(command, cwd=root, check=False).returncode
 
 
 def corpus_workspace_remote_compare(
@@ -2247,6 +2271,111 @@ def corpus_workspace_status(
     ]
     if machine_readable:
         command.append("--machine-readable")
+    return run(command, cwd=root, check=False).returncode
+
+
+def corpus_workspace_translation_relevance(
+    root: Path, debate_id: str, *, work_id: str,
+    page_id: str | None = None, review: Path | None = None,
+    page_ids: list[str] | None = None, occurrence_id: str | None = None,
+    confirm_preview_sha256: str | None = None,
+    previous_scope_sha256: str | None = None,
+    revision_reason: str | None = None,
+    confirm_revision_sha256: str | None = None,
+    standalone_page_ids: list[str] | None = None,
+    page_titles: list[str] | None = None,
+    standalone_page_titles: list[str] | None = None,
+    occurrence_titles: list[str] | None = None,
+) -> int:
+    script = root / "kit" / "scripts" / "wikidebia_translation_relevance.py"
+    if not script.is_file():
+        raise ManagementError("Outil expérimental de pertinence absent du kit")
+    command = [
+        python_command(root), str(script), "--project-root", str(root),
+        "--debate-id", debate_id, "--work-id", work_id,
+    ]
+    title_modes = [(mode, values) for mode, values in (
+        ("titles-context", page_titles), ("standalone-titles", standalone_page_titles),
+        ("occurrence-titles-context", occurrence_titles)) if values is not None]
+    if title_modes:
+        if len(title_modes) != 1 or any(value is not None for value in (
+                review, page_id, page_ids, occurrence_id, standalone_page_ids,
+                confirm_preview_sha256, previous_scope_sha256, revision_reason, confirm_revision_sha256)):
+            raise ManagementError("La sélection par titres prépare une revue distincte, sans confirmation")
+        mode, values = title_modes[0]
+        if not values or (mode == "occurrence-titles-context" and len(values) != 2):
+            raise ManagementError("Nombre de titres invalide")
+        command.extend([mode, *values])
+    elif standalone_page_ids is not None:
+        if any(value is not None for value in (review, page_id, page_ids, occurrence_id,
+                confirm_preview_sha256, previous_scope_sha256, revision_reason, confirm_revision_sha256)):
+            raise ManagementError("La sélection autonome prépare une revue distincte à confirmer ensuite")
+        command.extend(["standalone", *standalone_page_ids])
+    elif any(value is not None for value in (previous_scope_sha256, revision_reason, confirm_revision_sha256)):
+        if (review is None or previous_scope_sha256 is None or revision_reason is None
+                or confirm_preview_sha256 is not None
+                or any(value is not None for value in (page_id, page_ids, occurrence_id))):
+            raise ManagementError("La révision exige --review, --previous-scope-sha256 et --revision-reason")
+        command.extend(["revise", str(review.resolve()), "--previous-scope-sha256", previous_scope_sha256,
+                        "--reason", revision_reason])
+        if confirm_revision_sha256 is not None:
+            command.extend(["--confirm-revision-sha256", confirm_revision_sha256])
+    elif confirm_preview_sha256 is not None:
+        if review is None:
+            raise ManagementError("La confirmation du périmètre exige --review")
+        command.extend(["seal", str(review.resolve()), "--confirm-preview-sha256", confirm_preview_sha256])
+    elif page_id is not None:
+        command.extend(["context", page_id])
+    elif page_ids is not None:
+        command.extend(["pages-context", *page_ids])
+    elif occurrence_id is not None:
+        command.extend(["occurrence-context", occurrence_id])
+    elif review is not None:
+        command.extend(["preview", str(review.resolve())])
+    else:
+        command.append("prepare")
+    return run(command, cwd=root, check=False).returncode
+
+
+def corpus_workspace_occurrence_insertion(root: Path, debate_id: str, *, work_id: str,
+                                          occurrence_id: str | None = None, review: Path | None = None,
+                                          confirm_preview_sha256: str | None = None,
+                                          packet_from_preview_sha256: str | None = None,
+                                          publication_from_preview_sha256: str | None = None,
+                                          confirm_preflight_sha256: str | None = None,
+                                          occurrence_titles: list[str] | None = None) -> int:
+    script = root / "kit" / "scripts" / "wikidebia_occurrence_insertion.py"
+    if not script.is_file():
+        raise ManagementError("Outil de revue d'insertion indépendante absent du kit")
+    command = [python_command(root), str(script), debate_id, "--project-root", str(root),
+               "--work-id", work_id]
+    if sum(value is not None for value in (occurrence_id, occurrence_titles, review, packet_from_preview_sha256, publication_from_preview_sha256)) != 1:
+        raise ManagementError("Choisir une occurrence, une revue, un aperçu scellé ou un paquet d'insertion")
+    if confirm_preflight_sha256 is not None and publication_from_preview_sha256 is None:
+        raise ManagementError("La confirmation du préflight exige le parcours de publication d'insertion")
+    if publication_from_preview_sha256 is not None:
+        if confirm_preview_sha256 is not None:
+            raise ManagementError("La publication exige un paquet déjà matérialisé")
+        command.extend(["--publication-from-preview-sha256", publication_from_preview_sha256])
+        if confirm_preflight_sha256 is not None:
+            command.extend(["--confirm-preflight-sha256", confirm_preflight_sha256])
+    elif packet_from_preview_sha256 is not None:
+        if confirm_preview_sha256 is not None:
+            raise ManagementError("Un paquet exige un aperçu déjà scellé")
+        command.extend(["--packet-from-preview-sha256", packet_from_preview_sha256])
+    elif occurrence_id is not None or occurrence_titles is not None:
+        if confirm_preview_sha256 is not None:
+            raise ManagementError("La confirmation d'insertion exige --review")
+        if occurrence_titles is not None:
+            if len(occurrence_titles) != 2:
+                raise ManagementError("Indiquer les deux titres français du parent et de l'enfant")
+            command.extend(["--occurrence-titles", *occurrence_titles])
+        else:
+            command.extend(["--occurrence-id", occurrence_id])
+    else:
+        command.extend(["--review", str(review.resolve())])
+        if confirm_preview_sha256 is not None:
+            command.extend(["--confirm-preview-sha256", confirm_preview_sha256])
     return run(command, cwd=root, check=False).returncode
 
 
@@ -2909,6 +3038,8 @@ def build_parser() -> argparse.ArgumentParser:
                           help="Ouvrir une nouvelle intervention éditoriale sur les pages existantes")
     workflow.add_argument("--force-refresh", action="store_true", help="Actualiser l'extraction initiale ou reprendre les citations différées après achèvement éditorial")
 
+    workflow.add_argument("--review-relevance", action="store_true", help="Activer la revue de pertinence du périmètre anglais avant traduction")
+
     review_import_parser = sub.add_parser(
         "review-import",
         help="Réimporter un ZIP corrigé par ChatGPT et reprendre automatiquement le workflow",
@@ -3069,6 +3200,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Empreinte exacte de la revue de traduction verrouillée",
     )
 
+    corpus_render_parser.add_argument("--preview-selection", action="store_true",
+        help="Produire uniquement les pages du périmètre anglais sélectionné, sans corpus publiable")
+
     corpus_release_parser = sub.add_parser(
         "corpus-workspace-release",
         help="Sceller le rendu bilingue en corpus local installable sans accès distant",
@@ -3092,6 +3226,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     corpus_remote_compare_parser.add_argument("--scope", choices=("all", "fr", "en"), default="all")
     corpus_remote_compare_parser.add_argument("--comparison-id", help="Identifiant REMOTE-AAAAMMJJ-NNN facultatif")
+
+    selected_compare = sub.add_parser(
+        "corpus-workspace-remote-compare-selection",
+        help="Vérifier un aperçu sélectif sur les wikis, en lecture seule et sans plan publiable",
+    )
+    selected_compare.add_argument("debate_id")
+    selected_compare.add_argument("--work-id", required=True)
+    selected_compare.add_argument("--confirm-preview-sha256", required=True)
 
     corpus_recovery_parser = sub.add_parser(
         "corpus-workspace-recover-interrupted",
@@ -3178,24 +3320,18 @@ def build_parser() -> argparse.ArgumentParser:
     corpus_status_parser.add_argument("--work-id", required=True, help="Identifiant du workspace éditorial")
     corpus_status_parser.add_argument("--machine-readable", action="store_true")
 
-    corpus_worklist_parser = sub.add_parser(
-        "corpus-workspace-translation-worklist",
-        help="Produire la liste différentielle des seules unités anglaises à reprendre",
-    )
-    corpus_worklist_parser.add_argument("debate_id", help="Identifiant du corpus sous corpus/")
-    corpus_worklist_parser.add_argument("--work-id", required=True, help="Identifiant du workspace éditorial")
-
-    # Explicit, read-only direct requests; the ordinary Work pipeline is unchanged.
     from wikidebia_translation_request import add_arguments as add_translation_request_arguments
     add_translation_request_arguments(sub.add_parser(
         "translation-request",
         help="Lire les pages publiques demandées sans corpus ni Work préalable",
     ))
+
     from wikidebia_direct_links import add_arguments as add_direct_link_arguments
     add_direct_link_arguments(sub.add_parser(
         "translation-link-review",
-        help="Préparer et vérifier des candidats d’ajout de liens interlangues (sans publication)",
+        help="Préparer et vérifier uniquement les ajouts interlangues FR vers des pages EN existantes",
     ))
+
     from wikidebia_direct_link_publication import add_arguments as add_direct_link_publication_arguments
     add_direct_link_publication_arguments(sub.add_parser(
         "translation-link-publication",
@@ -3205,20 +3341,19 @@ def build_parser() -> argparse.ArgumentParser:
     from wikidebia_direct_insertion import add_arguments as add_direct_insertion_arguments
     add_direct_insertion_arguments(sub.add_parser(
         "translation-insertion-review",
-        help="Revoir et préparer une relation entre deux équivalents anglais publiés (sans publication)",
+        help="Revoir une relation française entre deux équivalents anglais déjà publiés",
     ))
-
     from wikidebia_direct_insertion_publication import add_arguments as add_direct_insertion_publication_arguments
     add_direct_insertion_publication_arguments(sub.add_parser(
         "translation-insertion-publication",
         help="Publier après confirmation une seule insertion anglaise autonome",
     ))
 
-    continuation = sub.add_parser("translation-continue", help="Actualiser une demande d'insertion après publication de l'enfant")
-    continuation.add_argument("--request", type=Path, required=True)
-    continuation.add_argument("--resume-insertion", action="store_true", required=True)
-    continuation.add_argument("--translated-child")
-    continuation.add_argument("--output", type=Path)
+    from wikidebia_translation_continuation import add_arguments as add_translation_continuation_arguments
+    add_translation_continuation_arguments(sub.add_parser(
+        "translation-continue",
+        help="Raccorder une demande directe à une traduction autonome ou reprendre son insertion",
+    ))
 
     from wikidebia_direct_translation_source import add_arguments as add_direct_source_arguments
     add_direct_source_arguments(sub.add_parser(
@@ -3238,7 +3373,50 @@ def build_parser() -> argparse.ArgumentParser:
         help="Préparer ou reprendre la publication bilingue exacte d'arguments autonomes",
     ))
 
+    relevance_parser = sub.add_parser(
+        "corpus-workspace-translation-relevance",
+        help="Préparer, sceller ou réviser localement un périmètre de traduction sélective",
+    )
+    relevance_parser.add_argument("debate_id")
+    relevance_parser.add_argument("--work-id", required=True)
+    relevance_mode = relevance_parser.add_mutually_exclusive_group()
+    relevance_mode.add_argument("--page-id")
+    relevance_mode.add_argument("--page-ids", nargs="+")
+    relevance_mode.add_argument("--standalone-page-ids", nargs="+", help="Préparer la revue de pages Argument seules, sans traduction du débat")
+    relevance_mode.add_argument("--occurrence-id")
+    relevance_mode.add_argument("--page-titles", nargs="+", help="Contexte des arguments par titres canoniques français")
+    relevance_mode.add_argument("--standalone-page-titles", nargs="+", help="Revue autonome par titres canoniques français")
+    relevance_mode.add_argument("--occurrence-titles", nargs=2, metavar=("PARENT_FR", "ENFANT_FR"))
+    relevance_mode.add_argument("--review", type=Path)
+    relevance_parser.add_argument("--confirm-preview-sha256",
+        help="Sceller le périmètre après revue explicite (pas une autorisation de publication)")
+    relevance_parser.add_argument("--previous-scope-sha256", help="Empreinte du périmètre actif à réviser")
+    relevance_parser.add_argument("--revision-reason", help="Motif explicite de la révision")
+    relevance_parser.add_argument("--confirm-revision-sha256", help="Confirmer l'aperçu différentiel exact")
 
+    insertion_parser = sub.add_parser(
+        "corpus-workspace-occurrence-insertion",
+        help="Préparer, vérifier et sceller une insertion anglaise additive sans écriture distante",
+    )
+    insertion_parser.add_argument("debate_id")
+    insertion_parser.add_argument("--work-id", required=True)
+    insertion_mode = insertion_parser.add_mutually_exclusive_group(required=True)
+    insertion_mode.add_argument("--occurrence-id")
+    insertion_mode.add_argument("--occurrence-titles", nargs=2, metavar=("PARENT_FR", "ENFANT_FR"))
+    insertion_mode.add_argument("--review", type=Path)
+    insertion_mode.add_argument("--packet-from-preview-sha256")
+    insertion_mode.add_argument("--publication-from-preview-sha256")
+    insertion_parser.add_argument("--confirm-preview-sha256")
+    insertion_parser.add_argument("--confirm-preflight-sha256")
+
+    corpus_worklist_parser = sub.add_parser(
+        "corpus-workspace-translation-worklist",
+        help="Produire la liste différentielle des seules unités anglaises à reprendre",
+    )
+    corpus_worklist_parser.add_argument("debate_id", help="Identifiant du corpus sous corpus/")
+    corpus_worklist_parser.add_argument("--work-id", required=True, help="Identifiant du workspace éditorial")
+
+    # Explicit, read-only direct requests; the ordinary Work pipeline is unchanged.
     translation_packet_parser = sub.add_parser(
         "corpus-workspace-translation-packet",
         help="Extraire un paquet compact signé pour une unité de traduction",
@@ -3526,14 +3704,8 @@ def main(argv: list[str] | None = None) -> int:
         return direct_insertion_publication_run(root, args)
 
     if args.command == "translation-continue":
-        from wikidebia_detached_support import resume_insertion
-        from wikidebia_direct_page_evidence import _read, emit_result
-        try:
-            emit_result(resume_insertion(_read(args.request), translated_child=args.translated_child), args.output)
-            return 0
-        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
-            print("Reprise d'insertion bloquée : " + str(exc), file=sys.stderr)
-            return 2
+        from wikidebia_translation_continuation import run as translation_continuation_run
+        return translation_continuation_run(root, args)
 
     if args.command == "translation-direct-source":
         from wikidebia_direct_translation_source import run as direct_source_run
@@ -3646,6 +3818,7 @@ def main(argv: list[str] | None = None) -> int:
             snapshot=args.snapshot, force_refresh=args.force_refresh,
             **({"edit_scope": args.edit_scope} if args.edit_scope else {}),
             **({"editorial_scope_file": args.editorial_scope_file} if args.editorial_scope_file else {}),
+            **({"review_relevance": True} if args.review_relevance else {}),
         )
     if args.command == "review-import":
         return review_import(
@@ -3746,15 +3919,22 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if args.command == "corpus-workspace-render":
+        options = {"preview_selection": True} if args.preview_selection else {}
         return corpus_workspace_render(
             root, args.debate_id, work_id=args.work_id,
-            confirm_translation_sha256=args.confirm_translation_sha256,
+            confirm_translation_sha256=args.confirm_translation_sha256, **options,
         )
 
     if args.command == "corpus-workspace-release":
         return corpus_workspace_release(
             root, args.debate_id, work_id=args.work_id,
             confirm_render_sha256=args.confirm_render_sha256,
+        )
+
+    if args.command == "corpus-workspace-remote-compare-selection":
+        return corpus_workspace_remote_compare_selection(
+            root, args.debate_id, work_id=args.work_id,
+            confirm_preview_sha256=args.confirm_preview_sha256,
         )
 
     if args.command == "corpus-workspace-remote-compare":
@@ -3820,6 +4000,33 @@ def main(argv: list[str] | None = None) -> int:
         return corpus_workspace_status(
             root, args.debate_id, work_id=args.work_id,
             machine_readable=args.machine_readable,
+        )
+
+    if args.command == "corpus-workspace-translation-relevance":
+        return corpus_workspace_translation_relevance(
+            root, args.debate_id, work_id=args.work_id,
+            page_id=args.page_id, review=args.review,
+            page_ids=args.page_ids, occurrence_id=args.occurrence_id,
+            confirm_preview_sha256=args.confirm_preview_sha256,
+            previous_scope_sha256=args.previous_scope_sha256,
+            revision_reason=args.revision_reason,
+            confirm_revision_sha256=args.confirm_revision_sha256,
+            **({"standalone_page_ids": args.standalone_page_ids} if args.standalone_page_ids is not None else {}),
+            **{name: getattr(args, name) for name in
+               ("page_titles", "standalone_page_titles", "occurrence_titles")
+               if getattr(args, name) is not None},
+        )
+
+    if args.command == "corpus-workspace-occurrence-insertion":
+        return corpus_workspace_occurrence_insertion(
+            root, args.debate_id, work_id=args.work_id, occurrence_id=args.occurrence_id,
+            review=args.review, confirm_preview_sha256=args.confirm_preview_sha256,
+            **({"occurrence_titles": args.occurrence_titles} if args.occurrence_titles is not None else {}),
+            **({"packet_from_preview_sha256": args.packet_from_preview_sha256}
+               if args.packet_from_preview_sha256 is not None else {}),
+            **({"publication_from_preview_sha256": args.publication_from_preview_sha256,
+                "confirm_preflight_sha256": args.confirm_preflight_sha256}
+               if args.publication_from_preview_sha256 is not None or args.confirm_preflight_sha256 is not None else {}),
         )
 
     if args.command == "corpus-workspace-translation-worklist":
