@@ -159,6 +159,30 @@ class McpKitTests(unittest.TestCase):
 				with self.subTest(argv=argv), self.assertRaises(mcp.AdapterError):
 					mcp.validate_command(project, actual, argv)
 
+	def test_direct_translation_catalog_and_safe_artifacts(self):
+		project = Path(__file__).resolve().parents[2]
+		with patch.object(sys, "path", [str(project / "kit/scripts"), *sys.path]):
+			from wikidebia_manage import build_parser
+			actual = build_parser()
+			commands = mcp.exposed(actual, project)
+			for command in ("translation-request", "translation-link-review", "translation-insertion-review"):
+				self.assertIn(command, commands)
+			for argv in (
+				["translation-request", "--page-titles", "Argument FR", "--output", "outgoing/intake.json"],
+				["translation-link-review", "--request", "incoming/request.json", "--review", "incoming/review.json"],
+				["translation-insertion-review", "--request", "outgoing/intake.json", "--output", "outgoing/preview.json"],
+			):
+				self.assertEqual(mcp.validate_command(project, actual, argv), argv[0])
+			for argv in (
+				["translation-request", "--verify-request", "private/user-password.cfg"],
+				["translation-link-review", "--request", "/etc/passwd"],
+				["translation-insertion-review", "--request", "incoming/request.json", "--output", "corpus/entry.json"],
+				["translation-request", "--page-titles", "Argument FR", "--output", "outgoing/../config/settings.json"],
+				["translation-link-publication", "--request", "incoming/request.json"],
+			):
+				with self.subTest(argv=argv), self.assertRaises(mcp.AdapterError):
+					mcp.validate_command(project, actual, argv)
+
 	def test_direct_run_uses_fixed_entrypoint(self):
 		(self.root / ".venv/bin").mkdir(parents=True)
 		(self.root / ".venv/bin/python").touch()

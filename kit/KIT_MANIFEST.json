@@ -1,6 +1,6 @@
 {
   "kit": "wikidebia-generic-publisher",
-  "version": "2.16.57",
+  "version": "2.16.58",
   "validator_version": "0.4.115",
   "scope": [
     "explicit_french_publication_relay",
@@ -117,7 +117,10 @@
     "workflow_final_publication",
     "work_scoped_bilingual_baseline",
     "final_publication_prewrite_global_preflight",
-    "published_quote_resolver"
+    "published_quote_resolver",
+    "direct_public_translation_intake_preview",
+    "direct_interlanguage_review_preview",
+    "direct_existing_occurrence_review_preview"
   ],
   "debate_specific_code": false,
   "change_tag": "chatgpt",
@@ -681,5 +684,5 @@
     "published_quote_withdrawal_regression"
   ],
   "translation_change_tag": "translated-fr",
-  "kit_version": "2.16.57"
+  "kit_version": "2.16.58"
 }
