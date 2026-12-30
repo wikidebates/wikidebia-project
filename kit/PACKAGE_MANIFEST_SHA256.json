@@ -1854,7 +1854,7 @@
     {
       "path": "scripts/wikidebia_deployment_mailbox_wake.py",
       "size_bytes": 4025,
-      "sha256": "5bf84b4c7721a629c51cad943356c56be765672ebc959e4e2d4f05ee13e81cfe"
+      "sha256": "58810a8dc86bfdfe989a6c0e3002e94b72e736bb5338bd11be2e9f69634d1697"
     },
     {
       "path": "scripts/wikidebia_detached_publication.py",

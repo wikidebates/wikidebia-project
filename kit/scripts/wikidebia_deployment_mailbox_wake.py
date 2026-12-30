@@ -22,7 +22,7 @@ ROOT = Path("/home/users/webmaster/files/wikidebates-deploy-requests")
 WORKER = ROOT / "deployment-mailbox.py"
 SCHEDULE = ROOT / "schedule.py"
 EXPECTED_BLOBS = {
-	WORKER.name: "06bd051cf17fd1d32eacf3da7158dfff8265d5e4",
+	WORKER.name: "f52ec880553a897cb9380abc360181fb222b31a4",
 	SCHEDULE.name: "037168b5ce7c29e03d5bc0a97533e3d952522577",
 }
 LIMITS = {
