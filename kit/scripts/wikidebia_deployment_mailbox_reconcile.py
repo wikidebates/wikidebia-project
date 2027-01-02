@@ -8,6 +8,7 @@ Elle délègue seulement au worker de production déjà installé son mode
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,8 @@ STATUS = MAILBOX / "status.json"
 FARM = Path("/home/users/webmaster/www/farm.wikidebates.org/w")
 CORE = FARM / "extensions/Wikidebates"
 PENDING = Path("/home/users/webmaster/files/wikidebates-updates/pending.json")
+CI_INCIDENT_REQUEST = "17bd0f97efd3e8a26ddeead2c8024e2b065cf345"
+CI_WORKER_BLOB = "2978ad266993df5bdb42f739a3c9f6563d2f8437"
 SHA = re.compile(r"[a-f0-9]{40}\Z")
 
 
@@ -90,17 +93,24 @@ def main(argv: list[str] | None = None) -> int:
 	status = json.loads(private_file(STATUS, 8192))
 	require(type(status) is dict and status.get("schema") == 1
 		and status.get("state") == "blocked"
-		and status.get("reason") == "updater_not_complete"
 		and isinstance(status.get("request_sha"), str)
 		and SHA.fullmatch(status["request_sha"]) is not None,
 		"Aucun échec terminal réconciliable")
+	mode, marker = "--reconcile-blocked", "DEPLOY_MAILBOX_RECONCILED=PASS"
+	if status.get("reason") == "ci_required_not_green":
+		require(status["request_sha"] == CI_INCIDENT_REQUEST
+			and hashlib.sha1(b"blob " + str(len(worker)).encode("ascii") + b"\0" + worker).hexdigest() == CI_WORKER_BLOB,
+			"Aucun échec terminal réconciliable")
+		mode, marker = "--reconcile-ci-incident", "DEPLOY_MAILBOX_CI_RECONCILED=PASS"
+	else:
+		require(status.get("reason") == "updater_not_complete", "Aucun échec terminal réconciliable")
 	require(not os.path.lexists(PENDING), "Une mise à jour MediaWiki est déjà en cours")
 	farm = git_head(FARM)
 	core = git_head(CORE)
 	# Le worker refait lui-même toutes les vérifications de provenance, de pins,
 	# d'ascendance, de propreté, de verrou et du reçu original.
 	result = subprocess.run(
-		["/usr/bin/python3", "-B", str(WORKER), "--reconcile-blocked",
+		["/usr/bin/python3", "-B", str(WORKER), mode,
 			status["request_sha"], farm, core],
 		cwd=FARM,
 		stdin=subprocess.DEVNULL,
@@ -110,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
 		check=False,
 		text=True,
 	)
-	require(result.returncode == 0 and "DEPLOY_MAILBOX_RECONCILED=PASS" in result.stdout.splitlines(),
+	require(result.returncode == 0 and marker in result.stdout.splitlines(),
 		"La réconciliation du worker a été refusée")
 	print(json.dumps({
 		"status": "reconciled",
