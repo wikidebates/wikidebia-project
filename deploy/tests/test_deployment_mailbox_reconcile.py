@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -85,6 +86,31 @@ class MailboxReconcileTests(unittest.TestCase):
 					"Aucun échec terminal réconciliable"):
 				reconcile.main(["--project-root", str(Path.cwd())])
 			run.assert_not_called()
+
+	def test_exact_ci_incident_requires_pinned_worker_and_request(self):
+		body=self.worker.read_bytes()
+		blob=hashlib.sha1(b"blob "+str(len(body)).encode("ascii")+b"\0"+body).hexdigest()
+		value={"schema":1,"state":"blocked","reason":"ci_required_not_green",
+			"request_sha":reconcile.CI_INCIDENT_REQUEST}
+		self.status.write_text(json.dumps(value))
+		with self.patches()[0], self.patches()[1], self.patches()[2], self.patches()[3], \
+				self.patches()[4], self.patches()[5], self.patches()[6], self.patches()[7], \
+				patch.object(reconcile.subprocess, "run") as run:
+			with self.assertRaises(reconcile.ReconcileError):
+				reconcile.main(["--project-root", str(Path.cwd())])
+			run.assert_not_called()
+			with patch.object(reconcile, "CI_WORKER_BLOB", blob):
+				value["request_sha"]=self.request
+				self.status.write_text(json.dumps(value))
+				with self.assertRaises(reconcile.ReconcileError):
+					reconcile.main(["--project-root", str(Path.cwd())])
+				run.assert_not_called()
+				value["request_sha"]=reconcile.CI_INCIDENT_REQUEST
+				self.status.write_text(json.dumps(value))
+				run.return_value=subprocess.CompletedProcess([],0,stdout="DEPLOY_MAILBOX_CI_RECONCILED=PASS\n")
+				self.assertEqual(reconcile.main(["--project-root", str(Path.cwd())]),0)
+				self.assertEqual(run.call_args.args[0],["/usr/bin/python3","-B",str(self.worker),
+					"--reconcile-ci-incident",value["request_sha"],"b"*40,"c"*40])
 
 	def test_parser_accepts_no_client_controlled_deployment_argument(self):
 		parser = reconcile.build_parser()
