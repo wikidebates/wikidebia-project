@@ -25,7 +25,7 @@ FARM = Path("/home/users/webmaster/www/farm.wikidebates.org/w")
 CORE = FARM / "extensions/Wikidebates"
 PENDING = Path("/home/users/webmaster/files/wikidebates-updates/pending.json")
 CI_INCIDENT_REQUEST = "17bd0f97efd3e8a26ddeead2c8024e2b065cf345"
-CI_WORKER_BLOB = "2978ad266993df5bdb42f739a3c9f6563d2f8437"
+CI_WORKER_BLOB = "d7f280860bf481a5618ef356456f0dfbdfa8df10"
 SHA = re.compile(r"[a-f0-9]{40}\Z")
 
 
