@@ -1849,12 +1849,12 @@
     {
       "path": "scripts/wikidebia_deployment_mailbox_reconcile.py",
       "size_bytes": 5159,
-      "sha256": "08464f4e4ca44a22a08346dc98b4c90425decd35aaeca992adc5152dd73a4119"
+      "sha256": "7d34d33a9058a659beafc9c95f948191430f73299b4f91899fdff6aa19d79fc9"
     },
     {
       "path": "scripts/wikidebia_deployment_mailbox_wake.py",
       "size_bytes": 4025,
-      "sha256": "81e988bce81b0f34bc9e1b5d855aca4cc7cb605a127366961e95eb241ae1bce6"
+      "sha256": "1525beaec49d66a185d1c7c431895e4a80299280a2911d0c3f4eb4ec515168eb"
     },
     {
       "path": "scripts/wikidebia_detached_publication.py",
